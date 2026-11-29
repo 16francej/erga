@@ -1,7 +1,7 @@
 // New documents from the templates: the picker on the documents page, in the viewer and on the homepage makes each
 // one. A deck of slides steps by its buttons, the arrow keys and its list, viewing and editing; it goes full screen
 // and comes back at the same step. A presentation keeps working served as it is,
-// with no viewer. (The canvas template: canvas.e2e.ts. A Typst paper: typst.e2e.ts.)
+// with no viewer. (The canvas template: canvas.e2e.ts. A Typst paper: typst.e2e.ts. A LaTeX paper: latex.e2e.ts.)
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { dragTo, onDisk } from "../helpers/drops";
@@ -44,7 +44,7 @@ journey("a new document from the picker", () => {
   const askedGoogle: string[] = [];
   // The picker's root: the page's own document, or the homepage's controls' shadow root when it is served directly.
   const ROOT_OF = `(document.querySelector("erga-controls")?.shadowRoot ?? document)`;
-  const ROWS = ["Document", "Slides", "Canvas Slides", "Canvas", "Site", "Typst"];
+  const ROWS = ["Document", "Slides", "Canvas Slides", "Canvas", "Site", "Typst", "LaTeX"];
   const picker = () =>
     page.evaluate(`(() => {
       const r = ${ROOT_OF}, menu = r.querySelector(".erga-new-menu");

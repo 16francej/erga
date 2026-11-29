@@ -59,6 +59,7 @@ test("typing: a bracket, a quote or a dollar sign comes with its other half; the
   expect(text.typeChar("ab", 2, "(", pairs)).toEqual({ src: "ab()", sel: 3 });
   expect(text.typeChar("ab()", 3, ")", pairs)).toEqual({ src: "ab()", sel: 4 });
   expect(text.typeChar("", 0, "$", pairs)).toEqual({ src: "$$", sel: 1 });
+  expect(text.typeChar("of", 2, "$", pairs)).toEqual({ src: "of$$", sel: 3 });
   // An apostrophe in a word, and a bracket before a word, stay alone.
   expect(text.typeChar("don", 3, '"', pairs)).toEqual({ src: 'don"', sel: 4 });
   expect(text.typeChar("word", 0, "[", pairs)).toEqual({ src: "[word", sel: 1 });

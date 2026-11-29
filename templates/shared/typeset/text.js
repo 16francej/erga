@@ -17,7 +17,7 @@ export function typeChar(src, sel, ch, pairs = PAIRS) {
   const closes = Object.values(pairs).includes(ch);
   if (closes && next == ch && before != "\\") return { src, sel: sel + 1 };
   // (A quote after a letter is an apostrophe or a closing quote; a character after a backslash is itself.)
-  const alone = before == "\\" || (pairs[ch] == ch && /\w/.test(before));
+  const alone = before == "\\" || ((ch == '"' || ch == "'") && /\w/.test(before));
   const pair = pairs[ch] && !alone && (!next || /[\s,;:.]/.test(next) || Object.values(pairs).includes(next));
   return { src: src.slice(0, sel) + ch + (pair ? pairs[ch] : "") + src.slice(sel), sel: sel + 1 };
 }

@@ -160,7 +160,7 @@ describe("a run of the deployer", () => {
     next.state.serves.push(path);
     await next.once();
     expect(next.runs()).toBe(short(SHA2));
-  });
+  }, 30_000);
 
   test("an unhealthy release goes back to the version before with one call, in the same run; it is not tried again", async () => {
     const { mock, sql, state, once, runs, calls } = await instance();

@@ -26,6 +26,8 @@
 //   load(root, progress)                loads it one time
 //   split(src), next(text)              the source's blocks, and what Enter does at a block's end
 //   typeset(src, blocks, { w, ink })    the page for a screen: { svg, map, marked }, or { error: { message, line } }
+//   place(…), end(src), leave(…)        only if it needs them: its own kind of picture (typeset/layout.js), where
+//                                       the text ends (before the file's end), and how Enter ends a list
 //   colours(src), title(src)            the source's colours, and the paper's title
 //   pdf(src)                            the paper as a PDF's bytes
 //   changed(paths)                      files of the folder changed
@@ -227,9 +229,10 @@ async function mount(host) {
     if (res.error && layout && layout.src != j.src && (layout.w != j.o.w || layout.ink != j.o.ink)) {
       const bl = engine.split(layout.src);
       const again = await engine.typeset(layout.src, bl, j.o);
-      if (!again.error) layout = place(measure, master, again, { src: layout.src, blocks: bl, o: j.o }, titleOf(), layout) || layout;
+      if (!again.error)
+        layout = (engine.place ?? place)(measure, master, again, { src: layout.src, blocks: bl, o: j.o }, titleOf(), layout) || layout;
     }
-    if (!res.error) layout = place(measure, master, res, j, titleOf(), layout) || layout;
+    if (!res.error) layout = (engine.place ?? place)(measure, master, res, j, titleOf(), layout) || layout;
     lastMs = performance.now() - t0;
     busy = false;
     done = key;
@@ -633,9 +636,11 @@ async function mount(host) {
         : [after(st.sel), after(st.sel)];
     const line = mode() == "line";
     st.src = text;
-    // (Line by line, the caret stays in a block: at the end of the one before it, when its own place is gone.)
-    if (sel && line && blockAt(parse(), sel[0]) < 0) {
-      const to = (parse().findLast((b) => b.to <= sel[0]) || parse()[0])?.to;
+    // (Line by line, the caret stays in a block with a place: at the end of the one before, when its own is gone.)
+    const at = sel && parse()[blockAt(parse(), sel[0])];
+    if (sel && line && (!at || at.rule)) {
+      const real = parse().filter((b) => !b.rule),
+        to = (real.findLast((b) => b.to <= sel[0]) || real[0])?.to;
       sel = to == null ? null : [to, to];
     }
     st.sel = sel ? sel[0] : -1;
@@ -855,9 +860,12 @@ async function mount(host) {
     }
     if (mode() != "line") return;
     if (t.closest(".tail")) {
-      const end = st.src.replace(/\s+$/, "").length;
-      if (blockAt(parse(), st.sel) < 0 && st.sel >= end) return focusCaret(true);
-      return commit(end ? `${st.src.slice(0, end)}\n\n` : "", end ? end + 2 : 0, false);
+      // (A new last block goes where the engine says that the text ends: before LaTeX's \end{document}.)
+      const stop = engine?.end?.(st.src) ?? st.src.length,
+        end = st.src.slice(0, stop).replace(/\s+$/, "").length,
+        rest = st.src.slice(stop);
+      if (blockAt(parse(), st.sel) < 0 && st.sel >= end && st.sel <= stop) return focusCaret(true);
+      return commit(`${end ? `${st.src.slice(0, end)}\n\n` : ""}${rest && `\n${rest}`}`, end ? end + 2 : 0, false);
     }
     if (st.sel >= 0) close();
   });
@@ -926,8 +934,8 @@ async function mount(host) {
       entered = true;
       // (At the start of a block, the new block is before it, and the caret goes there.)
       if (a == 0 && z == 0 && v != "") return put(b.from, b.from, "\n\n", b.from);
-      const next = engine?.next(v) || { insert: "\n\n" };
-      if (next.leave) return put(b.from, b.to, "\n", b.from + 1);
+      const next = engine?.next(v, indentAt(src, b.from)) || { insert: "\n\n" };
+      if (next.leave) return put(...(engine.leave?.(src, list, i) || [b.from, b.to, "\n", b.from + 1]));
       // (The spaces around the caret go: no block ends or starts with one.)
       let x = a,
         y = z;
