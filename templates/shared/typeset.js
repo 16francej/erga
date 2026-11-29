@@ -530,7 +530,8 @@ async function mount(host) {
       lastKeyAt = performance.now();
       quietly.typed();
       // In Erga, its own bars go quiet with this one: the page says what Erga's editor says of an edit in its text.
-      if (erga()?.editing && window.parent != window) window.parent.postMessage({ type: "erga-activity", kind: "edit" }, "*");
+      // (Erga's view of a page for agents has no window around the page.)
+      if (erga()?.editing && window.parent != window) window.parent?.postMessage({ type: "erga-activity", kind: "edit" }, "*");
     }
     hist.push(before, src, sel, typed);
     st.sel = sel;
