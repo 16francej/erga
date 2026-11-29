@@ -30,6 +30,7 @@ import {
 import { AuthError, type AuthOps, type Grant } from "../identity/index.ts";
 import { forwardedAs } from "../documents/index.ts";
 import { DocumentBehind, type Platform } from "../platform.ts";
+import { SHARED_DOCUMENT } from "../pages/index.ts";
 import type { ToolContent } from "../../document/api/operations.ts";
 import type { Act } from "../../shared/attribution.ts";
 import type { Role } from "../../document/model/access.ts";
@@ -175,12 +176,32 @@ export function platformOf(caller: Caller): Platform {
   return caller.platform;
 }
 
+/** How an agent uses a shared part (shared.ts): the parts' list says it, and so does each refusal. */
+export const SHARED_HOW =
+  "Link a part at its address: it always gives the newest version. To change a part, or to keep one version, copy it into the document (edit op cp, with to_document) and link the copy by its relative path. Sizes are in bytes: copy an engine of many MB only when your user asks.";
+
+/** What every tool but ls, read, grep and cp answers for the shared parts. */
+export const SHARED_READ_ONLY = `${SHARED_DOCUMENT} is Erga's shared parts, which nobody can change, and it is no page. read (ops ls, read, grep) reads it. ${SHARED_HOW}`;
+
+/** Whether a caller names the shared parts as the document (/erga/shared, or that address's URL: shared.ts). */
+export function isSharedDocument(ref: unknown): boolean {
+  if (typeof ref != "string") return false;
+  let path = ref.trim();
+  try {
+    path = new URL(path).pathname;
+  } catch {
+    /* not a URL */
+  }
+  return `/${path.split("/").filter(Boolean).join("/")}` == SHARED_DOCUMENT;
+}
+
 /**
  * The document a caller names (an address, a URL, an id, or one of the person's slugs; nothing for the one open on the
  * page of the person's own agent), and the caller's role on it.
  */
 async function named(caller: Caller, ref: unknown): Promise<{ doc: DocRow; role: Role | null }> {
   const { dir, who } = caller;
+  if (isSharedDocument(ref)) throw new OperationError({ message: SHARED_READ_ONLY, status: 403 });
   if ((ref == null || ref === "") && caller.here) ref = caller.here;
   if (typeof ref != "string" || !ref.trim())
     throw new OperationError({ message: "Name the document: its address (/<owner>/<slug>), URL or id.", status: 400 });

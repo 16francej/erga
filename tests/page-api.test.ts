@@ -102,7 +102,7 @@ describe("a page's operations", () => {
 });
 
 describe("the caret an edit names", () => {
-  // The slides template's own API (assets/templates/slides/api.js), as the deck's bar calls it in the editor.
+  // The slides template's own API (templates/slides/api.js), as the deck's bar calls it in the editor.
   const deck = `<body>
 <section class="slide" data-layout="title">
   <h1>One</h1>
@@ -115,7 +115,7 @@ describe("the caret an edit names", () => {
 </section>
 </body>`;
   type Api = { apply(html: string, edit: string, input: unknown): unknown };
-  const slides = async (): Promise<Api> => (await import("../assets/templates/slides/api.js" as string)).default;
+  const slides = async (): Promise<Api> => (await import("../templates/slides/api.js" as string)).default;
   /** The new source, and the text from the caret on. */
   async function edit(name: string, input: unknown) {
     const plan = planPageOps(deck, (await slides()).apply(deck, name, input));
@@ -158,7 +158,7 @@ describe("the caret an edit names", () => {
 
 describe("the templates' add_image, which puts a dropped image on the page", () => {
   type Api = { apply(html: string, edit: string, input: unknown): unknown };
-  const api = async (template: string): Promise<Api> => (await import(`../assets/templates/${template}/api.js`)).default;
+  const api = async (template: string): Promise<Api> => (await import(`../templates/${template}/api.js`)).default;
   const made = (html: string, ops: unknown) => {
     const plan = planPageOps(html, ops as never);
     if ("error" in plan) throw new Error(plan.error);

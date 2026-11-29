@@ -20,12 +20,14 @@ import * as Schema from "effect/Schema";
 import {
   type Caller,
   findDocument,
+  isSharedDocument,
   offered,
   type Operation,
   OperationError,
   OPERATIONS,
   runInDocument,
   runOperation,
+  sharedTool,
 } from "../server/operations/index.ts";
 import { OPERATIONS as DOCUMENT_OPERATIONS, type DocumentOperation, type ToolContent } from "../document/api/operations.ts";
 
@@ -75,8 +77,11 @@ function docTool(spec: DocumentOperation, document: Schema.Top): Tool {
     description: spec.description,
     parameters: Schema.Struct({ document, ...fields, ...(spec.name != "edit" && "edits" in fields ? { edits: PREVIEW } : {}) }),
     // (No `document`: the one open on the person's page, if their agent has one: findDocument.)
+    // (Erga's shared parts, named as a document: read and grep read them there, and nothing changes them.)
     run: async ({ document: ref, ...rest }, caller) =>
-      runInDocument(caller, await findDocument(caller, ref, spec.changes ? "edit" : "open"), spec.name, rest),
+      isSharedDocument(ref)
+        ? sharedTool(spec.name, rest, caller)
+        : runInDocument(caller, await findDocument(caller, ref, spec.changes ? "edit" : "open"), spec.name, rest),
   };
 }
 

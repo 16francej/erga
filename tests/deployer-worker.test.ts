@@ -140,6 +140,28 @@ describe("a run of the deployer", () => {
     expect(await run(readJobs(sql))).toHaveLength(1);
   }, 30_000);
 
+  test("a release with a shared file too large for the static files deploys only when the instance serves the file already; else nothing changes, and the job says what to do", async () => {
+    const { hub, sql, state, once, runs } = await instance();
+    const sha256 = "a".repeat(64);
+    const path = `/_erga/shared/${sha256}/compiler.wasm`;
+    const bundle = JSON.parse(new TextDecoder().decode(builtBundle(SHA2)));
+    bundle.index.large = [{ path, sha256, size: 28_400_000, source: "templates/shared/typst/compiler.wasm" }];
+    hub.state.releases.set(SHA2, new TextEncoder().encode(JSON.stringify(bundle)));
+    await once();
+    expect(runs()).toBe(short(SHA1));
+    const [job] = await run(readJobs(sql));
+    expect(job.state.at).toBe("failed");
+    expect(await logOf(sql, job.id)).toContain(
+      "This release has templates/shared/typst/compiler.wasm (28.4 MB), which next.example.com does not serve yet: a machine puts it in the instance's bucket. Nothing changed. Deploy it one time from a machine: bun erga deploy next.example.com"
+    );
+    // A machine deployed it (the file is in the bucket, and the instance serves it): the next commit's release goes on.
+    const next = await instance();
+    next.hub.state.releases.set(SHA2, new TextEncoder().encode(JSON.stringify(bundle)));
+    next.state.serves.push(path);
+    await next.once();
+    expect(next.runs()).toBe(short(SHA2));
+  });
+
   test("an unhealthy release goes back to the version before with one call, in the same run; it is not tried again", async () => {
     const { mock, sql, state, once, runs, calls } = await instance();
     mock.state.unhealthy = [short(SHA2)];

@@ -72,10 +72,20 @@ export function celldProject(release: Release, vars: Record<string, string>): Ef
     vars: { ...own, ...vars },
   };
   const text = new TextEncoder();
+  // A shared part too large for Cloudflare's static files (large.ts): celld's static files have no such limit, so it
+  // goes with them. Only a machine has its bytes.
+  const without = (release.large ?? []).find((f) => !f.bytes);
+  if (without)
+    return Effect.fail(
+      new DeployError({
+        message: `Release ${release.version} has ${without.source}, a large shared file whose bytes are not in the release. Deploy from a clone that has the commit: bun erga deploy <host>`,
+      })
+    );
   return Effect.succeed({
     "wrangler.json": text.encode(JSON.stringify(config, null, 2)),
     "index.js": release.celld,
     ...Object.fromEntries(Object.entries(release.assets).map(([path, bytes]) => [`assets${path}`, bytes])),
+    ...Object.fromEntries((release.large ?? []).map((f) => [`assets${f.path}`, f.bytes!])),
     ...Object.fromEntries(Object.entries(release.migrations).map(([name, sql]) => [`migrations/${name}`, text.encode(sql)])),
   });
 }

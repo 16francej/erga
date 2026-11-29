@@ -37,6 +37,7 @@ import { promised, type Promised } from "./promised";
 import { testSandbox } from "./sandbox";
 
 const ASSETS = new URL("../../assets/", import.meta.url).pathname;
+const TEMPLATES_DIR = new URL("../../templates/", import.meta.url).pathname;
 
 /** Every text file under `dir`, by its path there. */
 function textFiles(dir: string, under = ""): Record<string, string> {
@@ -52,7 +53,14 @@ function textFiles(dir: string, under = ""): Record<string, string> {
 /** The templates' files, as the Worker has them (cloudflare/platform.ts, TEMPLATES): read one time. */
 let templates: Record<string, Record<string, string>> | null = null;
 const templatesOf = () =>
-  (templates ??= Object.fromEntries(readdirSync(join(ASSETS, "templates")).map((t) => [t, textFiles(join(ASSETS, "templates", t))])));
+  (templates ??= Object.fromEntries(
+    readdirSync(TEMPLATES_DIR)
+      .filter((t) => t != "shared")
+      .map((t) => {
+        const { "template.json": _, ...files } = textFiles(join(TEMPLATES_DIR, t));
+        return [t, files];
+      })
+  ));
 
 /** A build's list of the editor's files, as the pages name them (shared/assets.ts): no build is needed. */
 export const MANIFEST: AssetManifest = {
@@ -89,6 +97,9 @@ export interface ServerOptions {
   timing?: DocumentDeps["timing"];
   /** The server's custom domains (the deploy's --domain). */
   domains?: string[];
+  /** The build's list of files, when not MANIFEST, and the static files by path (the shared parts' text: "/erga/erga.css"). */
+  manifest?: AssetManifest;
+  assets?: Record<string, string | Uint8Array>;
   /** The documents' renderer (view_page: cloudflare/render.ts), made one time from the server's platform and its app behind the gate. */
   render?: (server: { platform: Platform; erga: (request: Request) => Promise<Response> }) => NonNullable<DocumentDeps["render"]>;
 }
@@ -169,8 +180,13 @@ export function server(o: ServerOptions = {}) {
     sessionOf: (request) => sessionOf(p, request),
     templates: templatesOf(),
     landing: { files: async () => LANDING },
-    assets: async (request) =>
-      new URL(request.url).pathname == "/manifest.json" ? Response.json(MANIFEST) : new Response("Not found", { status: 404 }),
+    assets: async (request) => {
+      const path = new URL(request.url).pathname;
+      const file = o.assets?.[path];
+      if (file != null) return new Response(file as BodyInit);
+      return path == "/manifest.json" ? Response.json(o.manifest ?? MANIFEST) : new Response("Not found", { status: 404 });
+    },
+    blobs: () => blobs,
     dev: (url) => url.hostname == "localhost" || url.hostname == "127.0.0.1",
     pagesDomain: () => "localhost",
     pagesShared: () => null,
@@ -236,7 +252,7 @@ export function server(o: ServerOptions = {}) {
       view: (id, who, opts) => host({ id }).view(who, opts),
     },
   };
-  useAssets(MANIFEST);
+  useAssets(o.manifest ?? MANIFEST);
   // Every server here has the same origin, and the app remembers what it decided for an address by its origin
   // (server/documents/view.ts): a new server starts with none of the last one's answers.
   forgetDecisions();

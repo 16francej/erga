@@ -40,9 +40,10 @@
 //                              for the server's admins only, checked here first (adminGate) and by its own routes.
 //   /_erga/...                 the editor's own files, each named by its content's hash (static assets, client/build.ts:
 //                              on Cloudflare served without the Worker, kept for a year); /logo.png, Erga's logo
-//   /erga/<name>/editor.js     an editing library (erga/text), at its one address: its newest build, which a page imports
-//                              (both, and the page's keyed calls, on every document's pages origin too: a document's
-//                              page calls only its own origin)
+//   /erga/<path>               a shared part (templates/shared/<path>: the look, the controls, the engines; pages/shared.ts),
+//                              and an editing library at /erga/<name>/editor.js (erga/text), its newest build, which a
+//                              page links or imports (all, and the page's keyed calls, on every document's pages origin
+//                              too: a document's page calls only its own origin)
 //   /erga-sw.js                Erga's service worker (pages/worker.ts), here and on a document's own pages origin: the
 //                              editor opens with no connection. The only service worker a pages origin takes
 //   /api/llm                   the Document LLM API: a document's script calls a model as its viewer (agents/page-llm.ts)
@@ -94,11 +95,11 @@ import {
   accountOf,
   homeGoesToDocuments,
   isAssetPath,
-  libraryOf,
-  serveLibrary,
   loadAssets,
   OWN_ACCOUNT,
   serveAsset,
+  serveShared,
+  sharedPathOf,
   serveBridgeBundle,
   serveBridgeInstaller,
   serveBridgeManifest,
@@ -125,11 +126,17 @@ export const app = (outside: Outside): Route =>
     const url = new URL(request.url);
     // An agent whose grant isn't good (revoked, ended): refused, whatever it asks, so its app signs in again.
     if (yield* call(() => refusedAgent(p, request))) return unauthorized(url.origin, true);
-    // A custom domain is its site's alone: the published files as they are, and nothing of Erga's.
+    // A custom domain is its site's alone: the published files as they are, and of Erga's only the shared parts.
     // Under /_erga/ only, Erga's: the Document LLM API (window.ergaLLM) and signing in for it (identity/domain-pass.ts);
     // not while nothing is published there.
     const domain = domainOf(p, url);
     if (domain != ERGA) {
+      // Erga's shared parts, which a published page links as any page does (/erga/<path>: pages/shared.ts).
+      const part = request.method == "GET" || request.method == "HEAD" ? sharedPathOf(url.pathname) : null;
+      if (part != null) {
+        yield* call(() => loadAssets(p, url));
+        return yield* serveShared(part);
+      }
       if (!url.pathname.startsWith(DOMAIN_ERGA)) return yield* serveDomain(domain);
       // (Sign-out passes through every custom domain, published or not: it only ends the domain's cookie, and goes on.)
       if (url.pathname != DOMAIN_SIGN_OUT && !(yield* call(() => liveDoc(p, url)))) return fromWeb(nothing());
@@ -341,8 +348,8 @@ const route = (url: URL, outside: Outside): Route =>
     // editor's files and libraries, as on the app's origin, and the comment ops with the page's edit key.
     if (isPagesSite(url, p)) {
       if (isAssetPath(path)) return yield* serveAsset;
-      const library = libraryOf(path);
-      if (library && (request.method == "GET" || request.method == "HEAD")) return serveLibrary(library);
+      const part = sharedPathOf(path);
+      if (part != null && (request.method == "GET" || request.method == "HEAD")) return yield* serveShared(part);
       if (isKeyedOp(url)) return yield* serverApi;
       return yield* documentRoutes;
     }
@@ -353,9 +360,10 @@ const route = (url: URL, outside: Outside): Route =>
     if (own) return yield* own.run;
     // The editor's own files: its code, styles and typeface, and its page, which a document's page adds to itself to go into the editor.
     if (assets) return isAssetPath(path) ? yield* serveAsset : fromWeb(yield* call(() => p.assets(request)));
-    // Erga's editing libraries, each at its one address, its newest build (a document's page imports it).
-    const library = libraryOf(path);
-    if (library && (request.method == "GET" || request.method == "HEAD")) return serveLibrary(library);
+    // Erga's shared parts (templates/shared/, pages/shared.ts), each at its one address: the look, the controls, the
+    // engines, and the editing libraries (their newest build), which a document's page links or imports.
+    const part = sharedPathOf(path);
+    if (part != null && (request.method == "GET" || request.method == "HEAD")) return yield* serveShared(part);
     // Every /admin route: the server's admins only, checked on the server before any of them answers.
     if (isAdminPath(path)) {
       const refused = yield* adminGate;

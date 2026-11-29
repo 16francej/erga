@@ -23,7 +23,7 @@
 //                     types) and api/api.ts's types.
 //                     A library's UI (libs/<name>/ui/) is in this layer too. A library's API never imports its UI.
 //                     (tests/browser-imports.test.ts follows what the bundles reach)
-//   8. deploy/, dev/, tests/, e2e/, client/build.ts and the scripts at the top: anything. Nothing imports them.
+//   8. deploy/, dev/, tests/, e2e/, client/build.ts (with build-shared.ts) and the scripts at the top: anything. Nothing imports them.
 //      But deploy/deployer/ (the code that deploys with a credential in someone's cloud account) imports only its own
 //      files and Effect: what it can do is what one small folder says.
 //
@@ -89,7 +89,7 @@ function layer(path: string): number {
   if (top == "server") return path == "server/app" || path == "server/api" ? 5 : 3;
   if (top == "agents") return 4;
   if (top == "cloudflare") return 6;
-  if (top == "client") return path == "client/build" ? 8 : 7;
+  if (top == "client") return path == "client/build" || path == "client/build-shared" ? 8 : 7;
   return 8;
 }
 

@@ -25,10 +25,16 @@ import { BLOB_HEADER, serveBlob } from "../document/store/blobs";
 import { isLocal } from "../shared/http";
 
 
-/** The templates' files, by template then path ("doc" → { "index.html": "..." }). Text files only. */
+/** The templates' files, by template then path ("doc" → { "index.html": "..." }). Text files only; not what the picker shows of it (template.json), nor the shared parts. */
 const TEMPLATES: Record<string, Record<string, string>> = {};
-for (const [path, text] of Object.entries(import.meta.glob("../assets/templates/*/**", { query: "?raw", import: "default", eager: true }) as Record<string, string>)) {
-  const [, name, rel] = /^\.\.\/assets\/templates\/([^/]+)\/(.+)$/.exec(path)!;
+for (const [path, text] of Object.entries(
+  import.meta.glob(["../templates/*/**", "!../templates/shared/**", "!../templates/*/template.json"], {
+    query: "?raw",
+    import: "default",
+    eager: true,
+  }) as Record<string, string>
+)) {
+  const [, name, rel] = /^\.\.\/templates\/([^/]+)\/(.+)$/.exec(path)!;
   (TEMPLATES[name] ??= {})[rel] = text;
 }
 
@@ -172,6 +178,7 @@ export const platform = (env: Env, ctx?: ExecutionContext): Platform => {
     templates: TEMPLATES,
     landing: LANDING,
     assets: (request) => env.ASSETS.fetch(request),
+    blobs: () => blobsOf(env, { cache: edgeCache(env), background: p.edge.background }) ?? null,
     dev: (url) => isDev(env, url),
     // Locally (vite dev) each document's page runs on <id>-<owner>.localhost, which browsers send to this machine.
     // Elsewhere an origin each under PAGES_DOMAIN, or the one PAGES_HOST: the deploy sets one of them.

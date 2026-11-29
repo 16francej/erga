@@ -53,6 +53,7 @@ import {
   withEntry,
   writeConfig,
 } from "./config";
+import type { LargeFile } from "../deployer/large";
 import { rollback } from "../deployer/rollback";
 import { testRun, type Suite, treeOf } from "./test-run";
 import { gateRefusal } from "./gate";
@@ -61,6 +62,21 @@ import { askUnpublish, detach, removalOf, withoutDomains } from "./remove-domain
 import type { From } from "./jobs";
 import { parseDeployed } from "../../server/directory/index.ts";
 import { ROOT, sh } from "../root";
+
+/**
+ * The release with the bytes of its large shared parts (deployer/large.ts): each is the commit's own file, read from
+ * the clone, and checked against the sha-256 that the release names. One that the clone can't give stays without
+ * bytes: the deploy says so only when the instance lacks the file.
+ */
+function withLarge<R extends { large?: LargeFile[] }>(release: R, clone: string, sha: string): R {
+  if (!release.large?.length) return release;
+  const large = release.large.map((f) => {
+    const shown = Bun.spawnSync(["git", "show", `${sha}:${f.source}`], { cwd: clone, stdout: "pipe", stderr: "ignore" });
+    const bytes = shown.exitCode == 0 ? new Uint8Array(shown.stdout) : null;
+    return bytes && new Bun.CryptoHasher("sha256").update(bytes).digest("hex") == f.sha256 ? { ...f, bytes } : f;
+  });
+  return { ...release, large };
+}
 
 /** git in a clone. `push`: as `bun erga`, which the pre-push hook lets through (deploy/cli/pre-push.ts). */
 const gitIn = (clone: string, args: string[], push = false) =>
@@ -358,7 +374,7 @@ export async function deployInstance(o: DeployOptions): Promise<string> {
       const { deployToAws, liveOnAws } = await import("../aws/deploy");
       // The files of the release that the instance runs now (AWS says which), as this machine kept them.
       const serving = await liveOnAws(awsCli({ profile: aws.profile, region: aws.aws.region }), aws.aws.stack).catch(() => null);
-      const release = keepLast(await built(sha), { dir: o.dir, host: o.host, serving }, log);
+      const release = withLarge(keepLast(await built(sha), { dir: o.dir, host: o.host, serving }, log), clone, sha);
       log("Deploy to the machine...");
       // The machine's own script waits until the release answers its health check, healthy, on the loopback.
       await deployToAws(aws, release, log, onBranch, o.first);
@@ -374,7 +390,7 @@ export async function deployInstance(o: DeployOptions): Promise<string> {
       // The files of the release that the Worker serves now (Cloudflare says which), as this machine kept them.
       const live = await liveDeployment(cf, t.accountId, t.workerName).catch(() => null);
       const serving = live ? ((await liveRelease(cf, t.accountId, t.workerName, live.versionId).catch(() => null))?.version ?? null) : null;
-      const release = keepLast(await built(sha), { dir: o.dir, host: o.host, serving }, log);
+      const release = withLarge(keepLast(await built(sha), { dir: o.dir, host: o.host, serving }, log), clone, sha);
       if (o.secrets || o.createSubdomain || domains.length) {
         // The instance's shape changes (setup's first deploy, a new custom domain): the pipeline's steps, all of them.
         const carry: Carry = {};

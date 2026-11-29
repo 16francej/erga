@@ -31,6 +31,11 @@ export interface AssetManifest {
    * HTML.
    */
   shell?: { style: string; body: string };
+  /**
+   * The shared parts, by path: the files of templates/shared/ and the built libraries, which every Erga gives out at
+   * /erga/<path> (server/pages/shared.ts), and which agents read as the document /erga/shared.
+   */
+  shared?: Record<string, SharedPart>;
   /** Built local bridge JS bundle served at /plugin/bridge.js and /plugin/bridge.json. */
   bridge?: {
     file: string;
@@ -39,6 +44,32 @@ export interface AssetManifest {
     size: number;
   };
 }
+
+/** Where the shared parts are, on every origin Erga serves: /erga/<path>, as templates/shared/<path> in the repo. */
+export const SHARED_PREFIX = "/erga/";
+
+/** Where the exact builds of the shared files that aren't text are: /_erga/shared/<sha-256>/<name>. */
+export const SHARED_BUILDS = `${ASSET_PREFIX}shared/`;
+
+/** One shared part. Text is served as written at /erga/<path>; any other file from the address of its exact build. */
+export interface SharedPart {
+  /** Its size in bytes (a library: its build, with the chunks it loads first). */
+  size: number;
+  /** Its media type. */
+  type: string;
+  /** What it is: the first line of the comment that it starts with ("": it has none). */
+  about: string;
+  /** The sha-256 of its bytes, in hex: what a visit checks a text file by, and the name of any other file's exact build. A library has none. */
+  sha256?: string;
+  /** A file that isn't text: the address of its exact build (/_erga/shared/<sha-256>/<name>), kept for a year. */
+  at?: string;
+  /** A built library (libs/<name>/ui): the build's script, by its name ("frame.js"). */
+  library?: string;
+}
+
+/** The sha-256 that the address of a shared file's exact build names, or null: not such an address. */
+export const sharedBuildOf = (path: string) =>
+  path.startsWith(SHARED_BUILDS) ? (/^([0-9a-f]{64})\/[^/]+$/.exec(path.slice(SHARED_BUILDS.length))?.[1] ?? null) : null;
 
 /** A hashed file's address without its hash and extension ("/_erga/main-1a2b3c4d.js" → "/_erga/main"): the same for every build of it. */
 export const stemOf = (url: string) => url.replace(/-[a-z0-9]+\.[a-z0-9]+$/i, "");
@@ -51,6 +82,7 @@ export function namedBy(m: AssetManifest): string[] {
     ...m.frame,
     ...Object.keys(m.integrity),
     ...(m.bridge ? [m.bridge.file] : []),
+    ...Object.values(m.shared ?? {}).flatMap((p) => (p.at ? [p.at] : [])),
   ]);
   for (const u of `${m.fonts.css}${m.fonts.page ?? ""}`.matchAll(/url\(([^)]+)\)/g)) out.add(u[1]);
   return [...out];

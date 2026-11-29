@@ -11,6 +11,7 @@ import type { Role } from "../document/model/access.ts";
 import type { RestoreResult, Version, VersionsState } from "../document/history/versions.ts";
 import type { FileList, NameAnswer, TreeAnswer, TreeState } from "../document/api/http.ts";
 import type { FileData } from "../document/life/document.ts";
+import type { BlobStore } from "../document/store/blobs.ts";
 import type { Written } from "../document/api/uploads.ts";
 import type { Writer } from "../document/api/waits.ts";
 import type { ViewAnswer } from "../document/api/view.ts";
@@ -92,7 +93,7 @@ export type DeployerSays = ({ ok: true; ready: boolean; head: string | null } & 
 export interface Platform {
   /** Who's asking, if anyone: a signed-in person, or an agent with their token (server/identity/admit.ts). */
   sessionOf(request: Request): Promise<Session | null>;
-  /** The templates' text files, by template then path ("doc" → { "index.html": "..." }): assets/templates/doc is a blank document. */
+  /** The templates' text files, by template then path ("doc" → { "index.html": "..." }): templates/doc is a blank document. */
   templates: Record<string, Record<string, string>>;
   /**
    * The repo's landing project (assets/landing/, built into the Worker), which the deploy makes the default homepage
@@ -102,6 +103,11 @@ export interface Platform {
   landing?: { files: () => Promise<Record<string, string | Uint8Array>> };
   /** The app's own static files (the editor's page and scripts, their builds, the release): the answer for this request. */
   assets(request: Request): Promise<Response>;
+  /**
+   * The blob store (R2 on Cloudflare, the instance's bucket on AWS): documents' files that aren't text, and a shared
+   * part that is too large for the static files, each under its sha-256 (server/pages/assets.ts). Null or absent: none here.
+   */
+  blobs?(): BlobStore | null;
   /**
    * Local development: /new may name the document (?id=) and shorten its
    * unedited time (?unedited=<ms>). Files open from disk through the

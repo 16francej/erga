@@ -49,12 +49,14 @@ import { keepOffline } from "../../../client/common/offline";
 import { keepPage } from "./offline-page";
 import { agentLabel } from "../../../shared/attribution";
 import { afterPause } from "./pause";
+import { fileHandle, filePathOf, type FileHandle } from "./file-handle";
 // (window.__ergaReader: the page's first script, which loads this one.)
 import type {} from "../../../client/common/reader-api";
 
 declare global {
   interface Window {
     ergaFrame?: unknown;
+    __ergaFile?: (path: string) => FileHandle | null;
     __ergaTimescale?: number;
   }
 }
@@ -366,6 +368,11 @@ function join(run: number) {
   if (signedOut) c.signedOut();
   // (No presence yet: the editor brings it as it goes on the page.)
   c.join(m.me, m.path, null);
+  // A text file beside the page, for the page's own script (ergaEditor.file: file-handle.ts).
+  window.__ergaFile = (path) => {
+    const at = collab == c ? filePathOf(m.path, path) : null;
+    return at ? fileHandle(c.doc, () => editing()?.me ?? null, at) : null;
+  };
   window.ergaFrame = frameHandle;
   void ready(c, run);
 }
@@ -847,6 +854,7 @@ function stop() {
   rest();
   collab?.close();
   collab = null;
+  window.__ergaFile = undefined;
   window.ergaFrame = undefined;
 }
 

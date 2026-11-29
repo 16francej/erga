@@ -48,7 +48,7 @@ import * as Duration from "effect/Duration";
 /** The new-document template's page, which a new page starts from. */
 const TEMPLATE =
   Object.values(
-    import.meta.glob("../../assets/templates/doc/index.html", { query: "?raw", import: "default", eager: true }) as Record<string, string>
+    import.meta.glob("../../templates/doc/index.html", { query: "?raw", import: "default", eager: true }) as Record<string, string>
   )[0] ?? "";
 
 /** The document's work, as the Worker's calls take it: a Promise (a failure rejects it, as a thrown error would). */

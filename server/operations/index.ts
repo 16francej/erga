@@ -18,6 +18,7 @@ export {
   described,
   DOCUMENT,
   findDocument,
+  isSharedDocument,
   offered,
   type Operation,
   OperationError,
@@ -26,7 +27,8 @@ export {
   actOf,
   runOperation,
 } from "./operation.ts";
-export { addFile, cleanFilePath, guideFor } from "./documents.ts";
+export { addFile, cleanFilePath, guideFor, SHARED_NOTE } from "./documents.ts";
+export { sharedTool } from "./shared.ts";
 
 /** Every operation. Add one here and the front end's API, every agent, REST and MCP have it. */
 export const OPERATIONS: Operation[] = [

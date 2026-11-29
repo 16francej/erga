@@ -513,6 +513,8 @@ function watchEditor(log: (line: string) => void, built: () => void): () => void
     ["client", true],
     ["shared", true],
     ["document", true],
+    // (The shared parts, templates/shared/, are in the build as written; the list of templates too.)
+    ["templates", true],
   ] as const;
   /** The newest modification among the sources. */
   const newest = async () => {

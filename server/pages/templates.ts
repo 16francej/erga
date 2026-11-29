@@ -1,13 +1,14 @@
 // What a new document can start from: the templates the + button offers
 // (the viewer's, a published site's, the editor's and the documents page's New), and /new?template=<id>
-// makes. One registry, so a new template is one entry in TEMPLATES (its
-// starting files in assets/templates/<name>/, index.html and text files
-// beside it, which the Worker reads as text). No server code: the editor's
-// bundle reads it too.
+// makes. A template is a folder of the repo, templates/<name>/: its starting files (index.html and the text files
+// beside it, which the Worker reads as text), and template.json, which says what the picker shows ({id, name,
+// description, order}). The build lists them (client/build.ts, templates): a new template is a new folder, and no
+// code names it. templates/shared is no template: its files are the parts every Erga gives out at /erga/ (shared.ts).
 
 import { asset } from "./assets.ts";
 import { esc } from "../../shared/html.ts";
 import { inlineStyle } from "./inline.ts";
+import { TEMPLATES as BUILT } from "../../.build/inline-code.ts";
 
 /** A template: what the picker shows, and the files a new document starts with. */
 export interface Template {
@@ -17,30 +18,12 @@ export interface Template {
   name: string;
   /** A line under its name. */
   description: string;
-  /**
-   * The starting document: a folder of the repo, assets/templates/<name>, copied
-   * whole (text files only), whose page is its index.html.
-   */
-  files: `assets/templates/${string}`;
+  /** The starting document: its folder's name under templates/, copied whole (text files only), whose page is its index.html. */
+  files: string;
 }
 
 /** The templates, in the picker's order. The first is what /new makes when no template is named. */
-export const TEMPLATES: Template[] = [
-  { id: "page", name: "Document", description: "A blank page.", files: "assets/templates/doc" },
-  { id: "slides", name: "Slides", description: "16:9 slides you step through.", files: "assets/templates/slides" },
-  {
-    id: "canvas",
-    name: "Canvas",
-    description: "Frames on one big canvas; each step glides to the next.",
-    files: "assets/templates/canvas",
-  },
-  {
-    id: "project",
-    name: "Site",
-    description: "Pages that link to each other, each at its own address.",
-    files: "assets/templates/project",
-  },
-];
+export const TEMPLATES: Template[] = BUILT;
 
 export const templateById = (id: string | null | undefined): Template | undefined => TEMPLATES.find((t) => t.id == id);
 

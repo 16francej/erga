@@ -37,6 +37,7 @@
 
 import { bindingsProblem } from "./bindings";
 import { type D1, statementsOf } from "./d1-binding";
+import { megabytes } from "./large";
 import type { Release, ReleaseIndex } from "./release-format";
 import type { CloudflareTarget, Spec } from "./spec";
 import { type Store, storeOf } from "./store";
@@ -433,6 +434,17 @@ async function deploy(c: Run, sha: string, log: (line: string) => void): Promise
   const problem = bindingsProblem(release);
   if (problem) throw new Error(problem);
   log(`Fetch the release from GitHub: done, ghcr.io/${packageOf(c.spec)}:${sha}, checked against its digest`);
+  // A shared part that is too large for the static files (large.ts): the deployer has no bytes of it, and no way into
+  // the instance's bucket. It deploys only when the instance serves the file already.
+  for (const f of release.large ?? []) {
+    const head = await net(c, `https://${hostOf(c.spec.target)}${f.path}`, { method: "HEAD" }, (u, init) =>
+      c.env.INSTANCE.fetch(u, init)
+    ).catch(() => null);
+    if (!head?.ok)
+      throw new Error(
+        `This release has ${f.source} (${megabytes(f.size)}), which ${hostOf(c.spec.target)} does not serve yet: a machine puts it in the instance's bucket. Nothing changed. Deploy it one time from a machine: bun erga deploy ${hostOf(c.spec.target)}`
+      );
+  }
   const before = (await versionsOf(c))[0] ?? null;
   const at = c.io.now();
   const applied = await migrate(c.env.DB, release.migrations);

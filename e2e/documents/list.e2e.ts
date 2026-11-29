@@ -98,7 +98,7 @@ journey("a person's documents", () => {
     id.untitled = await p.make();
     expect(await p.nameOf(id.untitled)).toMatchObject({ title: "Untitled", slug: "untitled", titleSet: false, slugSet: false });
     expect(await (await p.get(`/${p.login}/untitled/doc/index.html`)).text()).toBe(
-      readFileSync(join(ROOT, "assets/templates/doc/index.html"), "utf8")
+      readFileSync(join(ROOT, "templates/doc/index.html"), "utf8")
     );
 
     await page.setViewportSize({ width: 1280, height: 800 });

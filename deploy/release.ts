@@ -10,15 +10,17 @@
 // release/ holds release.json (what's in it: the build's worker.config.json,
 // the module and file names), bundle/ (the Worker's modules), celld/ (the
 // Worker as one module, for AWS), deployer/ (the deployer on Cloudflare, as
-// one module), assets/ (the editor's files, as .build has them) and
+// one module), assets/ (the editor's files, as .build has them; not a shared
+// part over 25 MiB, which release.json lists as `large`: deployer/large.ts) and
 // migrations/ (server/migrations/).
 // (The landing project is built into the Worker itself.)
 
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { ReleaseIndex } from "./deployer/release-format.ts";
 import { releaseBindings } from "./deployer/bindings.ts";
+import { type LargeFile, largeHash, megabytes, STATIC_MAX } from "./deployer/large.ts";
 import { DEPLOYER_MODULE } from "./deployer/worker-form.ts";
 import { deployerModule } from "./pipeline/deployer.ts";
 import { ROOT } from "./root.ts";
@@ -99,7 +101,24 @@ export async function makeRelease(): Promise<ReleaseIndex> {
   });
   if (!one.success) throw new AggregateError(one.logs, "bundling the Worker as one module (for celld) failed");
   // Not the inline code (client/build.ts): the Worker's bundle has it.
-  const assets = files(SITE).filter((p) => !p.startsWith("release/") && !p.startsWith("release.") && p != "inline-code.ts");
+  const all = files(SITE).filter((p) => !p.startsWith("release/") && !p.startsWith("release.") && p != "inline-code.ts");
+  // A shared part that is too large for the static files (deployer/large.ts): listed, and left out. Its bytes are
+  // the repository's own file, which the manifest names by the address of its build.
+  const shared =
+    (JSON.parse(readFileSync(join(SITE, "manifest.json"), "utf8")) as { shared?: Record<string, { at?: string }> }).shared ?? {};
+  const large: LargeFile[] = [];
+  const assets = all.filter((p) => {
+    const size = statSync(join(SITE, p)).size;
+    if (size <= STATIC_MAX) return true;
+    const sha256 = largeHash(p);
+    const source = Object.keys(shared).find((path) => shared[path].at == `/${p}`);
+    if (!sha256 || !source)
+      throw new Error(
+        `${p} is ${megabytes(size)}: a static file can be ${megabytes(STATIC_MAX)} at most. Only a shared part (templates/shared/) can be larger.`
+      );
+    large.push({ path: `/${p}`, sha256, size, source: `templates/shared/${source}` });
+    return false;
+  });
   for (const p of assets) { mkdirSync(join(staging, "assets", p, ".."), { recursive: true }); cpSync(join(SITE, p), join(staging, "assets", p)); }
   const migrations = files(join(ROOT, "server/migrations")).filter((n) => n.endsWith(".sql"));
   cpSync(join(ROOT, "server/migrations"), join(staging, "migrations"), { recursive: true });
@@ -121,6 +140,7 @@ export async function makeRelease(): Promise<ReleaseIndex> {
     migrations,
     bindings: releaseBindings(worker.env),
     gate: gateHash(),
+    ...(large.length ? { large } : {}),
   };
   writeFileSync(join(staging, "release.json"), JSON.stringify(index, null, 2));
   rmSync(OUT, { recursive: true, force: true });

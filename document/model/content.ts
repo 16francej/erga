@@ -32,8 +32,8 @@ export const folders = (doc: Y.Doc) => doc.getMap<boolean>("folders");
 /** The room's own facts: its `epoch` (which history this is), the `lock` for source edits, the `title` that someone set (room.ts). */
 export const roomInfo = (doc: Y.Doc) => doc.getMap<string>("room");
 
-/** Files the room holds as text; anything else is an asset. */
-const TEXT = /\.(html?|md|markdown|css|js|mjs|cjs|ts|json|svg|txt|xml|csv|ya?ml|toml)$/i;
+/** Files the room holds as text (a Typst or LaTeX source too: people edit it live, as a page's text); anything else is an asset. */
+const TEXT = /\.(html?|md|markdown|css|js|mjs|cjs|ts|json|svg|txt|xml|csv|ya?ml|toml|typ|tex)$/i;
 export const isTextPath = (path: string) => TEXT.test(path);
 
 /** What an agent calls itself ("Pete’s agent"). Its work is attributed to its person, via it: byLine. */

@@ -8,7 +8,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 const ROOT = join(import.meta.dir, "..");
-const DIRS = ["client", "libs", "assets/templates"];
+const DIRS = ["client", "libs", "templates"];
 
 /** Every source file under `dir`. */
 function sources(dir: string): string[] {

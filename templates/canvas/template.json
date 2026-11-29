@@ -1,0 +1,6 @@
+{
+  "id": "canvas",
+  "name": "Canvas",
+  "description": "Frames on one big canvas; each step glides to the next.",
+  "order": 3
+}

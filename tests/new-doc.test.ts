@@ -27,8 +27,9 @@ test("/new?template=<id> makes each template's document, Document (id page) firs
   expect(page.status).toBe(302);
   expect(page.location).toMatch(/[?&]edit=?$/);
   expect(TEMPLATES[0].id).toBe("page");
-  expect(await fileOf(s, page.address)).toBe(template("assets/templates/doc"));
-  for (const t of TEMPLATES.slice(1)) expect(await fileOf(s, (await newDoc(s, t.id)).address), t.name).toBe(template(t.files));
+  expect(await fileOf(s, page.address)).toBe(template("templates/doc"));
+  for (const t of TEMPLATES.slice(1))
+    expect(await fileOf(s, (await newDoc(s, t.id)).address), t.name).toBe(template(`templates/${t.files}`));
   expect((await newDoc(s, "nope")).status).toBe(404);
   expect((await newDoc(s, "demo")).status).toBe(404);
 });

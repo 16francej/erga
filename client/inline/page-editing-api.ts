@@ -2,7 +2,10 @@
 // on it now (`editing`, and data-erga-editing on its <html>, which the editor sets and takes off: libs/text/ui/frame.ts), with
 // the event erga-editing on the window as it changes, `call(edit, input)` for one of the page's own edits (its API:
 // document/api/page-api.ts, agents/document/PROMPT.md, "A page's own edits"), which waits for the editor (window.__ergaCall:
-// libs/text/ui/render.ts), and `cleanClone(el)` for a copy of an element without the editor's own elements or attributes.
+// libs/text/ui/render.ts), `cleanClone(el)` for a copy of an element without the editor's own elements or attributes,
+// and `file(path)` for a text file of the document beside the page (main.typ): its live text, to edit key by key
+// (libs/text/ui/file-handle.ts: { text, replace(from, to, insert), subscribe(listener) }). It answers null while the
+// editor is not on the page, or for a file that the document has not as text: ask again at the event erga-editing.
 
 type CallWindow = Window & {
   __ergaCallQueue?: [unknown, unknown, (r: unknown) => void][];
@@ -11,7 +14,9 @@ type CallWindow = Window & {
     readonly editing: boolean;
     call(edit: string, input?: unknown): Promise<unknown>;
     cleanClone<T extends Element>(el: T): T;
+    file(path: string): Promise<unknown>;
   };
+  __ergaFile?: (path: string) => unknown;
 };
 
 export default function pageEditingApi(): void {
@@ -27,6 +32,7 @@ export default function pageEditingApi(): void {
         if (w.__ergaCall) void w.__ergaCall(edit, input ?? {}).then(done);
         else q.push([edit, input ?? {}, done]);
       }),
+    file: (path: string) => Promise.resolve(w.__ergaFile?.(path) ?? null),
     cleanClone: <T extends Element>(el: T): T => {
       const copy = el.cloneNode(true) as T;
       for (const e of [copy, ...copy.querySelectorAll("*")]) {

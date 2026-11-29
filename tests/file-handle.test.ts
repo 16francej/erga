@@ -1,0 +1,55 @@
+// A text file of the document beside the page, for the page's own script (ergaEditor.file: libs/text/ui/file-handle.ts):
+// a Typst or LaTeX source is one of the room's texts, and the page edits it key by key.
+
+import { expect, test } from "bun:test";
+import * as Y from "yjs";
+import { authors, files, isTextPath } from "../document/model/content";
+import { mimeOf } from "../document/api/view";
+import { fileHandle, filePathOf } from "../libs/text/ui/file-handle";
+import type { Author } from "../shared/author";
+
+test("a page names a file of its document relative to its own folder, or from the root; never one outside", () => {
+  expect(filePathOf("index.html", "main.typ")).toBe("main.typ");
+  expect(filePathOf("index.html", "./data/a%20b.csv?x=1#y")).toBe("data/a b.csv");
+  expect(filePathOf("notes/a.html", "main.tex")).toBe("notes/main.tex");
+  expect(filePathOf("notes/a.html", "../main.tex")).toBe("main.tex");
+  expect(filePathOf("notes/a.html", "/main.tex")).toBe("main.tex");
+  for (const out of ["../main.tex", "https://example.com/a.typ", "//example.com/a.typ", "", "/"])
+    expect(filePathOf("index.html", out)).toBeNull();
+});
+
+test("a Typst or LaTeX source is a text file, served as text", () => {
+  for (const path of ["main.typ", "paper/main.tex", "MAIN.TYP"]) expect(isTextPath(path)).toBe(true);
+  expect(isTextPath("compiler.wasm")).toBe(false);
+  expect([mimeOf("main.typ"), mimeOf("main.tex")]).toEqual(["text/plain; charset=utf-8", "text/plain; charset=utf-8"]);
+});
+
+test("the handle edits the file's own text as the person, and hears every change but its own", () => {
+  const doc = new Y.Doc();
+  const me = { user: "ada", name: "Ada" } as Author;
+  files(doc).set("main.typ", new Y.Text("= Title\nText"));
+  expect(fileHandle(doc, () => me, "none.typ")).toBeNull();
+  const file = fileHandle(doc, () => me, "main.typ")!;
+  expect(file.text).toBe("= Title\nText");
+  const heard: string[] = [];
+  const stop = file.subscribe((text) => heard.push(text));
+  // One key: one small edit of the file itself. Its own edits are not told back to it.
+  file.replace(2, 7, "Paper");
+  expect([file.text, files(doc).get("main.typ")!.toString(), heard]).toEqual(["= Paper\nText", "= Paper\nText", []]);
+  // Past the end, or backwards: within the text.
+  file.replace(100, 5, "!");
+  expect(file.text).toBe("= Paper\nText!");
+  // A delete alone names its person (an insert carries the client's own id).
+  file.replace(12, 13, "");
+  expect([file.text, authors(doc).get(String(doc.clientID))]).toEqual(["= Paper\nText", me]);
+  // Someone else's edit, and the file put there again (an agent's write of the whole file): both are heard.
+  doc.transact(() => files(doc).get("main.typ")!.insert(0, "// by Bo\n"), "remote");
+  files(doc).set("main.typ", new Y.Text("= New"));
+  expect(heard).toEqual(["// by Bo\n= Paper\nText", "= New"]);
+  expect(file.text).toBe("= New");
+  // Another file's change is not this one's.
+  files(doc).set("other.typ", new Y.Text("x"));
+  stop();
+  files(doc).get("main.typ")!.insert(0, "!");
+  expect(heard.length).toBe(2);
+});

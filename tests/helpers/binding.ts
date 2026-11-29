@@ -90,7 +90,7 @@ export async function instanceOn(d1: D1, made?: ReturnType<typeof mockCloudflare
   const hub = github();
   hub.state.releases.set(SHA2, builtBundle(SHA2));
   const from = mock.state.calls.length;
-  const state = { now: Date.parse("2026-11-20T10:00:00Z"), access: false, asked: [] as string[], stale: 0 };
+  const state = { now: Date.parse("2026-11-20T10:00:00Z"), access: false, asked: [] as string[], stale: 0, serves: [] as string[] };
   /** The names of the uploads that answered, in order. */
   const uploads: string[] = [];
   /** The server's own report, for the release that the mock serves: ok, unless the test says that the release is unhealthy, or fails as it starts. */
@@ -128,7 +128,10 @@ export async function instanceOn(d1: D1, made?: ReturnType<typeof mockCloudflare
     DB: d1,
     STATE: store,
     INSTANCE: {
-      fetch: async () => {
+      fetch: async (url: string) => {
+        // A hashed file of the instance's (a large shared part): there, or not.
+        const path = new URL(url).pathname;
+        if (path.startsWith("/_erga/")) return new Response(null, { status: state.serves.includes(path) ? 200 : 404 });
         state.asked.push("direct");
         return server();
       },

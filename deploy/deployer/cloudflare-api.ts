@@ -133,6 +133,26 @@ export class Cloudflare {
     });
   }
 
+  /**
+   * Whether a file is there (an object of an R2 bucket, by its API path): only its first byte is asked for, and none
+   * is read. Any answer but "it is there" or 404 is a refusal.
+   */
+  has(path: string, what: string): Effect.Effect<boolean, DeployError> {
+    return Effect.gen({ self: this }, function* () {
+      const r = yield* Effect.tryPromise({
+        try: () =>
+          this.fetch(`${API}${path}`, {
+            headers: { Authorization: `Bearer ${typeof this.token == "string" ? this.token : this.token()}`, Range: "bytes=0-0" },
+          }),
+        catch: (e) => new DeployError({ message: `Couldn't reach Cloudflare to ${what}: ${(e as Error).message}. Try again in a moment.` }),
+      });
+      yield* Effect.promise(() => r.body?.cancel().catch(() => {}) ?? Promise.resolve());
+      if (r.ok) return true;
+      if (r.status == 404) return false;
+      return yield* new DeployError({ message: explain(what, r.status, []), status: r.status });
+    });
+  }
+
   /** `request`, as a promise. */
   call<T>(
     method: string,

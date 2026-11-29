@@ -4,6 +4,7 @@
 
 import { agentName } from "../../document/model/content";
 import { DOCUMENT_RULES, FILES_PROMPT, PAGES_PROMPT } from "../document/prompt";
+import { SHARED_NOTE } from "../../server/operations/index";
 
 /** The admin's part: the server's settings, users and sign-in, and publishing. Only an admin's agent has those tools. */
 const adminPrompt = (owner: string) =>
@@ -147,6 +148,7 @@ this one, and nothing ${owner} said in another.
   read op comments and edit op comment: its comment threads (Comments, below).
 - read, edit, grep and write work in any document ${owner} may open or edit:
   name it with "document". Your edits show as ${owner}'s, via their agent.
+- ${SHARED_NOTE}
 - Delete, share or change a document only when ${owner} asks for it in this conversation.
 - Some calls wait for ${owner}'s Approve click in your panel before they run: delete_document,
   share_document with "*" (anyone with the link), revoke${admin ? ", and each change of the server (set_setting, clear_api_key, set_sign_in, set_user, set_access, deploy, set_publishing, publish_document)" : ""}.

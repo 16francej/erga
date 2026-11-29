@@ -32,6 +32,7 @@
     "e2e.config.ts",
     "vite.config.ts",
     "client/build.ts",
+    "client/build-shared.ts",
     "assets/logo"
   ],
   // They test Worker files with the Workers' types: tsconfig.workers.json checks them.

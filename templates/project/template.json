@@ -1,0 +1,6 @@
+{
+  "id": "project",
+  "name": "Site",
+  "description": "Pages that link to each other, each at its own address.",
+  "order": 4
+}

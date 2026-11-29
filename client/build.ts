@@ -24,6 +24,9 @@
 //                        view's CodeMirror and languages, the agent's screenshots)
 //     style-<h>.css, editor-<h>.html, inter-<h>.css, fonts/inter-...-<h>.woff2
 //     admin-<h>.css      the admin pages' one stylesheet (client/styles/admin.css, with assets/ops/ops-view.css)
+//     shared/<sha-256>/<name>   a shared part that isn't text (a typeface, an engine), by its content's sha-256
+//   erga/              the shared parts that are text (templates/shared/), as written, and index.json, the list of
+//                      them all: the Worker answers /erga/<path> with them (server/pages/shared.ts, build-shared.ts)
 //   manifest.json      each file's address by its name, the chunks each script needs first, their integrity
 //                      hashes and the typeface's @font-face rules (shared/assets.ts): the Worker reads it and
 //                      names the files in the pages it makes (server/pages/assets.ts). Not served.
@@ -42,10 +45,11 @@
 // even with two builds at once. The files of the last build stay beside the new
 // ones (an open page may still import one of its chunks); older ones go.
 
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
-import { ASSET_PREFIX, namedBy, type AssetManifest } from "../shared/assets";
+import { ASSET_PREFIX, namedBy, SHARED_PREFIX, type AssetManifest } from "../shared/assets";
+import { indexJson, LIBRARY_PATHS, sharedParts } from "./build-shared";
 
 const ROOT = resolve(import.meta.dir, "..");
 const OUT = join(ROOT, ".build");
@@ -118,8 +122,9 @@ export async function inlineCode(): Promise<string> {
     if (/<\/style/i.test(css)) throw new Error(`client/inline/${f} holds </style>`);
     styles.push(`  ${JSON.stringify(f.replace(/\.css$/, ""))}: ${JSON.stringify(css)},`);
   }
-  return `// Made by client/build.ts from client/inline/: don't edit it, edit those.
+  return `// Made by client/build.ts from client/inline/ and templates/: don't edit it, edit those.
 // For server/pages/inline.ts: each script is the text of a function, each style the text of a stylesheet.
+// For server/pages/templates.ts: the templates, in the picker's order.
 
 export const SCRIPTS = {
 ${scripts.join("\n")}
@@ -128,7 +133,30 @@ ${scripts.join("\n")}
 export const STYLES = {
 ${styles.join("\n")}
 } as const;
+
+export const TEMPLATES = ${JSON.stringify(templates(), null, 2)};
 `;
+}
+
+/**
+ * The templates: each folder of templates/ with a template.json ({id, name, description, order}), in their order.
+ * `files`: the folder's name. Not templates/shared: the parts that every Erga gives out at /erga/.
+ */
+export function templates(): { id: string; name: string; description: string; files: string }[] {
+  const dir = join(ROOT, "templates");
+  const found = readdirSync(dir, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && e.name != "shared" && existsSync(join(dir, e.name, "template.json")))
+    .map((e) => {
+      const t = JSON.parse(readFileSync(join(dir, e.name, "template.json"), "utf8")) as Record<string, unknown>;
+      if (typeof t.id != "string" || !/^[a-z0-9-]+$/.test(t.id) || typeof t.name != "string" || typeof t.description != "string")
+        throw new Error(`templates/${e.name}/template.json needs an id (lowercase letters, digits, dashes), a name and a description`);
+      if (!existsSync(join(dir, e.name, "index.html"))) throw new Error(`templates/${e.name} has no index.html`);
+      return { id: t.id, name: t.name, description: t.description, files: e.name, order: typeof t.order == "number" ? t.order : Infinity };
+    })
+    .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
+  const twice = found.find((t, i) => found.findIndex((o) => o.id == t.id) != i);
+  if (twice) throw new Error(`two templates have the id ${twice.id}`);
+  return found.map(({ order: _, ...t }) => t);
 }
 
 /** Writes the inline code's file, if it changed. */
@@ -157,7 +185,12 @@ async function build(): Promise<void> {
   mkdirSync(join(at, "fonts"), { recursive: true });
   /** Each file written, by its address (/_erga/...). */
   const made = new Map<string, Uint8Array>();
-  const put = (name: string, bytes: Uint8Array) => { writeFileSync(join(at, name), bytes); made.set(ASSET_PREFIX + name, bytes); return ASSET_PREFIX + name; };
+  const put = (name: string, bytes: Uint8Array) => {
+    mkdirSync(dirname(join(at, name)), { recursive: true });
+    writeFileSync(join(at, name), bytes);
+    made.set(ASSET_PREFIX + name, bytes);
+    return ASSET_PREFIX + name;
+  };
 
   // The scripts, in two builds. The frame's alone: it runs on each document's own origin, and the browser keeps what a
   // document's frame loads apart from what the shell loads (Chrome's cache is keyed by the frame's site too), so a chunk
@@ -213,7 +246,7 @@ async function build(): Promise<void> {
     .replace(/\s*\n\s*/g, "").replace(/\s*([{};:,])\s*/g, "$1").replace(/;}/g, "}");
   const latin = fontUrl.get("inter-latin-normal.woff2");
   if (!latin) throw new Error("client/fonts has no inter-latin-normal.woff2");
-  // The templates' typefaces (assets/templates/: Instrument Sans, Literata), which a document's page gets by name from
+  // The templates' typefaces (templates/: Instrument Sans, Literata), which a document's page gets by name from
   // Erga (server/pages/reader.ts), never from another site. The files are the landing project's.
   const pageFontCss = (
     [
@@ -294,6 +327,31 @@ async function build(): Promise<void> {
   const bridgeSha256 = sha(bridgeBytes).digest("hex");
   const bridgeFile = put(`bridge-${bridgeSrcHash}.js`, bridgeBytes);
 
+  // The shared parts (templates/shared/, at /erga/<path>: build-shared.ts): the text as written, under erga/; any
+  // other file by its content's sha-256, among the hashed files; the two libraries; and the list of them all.
+  const shared = sharedParts(join(ROOT, "templates/shared"));
+  for (const [name, bytes] of shared.builds) put(name, bytes);
+  for (const [path, lib] of Object.entries(LIBRARY_PATHS))
+    shared.parts[path] = {
+      size: [files[lib.script], ...deps[lib.script]].reduce((n, u) => n + made.get(u)!.length, 0),
+      type: "text/javascript; charset=utf-8",
+      about: lib.about,
+      library: lib.script,
+    };
+  const index = enc(indexJson(shared.parts));
+  shared.parts["index.json"] = {
+    size: index.length,
+    type: "application/json; charset=utf-8",
+    about: "The list of Erga's shared parts.",
+    sha256: sha(index).digest("hex"),
+  };
+  shared.text.set("index.json", index);
+  const sharedDir = SHARED_PREFIX.slice(1, -1);
+  for (const [path, bytes] of shared.text) {
+    mkdirSync(dirname(join(tmp, sharedDir, path)), { recursive: true });
+    writeFileSync(join(tmp, sharedDir, path), bytes);
+  }
+
   const manifest: AssetManifest = {
     files: Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b))),
     deps,
@@ -301,12 +359,20 @@ async function build(): Promise<void> {
     integrity: Object.fromEntries([...made].filter(([u]) => u.endsWith(".js")).sort(([a], [b]) => a.localeCompare(b)).map(([u, b]) => [u, integrityOf(b)])),
     fonts: { css: fontCss, preload: latin, page: pageFontCss },
     shell: editorShell(editor),
+    shared: Object.fromEntries(Object.entries(shared.parts).sort(([a], [b]) => a.localeCompare(b))),
     bridge: { file: bridgeFile, version: bridgeSrcHash, sha256: bridgeSha256, size: bridgeBytes.length },
   };
 
   // Into place: the files, then the manifest that names them, then what neither this build nor the last one names.
   mkdirSync(join(OUT, DIR, "fonts"), { recursive: true });
-  for (const url of made.keys()) renameSync(join(tmp, url), join(OUT, url));
+  mkdirSync(join(OUT, DIR, "shared"), { recursive: true });
+  for (const url of made.keys()) {
+    mkdirSync(dirname(join(OUT, url)), { recursive: true });
+    renameSync(join(tmp, url), join(OUT, url));
+  }
+  // The shared text, as one folder: the new one in the old one's place.
+  rmSync(join(OUT, sharedDir), { recursive: true, force: true });
+  renameSync(join(tmp, sharedDir), join(OUT, sharedDir));
   const place = (name: string, bytes: string | Uint8Array) => { const t = join(OUT, `.${name}.${process.pid}`); writeFileSync(t, bytes); renameSync(t, join(OUT, name)); };
   place("logo.png", readFileSync(join(ROOT, "assets/logo/logo.png")));
   place("_headers", HEADERS);
@@ -318,6 +384,10 @@ async function build(): Promise<void> {
     const url = ASSET_PREFIX + f.split("\\").join("/");
     if (!keep.has(url) && statSync(join(OUT, url)).isFile()) rmSync(join(OUT, url), { force: true });
   }
+  // (And the folder of a shared file's build that is gone.)
+  for (const d of readdirSync(join(OUT, DIR, "shared"), { withFileTypes: true }))
+    if (d.isDirectory() && !readdirSync(join(OUT, DIR, "shared", d.name)).length)
+      rmSync(join(OUT, DIR, "shared", d.name), { recursive: true });
   // What builds from before the hashed files left at the top.
   for (const old of ["page.js", "frame.js", "settings.js", "pages-tree.js", "admin-agent.js", "admin-share.js", "admin-nav.js", "live.js", "style.css", "editor.html", "build.json", "fonts"]) rmSync(join(OUT, old), { recursive: true, force: true });
 

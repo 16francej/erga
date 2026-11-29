@@ -4,6 +4,7 @@
 import * as Result from "effect/Result";
 import { Base64 } from "effect/encoding";
 import { DeployError } from "./cloudflare-api";
+import type { LargeFile } from "./large";
 import { DEPLOYER_MODULE } from "./worker-form";
 
 /** One binding or Durable Object as `cf build` writes them (worker.config.json). */
@@ -48,6 +49,8 @@ export interface Release {
    * in the cloud deploys no release whose gate is not the installed one.
    */
   gate?: string;
+  /** The shared parts that are too large for the static files (large.ts): not among `assets`. */
+  large?: LargeFile[];
 }
 
 /** The release's table of contents. */
@@ -61,6 +64,7 @@ export interface ReleaseIndex {
   migrations: string[];
   bindings?: Record<string, Record<string, unknown>>;
   gate?: string;
+  large?: LargeFile[];
 }
 
 /** A release, read file by file (`get` answers a path under release/, or null). */
@@ -92,6 +96,7 @@ export async function loadRelease(get: (path: string) => Promise<Uint8Array | nu
     ...(celld ? { celld } : {}),
     ...(deployer ? { deployer } : {}),
     ...(toc.gate ? { gate: toc.gate } : {}),
+    ...(toc.large?.length ? { large: toc.large } : {}),
   };
 }
 

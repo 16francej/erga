@@ -296,6 +296,14 @@ the page shows as it always does, controls left out.
 an edit, it says why to the user and offers to ask the agent to fix the
 page. Erga selects the new text, so people type over its placeholder.
 
+A page whose source is a text file beside it (a Typst or LaTeX paper's
+`main.typ`, a table's `data.csv`) edits that file key by key:
+`ergaEditor.file(path)` answers a Promise of `{ text, replace(from, to,
+insert), subscribe(listener) }`, or `null` outside the editor. Each
+`replace` is one small edit of the file itself, as the person's own.
+`subscribe` hears the file's text after someone else changes it. Ask again
+at the window's event `erga-editing`. A reader's page fetches the file.
+
 **The rule: an edit shows in the frame of the click or drop, as a typed
 letter does.** The page's script calls `ergaEditor.call` at once in that
 event's handler, with no `await`, timer or animation before it. Just before

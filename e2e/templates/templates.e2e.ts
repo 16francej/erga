@@ -8,7 +8,7 @@ import { F, openEditor, type Editor } from "../helpers/editor";
 import { ROOT } from "../helpers/env";
 import { expect, journey, servers, settle, test, until, type Page, type Tab } from "../helpers/fixtures";
 import { pointerOnPage, pressOn } from "../helpers/press";
-import { idOf } from "../helpers/tools";
+import { idOf, runTool } from "../helpers/tools";
 import {
   atStep,
   bar,
@@ -101,7 +101,7 @@ journey("a new document from the picker", () => {
     }, button);
   /** The new document's page, as the server has it; and a template's page. */
   const fileOf = async (address: string) => (await fetch(`${s.root}/d/${await idOf(address)}/doc/index.html`)).text();
-  const template = (name: string) => readFileSync(join(ROOT, "assets/templates", name, "index.html"), "utf8");
+  const template = (name: string) => readFileSync(join(ROOT, "templates", name, "index.html"), "utf8");
   /** The tab is in the editor of a document other than `from`: its address. */
   const inNewEditor = async (from: string) => {
     await expect.poll(() => new URL(page.url()).search).toBe("?edit");
@@ -219,6 +219,60 @@ journey("a new document from the picker", () => {
       scrollsInPre: true,
       noPageOverflow: true,
     });
+  });
+
+  test("a page that links Erga's shared parts gets them at /erga/, with no host, and edits a text file beside it key by key", async ({
+    tab,
+  }) => {
+    // A paper: Erga's look, its controls, and a source file of its own (as the Typst and LaTeX templates have).
+    const made = await runTool<{ id: string; address: string }>(s.root, "create_document", {
+      title: "Paper",
+      files: {
+        "main.typ": "= Title\n",
+        "index.html": `<!doctype html><html><head><meta charset="utf-8"><title>Paper</title><link rel="stylesheet" href="/erga/erga.css"><script type="module">import * as controls from "/erga/controls.js"; window.shared = Object.keys(controls);</script></head><body><h1 style="font-family: var(--display)">Paper</h1><main data-erga-noedit></main></body></html>`,
+      },
+    });
+    expect(made.ok).toBe(true);
+    await openTab(tab, `${s.root}${made.result!.address}?edit`);
+    await editorReady(page);
+    // The look and the controls are on the page, from the page's own origin: the stylesheet's tokens, the module's exports.
+    await expect.poll(() => inPage<string[]>(page, "window.shared")).toContain("keyRow");
+    expect(await inPage<string>(page, `getComputedStyle(document.documentElement).getPropertyValue("--erga-caret").trim()`)).toBe(
+      "#3b7cf0"
+    );
+    // A typeface loads for the text that uses it. Its address sends the browser on to its exact build, named by its
+    // content's hash and kept for a year.
+    await expect
+      .poll(() =>
+        inPage<boolean>(
+          page,
+          `document.fonts.ready.then(() => [...document.fonts].some((f) => f.family.replace(/["']/g, "") == "Instrument Sans" && f.status == "loaded"))`
+        )
+      )
+      .toBe(true);
+    expect(
+      await inPage<unknown[]>(
+        page,
+        `fetch("/erga/fonts/instrument-sans.woff2").then((r) => [r.status, r.redirected, new URL(r.url).pathname.replace(/[0-9a-f]{64}/, "<sha-256>"), r.headers.get("cache-control")])`
+      )
+    ).toEqual([200, true, "/_erga/shared/<sha-256>/instrument-sans.woff2", "public, max-age=31536000, immutable"]);
+    // The source file is live text: the page's script edits it as the person, and hears another's edit.
+    expect(
+      await inPage<string>(
+        page,
+        `ergaEditor.file("main.typ").then((f) => { window.paper = f; window.heard = []; f.subscribe((t) => heard.push(t)); return f.text; })`
+      )
+    ).toBe("= Title\n");
+    expect(await inPage<unknown>(page, `ergaEditor.file("none.typ")`)).toBeNull();
+    await inPage(page, `paper.replace(2, 7, "Paper")`);
+    const file = async () => (await fetch(`${s.root}/d/${made.result!.id}/doc/main.typ`)).text();
+    await expect.poll(file).toBe("= Paper\n");
+    expect(
+      (await runTool(s.root, "edit", { document: made.result!.id, path: "main.typ", edits: [{ oldText: "Paper", newText: "Thesis" }] })).ok
+    ).toBe(true);
+    await expect.poll(() => inPage<string[]>(page, "window.heard")).toEqual(["= Thesis\n"]);
+    // (The page did not load again for its own file's change: its script and its handle are the same.)
+    expect(await inPage<string>(page, "paper.text")).toBe("= Thesis\n");
   });
 
   test("signed out, the homepage's + opens the picker, with Clone last, and a template goes to sign-in and comes back to make the document", async ({
@@ -775,7 +829,7 @@ journey("a presentation served as it is, with no viewer", () => {
       try {
         return r.fulfill({
           contentType: file.endsWith(".js") ? "text/javascript" : "text/html",
-          body: readFileSync(join(ROOT, "assets/templates", template, file || "index.html")),
+          body: readFileSync(join(ROOT, "templates", template, file || "index.html")),
         });
       } catch {
         return r.fulfill({ status: 404, body: "" });

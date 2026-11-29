@@ -11,7 +11,8 @@
 import * as Effect from "effect/Effect";
 import { HttpServerResponse } from "effect/http";
 import { call, ctx, fromWeb } from "../http.ts";
-import { ASSET_PREFIX, type AssetManifest } from "../../shared/assets.ts";
+import { ASSET_PREFIX, type AssetManifest, sharedBuildOf } from "../../shared/assets.ts";
+import { blobPointer, serveBlob } from "../../document/store/blobs.ts";
 import type { Platform } from "../platform.ts";
 import type { ReaderConfig } from "../../shared/page-html.ts";
 
@@ -131,10 +132,20 @@ export function frameScripts(): NonNullable<ReaderConfig["editor"]> {
 /**
  * A hashed file, as the Worker serves it (it runs first for every path: cloudflare.config.ts): kept for a year, loadable
  * from a document's own origin; a missing one never kept, whatever headers the static assets gave it (the build's _headers).
+ *
+ * A shared part that is too large for the static files (an engine: the host takes no file over 25 MB) is not among
+ * them: the deploy put it in the blob store, under the sha-256 of its bytes (deploy/deployer/large.ts), and it comes
+ * from there, as one plain file (a Range of it too), through the edge's cache.
+ *
+ * Trap: the blob store holds people's files too, each under its sha-256. Only a file that this build's own list names
+ * as a shared part comes from it here, with the type that the list says: never any blob by its hash.
  */
 export const serveAsset = Effect.gen(function* () {
-  const { request, platform } = yield* ctx;
-  const r = yield* call(() => platform.assets(request));
+  const { request, url, platform } = yield* ctx;
+  const found = yield* call(() => platform.assets(request));
+  const large = found.ok || found.status == 304 ? null : yield* call(() => largeShared(platform, request, url));
+  if (large) yield* call(async () => void (await found.body?.cancel()));
+  const r = large ?? found;
   return HttpServerResponse.setHeaders(
     fromWeb(r),
     r.ok || r.status == 304
@@ -147,3 +158,22 @@ export const serveAsset = Effect.gen(function* () {
       : { "Cache-Control": "no-store" }
   );
 });
+
+/** The exact build of a shared part at `url`, from the blob store; null: this build names no such part, or the store lacks it. */
+async function largeShared(platform: Platform, request: Request, url: URL): Promise<Response | null> {
+  const hash = sharedBuildOf(url.pathname);
+  const blobs = hash ? platform.blobs?.() : null;
+  if (!hash || !blobs) return null;
+  // (The list is not read for a hashed file's path: app.ts. Here it is needed.)
+  await loadAssets(platform, url);
+  const part = Object.values(manifest?.shared ?? {}).find((p) => p.at == url.pathname && p.sha256 == hash);
+  if (!part) return null;
+  const answer = await Effect.runPromise(
+    Effect.orElseSucceed(serveBlob(blobPointer({ hash, size: part.size, at: 0 }, part.type), request, blobs), () => null)
+  );
+  if (answer && !answer.ok && answer.status != 304) {
+    await answer.body?.cancel();
+    return null;
+  }
+  return answer;
+}

@@ -11,12 +11,12 @@ import { confirmAction, fromThisSite, link, page, signInFirst, type Template, te
 import { esc } from "../../shared/html.ts";
 import { call, ctx, redirect } from "../http.ts";
 
-/** A template's starting files (server/pages/templates.ts: a folder under assets/templates/) and its page; null if this server hasn't them. */
+/** A template's starting files (server/pages/templates.ts: a folder under templates/) and its page; null if this server hasn't them. */
 export function templateFiles(
   platform: Platform,
   template: Template
 ): { files: Record<string, string | Uint8Array>; index: string } | null {
-  const files = platform.templates[template.files.slice("assets/templates/".length)];
+  const files = platform.templates[template.files];
   if (!files) return null;
   const index = files["index.html"] != null ? "index.html" : null;
   return index ? { files: { ...files }, index } : null;

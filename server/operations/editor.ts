@@ -19,6 +19,7 @@ import { accessOf, cleanFilePath, viewersOf } from "./documents.ts";
 import { publishingOf } from "./publishing.ts";
 import { HEAD_FIELDS, headOf, withHead, type PageHead } from "../../shared/page-head.ts";
 import {
+  isSharedDocument,
   type Caller,
   described,
   DOCUMENT,
@@ -31,6 +32,7 @@ import {
   actOf,
   str,
 } from "./operation.ts";
+import { copyShared, lsShared } from "./shared.ts";
 
 /** The person as the document's host knows them (their carets, edits and renames). */
 const personOf = (caller: Caller) => ({ id: caller.who.login.toLowerCase(), name: caller.name ?? caller.who.login });
@@ -129,6 +131,7 @@ export const EDITOR_OPERATIONS: Operation[] = [
       glob: Schema.optionalKey(str('Only matching paths, e.g. "**/*.css".')),
     }),
     run: async (args, caller) => {
+      if (isSharedDocument(args.document)) return lsShared(args, caller);
       const doc = await findDocument(caller, args.document, "open");
       const docs = platformOf(caller).docs;
       const [tree, list, owner] = await Promise.all([docs.tree(doc), docs.files(doc), caller.dir.may(caller.who, "share", doc)]);
@@ -236,7 +239,7 @@ export const EDITOR_OPERATIONS: Operation[] = [
       to: TO,
       to_document: TO_DOCUMENT,
     }),
-    run: (args, caller) => copyFiles(caller, args, false),
+    run: (args, caller) => (isSharedDocument(args.document) ? copyShared(args, caller) : copyFiles(caller, args, false)),
   },
   {
     name: "rm",

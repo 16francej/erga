@@ -5,7 +5,7 @@ import { textApi } from "../libs/text/api/edits";
 
 type Api = { edits: { name: string; input: Record<string, unknown> }[] };
 /** The slides template's own API (a page's API module, plain JavaScript). */
-const slidesApi: Api = (await import("../assets/templates/slides/api.js" as string)).default;
+const slidesApi: Api = (await import("../templates/slides/api.js" as string)).default;
 const schemaOf = (api: Api, name: string) => api.edits.find((e) => e.name == name)!.input;
 
 test("an input that fits the edit's schema passes; one that doesn't says what is wrong, each problem by its key", () => {

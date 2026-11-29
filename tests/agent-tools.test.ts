@@ -225,7 +225,7 @@ test("sharing: the owner sees and changes who has access; editors change the Doc
 test("the Site template makes a document with two pages that link to each other: from /new's menu and from create_document", async () => {
   const dir = fresh();
   const { platform } = platformOf(dir);
-  const read = (f: string) => readFileSync(new URL(`../assets/templates/project/${f}`, import.meta.url), "utf8");
+  const read = (f: string) => readFileSync(new URL(`../templates/project/${f}`, import.meta.url), "utf8");
   (platform as { templates: Platform["templates"] }).templates.project = {
     "index.html": read("index.html"),
     "about.html": read("about.html"),

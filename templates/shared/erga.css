@@ -1,0 +1,232 @@
+/* erga.css: the minimal Erga look for a page: colours for light and dark, typefaces, and the look of Erga's controls.
+
+   Link it before the page's own styles:
+
+     <link rel="stylesheet" href="/erga/erga.css">
+
+   Every Erga server gives this file out at that address. A plain server does too, if it holds this folder as "erga".
+   The address always gives the newest version. A page that needs to change this file, or to keep one version of it,
+   copies the file and the folder fonts/ into its own folder and links the copy.
+
+   To adjust the look from a page, set a token in a rule after the link. Light and dark follow the reader's system.
+   data-theme="light" or "dark" on <html> holds one. A shadow root needs a link of its own for the classes. The
+   typefaces come from the page's link, and a browser loads a typeface only where the page uses it.
+
+   Without a class, it styles two elements. html: a phone does not enlarge the text. body: no margin, --bg, --ink and
+   the typeface of the controls.
+
+   Tokens of the page, which a document changes freely:
+     --bg --ink --muted --line --accent --code-bg    its ground, text, quiet text, rules, links, and the ground of code
+     --display --body                                its typefaces: headings (Instrument Sans) and text (Literata)
+
+   Tokens of Erga's controls, with the tones of Erga's own bars:
+     --erga-ink --erga-ink-strong --erga-soft        text, strong text, quiet text
+     --erga-chrome --erga-chrome-hover               an icon at rest, and under the pointer
+     --erga-line --erga-hover                        a rule, and the fill of a control under the pointer
+     --erga-caret --erga-link --erga-danger          Erga's blue, blue words, and a warning in red
+     --erga-selection                                selected text
+     --erga-ui --erga-mono                           typefaces: controls (Erga Inter) and code
+     --erga-radius --erga-radius-glass               corners: a button (8px) and a glass bar (14px)
+     --erga-move --erga-ease                         curves: a thing that moves, and a thing that fades
+     --erga-hide-ms --erga-show-ms                   how slowly a control goes quiet, and how fast it comes back
+     --erga-glass-blur --erga-glass-bg --erga-glass-border --erga-glass-shadow    the glass of Erga's bars
+     --erga-pop-bg --erga-pop-border --erga-pop-shadow                            a menu over the page
+
+   Classes:
+     .erga-glass    a control's surface: the frosted glass of Erga's bars
+     .erga-pop      a menu or a tool bar over the page: almost solid
+     .erga-quiet    a control that goes pale while someone types (with .is-quiet: controls.js, quiet)
+     The parts that controls.js builds: .erga-btn, .erga-sep, .erga-switch (.erga-switch-thumb, .erga-choice),
+     .erga-keys (.erga-key, .erga-key-plain), .erga-menu (.erga-mi). */
+
+@font-face {
+  font-family: "Instrument Sans"; font-weight: 500 700; font-display: swap;
+  src: url(fonts/instrument-sans.woff2) format("woff2");
+}
+@font-face {
+  font-family: "Literata"; font-weight: 400 600; font-display: swap;
+  src: url(fonts/literata.woff2) format("woff2");
+}
+@font-face {
+  font-family: "Literata"; font-style: italic; font-weight: 400; font-display: swap;
+  src: url(fonts/literata-italic.woff2) format("woff2");
+}
+/* Erga's controls on the page, which are not the page's text. (Its name is Erga's own: a page may have an Inter.) */
+@font-face {
+  font-family: "Erga Inter"; font-style: normal; font-weight: 400 700; font-display: swap;
+  src: url(fonts/inter-latin-normal.woff2) format("woff2");
+}
+
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff; --ink: #1b2330; --muted: #5b6676; --line: #d5dbe4; --accent: #1f5f8b; --code-bg: #f4f4f6;
+  --display: "Instrument Sans", "Helvetica Neue", Arial, sans-serif;
+  --body: "Literata", Georgia, "Times New Roman", serif;
+
+  --erga-ink: #1c1c1f; --erga-ink-strong: #0d0d0f; --erga-soft: #6b6b73; --erga-chrome: #9a9aa2; --erga-chrome-hover: #3f3f46;
+  --erga-line: #e6e6ea; --erga-caret: #3b7cf0; --erga-link: #2563c9; --erga-danger: #c0271b;
+  --erga-selection: rgba(59, 124, 240, 0.17);
+  --erga-hover: color-mix(in srgb, var(--erga-chrome) 12%, transparent);
+  --erga-ui: "Erga Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --erga-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --erga-radius: 8px; --erga-radius-glass: 14px;
+  /* How Erga moves things, and how its controls go quiet while someone types and come back. */
+  --erga-move: cubic-bezier(0.45, 0, 0.15, 1); --erga-ease: cubic-bezier(0.65, 0, 0.35, 1);
+  --erga-hide-ms: 700ms; --erga-show-ms: 200ms;
+  /* The glass: the page's colour at 76%, a blur of what is under it, a shine on its top half, a white edge inside and
+     a soft shadow. It is tinted 3.5%, so that it still reads as a surface on a white page. */
+  --erga-glass-blur: blur(7px) saturate(1.8);
+  --erga-glass-bg:
+    linear-gradient(rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0) 55%),
+    linear-gradient(rgba(0, 0, 0, 0.035), rgba(0, 0, 0, 0.035)),
+    color-mix(in srgb, var(--bg) 76%, transparent);
+  --erga-glass-border: rgba(0, 0, 0, 0.07);
+  --erga-glass-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -1px 0 rgba(255, 255, 255, 0.6),
+    0 2px 8px rgba(0, 0, 0, 0.025), 0 0.5px 1px rgba(0, 0, 0, 0.03);
+  --erga-pop-bg: rgba(255, 255, 255, 0.96);
+  --erga-pop-border: #e6e6ea;
+  --erga-pop-shadow: 0 8px 30px rgba(0, 0, 0, 0.1), 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+/* Dark: the reader's system asks for it, or data-theme="dark" holds it. (The two blocks have the same values.) */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #18181b; --ink: #e4e8ee; --muted: #9aa5b4; --line: #2c3544; --accent: #7fb6e0; --code-bg: #232327;
+    --erga-ink: #cacad2; --erga-ink-strong: #ececf1; --erga-soft: #9a9aa4; --erga-chrome: #74747d; --erga-chrome-hover: #dcdce2;
+    --erga-line: #2c2c31; --erga-caret: #6aa1ff; --erga-link: #7aa9ff; --erga-danger: #ff8a7d;
+    --erga-selection: rgba(106, 161, 255, 0.24);
+    --erga-glass-bg:
+      linear-gradient(rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0) 55%),
+      color-mix(in srgb, var(--bg) 70%, transparent);
+    --erga-glass-border: rgba(255, 255, 255, 0.12);
+    --erga-glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 2px 8px rgba(0, 0, 0, 0.4);
+    --erga-pop-bg: rgba(31, 31, 35, 0.97);
+    --erga-pop-border: rgba(255, 255, 255, 0.13);
+    --erga-pop-shadow: 0 12px 34px rgba(0, 0, 0, 0.55);
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #18181b; --ink: #e4e8ee; --muted: #9aa5b4; --line: #2c3544; --accent: #7fb6e0; --code-bg: #232327;
+  --erga-ink: #cacad2; --erga-ink-strong: #ececf1; --erga-soft: #9a9aa4; --erga-chrome: #74747d; --erga-chrome-hover: #dcdce2;
+  --erga-line: #2c2c31; --erga-caret: #6aa1ff; --erga-link: #7aa9ff; --erga-danger: #ff8a7d;
+  --erga-selection: rgba(106, 161, 255, 0.24);
+  --erga-glass-bg:
+    linear-gradient(rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0) 55%),
+    color-mix(in srgb, var(--bg) 70%, transparent);
+  --erga-glass-border: rgba(255, 255, 255, 0.12);
+  --erga-glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 2px 8px rgba(0, 0, 0, 0.4);
+  --erga-pop-bg: rgba(31, 31, 35, 0.97);
+  --erga-pop-border: rgba(255, 255, 255, 0.13);
+  --erga-pop-shadow: 0 12px 34px rgba(0, 0, 0, 0.55);
+}
+:root[data-theme="light"] { color-scheme: light; }
+
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink); font-family: var(--erga-ui); -webkit-font-smoothing: antialiased;
+}
+
+/* A control's surface: the frosted glass of Erga's bars. A bar is 42px high: its buttons are 34px. */
+.erga-glass {
+  border: 0.5px solid var(--erga-glass-border); border-radius: var(--erga-radius-glass);
+  -webkit-backdrop-filter: var(--erga-glass-blur); backdrop-filter: var(--erga-glass-blur);
+  background: var(--erga-glass-bg); box-shadow: var(--erga-glass-shadow);
+  font: 500 13px/1 var(--erga-ui); color: var(--erga-soft);
+}
+/* A menu or a tool bar over the page: almost solid, so that its words stay clear over anything. */
+.erga-pop {
+  border: 1px solid var(--erga-pop-border); border-radius: 12px;
+  background: var(--erga-pop-bg); box-shadow: var(--erga-pop-shadow);
+  font: 500 13px/1 var(--erga-ui); color: var(--erga-ink);
+}
+/* A control that goes pale while someone types, as Erga's bars do (controls.js, quiet). */
+.erga-quiet { transition: opacity var(--erga-show-ms) var(--erga-ease); }
+.erga-quiet.is-quiet:not(:hover, :focus-within) { opacity: 0.55; transition-duration: var(--erga-hide-ms); }
+
+/* A button (controls.js, button) and one choice of a switch (chooser). Their sizes and tones are those of the buttons
+   in Erga's bars: 34px high, icons of 19px with strokes of 1.6px. */
+.erga-btn, .erga-choice {
+  position: relative; display: flex; align-items: center; justify-content: center; flex: none;
+  height: 34px; margin: 0; padding: 0 7.5px; border: 0; border-radius: var(--erga-radius);
+  background: transparent; color: var(--erga-soft); font: inherit; white-space: nowrap; cursor: pointer;
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+  transition: color 150ms ease, background-color 150ms ease;
+}
+.erga-btn svg, .erga-choice svg, .erga-key svg, .erga-mi svg {
+  flex: none; width: 19px; height: 19px;
+  fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+}
+/* The label: beside the icon, or alone with the same room on both sides. */
+.erga-btn span { padding: 0 2.5px 0 6px; }
+.erga-btn span:first-child { padding-left: 2.5px; }
+.erga-btn span[hidden] { display: none; }
+/* (The small arrow of a button that opens a menu.) */
+.erga-btn .chev { display: grid; margin: 1px -3px 0 -2px; opacity: 0.6; }
+.erga-btn .chev svg { width: 13px; height: 13px; }
+.erga-btn:hover:not([disabled]), .erga-btn[aria-expanded="true"] { color: var(--erga-ink-strong); background: var(--erga-hover); }
+.erga-btn:active:not([disabled]) { background: color-mix(in srgb, var(--erga-chrome) 20%, transparent); }
+.erga-btn[aria-pressed="true"] { color: var(--erga-caret); }
+.erga-btn[disabled] { opacity: 0.5; cursor: default; }
+.erga-btn:focus-visible, .erga-choice:focus-visible, .erga-key:focus-visible {
+  outline: 2px solid var(--erga-caret); outline-offset: 1px;
+}
+/* (A finger gets a taller target than the button shows.) */
+@media (pointer: coarse) {
+  .erga-btn::after, .erga-choice::after { content: ""; position: absolute; inset: -5px -1px; }
+}
+/* A thin line between two groups of buttons (controls.js, sep). */
+.erga-sep { flex: none; width: 1px; height: 18px; margin: 0 3.5px; background: color-mix(in srgb, var(--erga-chrome) 32%, transparent); }
+
+/* A switch between a few choices (controls.js, chooser): its highlight slides to the chosen one. */
+.erga-switch { position: relative; display: flex; align-items: center; gap: 2px; }
+.erga-switch-thumb {
+  position: absolute; left: 0; top: 50%; width: 0; height: 34px; margin-top: -17px; border-radius: var(--erga-radius);
+  background: color-mix(in srgb, var(--erga-chrome) 15%, transparent);
+  transition: transform 420ms var(--erga-move), width 420ms var(--erga-move);
+}
+.erga-choice:hover, .erga-choice[aria-checked="true"] { color: var(--erga-ink-strong); }
+.erga-choice span { display: grid; grid-template-columns: 1fr; transition: grid-template-columns 420ms var(--erga-move); }
+.erga-choice span b { min-width: 0; overflow: hidden; padding: 0 2.5px 0 6px; font-weight: 500; }
+/* (Compact, for a phone: only the chosen one shows its label.) */
+.erga-switch.compact .erga-choice:not([aria-checked="true"]) span { grid-template-columns: 0fr; }
+.erga-switch.compact .erga-choice:not([aria-checked="true"]) span b { padding: 0; }
+.erga-switch.still .erga-switch-thumb, .erga-switch.still .erga-choice span { transition: none; }
+
+/* The row of keys above a phone's keyboard (controls.js, keyRow). */
+.erga-keys {
+  display: flex; gap: 5px; box-sizing: border-box; padding: 6px 5px;
+  -webkit-user-select: none; user-select: none; touch-action: manipulation;
+  -webkit-backdrop-filter: var(--erga-glass-blur); backdrop-filter: var(--erga-glass-blur);
+  background: color-mix(in srgb, var(--code-bg) 88%, transparent); border-top: 0.5px solid var(--erga-glass-border);
+}
+.erga-key {
+  display: grid; place-items: center; flex: 1 1 0; min-width: 0; height: 38px; margin: 0; padding: 0; border: 0; border-radius: 7px;
+  background: var(--bg); color: var(--erga-ink); font: 500 16px/1 var(--erga-mono); box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.18);
+  cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.erga-key:active { background: color-mix(in srgb, var(--erga-chrome) 30%, var(--bg)); }
+/* (A key that is no character: undo, and the one that puts the keyboard down.) */
+.erga-key-plain { background: transparent; box-shadow: none; color: var(--erga-soft); }
+
+/* A menu (controls.js, openMenu): an element with the classes erga-menu and erga-pop, and its items. */
+.erga-menu { position: absolute; z-index: 70; min-width: 150px; padding: 4px; border-radius: 10px; }
+.erga-menu[hidden] { display: none; }
+.erga-mi {
+  display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; margin: 0; padding: 0 9px; border: 0; border-radius: 7px;
+  background: transparent; color: inherit; font: inherit; text-align: left; white-space: nowrap; cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.erga-mi:hover, .erga-mi:focus-visible { background: var(--erga-hover); }
+.erga-mi:focus-visible { outline: 2px solid var(--erga-caret); outline-offset: -2px; }
+.erga-mi.danger { color: var(--erga-danger); }
+/* (The check of the chosen item, and an item's keys.) */
+.erga-mi svg { width: 15px; height: 15px; margin-left: auto; color: var(--erga-link); }
+.erga-mi kbd { margin-left: auto; padding-left: 14px; font: 500 11px/1 var(--erga-ui); color: var(--erga-chrome); }
+@media (pointer: coarse) {
+  .erga-mi { height: 40px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .erga-switch-thumb, .erga-choice span, .erga-quiet { transition: none !important; }
+}

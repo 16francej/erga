@@ -3,6 +3,6 @@
   "extends": "./tsconfig.json",
   "compilerOptions": { "types": [] },
   "include": ["client", "libs", "shared"],
-  // The build script runs under Bun: tsconfig.json checks it.
-  "exclude": ["client/build.ts"]
+  // The build scripts run under Bun: tsconfig.json checks them.
+  "exclude": ["client/build.ts", "client/build-shared.ts"]
 }

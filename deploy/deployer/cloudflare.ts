@@ -22,7 +22,17 @@ import type { Step } from "./job";
 import type { Release } from "./release-format";
 import { OLD_SECRETS_KEY, readsSecretsKey, SECRETS_KEY } from "./secrets-key";
 import type { CloudflareTarget } from "./spec";
-import { assetHash, type CloudflareSpec, DEPLOYER_TAG, deployerName, servedAssets, typeOf, workerMetadata } from "./worker-form";
+import { blobKey, type LargeFile, megabytes } from "./large";
+import {
+  assetHash,
+  bucketName,
+  type CloudflareSpec,
+  DEPLOYER_TAG,
+  deployerName,
+  servedAssets,
+  typeOf,
+  workerMetadata,
+} from "./worker-form";
 
 export {
   assetHash,
@@ -529,15 +539,41 @@ const migrations = (run: CloudflareRun) =>
     })
   );
 
-// The static assets: the manifest, then each bucket Cloudflare asks for.
+/**
+ * Puts each large shared part of the release (large.ts) that the instance's bucket lacks there, under the sha-256 of
+ * its bytes: what it did, or "" with none. A file that is there already is not sent again. Before the Worker's upload:
+ * the release never serves an address that has no file.
+ */
+export const uploadLarge = (cf: Cloudflare, acc: string, bucket: string, large: readonly LargeFile[]): Effect.Effect<string, DeployError> =>
+  Effect.gen(function* () {
+    let sent = 0;
+    for (const f of large) {
+      const at = `${acc}/r2/buckets/${bucket}/objects/${blobKey(f.sha256)}`;
+      if (yield* cf.has(at, `look for ${f.source} in the bucket ${bucket}`)) continue;
+      if (!f.bytes)
+        return yield* new DeployError({
+          message: `The release has ${f.source} (${megabytes(f.size)}), which is too large for Cloudflare's static files. The bucket ${bucket} does not have it, and this deploy has no bytes of it. Deploy from a clone that has the commit: bun erga deploy <host>`,
+        });
+      yield* cf.request(
+        "PUT",
+        at,
+        `put ${f.source} (${megabytes(f.size)}) in the bucket ${bucket}`,
+        new Blob([new Uint8Array(f.bytes)], { type: "application/octet-stream" })
+      );
+      sent++;
+    }
+    return large.length ? `${large.length} large shared file${large.length == 1 ? "" : "s"} in the bucket ${bucket} (${sent} new)` : "";
+  });
+
+// The static assets: the large shared parts into the bucket, then the manifest, then each bucket Cloudflare asks for.
 const assets = (run: CloudflareRun) => {
   const files = servedAssets(run.release);
-  return uploadAssets(run.cf, accountOf(run), run.spec.target.worker, files).pipe(
-    Effect.map((jwt) => {
-      run.carry.assetsJwt = jwt;
-      return `${Object.keys(files).length} files`;
-    })
-  );
+  const worker = run.spec.target.worker;
+  return Effect.gen(function* () {
+    const large = yield* uploadLarge(run.cf, accountOf(run), bucketName(worker, "FILES"), run.release.large ?? []);
+    run.carry.assetsJwt = yield* uploadAssets(run.cf, accountOf(run), worker, files);
+    return `${Object.keys(files).length} files${large ? `; ${large}` : ""}`;
+  });
 };
 
 // The Worker: modules, bindings (from the build's config, made the target's own), its Durable Objects, and its Cron Trigger.
