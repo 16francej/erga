@@ -89,6 +89,7 @@ test("the New menu's templates are the folders of templates/ that say what they 
     ["slides", "slides"],
     ["canvas", "canvas"],
     ["project", "project"],
+    ["typst", "typst"],
   ]);
   expect(TEMPLATES).toEqual(templates());
 });

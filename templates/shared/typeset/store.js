@@ -1,0 +1,157 @@
+// store.js: the source file of a typeset page (typeset.js): where its text comes from, and where an edit goes.
+//
+// Reading is the same everywhere: the page fetches the file beside it, as a browser fetches any file.
+// An edit goes to one of two homes:
+//   erga     Erga's editor is on the page, and the file is a text file of the document. ergaEditor.file(path) answers
+//            its live copy: { text, replace(from, to, insert), subscribe(listener) }. Each key is one small edit of
+//            the file itself: it saves, and reaches everybody else in the document, as an edit of the page's text
+//            does. `subscribe` hears the file's text when someone else changes it (a person, an agent), and the
+//            change itself as replacements, [{ from, to, insert }].
+//   browser  Any other server, which only gives files. The edited text is kept in this browser (localStorage) over
+//            the file, until the person discards it. "Download" gives the edited file, to put in the folder. When
+//            the file itself changes on its server, the file shows, and the page offers the edits of the older file.
+
+const KEY = "erga-typeset:";
+const unix = (text) => String(text).replace(/\r\n?/g, "\n");
+
+/** The file's text from its server, with Unix line ends. */
+async function fetchText(url) {
+  const res = await fetch(url, { cache: "no-cache" });
+  if (!res.ok) throw new Error(`The file ${decodeURIComponent(url.pathname.split("/").pop())} did not load (${res.status})`);
+  return unix(await res.text());
+}
+
+/** Erga's live copy of the file, while its editor is on the page; else null. Its line ends become Unix ones. */
+async function ergaFile(path) {
+  try {
+    const f = await window.ergaEditor?.file?.(path);
+    if (!f || typeof f.text != "string" || typeof f.replace != "function") return null;
+    // (From the last one to the first: each place stays right.)
+    for (const m of [...f.text.matchAll(/\r\n?/g)].reverse()) f.replace(m.index, m.index + m[0].length, "\n");
+    return f;
+  } catch {
+    return null;
+  }
+}
+
+const storage = {
+  get(key) {
+    try {
+      return JSON.parse(localStorage.getItem(key) || "null");
+    } catch {
+      return null;
+    }
+  },
+  set(key, value) {
+    try {
+      if (value == null) localStorage.removeItem(key);
+      else localStorage.setItem(key, JSON.stringify(value));
+      return true;
+    } catch {
+      return false;
+    }
+  },
+};
+
+/** Gives `bytes` (or text) to the person as the file `name`. */
+export function download(name, bytes, type) {
+  const url = URL.createObjectURL(new Blob([bytes], { type }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.style.display = "none";
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/**
+ * Opens the file at `url` (`path`: as the page names it). Answers its store:
+ *   text       the text to show now
+ *   home       "erga" (an edit is an edit of the file) or "browser" (edits are kept in this browser)
+ *   changed()  browser: whether the text here differs from the file
+ *   kept()     browser: whether the browser could keep the last edit
+ *   write(text, edit)  the text after an edit; `edit` is { from, to, insert }, the same change as one replacement
+ *   discard()  browser: forgets the edits here, and answers the file's text
+ *   older()    browser: the edits that this browser kept of an older version of the file, or null
+ *   forget()   browser: forgets those, and answers them
+ *   refetch()  browser: reads the file again after it changed on its server, and answers its text
+ *   editor()   Erga's editor came on the page, or left it (the event erga-editing): asks for the live copy again,
+ *              and answers the text to show
+ * `remote(text, changes)` hears a change that someone else made to the live copy: the new text, and (when Erga says
+ * them) its replacements, each one in the text after the ones before it.
+ */
+export async function openFile(url, path, remote) {
+  let base = await fetchText(url);
+  // (Erga's address of a document's files starts with a pass that changes: /t/<pass>/. The key is the path after it.)
+  const key = KEY + url.pathname.replace(/^\/t\/[^/]+\/(?:@[^/]+\/)?/, "/");
+  const draft = storage.get(key);
+  // Edits kept here are edits of one version of the file: when the file itself has changed since, the file shows,
+  // and the edits wait (`older`, kept too) until the person takes them or drops them.
+  const same = draft?.base == base && typeof draft.text == "string";
+  let text = same ? draft.text : base,
+    older = same ? (draft.older ?? null) : typeof draft?.text == "string" && draft.text != base ? draft.text : (draft?.older ?? null),
+    kept = true,
+    live = null,
+    unhear = null,
+    asked = 0;
+  const keep = () => (kept = storage.set(key, text == base && older == null ? null : { base, text, ...(older == null ? {} : { older }) }));
+  if (draft) keep();
+  return {
+    get text() {
+      return text;
+    },
+    get home() {
+      return live ? "erga" : "browser";
+    },
+    changed: () => !live && text != base,
+    kept: () => kept,
+    older: () => older,
+    forget() {
+      const was = older;
+      older = null;
+      keep();
+      return was;
+    },
+    async editor() {
+      const run = ++asked;
+      const found = await ergaFile(path);
+      if (run != asked) return text;
+      unhear?.();
+      unhear = null;
+      live = found;
+      // The live copy is the file: edits that this browser kept of an older version go.
+      if (live) {
+        text = base = live.text;
+        older = null;
+        keep();
+        unhear =
+          live.subscribe?.((now, changes) => {
+            text = base = unix(now);
+            // (The changes are places in the text as Erga has it: with other line ends, they are not said.)
+            remote(text, text == now ? changes : undefined);
+          }) ?? null;
+      }
+      return text;
+    },
+    async refetch() {
+      const clean = text == base;
+      base = await fetchText(url);
+      if (clean) text = base;
+      keep();
+      return base;
+    },
+    write(next, edit) {
+      text = next;
+      if (!live) return void keep();
+      base = next;
+      live.replace(edit.from, edit.to, edit.insert);
+    },
+    discard() {
+      text = base;
+      keep();
+      return base;
+    },
+  };
+}

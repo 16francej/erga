@@ -5,7 +5,9 @@
 //   replace(from, to, insert)  one edit of the file itself, as the person's own: it saves, and reaches everybody
 //                              else in the document, as an edit of the page's text does
 //   subscribe(listener)        hears the file's text after each change that this handle did not make (another
-//                              person, an agent, another tab); it answers a function that stops it
+//                              person, an agent, another tab), and the change itself as replacements, each one in
+//                              the text after the ones before it: [{ from, to, insert }]. (None when the whole file
+//                              was put there again.) It answers a function that stops it
 //
 // The file is one of the room's texts (document/model/content.ts, files): a page whose source is a file of its own
 // (a Typst or LaTeX paper) edits it key by key through this, with no write of the whole file. A page that is only
@@ -15,10 +17,31 @@ import type * as Y from "yjs";
 import { files, stamp } from "../../../document/model/content";
 import type { Author } from "../../../shared/author";
 
+/** One replacement in a file's text: the characters from `from` to `to` became `insert`. */
+export interface FileChange {
+  from: number;
+  to: number;
+  insert: string;
+}
+
 export interface FileHandle {
   readonly text: string;
   replace(from: number, to: number, insert: string): void;
-  subscribe(listener: (text: string) => void): () => void;
+  subscribe(listener: (text: string, changes?: FileChange[]) => void): () => void;
+}
+
+/** A text's change (Yjs's delta) as replacements, each one in the text after the ones before it. */
+function changesOf(delta: Y.YTextEvent["delta"]): FileChange[] {
+  const out: FileChange[] = [];
+  let at = 0;
+  for (const op of delta) {
+    if (op.retain) at += op.retain;
+    else if (typeof op.insert == "string") {
+      out.push({ from: at, to: at, insert: op.insert });
+      at += op.insert.length;
+    } else if (op.delete) out.push({ from: at, to: at + op.delete, insert: "" });
+  }
+  return out;
 }
 
 /**
@@ -77,8 +100,10 @@ export function fileHandle(doc: Y.Doc, me: () => Author | null, path: string): F
         const t: unknown = now();
         const all: unknown = files(doc);
         // The file's own text changed, or the file itself was put there again.
-        const mine = events.some((e) => (e.target === all ? (e as Y.YMapEvent<Y.Text>).keysChanged.has(path) : e.target === t));
-        if (mine && t) listener(String(t));
+        const put = events.some((e) => e.target === all && (e as Y.YMapEvent<Y.Text>).keysChanged.has(path));
+        const changed = events.filter((e) => e.target === t) as Y.YTextEvent[];
+        if (!t || (!put && !changed.length)) return;
+        listener(String(t), put ? undefined : changed.flatMap((e) => changesOf(e.delta)));
       };
       files(doc).observeDeep(heard);
       return () => files(doc).unobserveDeep(heard);

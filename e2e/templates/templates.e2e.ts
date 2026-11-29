@@ -1,7 +1,7 @@
 // New documents from the templates: the picker on the documents page, in the viewer and on the homepage makes each
 // one. A deck of slides steps by its buttons, the arrow keys and its list, viewing and editing; it goes full screen
 // and comes back at the same step. A presentation keeps working served as it is,
-// with no viewer. (The canvas template: canvas.e2e.ts.)
+// with no viewer. (The canvas template: canvas.e2e.ts. A Typst paper: typst.e2e.ts.)
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { dragTo, onDisk } from "../helpers/drops";
@@ -44,7 +44,7 @@ journey("a new document from the picker", () => {
   const askedGoogle: string[] = [];
   // The picker's root: the page's own document, or the homepage's controls' shadow root when it is served directly.
   const ROOT_OF = `(document.querySelector("erga-controls")?.shadowRoot ?? document)`;
-  const ROWS = ["Document", "Slides", "Canvas", "Site"];
+  const ROWS = ["Document", "Slides", "Canvas", "Site", "Typst"];
   const picker = () =>
     page.evaluate(`(() => {
       const r = ${ROOT_OF}, menu = r.querySelector(".erga-new-menu");
@@ -260,9 +260,7 @@ journey("a new document from the picker", () => {
     });
   });
 
-  test("a page that links Erga's shared parts gets them at /erga/, with no host, and edits a text file beside it key by key", async ({
-    tab,
-  }) => {
+  test("a page that links Erga's shared parts gets them at /erga/, with no host", async ({ tab }) => {
     // A paper: Erga's look, its controls, and a source file of its own (as the Typst and LaTeX templates have).
     const made = await runTool<{ id: string; address: string }>(s.root, "create_document", {
       title: "Paper",
@@ -289,29 +287,17 @@ journey("a new document from the picker", () => {
         )
       )
       .toBe(true);
+    const sent = await fetch(`${s.root}/erga/fonts/instrument-sans.woff2`, { redirect: "manual" });
+    expect([sent.status, sent.headers.get("location")?.replace(/[0-9a-f]{64}/, "<sha-256>")]).toEqual([
+      302,
+      "/_erga/shared/<sha-256>/instrument-sans.woff2",
+    ]);
+    // (In the page, Erga's offline worker may answer: it gives the same file at the address asked.)
     expect(
-      await inPage<unknown[]>(
-        page,
-        `fetch("/erga/fonts/instrument-sans.woff2").then((r) => [r.status, r.redirected, new URL(r.url).pathname.replace(/[0-9a-f]{64}/, "<sha-256>"), r.headers.get("cache-control")])`
-      )
-    ).toEqual([200, true, "/_erga/shared/<sha-256>/instrument-sans.woff2", "public, max-age=31536000, immutable"]);
-    // The source file is live text: the page's script edits it as the person, and hears another's edit.
-    expect(
-      await inPage<string>(
-        page,
-        `ergaEditor.file("main.typ").then((f) => { window.paper = f; window.heard = []; f.subscribe((t) => heard.push(t)); return f.text; })`
-      )
-    ).toBe("= Title\n");
+      await inPage<unknown[]>(page, `fetch("/erga/fonts/instrument-sans.woff2").then((r) => [r.status, r.headers.get("cache-control")])`)
+    ).toEqual([200, "public, max-age=31536000, immutable"]);
+    // (The source file as live text: the Typst template's journey, typst.e2e.ts.)
     expect(await inPage<unknown>(page, `ergaEditor.file("none.typ")`)).toBeNull();
-    await inPage(page, `paper.replace(2, 7, "Paper")`);
-    const file = async () => (await fetch(`${s.root}/d/${made.result!.id}/doc/main.typ`)).text();
-    await expect.poll(file).toBe("= Paper\n");
-    expect(
-      (await runTool(s.root, "edit", { document: made.result!.id, path: "main.typ", edits: [{ oldText: "Paper", newText: "Thesis" }] })).ok
-    ).toBe(true);
-    await expect.poll(() => inPage<string[]>(page, "window.heard")).toEqual(["= Thesis\n"]);
-    // (The page did not load again for its own file's change: its script and its handle are the same.)
-    expect(await inPage<string>(page, "paper.text")).toBe("= Thesis\n");
   });
 
   test("signed out, the homepage's + opens the picker, with Clone last, and a template goes to sign-in and comes back to make the document", async ({

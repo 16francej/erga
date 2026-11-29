@@ -1,0 +1,143 @@
+/* The look of a typeset page and its editor (typeset.js loads this sheet into the page's own shadow root, after
+   erga.css). The page: one column, typeset by the engine for this screen. The editor: the source's pane and the
+   page's pane, which a mode gives their share of the window, and a glass bar at the bottom centre. */
+:host { display: block; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+.ts {
+  /* What Erga's bars and its agent's panel cover of the window (nothing, outside Erga). */
+  --top: var(--erga-inset-top, 0px); --left: var(--erga-inset-left, 0px); --right: var(--erga-inset-right, 0px);
+  /* The keyboard's height on a phone, and the part of the window that is in sight (typeset.js sets them). */
+  --kb: 0px; --vvh: 100%; --vvtop: 0px;
+  --ts-ink: #1c1c1f; --ts-soft: #6b6b73; --ts-line: rgba(15, 23, 42, 0.1);
+  --ts-hover: rgba(59, 124, 240, 0.055); --ts-open: rgba(59, 124, 240, 0.065); --ts-ring: rgba(59, 124, 240, 0.22);
+  --ts-strip: #f3f5f9; --ts-strip-line: rgba(15, 23, 42, 0.08);
+  --t-key: #7c3aed; --t-fn: #2563c9; --t-math: #0f766e; --t-str: #15803d; --t-num: #b45309; --t-label: #a16207; --t-soft: #66666e;
+  position: relative; min-height: 100vh; min-height: 100dvh; margin: 0 var(--right) 0 var(--left);
+  color: var(--ts-ink); font-family: var(--erga-ui); -webkit-font-smoothing: antialiased;
+}
+.ts.dark {
+  --ts-ink: #dcdce2; --ts-soft: #8f8f99; --ts-line: rgba(255, 255, 255, 0.1);
+  --ts-hover: rgba(106, 161, 255, 0.07); --ts-open: rgba(106, 161, 255, 0.09); --ts-ring: rgba(106, 161, 255, 0.28);
+  --ts-strip: #212126; --ts-strip-line: rgba(255, 255, 255, 0.08);
+  --t-key: #b79cf5; --t-fn: #7aa9ff; --t-math: #5fc7ba; --t-str: #7ecb8f; --t-num: #e6a15c; --t-label: #d7b55b; --t-soft: #9c9ca6;
+}
+
+/* The two panes. While one pane has the window (reading, Line by line, Source), the page is a plain column that the
+   window scrolls. While both show (Side by side) or a mode changes, the panes fill the window (.split) and each scrolls
+   in itself: a pane that goes or comes moves like a door, and the lines of the one that stays follow its width. */
+.panes { display: flex; }
+.pane { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; }
+.ts:not(.split) .pane.off { display: none; }
+.scroll { padding: calc(var(--top) + 40px) 28px 190px; }
+.col, .paper { position: relative; max-width: 630px; margin: 0 auto; }
+.split .panes { position: fixed; z-index: 1; left: var(--left); right: var(--right); top: var(--vvtop); height: var(--vvh); }
+.split .pane { overflow: hidden; transition: flex-grow 520ms var(--erga-move), opacity 320ms ease; }
+.split .pane.off { flex-grow: 0; opacity: 0; pointer-events: none; }
+.split .scroll { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; min-width: 250px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+.split.wide .panes[data-mode="side"] .scroll { padding-left: 22px; padding-right: 22px; }
+.pagep::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; z-index: 2; width: 1px; background: var(--ts-line); opacity: 0; transition: opacity 320ms ease; }
+.split .panes[data-mode="side"] .pagep::before { opacity: 1; }
+/* A narrow window: the page over the source. */
+.tall .scroll { padding: calc(var(--top) + 26px) 18px 170px; }
+.tall.split .panes { flex-direction: column-reverse; }
+.tall .pagep::before { left: 0; right: 0; top: auto; bottom: 0; width: auto; height: 1px; }
+.tall.split .panes[data-mode="side"] .srcp .scroll { padding-top: 14px; }
+.tall.split .panes[data-mode="side"] .pagep .scroll { padding-bottom: 24px; }
+.kbon .scroll { padding-bottom: 96px; }
+
+/* The typeset page: one picture from the engine. A reader has it whole, with its text to select and its links. In
+   the editor it shows block by block (each block a part of the same picture), so that a block's source can open
+   under it. Before the engine has come, and when it cannot come, the page shows its source's text plainly. */
+.master svg { display: block; width: 100%; height: auto; fill: none; overflow: visible; }
+.editing .master, .paper.plain .master { position: absolute; width: 0; height: 0; overflow: hidden; }
+.ts:not(.editing) .paper:not(.plain) .blocks { display: none; }
+.master .typst-text { pointer-events: bounding-box; }
+/* The picture's text, to select, to copy and to find: it lies over the letters, and only its selection shows. (The
+   rules name no place: some browsers style a piece's copy of a part by where the copy is. And the text is in the
+   picture's own order, never over it: a link stays over its text.) */
+.tsel { display: block; width: 100%; height: 100%; margin: 0; overflow: hidden; line-height: 1; text-align: justify; text-align-last: justify; white-space: pre; color: transparent; }
+.tsel span { color: transparent; }
+.tsel::selection, .tsel span::selection { color: transparent; background: var(--erga-selection); }
+.pseudo-link { fill: transparent; cursor: pointer; pointer-events: all; }
+.measure { position: absolute; left: 0; top: 0; width: 0; height: 0; overflow: hidden; visibility: hidden; }
+.blk { position: relative; border-radius: 8px; outline: 0; }
+.blk::before { content: ""; position: absolute; inset: -1px -10px; border-radius: 8px; background: transparent; pointer-events: none; transition: background 140ms ease, box-shadow 140ms ease; }
+.blk > * { position: relative; }
+.piece { overflow: hidden; pointer-events: none; }
+.piece svg { display: block; width: 100%; height: auto; fill: none; overflow: hidden; }
+.piece foreignObject { display: none; }
+.paper.plain .piece { display: none; }
+.plainb { display: none; padding: 5px 0; font: 400 16.5px/1.6 "Libertinus Serif", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif; white-space: pre-wrap; overflow-wrap: anywhere; }
+.paper.plain .plainb { display: block; }
+.ts:not(.editing) .paper.plain .blk.rule, .paper.wait .blocks { display: none; }
+.editing .blk { cursor: text; }
+@media (hover: hover) { .editing .blk:hover::before { background: var(--ts-hover); } }
+.editing .blk:focus-visible::before { box-shadow: inset 0 0 0 2px var(--erga-caret); }
+.editing .blk.at::before { background: var(--ts-open); box-shadow: inset 0 0 0 1px var(--ts-ring); }
+.blk.none::before { display: none; }
+.tail { height: 70px; }
+.editing .tail { cursor: text; }
+
+/* The source: the open block's, under it, and the whole file's. The colours are the engine's own reading of it. A
+   text box lies over the coloured text with the same letters in the same places: the box takes the typing, and only
+   its caret and its selection show. */
+.strip { margin: 0 0 10px; padding: 9px 11px; border-radius: 8px; background: var(--ts-strip); box-shadow: inset 0 0 0 0.5px var(--ts-strip-line); cursor: text; }
+.code { position: relative; }
+.hl, .ta { display: block; width: 100%; margin: 0; padding: 0; border: 0; outline: 0; background: transparent; font: 400 13px/1.6 var(--erga-mono); letter-spacing: 0;
+  white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; tab-size: 2; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+.hl { min-height: 1.6em; color: var(--ts-ink); }
+.ta { position: absolute; inset: 0; height: 100%; resize: none; overflow: hidden; color: transparent; caret-color: var(--erga-caret); border-radius: 0; -webkit-appearance: none; appearance: none; }
+.ta::selection { background: var(--erga-selection); color: transparent; }
+.ta::placeholder { color: var(--ts-soft); opacity: 0.8; }
+@media (pointer: coarse) { .hl, .ta { font-size: 16px; } }
+.hl .mk { display: inline-block; width: 0; height: 1.25em; vertical-align: text-bottom; }
+.sb { border-radius: 4px; box-decoration-break: clone; -webkit-box-decoration-break: clone; transition: background 140ms ease; }
+.sb.at { background: var(--ts-open); box-shadow: 0 0 0 3px var(--ts-open); }
+.t-k { color: var(--t-key); } .t-f { color: var(--t-fn); } .t-m { color: var(--t-math); } .t-s { color: var(--t-str); } .t-n { color: var(--t-num); }
+.t-l { color: var(--t-label); } .t-c { color: var(--t-soft); font-style: italic; } .t-p { color: var(--t-soft); } .t-h { font-weight: 700; } .t-b { font-weight: 700; } .t-i { font-style: italic; }
+.fname { margin: 0 0 12px; font: 500 11.5px/1 var(--erga-mono); letter-spacing: 0.01em; color: var(--ts-soft); }
+.err { margin-top: 7px; padding-top: 7px; border-top: 0.5px solid var(--ts-strip-line); font: 500 12px/1.4 var(--erga-ui); color: var(--erga-danger); }
+
+/* The bar at the bottom centre: the modes, the PDF, and (outside Erga) the pencil. Over it, one line of news at a
+   time: the engine's message, how the engine loads, what a button did. Under a phone's keyboard's row it is out of
+   the way. */
+.dock { position: fixed; z-index: 30; left: calc(var(--left) + (100% - var(--left) - var(--right)) / 2); bottom: calc(14px + env(safe-area-inset-bottom, 0px) + var(--kb));
+  display: flex; flex-direction: column; align-items: center; gap: 8px; width: max-content; max-width: calc(100% - var(--left) - var(--right) - 16px);
+  transform: translateX(-50%); pointer-events: none; transition: bottom 200ms var(--erga-move); }
+.dock > * { pointer-events: auto; }
+.bar { display: flex; align-items: center; gap: 2px; height: 42px; padding: 0 3.5px; -webkit-user-select: none; user-select: none; transition: opacity var(--erga-show-ms) var(--erga-ease), transform 320ms var(--erga-move); }
+.ts.kbon .dock .bar { display: none; }
+.kbon .dock { bottom: calc(58px + var(--kb)); }
+.news { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 2px 12px; max-width: min(560px, 100%); padding: 8px 12px; border-radius: 12px;
+  font: 500 12.5px/1.4 var(--erga-ui); color: var(--erga-ink); text-align: center; -webkit-user-select: text; user-select: text; }
+.news.bad { color: var(--erga-danger); }
+.news .act { margin: 0; padding: 0; border: 0; background: transparent; font: inherit; color: var(--erga-link); cursor: pointer; white-space: nowrap; -webkit-user-select: none; user-select: none; }
+.news .act:hover { text-decoration: underline; }
+.news .act:focus-visible { outline: 2px solid var(--erga-caret); outline-offset: 2px; border-radius: 3px; }
+.news .dot { display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: #e5a50a; vertical-align: 1px; }
+.keys { position: fixed; z-index: 40; left: 0; right: 0; bottom: var(--kb); display: none; }
+.kbon .keys { display: block; }
+.keys { padding-bottom: max(0px, calc(env(safe-area-inset-bottom, 0px) - var(--kb))); }
+.kbon .draft { display: none; }
+/* In Erga on a phone, the agent's round button is in a bottom corner, over the keyboard too: the row is a bar of
+   its own over that button, with every key in reach. */
+.framed.tall .keys { left: 8px; right: 8px; bottom: calc(var(--kb) + 64px); padding-bottom: 0; }
+.framed.tall .keys .erga-keys { border: 0.5px solid var(--erga-glass-border); border-radius: 12px; box-shadow: var(--erga-glass-shadow); }
+.framed.tall.kbon .dock { bottom: calc(122px + var(--kb)); }
+/* (Room under the last block, so that its lines can come up over that row.) */
+.framed.tall.kbon .tail { height: 190px; }
+
+@media (prefers-reduced-motion: reduce) { .pane, .blk::before, .pagep::before, .sb, .bar, .dock { transition: none !important; } }
+/* On paper: the paper alone, as a reader has it, also from the editor. Its ink is dark, also for a dark theme. */
+@media print {
+  .dock, .keys, .srcp, .blocks { display: none !important; }
+  .panes { position: static !important; display: block !important; height: auto !important; }
+  .pagep { display: block !important; opacity: 1 !important; overflow: visible !important; }
+  .scroll { position: static !important; width: auto !important; padding: 0 !important; overflow: visible !important; }
+  .paper:not(.plain) .master { position: static !important; width: auto !important; height: auto !important; overflow: visible !important; }
+  .paper.plain .blocks { display: block !important; }
+  .ts.dark .master [fill="#dcdce2"] { fill: #1c1c1f; }
+  .ts.dark .master [stroke="#dcdce2"] { stroke: #1c1c1f; }
+}

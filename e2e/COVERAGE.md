@@ -58,6 +58,8 @@ the step waits for that one time (1.4 s of 6.4 s alone).
 A4's budget is 9 since its editor step sends a feedback through the agent, with the page's context: keys in the page,
 then one turn of the agent (0.5 s). A3's budget is 9 since its step for `bun erga feedback`: the command's sign-in
 loads the approval page three times (0.5 s).
+T4's budget of 2.5 comes from G2, which is 18.5 since the Typst template (2026-11-29): G2 took 13.8 s in a whole
+run on a busy machine, and T4 took 1.7 s alone and 2.7 s in that run (three loads of the Typst engine).
 
 The rules:
 
@@ -84,12 +86,13 @@ The rules:
 | Y2 | `e2e/sync/restart.e2e.ts` | A deploy or a crash loses edits, doubles the document, or loses pages. A tab that loads again while the server is down fails, though the browser has a copy of its page; or it opens, and loads again by itself after the server is back. | 10 |
 | Y3 | `e2e/sync/bad-input.e2e.ts` | Bad bytes, a storm of sockets or a huge paste stops the server or reaches other files. | 4 |
 | G1 | `e2e/agent/turn.e2e.ts` | The agent's turn is not shown, cannot be undone, or acts without the person's Approve. A sent message shows nothing until the model's first word. An answer's Markdown shows as written, a heading is larger than the text, or an address that is no web page is a link. A document's panel shows another page's thread, or opens or closes because of another page. A connected local agent bridge fails to enable the panel, route prompts and approvals, or sync edits. | 16 |
-| G2 | `e2e/agent/tools.e2e.ts` | An agent tool edits the wrong file, shows a wrong picture, or works on a document it may not open. | 21 |
+| G2 | `e2e/agent/tools.e2e.ts` | An agent tool edits the wrong file, shows a wrong picture, or works on a document it may not open. | 18.5 |
 | V1 | `e2e/viewer/reader.e2e.ts` | A reader gets a blank or wrong page, links leave the viewer, or the bars hide the text. | 9 |
 | V2 | `e2e/viewer/live.e2e.ts` | A reader sees an old page; the page's scripts run twice; a page that loads again shows its start, or loses its view. | 11 |
 | T1 | `e2e/templates/templates.e2e.ts` | A template makes a broken document; a new Document is not empty with the caret in its title, or has another look on a plain server; a deck does not step or leaves full screen in a bad state; an image dropped on a deck lands away from the pointer, or covers the text; a presentation does not run on a plain server. | 7.5 |
 | T2 | `e2e/templates/canvas.e2e.ts` | A canvas loses a box, an arrow or a move made by hand or by an agent; a dropped image lands away from the pointer; a reader gets the tools, or cannot move the camera; the canvas does not run on a plain server. | 2 |
 | T3 | `e2e/templates/slides.e2e.ts` | A new deck does not open in its editor with boxes to type in; a slide cannot be added; Present does not take the window, or does not come back; the list of slides shows old words; an image dropped on a slide lands away from the pointer. | 1.5 |
+| T4 | `e2e/templates/typst.e2e.ts` | A Typst paper is not typeset; a key in it does not reach its file, or an agent's edit does not show; its PDF does not download; a reader gets the pencil; the paper does not run on a plain server. | 2.5 |
 | D1 | `e2e/documents/list.e2e.ts` | A person cannot make, find, archive or delete a document, or find and save a scratch one; the list shows old rows. | 14 |
 | D2 | `e2e/documents/tree.e2e.ts` | A page or folder cannot be made, renamed, moved or deleted; the tree shows old rows; files dragged onto the tree go nowhere. | 13 |
 | A1 | `e2e/access/sign-in.e2e.ts` | A person cannot sign in, or a person who may not, can. A new server's setup page does not open its rows, or does not take its GitHub app. | 10 |

@@ -33,8 +33,11 @@ const EDITING_API = inlineCall("page-editing-api");
  * sandbox: Chrome warns about that, rightly, and it changes nothing. The boundary is the origin: the page can't reach
  * the app's origin, its cookies or another document's origin, and the viewer (viewer.ts, client/shell/page-frame.ts) treats every
  * message from it as the page's own. Its own storage is its own, as on any site.
+ *
+ * allow-downloads: a page gives the person a file that it made (a paper's PDF: templates/shared/typeset.js), as any
+ * site can. Without it, every browser drops the file without a word.
  */
-export const PAGE_SANDBOX = "allow-scripts allow-same-origin allow-forms allow-modals allow-popups";
+export const PAGE_SANDBOX = "allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads";
 
 /** What a reader's page may do beyond its sandbox: nothing. */
 export const PAGE_ALLOW = "autoplay 'none'; fullscreen 'none'";

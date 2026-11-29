@@ -1,0 +1,210 @@
+// text.js: a source file's text, for typeset.js: typing with brackets in pairs, the engine's colours as HTML, the
+// lines' indent, the difference of two texts, and the steps for undo. Only functions of text: no page, no engine.
+
+export const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+/** A bracket or a quote, and its other half. An engine adds its own (Typst: the dollar signs of math). */
+export const PAIRS = { "(": ")", "[": "]", "{": "}", '"': '"' };
+
+/**
+ * One typed character at `sel`: { src, sel }. A bracket or a quote comes with its other half, and the caret goes
+ * over a half that is there already: the file's brackets stay in pairs, so the rest of the page stays as it is while
+ * someone types. `pairs`: the pairs to keep (PAIRS and the engine's).
+ */
+export function typeChar(src, sel, ch, pairs = PAIRS) {
+  const next = src[sel] || "",
+    before = src[sel - 1] || "";
+  const closes = Object.values(pairs).includes(ch);
+  if (closes && next == ch && before != "\\") return { src, sel: sel + 1 };
+  // (A quote after a letter is an apostrophe or a closing quote; a character after a backslash is itself.)
+  const alone = before == "\\" || (pairs[ch] == ch && /\w/.test(before));
+  const pair = pairs[ch] && !alone && (!next || /[\s,;:.]/.test(next) || Object.values(pairs).includes(next));
+  return { src: src.slice(0, sel) + ch + (pair ? pairs[ch] : "") + src.slice(sel), sel: sel + 1 };
+}
+
+/** Whether a typed character is one that typeChar treats (the rest goes to the browser as it is). */
+export const paired = (ch, pairs = PAIRS) => ch in pairs || Object.values(pairs).includes(ch);
+
+/** Whether the caret at `sel` is between the two halves of an empty pair (Backspace takes both). */
+export const inEmptyPair = (src, sel, pairs = PAIRS) => sel > 0 && pairs[src[sel - 1]] == src[sel];
+
+/** The block the caret is in (its index), or -1. */
+export const blockAt = (blocks, at) => (at < 0 ? -1 : blocks.findIndex((b) => at >= b.from && at <= b.to));
+
+/** The spaces at the start of the line that `at` is in. */
+export function indentAt(src, at) {
+  const start = src.lastIndexOf("\n", at - 1) + 1;
+  return /^[ \t]*/.exec(src.slice(start, at))[0];
+}
+
+/**
+ * Tab in a source box: { src, from, to } with the lines of the selection two spaces in (or out, with `back`); with no
+ * selection, two spaces at the caret.
+ */
+export function indent(src, from, to, back) {
+  if (from == to && !back) return { src: `${src.slice(0, from)}  ${src.slice(to)}`, from: from + 2, to: from + 2 };
+  const start = src.lastIndexOf("\n", from - 1) + 1;
+  const lines = src.slice(start, to).split("\n");
+  let first = 0,
+    all = 0;
+  const out = lines.map((line, i) => {
+    const d = back ? -Math.min(2, /^ */.exec(line)[0].length) : line || lines.length == 1 ? 2 : 0;
+    if (i == 0) first = d;
+    all += d;
+    return d < 0 ? line.slice(-d) : " ".repeat(d) + line;
+  });
+  return { src: src.slice(0, start) + out.join("\n") + src.slice(to), from: Math.max(start, from + first), to: to + all };
+}
+
+/**
+ * The classes of each character of `src`, from the engine's colours ([[from, to, classes], …]) of `of`: the text one
+ * key ago still fits the part before the change and the part after it, so the colours stay while the engine reads
+ * the new text.
+ */
+export function classesOf(tokens, of, src) {
+  const cls = new Array(src.length).fill("");
+  if (!tokens.length) return cls;
+  let pre = 0;
+  const d = src.length - of.length;
+  while (pre < of.length && pre < src.length && of[pre] == src[pre]) pre++;
+  let post = 0;
+  while (post < of.length - pre && post < src.length - pre && of[of.length - 1 - post] == src[src.length - 1 - post]) post++;
+  for (const [from, to, c] of tokens) {
+    const names = c
+      .split(" ")
+      .map((x) => `t-${x}`)
+      .join(" ");
+    for (let i = from; i < to; i++) {
+      const j = i < pre ? i : i >= of.length - post ? i + d : -1;
+      if (j < 0 || j >= cls.length) continue;
+      // (A heading's line is bold, and each part of it keeps its own colour.)
+      cls[j] = c == "h" ? `${cls[j]} t-h`.trim() : names + (cls[j].includes("t-h") ? " t-h" : "");
+    }
+  }
+  return cls;
+}
+
+/** The part [from, to) of `src` as HTML, each run of one class in a span. */
+export function paint(src, cls, from, to) {
+  let out = "",
+    run = from;
+  const flush = (end) => {
+    if (end > run) out += cls[run] ? `<span class="${cls[run]}">${esc(src.slice(run, end))}</span>` : esc(src.slice(run, end));
+    run = end;
+  };
+  for (let i = from + 1; i < to; i++) if (cls[i] != cls[run]) flush(i);
+  flush(to);
+  return out;
+}
+
+/** The character offset of the start of line `line` (1 is the first). */
+export function lineStart(src, line) {
+  let at = 0;
+  for (let i = 1; i < line; i++) {
+    const nl = src.indexOf("\n", at);
+    if (nl < 0) return src.length;
+    at = nl + 1;
+  }
+  return at;
+}
+
+/**
+ * The one replacement that turns the text `a` into `b`: { from, to, insert }. `caret`: where the caret is in `b`
+ * after the change. The text after the caret is the same as before, so the change ends at the caret: a space typed
+ * before a space is that space, not the one after it. (Another person's text at the same place stays apart.)
+ */
+export function diff(a, b, caret = -1) {
+  const most = Math.min(a.length, b.length);
+  let s = 0;
+  const tail = caret < 0 ? 0 : Math.min(most, b.length - caret);
+  while (s < tail && a[a.length - 1 - s] == b[b.length - 1 - s]) s++;
+  let p = 0;
+  while (p < most - s && a[p] == b[p]) p++;
+  while (s < most - p && a[a.length - 1 - s] == b[b.length - 1 - s]) s++;
+  return { from: p, to: a.length - s, insert: b.slice(p, b.length - s) };
+}
+
+/** Blocks without an engine: the paragraphs between blank lines (only for the plain text before the engine comes). */
+export function paragraphs(src) {
+  const out = [];
+  for (const m of src.matchAll(/[^\n]+(?:\n[^\n]+)*/g)) out.push({ from: m.index, to: m.index + m[0].length, item: 0 });
+  return out;
+}
+
+/**
+ * The person's own changes of the file, for undo and redo. Each is one replacement: at `from`, the text `del` became
+ * `ins`. Typing joins the change before it while the keys follow each other (within `JOIN_MS`) and the caret goes on
+ * from where it was; any other change is a step of its own. A change by someone else (`remote`) moves the steps that
+ * are after it, and ends the steps that it touches: undo never takes another person's text.
+ */
+export function versions() {
+  const JOIN_MS = 700,
+    MAX = 400;
+  /** The steps to undo (the newest last), and the steps to do again (the next one last). */
+  let done = [],
+    undone = [],
+    last = 0,
+    lastSel = -1,
+    typing = false;
+  const opOf = (a, b) => {
+    const d = diff(a, b);
+    return { from: d.from, del: a.slice(d.from, d.to), ins: d.insert };
+  };
+  const back = (text, op) => text.slice(0, op.from) + op.del + text.slice(op.from + op.ins.length);
+  const forth = (text, op) => text.slice(0, op.from) + op.ins + text.slice(op.from + op.del.length);
+  /**
+   * Someone else's change goes through a list of steps, from the newest: `here` is the side of a step that is in the
+   * text now, `there` its other side. A step after the change moves; a step that the change touches ends, with the
+   * steps behind it.
+   */
+  const through = (steps, change, here, there) => {
+    let { from, to } = change;
+    const by = change.insert.length - (to - from);
+    for (let i = steps.length - 1; i >= 0; i--) {
+      const op = steps[i],
+        end = op.from + op[here].length;
+      if (to <= op.from) op.from += by;
+      else if (from >= end) {
+        from += op[there].length - op[here].length;
+        to += op[there].length - op[here].length;
+      } else return void steps.splice(0, i + 1);
+    }
+  };
+  return {
+    /** The person changed the text `was` into `now`, with the caret then at `sel`. `typed`: a key, which may join the keys before it. */
+    push(was, now, sel, typed, at = Date.now()) {
+      if (was != now) {
+        // (Typing goes on from where the caret was: a key in another place is a step of its own.)
+        const join = typed && typing && at - last < JOIN_MS && !undone.length && done.length && Math.abs(sel - lastSel) <= 2;
+        done.push(opOf(join ? back(was, done.pop()) : was, now));
+        undone = [];
+        if (done.length > MAX) done.shift();
+        typing = !!typed;
+        last = at;
+      }
+      lastSel = sel;
+    },
+    /** Someone else changed the text: { from, to, insert }, one replacement in the text as it was. */
+    remote(change) {
+      typing = false;
+      through(done, change, "ins", "del");
+      through(undone, change, "del", "ins");
+    },
+    /** The text `now` without the person's last step, or null with none. */
+    undo(now) {
+      typing = false;
+      const op = done.pop();
+      if (!op) return null;
+      undone.push(op);
+      return back(now, op);
+    },
+    /** The text `now` with the step that undo took last, or null with none. */
+    redo(now) {
+      typing = false;
+      const op = undone.pop();
+      if (!op) return null;
+      done.push(op);
+      return forth(now, op);
+    },
+  };
+}

@@ -242,7 +242,17 @@ export function keyRow({ keys, on, extra = [], done }) {
   row.addEventListener("pointerup", (e) => {
     const d = down;
     down = null;
-    if (d?.key && d.key == e.target.closest(".erga-key") && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 10) press(e);
+    if (!d?.key || d.key != e.target.closest(".erga-key") || Math.hypot(e.clientX - d.x, e.clientY - d.y) >= 10) return;
+    // The click that the browser sends after this press, at the same place, is no click: a key that hides the row
+    // would leave it to what is under the row.
+    const eat = (click) => {
+      if (Math.hypot(click.clientX - e.clientX, click.clientY - e.clientY) >= 10) return;
+      click.stopPropagation();
+      click.preventDefault();
+    };
+    window.addEventListener("click", eat, { capture: true, once: true });
+    setTimeout(() => window.removeEventListener("click", eat, { capture: true }), 400);
+    press(e);
   });
   row.addEventListener("pointercancel", () => (down = null));
   row.addEventListener("mousedown", (e) => e.preventDefault());

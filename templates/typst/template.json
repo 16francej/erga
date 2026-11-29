@@ -1,0 +1,6 @@
+{
+  "id": "typst",
+  "name": "Typst",
+  "description": "A typeset paper with math, written in Typst.",
+  "order": 5
+}

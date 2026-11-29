@@ -319,7 +319,8 @@ A page whose source is a text file beside it (a Typst or LaTeX paper's
 `ergaEditor.file(path)` answers a Promise of `{ text, replace(from, to,
 insert), subscribe(listener) }`, or `null` outside the editor. Each
 `replace` is one small edit of the file itself, as the person's own.
-`subscribe` hears the file's text after someone else changes it. Ask again
+`subscribe` hears the file's text after someone else changes it, and the
+change as replacements (`[{ from, to, insert }]`). Ask again
 at the window's event `erga-editing`. A reader's page fetches the file.
 
 **The rule: an edit shows in the frame of the click or drop, as a typed

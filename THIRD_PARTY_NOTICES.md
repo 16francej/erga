@@ -9,6 +9,9 @@ others under their own licenses. This file lists them.
 | --- | --- | --- | --- |
 | Inter | `client/fonts/inter-*.woff2`, `e2e/fixtures/multi/fonts/field.woff2` | SIL OFL 1.1 | `client/fonts/Inter-LICENSE.txt` |
 | Alfa Slab One, Courier Prime, Instrument Sans, JetBrains Mono, Literata, Oswald | `assets/landing/fonts/*.woff2` | SIL OFL 1.1 | `assets/landing/fonts/LICENSE.txt` |
+| Libertinus Serif | `templates/shared/typst/fonts/LibertinusSerif-*.otf` (the Typst engine's text) | SIL OFL 1.1 | `templates/shared/typst/NOTICE.md` |
+| New Computer Modern Math | `templates/shared/typst/fonts/NewCMMath-Regular.otf` (the Typst engine's math) | GUST Font License | `templates/shared/typst/NOTICE.md` |
+| DejaVu Sans Mono | `templates/shared/typst/fonts/DejaVuSansMono.ttf` (the Typst engine's code) | DejaVu Fonts License (Bitstream Vera) | `templates/shared/typst/NOTICE.md` |
 | Special Elite | `assets/logo/SpecialElite-Regular.ttf` (`assets/logo/make.ts` draws the logo with it) | Apache 2.0 | `assets/logo/SpecialElite-LICENSE.txt` |
 
 The copyright line of each font comes from the font's own name table.
@@ -27,6 +30,15 @@ The direct dependencies (`package.json`), and their licenses:
 | `@babel/core`, `@babel/plugin-transform-*` (nine plugins: `gate/lower.ts`) | MIT | no (development) |
 | `cf` | MIT or Apache 2.0 | no (development) |
 | `@e2e-dev/web`, `e2e`, `playwright-core`, `typescript` | Apache 2.0 | no (development) |
+
+## Copied files
+
+The Typst engine of the shared parts is another project's build, copied as it is (`templates/shared/typst/NOTICE.md`
+says which files of which packages):
+
+| Work | Files | License |
+| --- | --- | --- |
+| [typst.ts](https://github.com/Myriad-Dreamin/typst.ts) 0.7.0, which holds [Typst](https://github.com/typst/typst) | `templates/shared/typst/typst.js`, `compiler.wasm.gz.*`, `renderer.wasm` | Apache 2.0 |
 
 All the installed packages (2026-10-25, after `bun install`), by license.
 "Production" is every package that a direct dependency needs, so it is the

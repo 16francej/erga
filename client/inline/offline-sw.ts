@@ -91,6 +91,11 @@ export default function offlineWorker(): void {
     }
     try {
       const res = await fetch(asked(r));
+      // A file that the server sent on to another address (a shared part to its exact build: server/pages/shared.ts)
+      // is answered as the file at the address asked, with the same bytes and headers. Firefox fails a worker's answer
+      // that was sent on, and the request never ends. It is not kept: the browser keeps the exact build itself.
+      if (how == "file" && res.redirected && res.body && res.type != "opaque")
+        return new Response(res.body, { status: res.status, statusText: res.statusText, headers: res.headers });
       e.waitUntil(keep(key, res.clone()).catch(() => {}));
       return res;
     } catch (err) {

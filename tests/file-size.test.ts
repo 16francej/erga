@@ -2,7 +2,7 @@
 // tool stops near 50 KB: a larger file is read in parts, and its middle goes
 // unread. The files over the cap today are listed with
 // their size. The list only shrinks: a listed file may not grow, and one that
-// is under the cap again must leave it. Fixtures and assets don't count.
+// is under the cap again must leave it. Fixtures, assets and a copied engine's script don't count.
 
 import { readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -14,10 +14,15 @@ const CAP = 48 * 1024;
 /** The files over the cap, and their size in bytes when listed. Split one when you next touch it. */
 const OVER: Record<string, number> = {};
 
+/** Another project's built script, copied as it is (templates/shared/typst/NOTICE.md): nobody reads or changes it here. */
+const COPIED = ["templates/shared/typst/typst.js"];
+
 /** The repo's tracked source files. */
 function files(): string[] {
   const out = Bun.spawnSync(["git", "ls-files"], { cwd: ROOT }).stdout.toString().trim().split("\n");
-  return out.filter((f) => /\.(ts|tsx|js|mjs|css|html|sql)$/.test(f) && !f.startsWith("e2e/fixtures/") && !f.startsWith("assets/"));
+  return out.filter(
+    (f) => /\.(ts|tsx|js|mjs|css|html|sql)$/.test(f) && !f.startsWith("e2e/fixtures/") && !f.startsWith("assets/") && !COPIED.includes(f)
+  );
 }
 
 test("every source file is under 48 KB, or listed and not growing", () => {

@@ -97,7 +97,7 @@ test("a reader's viewer holds the page in one frame on its own origin (allow-sam
   expect(view.headers.get("cache-control")).toBe("private, no-cache");
   const html = await view.text();
   const frame = /<iframe id="frame"[^>]*>/.exec(html)![0];
-  expect(frame).toContain('sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups"');
+  expect(frame).toContain('sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"');
   expect(frame).toContain(`allow="autoplay 'none'; fullscreen 'none'"`);
   expect(frame).not.toContain("srcdoc");
   // The frame's address is made in the page from its metas, as ergaFrames.src() does (client/inline/viewer-frames.ts):
