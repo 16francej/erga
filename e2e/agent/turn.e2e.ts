@@ -22,6 +22,7 @@ import {
   tail,
   turnEnded,
   turnLine,
+  watchAnswer,
   watchCalls,
   watchTail,
 } from "./panel";
@@ -401,6 +402,60 @@ journey("a turn of the agent in the editor", () => {
     expect([await selected(), await pageTakes()]).toEqual(["Hi.", "auto"]);
     await ada.click(over.x, over.y);
     await expect.poll(selected).toBe("");
+  });
+
+  // Pete's report (erga.dev, 27 November): an answer's Markdown showed as written: "###", "---", and a link's long
+  // "[label](file:///...)". Headings must not be much larger than the text.
+  test("an answer's Markdown is drawn: a heading the size of the text, a rule, a list, a table that scrolls by itself, a file's label; only a web address or a page's is a link; as it streams, a mark still open shows closed, and the blocks above stay", async () => {
+    const before = (await answers(page)).length;
+    const rest = [
+      "ld** text.",
+      "## Plan",
+      "### Steps",
+      "- **Read** `a.ts`",
+      "  - [x] done",
+      "",
+      "---",
+      "| File | Lines | Notes | Owner | Checked |",
+      "|---|--:|---|---|---|",
+      `| a.ts | 120 | ${"a long note ".repeat(12)}| ada@example.com | 27 November |`,
+      "",
+      "[site](https://example.com/x) [page](/documents) [file](file:///tmp/a%20b.ts#L3-L9) [bad](javascript:alert(1)) <img src=x onerror=alert(1)>",
+      "",
+      "2 * 3 *",
+    ].join("\n");
+    const seen = await watchAnswer(page);
+    await say(page, script("Plan it", [{ text: "First.\n\nSome **bo", more: rest }]));
+    await turnEnded(page, before);
+    // The first piece alone: the bold that is still open shows closed.
+    expect((await seen()).map((s) => s[0])).toContain("<p>First.</p><p>Some <strong>bo</strong></p>");
+    const drawn = await page.evaluate(() => {
+      const a = [...document.querySelectorAll<HTMLElement>("#agent-log .msg-assistant")].at(-1)!;
+      const style = (q: string) => getComputedStyle(a.querySelector(q)!);
+      const table = a.querySelector(".table")!,
+        log = document.getElementById("agent-log")!;
+      return {
+        // (The first block is the element that the first piece drew.)
+        first: (window as unknown as { __block: Element }).__block.isConnected && a.firstElementChild!.textContent,
+        text: a.innerText.replace(/\s+/g, " "),
+        sizes: ["p", "h2", "h3"].map((q) => style(q).fontSize),
+        weights: ["h2", "h3", "strong"].map((q) => style(q).fontWeight),
+        links: [...a.querySelectorAll("a")].map((x) => `${x.textContent}: ${x.getAttribute("href")}`),
+        file: [...a.querySelectorAll("code.ref")].map((x) => `${x.textContent}: ${x.getAttribute("title")}`),
+        marks: ["hr", "li li.task.done", "td.r", "img", "script"].map((q) => a.querySelectorAll(q).length),
+        scrolls: [table.scrollWidth > table.clientWidth, log.scrollWidth > log.clientWidth],
+      };
+    });
+    expect(drawn).toEqual({
+      first: "First.",
+      text: `First. Some bold text. Plan Steps Read a.ts done File Lines Notes Owner Checked a.ts 120 ${"a long note ".repeat(12)}ada@example.com 27 November site page file bad <img src=x onerror=alert(1)> 2 * 3 *`,
+      sizes: ["14px", "15px", "14px"],
+      weights: ["600", "600", "600"],
+      links: ["site: https://example.com/x", "page: /documents"],
+      file: ["file: /tmp/a b.ts, lines 3–9"],
+      marks: [1, 1, 1, 0, 0],
+      scrolls: [true, false],
+    });
   });
 
   // The bug: after a mouse click on Collapse, the agent's circle showed hints of a blue focus ring.

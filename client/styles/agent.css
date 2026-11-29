@@ -58,8 +58,51 @@ body.layout-dragging, body.layout-dragging * { cursor: grabbing !important; user
 .send-failed { display: block; margin-top: 4px; color: #d0453a; font-size: 12.5px; }
 .send-failed button { border: 0; background: none; padding: 0; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
 .msg-user { align-self: flex-end; max-width: 88%; background: var(--code-bg); border-radius: 12px; padding: 7px 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.msg-assistant { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* An answer is Markdown (client/agent/markdown.ts). It reads as one calm column: a heading is the answer's own size
+   (14px; the two top levels 15px), and space sets it apart, not size. Bold has a heading's weight, so a bold list item
+   is no louder than a heading. */
+.msg-assistant { overflow-wrap: anywhere; }
+.msg-assistant :where(p, ul, ol, blockquote, pre, h1, h2, h3, h4, h5, h6) { margin: 0; }
+.msg-assistant > * + * { margin-top: 9px; }
+.msg-assistant :is(h1, h2, h3, h4, h5, h6) { font-size: 14px; line-height: 1.45; font-weight: 600; color: var(--fg-strong); }
+.msg-assistant :is(h1, h2) { font-size: 15px; }
+.msg-assistant :is(h5, h6) { color: var(--soft); }
+.msg-assistant > :is(h1, h2, h3, h4, h5, h6):not(:first-child) { margin-top: 18px; }
+.msg-assistant > :is(h1, h2, h3, h4, h5, h6) + * { margin-top: 3px; }
+.msg-assistant strong { font-weight: 600; color: var(--fg-strong); }
+.msg-assistant del { color: var(--soft); }
+.msg-assistant a { color: var(--link); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--link) 35%, transparent); text-underline-offset: 2.5px; }
+.msg-assistant a[href]:hover { text-decoration-color: currentColor; }
+.msg-assistant hr { border: 0; height: 1px; margin: 16px 0; background: color-mix(in srgb, var(--fg) 12%, transparent); }
+.msg-assistant :is(ul, ol) { padding-left: 21px; }
+.msg-assistant li { margin: 3px 0; padding-left: 1px; }
+.msg-assistant li::marker { color: var(--list-mark); font-variant-numeric: tabular-nums; }
+.msg-assistant li > :is(ul, ol) { margin-top: 3px; }
+.msg-assistant li > :is(p, pre, blockquote, .table) { margin-top: 6px; }
+/* A task's box only shows its state: nobody can click it. */
+.msg-assistant li.task { list-style: none; position: relative; }
+.msg-assistant li.task::before { content: ""; position: absolute; left: -19px; top: 4.5px; width: 13px; height: 13px; border-radius: 4px; box-shadow: inset 0 0 0 1.5px var(--chrome); }
+.msg-assistant li.task.done::before {
+  box-shadow: none; background: var(--soft);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 13 13'%3E%3Cpath fill-rule='evenodd' d='M4 0h5a4 4 0 0 1 4 4v5a4 4 0 0 1-4 4H4a4 4 0 0 1-4-4V4a4 4 0 0 1 4-4Zm5.9 4.2a.75.75 0 0 0-1.1-.1L5.6 7.2 4.3 5.9a.75.75 0 1 0-1.1 1.1l1.9 1.9c.3.3.8.3 1.1 0l3.7-3.6a.75.75 0 0 0 0-1.1Z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.msg-assistant blockquote { padding: 1px 0 1px 11px; border-left: 2px solid color-mix(in srgb, var(--fg) 16%, transparent); color: var(--soft); }
+.msg-assistant blockquote > * + * { margin-top: 6px; }
+.msg-assistant blockquote strong { color: inherit; }
 .msg-assistant code, .msg-tool code { font: 0.88em var(--font-mono); background: var(--code-bg); border-radius: 4px; padding: 0.1em 0.3em; }
+/* A long line of code scrolls sideways in its block: it never wraps. */
+.msg-assistant pre { padding: 9px 11px; border-radius: 9px; background: var(--code-bg); overflow-x: auto; white-space: pre; overflow-wrap: normal; tab-size: 2; font: 12px/1.55 var(--font-mono); scrollbar-width: thin; }
+.msg-assistant pre code { font: inherit; background: none; padding: 0; border-radius: 0; }
+/* A table keeps its columns readable: it is as wide as its text needs, and scrolls sideways in a narrow panel. It
+   runs to the panel's edge, so a column cut off there shows that there is more. */
+.msg-assistant .table { overflow-x: auto; margin-right: -16px; padding-right: 16px; scrollbar-width: thin; }
+.msg-assistant table { border-collapse: collapse; width: max-content; font-size: 12.5px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+.msg-assistant :is(th, td) { padding: 5px 14px 5px 0; max-width: 220px; text-align: left; vertical-align: top; overflow-wrap: break-word; border-bottom: 1px solid color-mix(in srgb, var(--fg) 10%, transparent); }
+.msg-assistant :is(th, td):last-child { padding-right: 0; }
+.msg-assistant th { font-weight: 600; color: var(--soft); white-space: nowrap; border-bottom-color: color-mix(in srgb, var(--fg) 18%, transparent); }
+.msg-assistant tbody tr:last-child td { border-bottom: 0; }
+.msg-assistant :is(th, td).r { text-align: right; }
+.msg-assistant :is(th, td).c { text-align: center; }
 .msg-thinking { color: var(--chrome); font-size: 12.5px; white-space: pre-wrap; max-height: 4.8em; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, transparent, #000 1.6em); mask-image: linear-gradient(to bottom, transparent, #000 1.6em); display: flex; flex-direction: column; justify-content: flex-end; }
 .msg-tool { color: var(--soft); font-size: 12.5px; display: flex; gap: 7px; align-items: baseline; }
 .msg-tool::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--chrome); transform: translateY(-1px); }

@@ -446,6 +446,7 @@ export function cutShort(parts: readonly Response.AnyPart[]): string | null {
  *   { "inputs": true }                    reply with what the scripted message carried: {"images":["image/png"],"files":["a.csv"]}
  *   { "model": true }                     reply with the name of the model the person is on
  *   { "text": "Hi", "tokens": 5000 }      ... and say it used that many output tokens (a test of the limits)
+ *   { "text": "Hi", "more": " there." }   ... in two pieces, as a reply that streams
  *
  * Any step may add "delay": ms, to wait before answering (so a test can act
  * between two tool calls). Once the steps run out it says "(script done)".
@@ -459,13 +460,15 @@ const Step = Schema.Struct({
   inputs: Schema.optionalKey(Schema.Boolean),
   model: Schema.optionalKey(Schema.Boolean),
   tokens: Schema.optionalKey(Schema.Finite),
+  more: Schema.optionalKey(Schema.String),
 });
 const Steps = Schema.fromJsonString(Schema.Array(Step));
 type Part = Response.StreamPartEncoded;
 
-const said = (text: string, tokens?: number): Part[] => [
+const said = (text: string, tokens?: number, more?: string): Part[] => [
   { type: "text-start", id: "t" },
   { type: "text-delta", id: "t", delta: text },
+  ...(more ? [{ type: "text-delta", id: "t", delta: more } as const] : []),
   { type: "text-end", id: "t" },
   { type: "finish", reason: "stop", usage: { inputTokens: {}, outputTokens: tokens == null ? {} : { total: tokens } } },
 ];
@@ -506,7 +509,7 @@ const scriptStep = Effect.fnUntraced(function* (prompt: Prompt.Prompt, model: st
         files: [...text.matchAll(/<file name="([^"]*)">/g)].map((x) => x[1]),
     }));
   }
-  return said(step.text ?? "", step.tokens);
+  return said(step.text ?? "", step.tokens, step.more);
 });
 
 /** The scripted model, standing in for `model` (its name, for the step "model"). */

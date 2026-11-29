@@ -44,6 +44,21 @@ async function watch(page: Page, name: string, read: string) {
 export const watchCalls = (page: Page) => watch(page, "__calls", CALLS);
 
 /**
+ * Records the last answer's markup each time the panel's log changes (a reply that streams), and keeps its first block
+ * as first drawn (window.__block).
+ */
+export const watchAnswer = (page: Page) =>
+  watch(
+    page,
+    "__answer",
+    `(() => {
+      const a = [...document.querySelectorAll("#agent-log .msg-assistant")].at(-1);
+      window.__block ??= a?.firstElementChild ?? undefined;
+      return [a?.innerHTML ?? ""];
+    })()`
+  );
+
+/**
  * The log's lines from the person's last message on, as the panel shows them: each line's kind and state ("user
  * pending", "tool done", "assistant"), and "working" for the line that says the agent works.
  */

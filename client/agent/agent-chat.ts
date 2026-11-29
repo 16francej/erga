@@ -9,17 +9,16 @@
 // While the agent works and the log's last line does not show it (shared/agent-log.ts, showsWork), the log ends with
 // "Working…": from the moment a message is sent, before the server has it, until the answer's first word, its first
 // call, or its failure. Before, a sent message showed nothing more until the model's first word, however long that took.
+//
+// An answer is Markdown (markdown.ts), drawn block by block. As it streams, a draw changes only the blocks that differ:
+// the last one. So text that the person selected higher up stays selected, and a table that they scrolled stays there.
 
 import { asked, callShown, emptyLog, reduce, showsWork, type Log, type LogEvent, type LogItem } from "../../shared/agent-log";
 import type { FileRef } from "../../shared/attach";
 import { fileChip } from "./attach-ui";
 import { sendStep, type SendEvent, type SendState } from "./sends";
 import { esc } from "../../shared/html";
-
-const inline = (s: string) =>
-  esc(s)
-    .replace(/`([^`\n]+)`/g, "<code>$1</code>")
-    .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+import { markdown } from "./markdown";
 
 export interface ChatOptions {
   /** The log's element (#agent-log) and its "Jump to latest" button. */
@@ -70,6 +69,31 @@ export function chat(opts: ChatOptions): Chat {
   let els: HTMLElement[] = [];
   /** The answers with more text since they were drawn (drawLater). */
   const later = new Set<number>();
+  /** An answer's blocks as drawn, by its element. */
+  const blocks = new WeakMap<HTMLElement, string[]>();
+  /** The answer that was drawn as the end of a reply that streams (markdown.ts holds back its last marks), or -1. */
+  let tail = -1;
+  const streams = (i: number) => log.busy && i == log.items.length - 1;
+
+  /** Draws the answer `i` into `el`: only its blocks from the first that differs from what `el` shows. */
+  function answer(el: HTMLElement, i: number) {
+    const item = log.items[i];
+    const next = item.kind == "assistant" ? markdown(item.text, streams(i)) : [];
+    const old = blocks.get(el);
+    let same = 0;
+    if (!old) el.textContent = "";
+    else while (same < old.length && old[same] == next[same]) same++;
+    while (el.children.length > same) el.lastElementChild!.remove();
+    el.insertAdjacentHTML("beforeend", next.slice(same).join(""));
+    blocks.set(el, next);
+  }
+  /** An answer that was a reply's end as it streamed, and is not now (the reply is whole, or went on): drawn whole. */
+  function settle() {
+    const end = log.items.length - 1;
+    const now = log.busy && log.items[end]?.kind == "assistant" ? end : -1;
+    if (tail >= 0 && tail != now && log.items[tail]?.kind == "assistant" && els[tail]) answer(els[tail], tail);
+    tail = now;
+  }
 
   /** A message of yours: its text, and what was attached, as chips (thumbnails for images). */
   function userMessage(el: HTMLElement, text: string, files?: FileRef[]) {
@@ -85,7 +109,7 @@ export function chat(opts: ChatOptions): Chat {
     el.className = "msg-" + item.kind;
     if (item.kind == "user") userMessage(el, item.text, item.files);
     else if (item.kind == "thinking" || item.kind == "error") el.textContent = item.text;
-    else if (item.kind == "assistant") el.innerHTML = inline(item.text);
+    else if (item.kind == "assistant") answer(el, i);
     else if (!callShown(log, i)) el.hidden = true;
     else {
       const [doing, done] = verbs[item.name] ?? [item.name, item.name];
@@ -195,13 +219,16 @@ export function chat(opts: ChatOptions): Chat {
     const now = ([...logEl.children] as HTMLElement[]).filter((el) => el != working);
     // A message on its way that the transcript has now (its echo came while the socket was down) is done.
     for (const it of log.items) if (it.kind == "user" && it.id) step(it.id, { t: "echo" });
+    tail = -1;
     if (!sends.size && now.length == next.length && next.every((el, i) => el.isEqualNode(now[i]))) {
       els = now;
+      settle();
       mark();
       return;
     }
     logEl.textContent = "";
     els = next;
+    settle();
     // Messages on their way (or that weren't sent, with Try again) stay at the end: a reconnect mustn't lose them.
     logEl.append(...els, ...[...sends.values()].map((m) => m.el));
     mark();
@@ -241,6 +268,7 @@ export function chat(opts: ChatOptions): Chat {
   }
   /** Draws item `i` again, or for the first time (`fresh`). */
   function draw(i: number, fresh = false) {
+    if (!fresh && log.items[i].kind == "assistant") return answer(els[i], i);
     const el = renderItem(log.items[i], i);
     if (fresh) logEl.append(el);
     else els[i].replaceWith(el);
@@ -277,6 +305,7 @@ export function chat(opts: ChatOptions): Chat {
     if (ev.t == "tool" || ev.t == "busy" || ev.t == "user") {
       for (let j = 0; j < els.length; j++) if (j != i && els[j].hidden == callShown(log, j)) draw(j);
     }
+    settle();
     mark();
     pin();
   }
