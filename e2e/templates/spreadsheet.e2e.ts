@@ -1,0 +1,162 @@
+// The Spreadsheet template: a new document from the template in the editor, with real keys, the file on the server and
+// an agent's edit, then a new load as a reader; and the same page on a plain server. The grid is the shared part
+// /erga/sheet.js (templates/shared/sheet.js); its formulas and its page API have unit tests
+// (tests/template-spreadsheet.test.ts).
+import { expect, journey, servers, test, type Page } from "../helpers/fixtures";
+import { clickInPage, pressOn } from "../helpers/press";
+import { idOf, runTool } from "../helpers/tools";
+import { editorReady, inPage, newDoc, openTab, servedAsItIs } from "./templates";
+
+const s = await servers.main();
+
+journey("the Spreadsheet template: a grid with formulas", () => {
+  let page: Page;
+  let id = "",
+    address = "";
+  /** What cells show ("A3": the result of its formula), and what was typed in one. */
+  const shown = (...refs: string[]) => inPage<string[]>(page, `${JSON.stringify(refs)}.map((r) => window.sheet?.text(r))`);
+  const typed = (ref: string) => inPage<string>(page, `window.sheet?.formula(${JSON.stringify(ref)})`);
+  /** The sheet's table in the file, as the server has it: its cells with content, row by row (not its empty cells around them). */
+  const file = async () => {
+    // (Without the marks of the cells' last edits, <!--2-->, which go by themselves some seconds later.)
+    const html = (await (await fetch(`${s.root}/d/${id}/doc/index.html`)).text()).replace(/<!--[\d.]+-->/g, "");
+    const table = /<table class="sheet"[^>]*>([^]*?)<\/table>/.exec(html)?.[1] ?? "";
+    /** A list without the empty items at its end. */
+    const cut = <T>(list: T[], empty: (x: T) => boolean) => {
+      let n = list.length;
+      while (n && empty(list[n - 1])) n--;
+      return list.slice(0, n);
+    };
+    const rows = [...table.matchAll(/<tr>([^]*?)<\/tr>/g)].map((r) =>
+      cut(
+        [...r[1].matchAll(/<td[^>]*>([^<]*)<\/td>/g)].map((c) => c[1]),
+        (c) => !c
+      )
+    );
+    return cut(rows, (r) => !r.length);
+  };
+  /** Selects a cell as a person does without a mouse on it: its name in the name box, then Enter. The keys are the grid's then. */
+  async function goTo(ref: string) {
+    await clickInPage(page, page.frameLocator("#frame").locator(".sg-name"));
+    await page.keyboard.type(ref);
+    await page.keyboard.press("Enter");
+    await expect
+      .poll(() => inPage<string>(page, `document.querySelector(".sg-name").value + " " + document.activeElement.className`))
+      .toBe(`${ref} sg-ed`);
+  }
+
+  test("/new?template=spreadsheet makes a document; typed cells and a formula show its result, and the file holds what was typed; undo and redo; an agent's edit and the document's own function show", async ({
+    tab,
+  }) => {
+    page = tab.page;
+    const made = await newDoc(s, "spreadsheet");
+    expect(made.status).toBe(302);
+    address = made.address;
+    id = await idOf(address);
+    await openTab(tab, `${address}?edit`, { width: 1200, height: 800 });
+    await editorReady(page);
+    await expect.poll(() => inPage<string>(page, `document.querySelector(".sg")?.dataset.view`)).toBe("desk");
+    // Real keys: Enter goes down, and a formula's result shows in its cell.
+    await goTo("A1");
+    for (const text of ["2", "3", "=sum(a1:a2"]) {
+      await page.keyboard.type(text);
+      await page.keyboard.press("Enter");
+    }
+    await expect.poll(() => shown("A1", "A2", "A3")).toEqual(["2", "3", "5"]);
+    expect(await inPage<string>(page, `document.querySelector(".sg-name").value`)).toBe("A4");
+    // The file has what was typed, never a result.
+    await expect.poll(file).toEqual([["2"], ["3"], ["=SUM(A1:A2)"]]);
+    // Undo takes the formula back, in the file too; redo gives it again.
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect.poll(file).toEqual([["2"], ["3"]]);
+    expect(await shown("A3")).toEqual([""]);
+    await page.keyboard.press("ControlOrMeta+Shift+z");
+    await expect.poll(file).toEqual([["2"], ["3"], ["=SUM(A1:A2)"]]);
+    // An agent's edit (the page's own API) shows at once, with no reload: a formula on the person's cells, and the
+    // document's own function (functions.js).
+    await inPage(page, "window.same = true");
+    const done = await runTool(s.root, "call_edit", {
+      document: id,
+      path: "index.html",
+      edit: "set_cells",
+      input: { at: "B1", values: [["=A3*2", "=WITH_TAX(100)"]] },
+    });
+    expect(done.ok).toBe(true);
+    await expect.poll(() => shown("B1", "C1")).toEqual(["10", "108.75"]);
+    expect(await inPage<boolean>(page, "window.same")).toBe(true);
+    // The person's next change follows it: the result of the agent's formula changes.
+    await goTo("A1");
+    await page.keyboard.type("7");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => shown("A3", "B1")).toEqual(["10", "20"]);
+    await expect.poll(file).toEqual([["7", "=A3*2", "=WITH_TAX(100)"], ["3"], ["=SUM(A1:A2)"]]);
+  });
+
+  test("a new load as a reader shows the same results from the file; the sheet is read only: a key changes nothing, and a notice says how to edit", async ({
+    tab,
+  }) => {
+    await openTab(tab, address);
+    await expect.poll(() => shown("A3", "B1", "C1")).toEqual(["10", "20", "108.75"]);
+    expect(await typed("A3")).toBe("=SUM(A1:A2)");
+    await goTo("A1");
+    await page.keyboard.type("9");
+    await expect
+      .poll(() => inPage<string>(page, `document.querySelector(".sg-toast:not([hidden])")?.textContent ?? ""`))
+      .toBe("Read only. Turn on the pencil to edit.");
+    expect(await shown("A1")).toEqual(["7"]);
+    expect((await file())[0][0]).toBe("7");
+  });
+});
+
+journey("the Spreadsheet template served as it is, on a plain server", () => {
+  const SITE = "https://site.example/";
+
+  test("the grid shows and works out a formula from real keys; the change is in the page's table, and a line says it is not saved; at a phone's width the formula bar is under the grid", async ({
+    tab,
+  }) => {
+    const page = tab.page;
+    await servedAsItIs(page, s, SITE);
+    const url = `${SITE}spreadsheet/index.html`;
+    await page.goto(url);
+    await expect.poll(() => page.evaluate(() => document.querySelector<HTMLElement>(".sg")?.dataset.view)).toBe("desk");
+    await pressOn(page, ".sg-name");
+    await page.keyboard.type("A1");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("4");
+    await page.keyboard.press("Tab");
+    await page.keyboard.type("=a1*2+with_tax(100)");
+    await page.keyboard.press("Enter");
+    const cells = () =>
+      page.evaluate(() => ({
+        shown: [...document.querySelectorAll(".sg-c")].map((c) => c.textContent),
+        // (The cells with content: the table has empty ones around them.)
+        table: [...document.querySelectorAll("table.sheet td")].map((c) => c.textContent).filter(Boolean),
+        status: document.querySelector(".sg-status")?.textContent,
+      }));
+    await expect.poll(cells).toEqual({
+      shown: ["4", "116.75"],
+      table: ["4", "=A1*2+WITH_TAX(100)"],
+      status: "Not saved: this page is on a plain server.",
+    });
+    // The look is Erga's, from the same shared files: its tokens, and its typeface loaded.
+    expect(await page.evaluate(() => getComputedStyle(document.querySelector(".sg-active")!).borderTopColor)).toBe("rgb(59, 124, 240)");
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          document.fonts.ready.then(() => [...document.fonts].some((f) => /Erga Inter/.test(f.family) && f.status == "loaded"))
+        )
+      )
+      .toBe(true);
+    // A phone's width: the bar is under the grid, and nothing is wider than the window.
+    const size = page.viewportSize()!;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect.poll(() => page.evaluate(() => document.querySelector<HTMLElement>(".sg")?.dataset.view)).toBe("phone");
+    expect(
+      await page.evaluate(() => {
+        const top = (c: string) => document.querySelector(c)!.getBoundingClientRect().top;
+        return [top(".sg-bar") > top(".sg-scroll"), document.documentElement.scrollWidth <= innerWidth];
+      })
+    ).toEqual([true, true]);
+    await page.setViewportSize(size);
+  });
+});

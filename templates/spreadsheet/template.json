@@ -1,0 +1,6 @@
+{
+  "id": "spreadsheet",
+  "name": "Spreadsheet",
+  "description": "A grid with formulas, and functions you write in JavaScript.",
+  "order": 4.5
+}

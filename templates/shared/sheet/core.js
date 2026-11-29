@@ -1,0 +1,269 @@
+// sheet/core.js: the values and references of a sheet's formulas (formula.js works them out, sheet.js shows them). A cell's value is a
+// number, a text, true or false, null (empty) or an error ({ err: "#DIV/0!" }). A date is a number: the days since
+// 1899-12-30, as in Excel. A typed number keeps its look ("$4.50", "15%", "2026-11-28"): `literal` gives its value and
+// that look, and `format` writes a formula's result with the look of the cells it reads.
+
+export const MAX_ROWS = 100000;
+export const MAX_COLS = 702; // A to ZZ
+/** A cell's key in a sheet's map. */
+export const K = (r, c) => r * 1024 + c;
+export const rowOf = (k) => Math.floor(k / 1024);
+export const colOf = (k) => k % 1024;
+
+export const E = (err, why) => ({ err, why });
+export const isErr = (v) => v != null && typeof v == "object" && !Array.isArray(v) && "err" in v;
+/** The value of a cell that waits for an answer (a custom function's Promise). */
+export const PENDING = Object.freeze({ err: "…", pending: true, why: "Waiting for an answer." });
+export const isFormula = (raw) => typeof raw == "string" && raw.length > 1 && raw[0] == "=";
+
+export function colName(c) {
+  let s = "";
+  for (let n = c + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
+  return s;
+}
+export function colIndex(name) {
+  let n = 0;
+  for (const ch of name.toUpperCase()) n = n * 26 + ch.charCodeAt(0) - 64;
+  return n - 1;
+}
+export const a1 = (r, c) => colName(c) + (r + 1);
+
+// ------------------------------------------------------------------ dates
+
+const DAY = 864e5;
+export const serial = (y, m, d) => Math.round(Date.UTC(y, m - 1, d) / DAY) + 25569;
+export const dateOf = (n) => new Date(Math.round((n - 25569) * DAY));
+const two = (n) => String(n).padStart(2, "0");
+export function dateText(n, style) {
+  const d = dateOf(Math.round(n));
+  if (Number.isNaN(d.getTime())) return String(n);
+  const y = d.getUTCFullYear(),
+    m = d.getUTCMonth() + 1,
+    day = d.getUTCDate();
+  return style == "mdy" ? `${m}/${day}/${y}` : `${y}-${two(m)}-${two(day)}`;
+}
+function dateFrom(y, m, d) {
+  const n = serial(y, m, d),
+    back = dateOf(n);
+  return back.getUTCFullYear() == y && back.getUTCMonth() == m - 1 && back.getUTCDate() == d ? n : null;
+}
+
+// ------------------------------------------------------------------ what was typed
+
+const NUMBER = /^([-+]?)\s*([$€£¥]?)\s*([-+]?)(\d{1,3}(?:,\d{3})+|\d*)(\.\d*)?(?:[eE]([-+]?\d{1,3}))?\s*(%?)$/;
+const ISO = /^(\d{4})-(\d{1,2})-(\d{1,2})$/;
+const MDY = /^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/;
+const LITERALS = new Map();
+
+/** A typed text's value and look: { v, f }. f is null for plain numbers and for all that is not a number. */
+export function literal(raw) {
+  let out = LITERALS.get(raw);
+  if (out) return out;
+  out = readLiteral(raw);
+  if (LITERALS.size > 20000) LITERALS.clear();
+  LITERALS.set(raw, out);
+  return out;
+}
+function readLiteral(raw) {
+  if (raw[0] == "'") return { v: raw.slice(1), f: null };
+  const s = raw.trim();
+  if (!s) return { v: null, f: null };
+  const m = NUMBER.exec(s);
+  if (m && /\d/.test(m[4] + (m[5] ?? "")) && !(m[1] && m[3])) {
+    const n = Number(m[4].replace(/,/g, "") + (m[5] && m[5].length > 1 ? m[5] : "") + (m[6] ? "e" + m[6] : ""));
+    if (Number.isFinite(n)) {
+      const v = (m[1] == "-" || m[3] == "-" ? -n : n) / (m[7] ? 100 : 1);
+      const dec = m[5] ? m[5].length - 1 : 0,
+        sep = m[4].includes(",");
+      const f = m[7] ? { k: "pct", dec } : m[2] ? { k: "cur", sym: m[2], dec, sep: true } : sep ? { k: "num", dec, sep } : null;
+      return { v, f };
+    }
+  }
+  let d = ISO.exec(s);
+  if (d) {
+    const n = dateFrom(+d[1], +d[2], +d[3]);
+    if (n != null) return { v: n, f: { k: "date", style: "iso" } };
+  }
+  d = MDY.exec(s);
+  if (d) {
+    const y = d[3].length == 2 ? +d[3] + (+d[3] < 50 ? 2000 : 1900) : +d[3];
+    const n = dateFrom(y, +d[1], +d[2]);
+    if (n != null) return { v: n, f: { k: "date", style: "mdy" } };
+  }
+  if (/^true$/i.test(s)) return { v: true, f: null };
+  if (/^false$/i.test(s)) return { v: false, f: null };
+  return { v: raw, f: null };
+}
+
+// ------------------------------------------------------------------ how a value reads
+
+/** A number with no look of its own: whole as it is, else ten digits that count. */
+const plain = (v) => (Number.isInteger(v) ? String(v) : String(+v.toPrecision(10)));
+
+/** A value as a text, for a formula (A1 & "x") and for a cell with no look. */
+export function text(v) {
+  if (v == null) return "";
+  if (v === true) return "TRUE";
+  if (v === false) return "FALSE";
+  if (isErr(v)) return v.err;
+  return typeof v == "number" ? plain(v) : String(v);
+}
+
+/** A value as a number, or the error it is; a text counts if it reads as a number ("5", "$4.50"). */
+export function num(v) {
+  if (v == null || v === "") return 0;
+  if (typeof v == "number") return v;
+  if (typeof v == "boolean") return +v;
+  if (isErr(v)) return v;
+  const n = literal(String(v)).v;
+  return typeof n == "number" ? n : E("#VALUE!", `"${v}" is not a number.`);
+}
+
+/** A value as a cell shows it, with a look (literal's f): money, percent, thousands, a date. */
+export function format(v, f) {
+  if (typeof v != "number" || !f || f.k == "plain") return text(v);
+  if (!Number.isFinite(v)) return "#NUM!";
+  if (f.k == "date") return Math.abs(v - Math.round(v)) < 1e-9 && v > -657435 && v < 2958466 ? dateText(v, f.style) : plain(v);
+  const n = f.k == "pct" ? v * 100 : v;
+  const whole = Math.abs(n - Math.round(n)) < 1e-9;
+  const max = f.dec || (whole ? 0 : 2);
+  // (Rounded as a person does: 0.675 is 0.68, though the computer holds 0.67499…. Money with cents shows both: $1,650.50.)
+  const digits = (Math.round(+(Math.abs(n) * 10 ** max).toPrecision(12)) / 10 ** max).toLocaleString("en-US", {
+    minimumFractionDigits: f.dec || (f.k == "cur" && !whole ? 2 : 0),
+    maximumFractionDigits: max,
+    useGrouping: !!f.sep,
+  });
+  const neg = n < 0 && /[1-9]/.test(digits) ? "-" : "";
+  return f.k == "pct" ? neg + digits + "%" : neg + (f.sym ?? "") + digits;
+}
+
+// ------------------------------------------------------------------ references
+
+// (Columns go to ZZ: a longer name, as AMK1, is no cell.)
+const CELL = "\\$?[A-Za-z]{1,2}\\$?[1-9]\\d{0,5}";
+const AREA = `${CELL}(?::${CELL})?|\\$?[A-Za-z]{1,2}:\\$?[A-Za-z]{1,2}|\\$?[1-9]\\d{0,5}:\\$?[1-9]\\d{0,5}`;
+const SHEET = "'(?:[^']|'')+'!|[A-Za-z_][A-Za-z0-9_.]*!";
+/** A reference in a formula's text: an optional sheet ("Prices!", "'My sheet'!"), then a cell, a range, columns or rows. */
+export const REF_SRC = `(${SHEET})?(${AREA})(?![A-Za-z0-9_.(!$])`;
+/** Splits a formula's text: a text in quotes, a reference (groups 1 and 2), a name, a number, or one other character. */
+const scan = () => new RegExp(`"(?:[^"]|"")*"?|${REF_SRC}|[A-Za-z_][A-Za-z0-9_.]*|\\d+(?:\\.\\d*)?(?:[eE][-+]?\\d+)?|[^]`, "g");
+
+const SIMPLE_NAME = /^[A-Za-z_][A-Za-z0-9_.]*$/;
+/** A sheet's name as a formula writes it before "!". */
+export const sheetRef = (name) => (SIMPLE_NAME.test(name) ? name : `'${name.replace(/'/g, "''")}'`) + "!";
+
+function parsePart(s) {
+  const m = /^(\$?)([A-Za-z]*)(\$?)(\d*)$/.exec(s);
+  const c = m[2] ? colIndex(m[2]) : null,
+    r = m[4] ? +m[4] - 1 : null;
+  return { c, r, ac: c != null && !!m[1], ar: r != null && !!(c != null ? m[3] : m[1] || m[3]) };
+}
+/** A reference's parts: its sheet (null: the formula's own), and one corner or two, each a column, a row or both. */
+export function parseArea(sheetText, area) {
+  const quoted = sheetText?.[0] == "'";
+  const sheet = sheetText ? (quoted ? sheetText.slice(1, -2).replace(/''/g, "'") : sheetText.slice(0, -1)) : null;
+  const [a, b] = area.split(":");
+  return { sheet, a: parsePart(a), b: b == null ? null : parsePart(b) };
+}
+const partText = (p) => (p.ac ? "$" : "") + (p.c == null ? "" : colName(p.c)) + (p.ar ? "$" : "") + (p.r == null ? "" : p.r + 1);
+export const areaText = (p) => (p.sheet == null ? "" : sheetRef(p.sheet)) + partText(p.a) + (p.b ? ":" + partText(p.b) : "");
+
+/** The cells a reference names: { r1, c1, r2, c2 }, open (whole columns or rows: it ends where the sheet's content ends). */
+export function boxOf(p) {
+  const b = p.b ?? p.a;
+  const open = p.a.r == null || p.a.c == null;
+  const r1 = p.a.r ?? 0,
+    r2 = b.r ?? MAX_ROWS - 1,
+    c1 = p.a.c ?? 0,
+    c2 = b.c ?? MAX_COLS - 1;
+  return { r1: Math.min(r1, r2), c1: Math.min(c1, c2), r2: Math.max(r1, r2), c2: Math.max(c1, c2), open };
+}
+
+/** A formula's text with each reference rewritten: `f(parts, text)` answers the new text, or nothing to keep it. */
+export function mapRefs(src, f) {
+  return src.replace(scan(), (m, sheet, area) => (area == null ? m : (f(parseArea(sheet, area), m) ?? m)));
+}
+
+/** Each reference in a formula's text: where it is (from, to) and its parts. */
+export function refsIn(src) {
+  const out = [],
+    re = scan();
+  for (let m = re.exec(src); m; m = re.exec(src))
+    if (m[2] != null) out.push({ from: m.index, to: m.index + m[0].length, p: parseArea(m[1], m[2]) });
+  return out;
+}
+
+/** A formula moved by rows and columns: each reference moves with it, except the parts held by $. */
+export function shifted(raw, dr, dc) {
+  if (!isFormula(raw) || (!dr && !dc)) return raw;
+  return mapRefs(raw, (p) => {
+    const move = (q) => {
+      const r = q.r == null || q.ar ? q.r : q.r + dr,
+        c = q.c == null || q.ac ? q.c : q.c + dc;
+      return (r != null && (r < 0 || r >= MAX_ROWS)) || (c != null && (c < 0 || c >= MAX_COLS)) ? null : { ...q, r, c };
+    };
+    const a = move(p.a),
+      b = p.b ? move(p.b) : null;
+    return a && (!p.b || b) ? areaText({ sheet: p.sheet, a, b }) : "#REF!";
+  });
+}
+
+/**
+ * A formula after a block of cells moved (a cut, then its paste): each reference to cells that are all in the block
+ * names their new place. `home`: the sheet of the formula's cell before the move, `now`: after it (names). `from`: the
+ * block ({ name, r1, c1, r2, c2 }), `to`: its new sheet's name, (dr, dc): how far it went. A reference that stays
+ * names its sheet, if the formula left that sheet.
+ */
+export function movedRefs(raw, home, now, from, to, dr, dc) {
+  if (!isFormula(raw)) return raw;
+  const same = (a, b) => a.toLowerCase() == b.toLowerCase();
+  return mapRefs(raw, (p) => {
+    const b = boxOf(p);
+    const inside = same(p.sheet ?? home, from.name) && !b.open && b.r1 >= from.r1 && b.r2 <= from.r2 && b.c1 >= from.c1 && b.c2 <= from.c2;
+    if (!inside) return p.sheet == null && !same(home, now) ? areaText({ ...p, sheet: home }) : undefined;
+    const move = (q) => ({ ...q, r: q.r + dr, c: q.c + dc });
+    return areaText({ sheet: same(to, now) ? null : to, a: move(p.a), b: p.b ? move(p.b) : null });
+  });
+}
+
+const TWICE = new RegExp(`(${SHEET})(${CELL}):\\1(${CELL})(?![A-Za-z0-9_.(!$])`, "g");
+/** A range that names its sheet at both ends (Prices!A1:Prices!B2) names it one time (Prices!A1:B2). */
+export const oneSheet = (src) => (src.includes("!") ? src.replace(TWICE, "$1$2:$3") : src);
+
+/** Whether a cell shows bold: its style says so, or it is a <th> that no style makes normal. */
+export const isBold = (cell) =>
+  !!cell && (/font-weight\s*:\s*(bold|[6-9]00)/i.test(cell.s) || (!!cell.h && !/font-weight\s*:\s*(normal|[1-5]00)/i.test(cell.s)));
+
+/** A formula as the sheet keeps it: names and references in capitals, an open text and each open bracket closed. */
+export function tidy(raw) {
+  if (!isFormula(raw)) return raw.trim();
+  raw = oneSheet(raw);
+  let open = 0,
+    quote = false;
+  const s = raw.replace(scan(), (m, sheet, area) => {
+    if (m[0] == '"') {
+      quote = m.length < 2 || m.at(-1) != '"' || (m.match(/"/g).length & 1) == 1;
+      return m;
+    }
+    if (area != null) return (sheet ?? "") + area.toUpperCase();
+    if (m == "(") open++;
+    else if (m == ")") open--;
+    return /^[A-Za-z_]/.test(m) ? m.toUpperCase() : m;
+  });
+  return s.trimEnd() + (quote ? '"' : "") + ")".repeat(Math.max(0, open));
+}
+
+/** The reference at a place in a formula's text with its $ turned one step: A1, $A$1, A$1, $A1. Null if none is there. */
+export function cycleAbs(src, at) {
+  const hit = refsIn(src).findLast((x) => x.from <= at && at <= x.to);
+  if (!hit) return null;
+  const step = (q) => {
+    if (q.c == null) return { ...q, ar: !q.ar };
+    if (q.r == null) return { ...q, ac: !q.ac };
+    const n = (q.ac && q.ar ? 1 : !q.ac && q.ar ? 2 : q.ac && !q.ar ? 3 : 0) + 0;
+    return { ...q, ac: n == 0 || n == 2, ar: n == 0 || n == 1 };
+  };
+  const p = hit.p,
+    next = areaText({ sheet: p.sheet, a: step(p.a), b: p.b ? step(p.b) : null });
+  return { text: src.slice(0, hit.from) + next + src.slice(hit.to), from: hit.from, to: hit.from + next.length };
+}

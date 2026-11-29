@@ -243,6 +243,19 @@ page's `<style>`. People draw on it by hand with the page's own edits
 them). Use them too (`call_edit`): one call adds a whole diagram, and you
 place the boxes, not the lines.
 
+A spreadsheet from the `spreadsheet` template holds one
+`<table class="sheet" data-name="Sheet1">` for each sheet. Each `<td>` holds
+what was typed: a value, or a formula (`=SUM(B2:B9)`). A result is never in
+the file: the grid (`/erga/sheet.js`) works it out and draws the tables. The
+empty cells around the content stay, and a cell's text can follow a mark of
+its last edit (`<!--2-->`), which goes by itself: so two people's edits at
+one time merge. Its
+edits are the page's own API (`api.js`; `document_api` lists them:
+`set_cells`, `insert_rows`, `add_sheet` and more). Use them, not the
+source. `functions.js` is the document's own: each function that it exports
+works in every cell (`=WITH_TAX(B2)`). To read results, run
+`sheet.values("Sheet1!A1:D9")` in the page (`eval_in_page`).
+
 An image that a user drops on a deck, a talk or a canvas goes in by the
 page's own edit `add_image` (`api.js`; `read` with op `document_api` lists
 it): on a slide under its text (or on a new slide), in a talk at a point of

@@ -90,6 +90,7 @@ test("the New menu's templates are the folders of templates/ that say what they 
     ["canvas-slides", "canvas-slides"],
     ["canvas", "canvas"],
     ["project", "project"],
+    ["spreadsheet", "spreadsheet"],
     ["typst", "typst"],
     ["latex", "latex"],
   ]);

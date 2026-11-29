@@ -339,6 +339,11 @@ const FILE_OPERATIONS: DocumentOperation[] = [
       }
       if (!library)
         throw new Error(`${path}'s API${own ? `, ${own.name},` : ""} has no edit named "${p.edit}": document_api lists its edits.`);
+      // (A page with edits of its own: a wrong name gets those, not only erga/text's.)
+      if (own && !library.edits.some((e) => e.name == p.edit))
+        throw new Error(
+          `${path} has no edit named "${p.edit}". ${own.name}'s edits: ${own.edits.map((e) => e.name).join(", ")}. document_api lists them, and erga/text's.`
+        );
       const r = library.apply(html, path, p.edit, p.input);
       if ("refused" in r) throw new Error(r.refused);
       if (!r.changes.length) return text(r.done);

@@ -124,6 +124,28 @@ function attrsOf(src: string, el: ElementNode): Map<string, string> {
 const elementsOf = (el: ElementNode) => el.children.filter((c): c is ElementNode => c.kind == "element");
 const parentOf = (el: ElementNode) => (el.parent && el.parent.tag != "#root" ? el.parent : null);
 
+/**
+ * An element's place among its parent's elements (k of n) and among those of its tag (kt of nt). Kept for all of a
+ * parent's elements at the first ask: a selector for each row of a long table then counts the rows one time, not one
+ * time for each row.
+ */
+const places = new WeakMap<ElementNode, { k: number; n: number; kt: number; nt: number }>();
+function placeOf(el: ElementNode) {
+  const known = places.get(el);
+  if (known) return known;
+  const siblings = el.parent ? elementsOf(el.parent) : [el];
+  const count = new Map<string, number>();
+  const made = siblings.map((x, i) => {
+    count.set(x.tag, (count.get(x.tag) ?? 0) + 1);
+    return { k: i + 1, n: siblings.length, kt: count.get(x.tag)!, nt: 0 };
+  });
+  siblings.forEach((x, i) => {
+    made[i].nt = count.get(x.tag)!;
+    places.set(x, made[i]);
+  });
+  return places.get(el)!;
+}
+
 function compoundMatches(src: string, el: ElementNode, c: Compound): boolean {
   if (c.tag && el.tag != c.tag) return false;
   if (c.id != null || c.classes.length || c.attrs.length) {
@@ -144,10 +166,7 @@ function compoundMatches(src: string, el: ElementNode, c: Compound): boolean {
     }
   }
   if (c.pseudos.length) {
-    const siblings = el.parent ? elementsOf(el.parent) : [el];
-    const same = siblings.filter((x) => x.tag == el.tag);
-    const k = siblings.indexOf(el) + 1,
-      kt = same.indexOf(el) + 1;
+    const { k, n, kt, nt } = placeOf(el);
     for (const p of c.pseudos) {
       const ok =
         "a" in p
@@ -155,14 +174,14 @@ function compoundMatches(src: string, el: ElementNode, c: Compound): boolean {
           : p.kind == "first-child"
             ? k == 1
             : p.kind == "last-child"
-              ? k == siblings.length
+              ? k == n
               : p.kind == "only-child"
-                ? siblings.length == 1
+                ? n == 1
                 : p.kind == "first-of-type"
                   ? kt == 1
                   : p.kind == "last-of-type"
-                    ? kt == same.length
-                    : same.length == 1;
+                    ? kt == nt
+                    : nt == 1;
       if (!ok) return false;
     }
   }
@@ -183,8 +202,11 @@ function matches(src: string, el: ElementNode, parts: Part[], i: number): boolea
   return before.slice(0, k).some((s) => matches(src, s, parts, i - 1));
 }
 
-/** Every element of the source the selector matches, in source order; or why the selector isn't one this can find. */
-export function selectInSource(src: string, selector: string): ElementNode[] | string {
+/**
+ * Every element of the source the selector matches, in source order; or why the selector isn't one this can find.
+ * `root`: the source as it is parsed already (a caller with many selectors parses one time).
+ */
+export function selectInSource(src: string, selector: string, root = parseHtml(src)): ElementNode[] | string {
   const parts = parseSelector(selector);
   if (typeof parts == "string") return parts;
   const out: ElementNode[] = [];
@@ -194,7 +216,7 @@ export function selectInSource(src: string, selector: string): ElementNode[] | s
       walk(c);
     }
   };
-  walk(parseHtml(src));
+  walk(root);
   return out;
 }
 

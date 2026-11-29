@@ -15,6 +15,9 @@
 //   replaces;
 // - the result has no more unclosed elements than before.
 //
+// A replaced element changes only where its new HTML differs, by whole tags and whole texts (least): two people's
+// replaces of one element merge, and the element is not there two times.
+//
 // New HTML is indented to match the code around it. All of it is pure.
 
 import { escapeAttr, escapeRe } from "./html";
@@ -229,20 +232,12 @@ export function planPageOps(src: string, ops: unknown): Planned | { error: strin
   try {
     if (!Array.isArray(ops) || !ops.length) refuse('an edit answers a list of operations, e.g. [{ op: "remove", el: "#old" }]');
     const root = M.parseHtml(src);
-    const byStart = new Map<number, M.ElementNode>();
-    const index = (e: M.ElementNode) => {
-      for (const c of elements(e)) {
-        byStart.set(c.from, c);
-        index(c);
-      }
-    };
-    index(root);
     const named = (sel: unknown, what: string): M.ElementNode | null => {
       if (typeof sel != "string" || !sel.trim()) return refuse(`${what} is named by a CSS selector (a string)`);
-      const found = selectInSource(src, sel);
+      const found = selectInSource(src, sel, root);
       if (typeof found == "string") return refuse(`${what}: ${found}`);
       if (found.length != 1) return refuse(`${what}, "${sel}", matches ${found.length} elements of the source: name one`);
-      return byStart.get(found[0].from) ?? null;
+      return found[0];
     };
     const resolved = (ops as Record<string, unknown>[]).map((op, i) => {
       if (!op || typeof op != "object") return op;
@@ -329,13 +324,143 @@ function plan(src: string, root: M.ElementNode, ops: PageOp<M.ElementNode | null
     for (let k = 1; k < sorted.length; k++) if (sorted[k].from < sorted[k - 1].to) refuse("two edits change the same part of the source");
     const next = applyChanges(src, changes);
     if (unclosed(next, M.parseHtml(next)) > unclosed(src, root)) refuse("the edits would leave an element unclosed");
-    const out: Planned = { changes: changes.filter((c) => c.from != c.to || c.insert) };
+    const out: Planned = { changes: changes.flatMap((c) => least(src, c)).filter((c) => c.from != c.to || c.insert) };
     if (asked.caret) out.caret = { at: caretAt(src, changes, moved, asked.caret), select: asked.caret.select };
     return out;
   } catch (e) {
     if (e instanceof Refused) return { error: e.message };
     throw e;
   }
+}
+
+/** HTML as its tags and the texts between them, in order. */
+const tokens = (html: string) => html.match(/<[^>]*>?|[^<]+/g) ?? [];
+/** Whether a run of tokens holds whole elements only: each end tag closes a start tag of the run, and none stays open. */
+function whole(run: string[]): boolean {
+  let depth = 0;
+  for (const tok of run) {
+    const tag = /^<(\/?)([a-z][^\s/>]*)/i.exec(tok);
+    if (!tag || VOID.has(tag[2].toLowerCase()) || tok.endsWith("/>")) continue;
+    depth += tag[1] ? -1 : 1;
+    if (depth < 0) return false;
+  }
+  return depth == 0;
+}
+
+/** The most tags and texts that may differ before a replaced element is written again whole (the search grows with it). */
+const MAX_DIFF = 1000;
+
+/**
+ * A replaced element as the least changes: only the tags and the texts that differ are written, each one whole. So
+ * two people who replace one element at one time (two cells of one table's row) change it together, and the whole
+ * element, written two times, is not there two times. A text is never changed in part: two texts for one place stay
+ * both, the one after the other.
+ *
+ * Myers' search for the shortest list of differences, over the tokens between the same start and end. Where new
+ * tokens fit at more than one place (a new row among rows), they go where they are whole elements: a change that
+ * began with another element's end tag would break the page when that element goes at the same time.
+ */
+function least(src: string, c: Change): Change[] {
+  if (c.from == c.to || !c.insert) return [c];
+  const a = tokens(src.slice(c.from, c.to)),
+    b = tokens(c.insert);
+  let start = 0,
+    end = 0;
+  while (start < a.length && start < b.length && a[start] == b[start]) start++;
+  while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] == b[b.length - 1 - end]) end++;
+  const n = a.length - start - end,
+    m = b.length - start - end;
+  /** The tokens of `a` that go, and those of `b` that come. */
+  const gone = new Array<boolean>(a.length).fill(false),
+    come = new Array<boolean>(b.length).fill(false);
+  const all = () => {
+    gone.fill(true, start, start + n);
+    come.fill(true, start, start + m);
+  };
+  if (!n || !m) all();
+  else {
+    // The furthest place on each diagonal (k = x - y, kept at k + off), for each count of differences; then the path back.
+    const max = Math.min(n + m, MAX_DIFF),
+      off = max + 1,
+      v = new Int32Array(2 * max + 3),
+      trace: Int32Array[] = [];
+    let found = -1;
+    for (let d = 0; d <= max && found < 0; d++) {
+      for (let k = -d; k <= d; k += 2) {
+        let x = k == -d || (k != d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1,
+          y = x - k;
+        while (x < n && y < m && a[start + x] == b[start + y]) {
+          x++;
+          y++;
+        }
+        v[off + k] = x;
+        if (x >= n && y >= m) found = d;
+      }
+      trace.push(v.slice(off - d, off + d + 1));
+    }
+    if (found < 0) all();
+    for (let d = found, x = n, y = m; d > 0; d--) {
+      const prev = trace[d - 1],
+        at = (k: number) => prev[k + d - 1],
+        k = x - y;
+      const down = k == -d || (k != d && at(k - 1) < at(k + 1));
+      const px = at(down ? k + 1 : k - 1),
+        py = px - (down ? k + 1 : k - 1);
+      if (down) come[start + py] = true;
+      else gone[start + px] = true;
+      x = px;
+      y = py;
+    }
+  }
+  /**
+   * A run of tokens that only come (or only go) moves to where it holds whole elements: as far back as it fits, then
+   * forward until it does. `list`, `on`: the tokens and their marks; (i, j): the run.
+   */
+  const settle = (list: string[], on: boolean[], i: number, j: number): void => {
+    if (whole(list.slice(i, j))) return;
+    let from = i,
+      to = j;
+    while (from > 0 && !on[from - 1] && list[from - 1] == list[to - 1]) {
+      on[--to] = false;
+      on[--from] = true;
+    }
+    while (!whole(list.slice(from, to)) && to < list.length && !on[to] && list[to] == list[from]) {
+      on[from++] = false;
+      on[to++] = true;
+    }
+    if (whole(list.slice(from, to))) return;
+    // (It fits nowhere as whole elements: it stays where it was.)
+    on.fill(false, from, to);
+    on.fill(true, i, j);
+  };
+  /** The runs of tokens that differ, in order: a[i..i2) goes and b[j..j2) comes. */
+  const runs = () => {
+    const list: [number, number, number, number][] = [];
+    for (let i = 0, j = 0; i < a.length || j < b.length; ) {
+      if (i < a.length && j < b.length && !gone[i] && !come[j]) {
+        i++;
+        j++;
+        continue;
+      }
+      let i2 = i,
+        j2 = j;
+      while (i2 < a.length && gone[i2]) i2++;
+      while (j2 < b.length && come[j2]) j2++;
+      list.push([i, i2, j, j2]);
+      i = i2;
+      j = j2;
+    }
+    return list;
+  };
+  // (From the last run to the first: a run that moves leaves the ones before it where they are.)
+  for (const [i, i2, j, j2] of runs().reverse()) {
+    if (i2 == i) settle(b, come, j, j2);
+    else if (j2 == j) settle(a, gone, i, i2);
+  }
+  /** The source offset of each token of `a`, and the end. */
+  const at = [c.from];
+  for (const tok of a) at.push(at.at(-1)! + tok.length);
+  return runs().map(([i, i2, j, j2]) => ({ from: at[i], to: at[i2], insert: b.slice(j, j2).join("") }));
 }
 
 /**

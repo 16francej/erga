@@ -57,6 +57,29 @@ describe("a page's operations", () => {
     );
   });
 
+  test("a replaced element changes only where its new HTML differs, by whole tags and texts: two people's replaces of it merge", () => {
+    const changes = (html: string, el = "#note") => {
+      const plan = planPageOps(page, [{ op: "replace", el, html }]);
+      return "error" in plan ? plan.error : plan.changes;
+    };
+    const at = page.indexOf("Note"),
+      p = page.indexOf("<p id");
+    // A text that differs is written whole, never in part; a tag too. The same HTML again is no change.
+    expect(changes(`<p id="note">Note!</p>`)).toEqual([{ from: at, to: at + 4, insert: "Note!" }]);
+    expect(changes(`<p id="note" class="x">Note</p>`)).toEqual([{ from: p, to: at, insert: `<p id="note" class="x">` }]);
+    expect(changes(`<p id="note">Note</p>`)).toEqual([]);
+    // A large element with two small differences: two small changes, and what is between them stays.
+    const list = page.slice(page.indexOf("<ul"), page.indexOf("</ul>") + 5);
+    const two = changes(list.replace("Front", "Back").replace("</li>\n  </ul>", "</li>\n    <li>New</li>\n  </ul>"), "ul");
+    expect(two).toEqual([
+      { from: page.indexOf("Front"), to: page.indexOf("Front") + 5, insert: "Back" },
+      { from: page.indexOf("</li>\n  </ul>") + 5, to: page.indexOf("</li>\n  </ul>") + 5, insert: "\n    <li>New</li>" },
+    ]);
+    // Two people replace the element at one time, each from the same source: one element, with the two texts.
+    const both = applyChanges(page, [...(changes(`<p id="note">A</p>`) as []), ...(changes(`<p id="note">B</p>`) as [])]);
+    expect(both).toContain(`<p id="note">AB</p><img`);
+  });
+
   test("removes, moves and replaces whole elements; sets and removes attributes; several are one change", () => {
     expect(run([{ op: "remove", el: LI1 }])).not.toContain("Front");
     const moved = run([{ op: "move", el: LI2, before: LI1 }]);
