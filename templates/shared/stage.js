@@ -11,7 +11,9 @@
 //
 // The page gives the layers that move together (each with transform-origin: 0 0), and gets the gestures (a drag, two
 // fingers, the wheel, Ctrl and the wheel, Safari's own pinch), the places (toWorld, toScreen) and the moves (fit,
-// glide, open). The camera is { x, y, s }: a point of the surface shows at x * s + cam.x in the window.
+// glide, open). The camera is { x, y, s, r }: a point of the surface shows at x * s + cam.x in the window, and r
+// turns the camera by that many degrees about the middle of the view (0, or none: no turn), so that a thing on the
+// surface with rotate: r shows level. turn(x, y, degrees) turns a point as CSS rotate() does.
 //
 //   createStage(layers, { ignore, least, most, address, whole })
 //     ignore(event)    a press or a scroll that is not the surface's (a control, a field)
@@ -30,6 +32,16 @@
 // the class "stage-pan" (for a cursor).
 
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+/** (x, y) turned by `deg` degrees, as CSS rotate() turns it. */
+export function turn(x, y, deg) {
+  if (!deg) return { x, y };
+  const a = (deg * Math.PI) / 180,
+    c = Math.cos(a),
+    n = Math.sin(a);
+  return { x: x * c - y * n, y: x * n + y * c };
+}
+/** The shortest turn from angle `a` to angle `b`, in degrees. */
+const swing = (a, b) => ((((b - a + 180) % 360) + 360) % 360) - 180;
 const ADDRESS = /^#@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(\d+(?:\.\d+)?)$/;
 
 /**
@@ -42,7 +54,7 @@ export function createStage(layers, o = {}) {
     addressed = o.address !== false,
     html = document.documentElement;
   /** A point of the surface shows at x * s + cam.x in the window. */
-  let cam = { x: 0, y: 0, s: 1 },
+  let cam = { x: 0, y: 0, s: 1, r: 0 },
     inset = { top: 0, right: 0, bottom: 0, left: 0 },
     size = { w: innerWidth, h: innerHeight },
     run = 0,
@@ -58,7 +70,17 @@ export function createStage(layers, o = {}) {
     // (Whole px at 100%, so text stays sharp.)
     const x = cam.s == 1 ? Math.round(cam.x) : cam.x,
       y = cam.s == 1 ? Math.round(cam.y) : cam.y;
-    for (const l of layers) l.style.transform = `translate(${x}px, ${y}px) scale(${cam.s})`;
+    // (A turned camera turns about the middle of the view.)
+    const v = cam.r ? view() : null,
+      about = v ? `translate(${v.cx}px, ${v.cy}px) rotate(${-cam.r}deg) translate(${-v.cx}px, ${-v.cy}px) ` : "";
+    for (const l of layers) l.style.transform = `${about}translate(${x}px, ${y}px) scale(${cam.s})`;
+  };
+  /** A point of the window as it is before the camera's turn (`way` 1), or after it (`way` -1). */
+  const about = (p, c, way) => {
+    if (!c.r) return p;
+    const v = view(),
+      d = turn(p.x - v.cx, p.y - v.cy, way * c.r);
+    return { x: v.cx + d.x, y: v.cy + d.y };
   };
   const clamp = (s) => Math.min(most, Math.max(least, s));
 
@@ -68,11 +90,14 @@ export function createStage(layers, o = {}) {
       h = Math.max(1, innerHeight - inset.top - inset.bottom);
     return { x: inset.left, y: inset.top, w, h, cx: inset.left + w / 2, cy: inset.top + h / 2 };
   }
-  const toWorld = (p, c = cam) => ({ x: (p.x - c.x) / c.s, y: (p.y - c.y) / c.s });
-  const toScreen = (p, c = cam) => ({ x: p.x * c.s + c.x, y: p.y * c.s + c.y });
+  const toWorld = (p, c = cam) => {
+    const q = about(p, c, 1);
+    return { x: (q.x - c.x) / c.s, y: (q.y - c.y) / c.s };
+  };
+  const toScreen = (p, c = cam) => about({ x: p.x * c.s + c.x, y: p.y * c.s + c.y }, c, -1);
 
   function set(c) {
-    cam = { x: c.x, y: c.y, s: c.s };
+    cam = { x: c.x, y: c.y, s: c.s, r: c.r || 0 };
     draw();
     for (const f of heard) f(cam);
   }
@@ -103,11 +128,15 @@ export function createStage(layers, o = {}) {
     set(c);
     noteSoon();
   }
-  const panBy = (dx, dy) => place({ ...cam, x: cam.x + dx, y: cam.y + dy });
+  function panBy(dx, dy) {
+    const d = turn(dx, dy, cam.r);
+    place({ ...cam, x: cam.x + d.x, y: cam.y + d.y });
+  }
   /** Zooms k times closer; the surface's point under (px, py) stays there. */
   function zoomed(px, py, k, c = cam) {
-    const s = clamp(c.s * k);
-    return { x: px - ((px - c.x) / c.s) * s, y: py - ((py - c.y) / c.s) * s, s };
+    const s = clamp(c.s * k),
+      q = about({ x: px, y: py }, c, 1);
+    return { ...c, x: q.x - ((q.x - c.x) / c.s) * s, y: q.y - ((q.y - c.y) / c.s) * s, s };
   }
   const zoomAt = (px, py, k) => place(zoomed(px, py, k));
   /** The camera that shows a rectangle of the surface whole, in the clear part of the window. */
@@ -136,7 +165,7 @@ export function createStage(layers, o = {}) {
         k = ease(p);
       // (The zoom goes by its ratio, so the move looks even.)
       const s = from.s * (to.s / from.s) ** k;
-      set({ x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k, s });
+      set({ x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k, s, r: from.r + swing(from.r, to.r || 0) * k });
       if (p < 1) requestAnimationFrame(step);
       else (aim = null), noteSoon();
     };
@@ -236,8 +265,9 @@ export function createStage(layers, o = {}) {
       if (pointers.size < 2) return;
       const now = two();
       if (pinch.mid) {
-        const z = zoomed(pinch.mid.x, pinch.mid.y, now.dist / pinch.dist);
-        place({ ...z, x: z.x + now.mid.x - pinch.mid.x, y: z.y + now.mid.y - pinch.mid.y });
+        const z = zoomed(pinch.mid.x, pinch.mid.y, now.dist / pinch.dist),
+          d = turn(now.mid.x - pinch.mid.x, now.mid.y - pinch.mid.y, z.r);
+        place({ ...z, x: z.x + d.x, y: z.y + d.y });
       }
       pinch = now;
     } else if (handler) {

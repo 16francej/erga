@@ -25,6 +25,20 @@ export type Steps = {
   image?(i: number, size: { width: number; height: number }): unknown;
   /** The slide step i is on (from 0), for a deck whose slides build up in parts: then "3.2" is slide 3's second part. */
   slide?(i: number): unknown;
+  /**
+   * A view of all the steps (a canvas's overview): with true or false, shows it or leaves it; answers whether it shows
+   * now. The bar has a button for it.
+   */
+  overview?(on?: boolean): unknown;
+  /**
+   * Whether the page shows something other than its current step (a camera that a hand moved, the overview): back then
+   * goes to the current step, and so does forward at the last one.
+   */
+  away?(): unknown;
+  /** The shape of the steps' pictures, width / height. Without it, the window's shape. */
+  shape?(): unknown;
+  /** How many px of the window's top the page's own controls cover, under Erga's bars: the list opens under them. */
+  top?(): unknown;
 };
 
 /** The most steps Erga reads of a page. */

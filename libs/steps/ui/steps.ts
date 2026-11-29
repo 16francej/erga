@@ -1,10 +1,11 @@
-// A presentation's steps, in its own page: the bar under the page (the list, back, the step it's at, forward), and the
-// list of the steps that opens over its right side, with each step drawn small where the page draws them. The arrow keys
-// step too, except in text. A page with window.ergaSteps imports erga/steps (library.ts). It draws in a shadow root of
+// A presentation's steps, in its own page: the bar under the page (the list, back, the step it's at, forward, and the
+// overview where the page has one), and the list of the steps that opens over its right side, with each step drawn small
+// where the page draws them. The arrow keys step too, except in text. A press on the bar keeps the focus on the page. A page with window.ergaSteps imports erga/steps (library.ts). It draws in a shadow root of
 // its own on the page's <html> (an erga- element: the editor's walks and the steps' pictures pass it by), in Erga's
 // viewer (window.__ergaReader) and in a page served as it is alike. It shows the step the agent asks for
 // (window.ergaStepTo); the agent's pictures leave the bar out (client/page-tools/capture.ts). Full screen is the
-// viewer's (client/viewer/full.ts): it says when it's on, and the bar's way out asks it to leave.
+// viewer's (client/viewer/full.ts): it says when it's on, and the bar's way out asks it to leave. A page served as it
+// is has no viewer: there the bar has a button for the browser's own full screen.
 
 import type {} from "../../../client/common/reader-api";
 import type { StepShown } from "../../../shared/view-page";
@@ -26,7 +27,7 @@ const slideCount = (s: Shown) => (s.slides ? s.slides[s.count - 1] + 1 : s.count
 
 const STYLE = `
 :host { all: initial; }
-.bar, .panel { --bg: rgba(255, 255, 255, .95); --fg: #3f3f46; --soft: #8a8a94; --hover: rgba(161, 161, 169, .18);
+.bar, .panel { --bg: rgba(255, 255, 255, .95); --fg: #3f3f46; --soft: #6c6c78; --hover: rgba(161, 161, 169, .18);
   position: fixed; z-index: 2147483646; box-sizing: border-box; background: var(--bg); color: var(--fg);
   box-shadow: 0 0 0 1px rgba(0, 0, 0, .06), 0 4px 18px rgba(0, 0, 0, .14); font: 500 13px/1 "Erga Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
 .dark :is(.bar, .panel) { --bg: rgba(31, 31, 35, .95); --fg: #e4e4e9; --soft: #8f8f99; --hover: rgba(161, 161, 169, .2);
@@ -37,12 +38,15 @@ const STYLE = `
 .bar button { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 7px; background: transparent; color: inherit; cursor: pointer; }
 .bar button:hover:not(:disabled) { background: var(--hover); }
 .bar button:disabled { opacity: .3; cursor: default; }
+/* (A finger needs more room than a pointer.) */
+@media (pointer: coarse) { .bar button { width: 40px; height: 40px; } }
 :is(.bar button, .step):focus-visible { outline: 2px solid #3b7cf0; outline-offset: -2px; }
 .bar button[aria-expanded="true"] { color: #3b7cf0; }
+.bar button[aria-pressed="true"] { color: #3b7cf0; background: var(--hover); }
 .bar svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .at { min-width: 54px; padding: 0 2px; text-align: center; font-variant-numeric: tabular-nums; }
-.panel { top: calc(12px + var(--erga-inset-top, 0px)); right: calc(12px + var(--erga-inset-right, 0px)); display: flex; flex-direction: column; width: min(208px, 55vw);
-  max-height: max(80px, calc(100vh - 76px - var(--erga-inset-top, 0px))); overflow: hidden; border-radius: 12px; }
+.panel { top: calc(12px + var(--erga-inset-top, 0px) + var(--top, 0px)); right: calc(12px + var(--erga-inset-right, 0px)); display: flex; flex-direction: column; width: min(208px, 55vw);
+  max-height: max(80px, calc(100vh - 76px - var(--erga-inset-top, 0px) - var(--top, 0px))); overflow: hidden; border-radius: 12px; }
 .head { flex: none; padding: 10px 12px 2px; color: var(--soft); font-size: 12px; font-weight: 600; }
 ol { flex: 1 1 auto; min-height: 0; margin: 0; padding: 6px; list-style: none; overflow-y: auto; overscroll-behavior: contain; }
 .step { display: block; width: 100%; padding: 5px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
@@ -50,7 +54,7 @@ ol { flex: 1 1 auto; min-height: 0; margin: 0; padding: 6px; list-style: none; o
 /* The first step of a slide after another, where the page groups its steps by slide (a slide that builds up in parts). */
 .first { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--hover); }
 .pic { display: grid; place-items: center; width: 100%; aspect-ratio: var(--ar, 16 / 9); overflow: hidden; border-radius: 5px;
-  background: var(--hover); color: var(--soft); font-size: 22px; font-weight: 600; }
+  background: var(--hover); color: var(--soft); font-size: 22px; font-weight: 600; outline: 1px solid var(--hover); outline-offset: -1px; }
 .pic img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .step[aria-current="step"] .pic { outline: 2px solid #3b7cf0; outline-offset: 1px; }
 .name { display: flex; gap: 6px; margin-top: 6px; font-size: 12px; font-weight: 400; line-height: 1.3; }
@@ -62,11 +66,13 @@ ol { flex: 1 1 auto; min-height: 0; margin: 0; padding: 6px; list-style: none; o
 .plain .step[aria-current="step"] b { color: inherit; }
 /* Full screen: no list, but a way out; gone while the pointer is still. */
 .bar.full { transition: opacity 400ms ease; }
-.full .toggle, .bar:not(.full) .exit { display: none; }
+.full :is(.toggle, .enter), .bar:not(.full) .exit { display: none; }
 .full.still { opacity: 0; cursor: none; }
 /* (It moves aside with the agent's panel, on the panel's curve: once the page has started, not as it does.) */
 .bar.live:not(.full) { transition: left 560ms cubic-bezier(0.45, 0, 0.15, 1); }
-@media (prefers-reduced-motion: reduce) { .bar:is(.full, .live) { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .bar.full, .bar.live:not(.full) { transition: none; } }
+/* On paper: the page alone. */
+@media print { .bar, .panel { display: none !important; } }
 `;
 
 const svg = (d: string) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
@@ -91,17 +97,29 @@ export function mountSteps(): void {
   const host = document.createElement("erga-steps");
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML = `<style>${STYLE}</style><div class="c">
-<div class="bar" hidden>
+<div class="bar" role="navigation" aria-label="Steps" hidden>
 <button type="button" class="toggle" aria-label="Steps" aria-expanded="false">${svg("M5 6.5h14M5 12h14M5 17.5h14")}</button>
 <button type="button" class="back" aria-label="Back">${svg("M14.5 6.5L9 12l5.5 5.5")}</button>
 <span class="at" aria-live="polite"></span>
 <button type="button" class="next" aria-label="Forward">${svg("M9.5 6.5L15 12l-5.5 5.5")}</button>
+<button type="button" class="over" aria-label="Overview" title="Overview" aria-pressed="false" hidden>${svg("M4.75 6.25h14.5v11.5H4.75zM9.5 10h5v4h-5z")}</button>
+<button type="button" class="enter" aria-label="Full screen" title="Full screen" hidden>${svg(
+    "M4.75 9.25v-3.5a1 1 0 0 1 1-1h3.5M14.75 4.75h3.5a1 1 0 0 1 1 1v3.5M19.25 14.75v3.5a1 1 0 0 1-1 1h-3.5M9.25 19.25h-3.5a1 1 0 0 1-1-1v-3.5"
+  )}</button>
 <button type="button" class="exit" aria-label="Leave full screen">${svg(
     "M9.25 4.75v3.5a1 1 0 0 1-1 1h-3.5M19.25 9.25h-3.5a1 1 0 0 1-1-1v-3.5M14.75 19.25v-3.5a1 1 0 0 1 1-1h3.5M4.75 14.75h3.5a1 1 0 0 1 1 1v3.5"
   )}</button>
 </div>
-<div class="panel" hidden role="region" aria-label="Steps"><div class="head">Steps</div><ol></ol></div></div>`;
+<div class="panel" hidden role="region" aria-label="List of steps"><div class="head">Steps</div><ol></ol></div></div>`;
   document.documentElement.append(host);
+  // A press on a button keeps the focus where it is (on the page): the page's keys go on after a click on the bar.
+  // (The Tab key still reaches each button.) In Erga's viewer the keys may be the viewer's: the press brings them to
+  // the page, as a press on the page does.
+  root.addEventListener("mousedown", (e) => {
+    if (!(e.target as Element | null)?.closest?.("button")) return;
+    e.preventDefault();
+    if (!document.hasFocus()) window.focus();
+  });
   const $ = <T extends Element>(s: string) => root.querySelector<T>(s)!;
   const box = $<HTMLElement>(".c"),
     bar = $<HTMLElement>(".bar"),
@@ -110,7 +128,27 @@ export function mountSteps(): void {
     at = $<HTMLElement>(".at"),
     toggle = $<HTMLButtonElement>(".toggle"),
     back = $<HTMLButtonElement>(".back"),
-    next = $<HTMLButtonElement>(".next");
+    next = $<HTMLButtonElement>(".next"),
+    over = $<HTMLButtonElement>(".over"),
+    enter = $<HTMLButtonElement>(".enter");
+  /** One of the page's optional words, answered; null if the page has none, or it threw. */
+  const word = <T>(ask: (p: Steps) => T): T | null => {
+    try {
+      const p = page();
+      return p ? ask(p) : null;
+    } catch {
+      return null;
+    }
+  };
+  /** Whether the page shows something other than its current step (its word: away()). */
+  const away = () => !!word((p) => p.away?.());
+  /** The page's overview (its word: overview()): null if it has none, else whether it shows now. */
+  const overview = (on?: boolean) => word((p) => (typeof p.overview == "function" ? !!p.overview(on) : null));
+  /** The shape of the steps' pictures (the page's word: shape()): null for the window's shape. */
+  const ratio = () => {
+    const k = Number(word((p) => p.shape?.()));
+    return k > 0.1 && k < 10 ? String(k) : null;
+  };
   // (The bar's place has its transition two frames after the page loaded: the inset is on the page by then.)
   const live = () => requestAnimationFrame(() => requestAnimationFrame(() => bar.classList.add("live")));
   if (document.readyState == "complete") live();
@@ -268,8 +306,12 @@ export function mountSteps(): void {
     }
     at.textContent = stepNumber(steps.current, steps.slides) + " / " + slideCount(steps);
     bar.title = steps.labels[steps.current] || "";
-    back.disabled = steps.current == 0;
-    next.disabled = steps.current == steps.count - 1;
+    const all = overview(),
+      off = away();
+    over.hidden = all == null;
+    over.setAttribute("aria-pressed", String(!!all));
+    back.disabled = steps.current == 0 && !off;
+    next.disabled = steps.current == steps.count - 1 && !off;
     current();
     look();
   }
@@ -280,8 +322,10 @@ export function mountSteps(): void {
     try {
       const count = whole(p.count(), STEP_MAX),
         now = whole(p.current(), STEP_MAX),
-        n = m.by ? now + (m.by > 0 ? 1 : -1) : whole(m.to, STEP_MAX);
-      if (n >= 0 && n < count && n != now) p.go(n);
+        off = away(),
+        // (Away from its step, the page comes back to it: back does, and forward at the last step.)
+        n = !m.by ? whole(m.to, STEP_MAX) : m.by < 0 ? (off ? now : now - 1) : off && now == count - 1 ? now : now + 1;
+      if (n >= 0 && n < count && (n != now || off)) p.go(n);
     } catch {}
     update();
   }
@@ -299,7 +343,15 @@ export function mountSteps(): void {
     const z = String(m?.mode == "edit" && m.zoom ? 1 / m.zoom : 1);
     if (host.style.zoom != z) host.style.zoom = z;
     box.classList.toggle("dark", dark());
-    panel.style.setProperty("--ar", innerWidth && innerHeight ? innerWidth + " / " + innerHeight : "16 / 9");
+    panel.style.setProperty("--ar", ratio() ?? (innerWidth && innerHeight ? innerWidth + " / " + innerHeight : "16 / 9"));
+    // (Under the page's own controls at the top, where it has any: its word top().)
+    panel.style.setProperty(
+      "--top",
+      whole(
+        word((p) => p.top?.()),
+        400
+      ) + "px"
+    );
   }
 
   // Full screen (the viewer's word): back, the step and forward over the page, out of sight while the pointer is still,
@@ -344,7 +396,19 @@ export function mountSteps(): void {
   back.addEventListener("click", () => go({ by: -1 }));
   next.addEventListener("click", () => go({ by: 1 }));
   toggle.addEventListener("click", () => show(!open()));
-  $(".exit").addEventListener("click", () => shell && parent.postMessage({ type: "erga-full", on: false }, shell));
+  over.addEventListener("click", () => {
+    overview(!overview());
+    update();
+  });
+  // A page served as it is: the bar offers the browser's full screen itself (in Erga it is the viewer's).
+  if (!shell && document.fullscreenEnabled) {
+    enter.hidden = false;
+    enter.addEventListener("click", () => void document.documentElement.requestFullscreen().catch(() => {}));
+    document.addEventListener("fullscreenchange", () => full(!!document.fullscreenElement));
+  }
+  $(".exit").addEventListener("click", () =>
+    shell ? parent.postMessage({ type: "erga-full", on: false }, shell) : void document.exitFullscreen?.()
+  );
   panel.addEventListener("click", (e) => {
     const b = (e.target as Element | null)?.closest?.<HTMLElement>(".step");
     if (b) go({ to: Number(b.dataset.step) });
@@ -354,6 +418,8 @@ export function mountSteps(): void {
   addEventListener("keydown", (e) => {
     if (!steps || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     if (e.key == "Escape" && open()) {
+      // (The key closed the list: it is not the page's.)
+      e.preventDefault();
       show(false);
       return;
     }

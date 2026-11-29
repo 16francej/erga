@@ -55,6 +55,8 @@ S3's budget is 9 since the save mark: its first step types for longer than the 2
 G1's budget is 16 since its step for the panel, open or closed on each document: it loads seven pages (1.1 s alone).
 A4's budget is 8 since its Deploy step: the page asks the server again each second while a job runs or an ask waits, and
 the step waits for that one time (1.4 s of 6.4 s alone).
+T5's budget of 4 (the Canvas Slides template: two pages, one flight of the camera at its real speed, 2.3 to 2.7 s) came
+from D1 and R1, 2 each (2026-11-29): on a busy machine D1 took 10 s of its 14, and R1 9.1 s of its 13.
 A4's budget is 9 since its editor step sends a feedback through the agent, with the page's context: keys in the page,
 then one turn of the agent (0.5 s). A3's budget is 9 since its step for `bun erga feedback`: the command's sign-in
 loads the approval page three times (0.5 s).
@@ -93,14 +95,15 @@ The rules:
 | T2 | `e2e/templates/canvas.e2e.ts` | A canvas loses a box, an arrow or a move made by hand or by an agent; a dropped image lands away from the pointer; a reader gets the tools, or cannot move the camera; the canvas does not run on a plain server. | 2 |
 | T3 | `e2e/templates/slides.e2e.ts` | A new deck does not open in its editor with boxes to type in; a slide cannot be added; Present does not take the window, or does not come back; the list of slides shows old words; an image dropped on a slide lands away from the pointer. | 1.5 |
 | T4 | `e2e/templates/typst.e2e.ts` | A Typst paper is not typeset; a key in it does not reach its file, or an agent's edit does not show; its PDF does not download; a reader gets the pencil; the paper does not run on a plain server. | 2.5 |
-| D1 | `e2e/documents/list.e2e.ts` | A person cannot make, find, archive or delete a document, or find and save a scratch one; the list shows old rows. | 14 |
+| T5 | `e2e/templates/talk.e2e.ts` | A talk on a canvas does not move its camera to a stop, or leaves it away from one; the strip, a drag or an agent's edit changes the wrong stop, or the source keeps no trace of it. | 4 |
+| D1 | `e2e/documents/list.e2e.ts` | A person cannot make, find, archive or delete a document, or find and save a scratch one; the list shows old rows. | 12 |
 | D2 | `e2e/documents/tree.e2e.ts` | A page or folder cannot be made, renamed, moved or deleted; the tree shows old rows; files dragged onto the tree go nowhere. | 13 |
 | A1 | `e2e/access/sign-in.e2e.ts` | A person cannot sign in, or a person who may not, can. A new server's setup page does not open its rows, or does not take its GitHub app. | 10 |
 | A2 | `e2e/access/share.e2e.ts` | A person without access reads or edits; access taken away stays; a share does not arrive. | 9 |
 | A3 | `e2e/access/tokens.e2e.ts` | A token gives more than its scope; an agent cannot sign in; a key shows in a page. The feedback watch reads with no admin power, or keeps a sign-in that its person revoked. | 9 |
 | A4 | `e2e/access/admin.e2e.ts` | An admin page does not save a setting, or shows old values; a setting is not on the page of what it governs; the Deploy page does not ask the deployer, or does not show its job, or says two things of a deployer with no token, or does not say the deployer's state, its code and its last update of it. A feedback from the agent lacks the page, the keys or the HTML at the caret. | 9 |
 | C1 | `e2e/comments/comments.e2e.ts` | A comment is lost, lands on the wrong text, or a commenter changes the text. A card covers its text, or leaves the screen at a zoom or on a phone. | 9 |
-| R1 | `e2e/versions/versions.e2e.ts` | A version is not cut; Restore gives the wrong text; a document publishes by itself. | 13 |
+| R1 | `e2e/versions/versions.e2e.ts` | A version is not cut; Restore gives the wrong text; a document publishes by itself. | 11 |
 | H1 | `e2e/publishing/publishing.e2e.ts` | A domain shows the wrong document, or a site that was unpublished; a publish breaks the site; a new server has no homepage; someone who is not an admin publishes. | 7 |
 | P1 | `e2e/page-model/page-model.e2e.ts` | A page spends the owner's model budget for a visitor who may not, or past the limit. | 4 |
 | X1 | `e2e/security/boundaries.e2e.ts` | A page's script reaches the editor, the cookies or a token; another site frames Erga; a hostile page takes the tab. | 6 |

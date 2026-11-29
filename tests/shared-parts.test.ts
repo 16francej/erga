@@ -87,6 +87,7 @@ test("the New menu's templates are the folders of templates/ that say what they 
   expect(templates().map((t) => [t.id, t.files])).toEqual([
     ["page", "doc"],
     ["slides", "slides"],
+    ["canvas-slides", "canvas-slides"],
     ["canvas", "canvas"],
     ["project", "project"],
     ["typst", "typst"],

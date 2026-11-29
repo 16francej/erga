@@ -1,0 +1,471 @@
+// The talk's tools in the editor (talk.js loads this file when the editor first comes on): the strip under the top
+// bars, with a chip for each stop in the talk's order and the controls that add, delete and move a stop; and the
+// corners of the selected stop (hands.js). The controls are Erga's (/erga/controls.js), on Erga's glass (/erga/erga.css).
+// On a plain server ("?edit") the strip also has this page's own undo and redo, a copy to keep, and the way out: there
+// the talk's edits (api.js) are made on the page in this browser.
+
+import { button, icons, sep } from "/erga/controls.js";
+import { snapMove } from "/erga/place.js";
+import { hands, inside } from "./hands.js";
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+const STYLE = `
+:host { all: initial; }
+.c { font: 500 13px/1 var(--erga-ui); color: var(--erga-soft); }
+[hidden] { display: none !important; }
+/* The strip: under Erga's bars, in the part of the window that they and the agent's panel leave clear. The stops'
+   chips scroll when there are many; the controls beside them always show. */
+.strip { position: fixed; z-index: 2147483645; top: calc(8px + var(--erga-inset-top, 0px)); left: calc(50% + (var(--erga-inset-left, 0px) - var(--erga-inset-right, 0px)) / 2);
+  transform: translateX(-50%); box-sizing: border-box; max-width: calc(100% - 16px - var(--erga-inset-left, 0px) - var(--erga-inset-right, 0px));
+  display: flex; align-items: center; padding: 3.5px; -webkit-user-select: none; user-select: none; }
+/* (A row wider than its room scrolls: its edge fades where more of it is out of sight.) */
+.row { --l: #000; --r: #000; flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; touch-action: pan-x;
+  -webkit-mask-image: linear-gradient(90deg, var(--l), #000 24px, #000 calc(100% - 24px), var(--r)); mask-image: linear-gradient(90deg, var(--l), #000 24px, #000 calc(100% - 24px), var(--r)); }
+.row::-webkit-scrollbar { display: none; }
+.row.more-l { --l: transparent; }
+.row.more-r { --r: transparent; }
+.acts { flex: none; display: flex; align-items: center; gap: 2px; }
+.strip.live { transition: left 560ms var(--erga-move); }
+.erga-btn:focus-visible { outline-offset: -2px; }
+.chip { padding: 0 7.5px 0 6px; }
+.chip b { display: grid; place-items: center; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px;
+  background: var(--erga-hover); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.chip span { max-width: 13ch; overflow: hidden; text-overflow: ellipsis; }
+.chip[aria-current="true"] { background: color-mix(in srgb, var(--erga-caret) 14%, transparent); color: var(--erga-link); }
+.chip[aria-current="true"] b { background: var(--erga-link); color: var(--erga-pop-bg); }
+.chip.lift { z-index: 2; opacity: .9; box-shadow: var(--erga-pop-shadow); cursor: grabbing; }
+.chip.gap-l { box-shadow: -3px 0 0 -1px var(--erga-caret); }
+.chip.gap-r { box-shadow: 3px 0 0 -1px var(--erga-caret); }
+.say { position: fixed; z-index: 2147483645; left: 50%; bottom: 62px; transform: translateX(-50%); max-width: calc(100% - 32px); box-sizing: border-box; padding: 9px 12px; line-height: 1.35; }
+/* A stop's corners (Erga's handles: erga.css): a drag on one sizes the stop. During that drag the layer has the
+   pointer: one cursor over the window. */
+.layer { position: fixed; inset: 0; z-index: 2147483644; pointer-events: none; }
+.layer.dragging { pointer-events: auto; }
+.erga-handle { left: 0; top: 0; padding: 0; }
+.erga-handle:is(:focus-visible, .held) { outline: 2px solid var(--erga-caret); outline-offset: 3px; }
+/* A narrow window: the chips have a row of their own, and the controls are under it. */
+@media (max-width: 640px) {
+  .strip { flex-wrap: wrap; justify-content: center; row-gap: 2px; }
+  .row { flex: 0 1 100%; }
+  .acts > .erga-sep:first-child { display: none; }
+  .chip:not([aria-current="true"]) span, .add span { display: none; }
+}
+/* (A finger needs more room than a pointer.) */
+@media (pointer: coarse) {
+  .erga-btn { height: 40px; min-width: 36px; }
+  .say { bottom: 72px; }
+}
+/* On paper: the page alone. */
+@media print { .c { display: none; } }
+@media (prefers-reduced-motion: reduce) { .strip.live { transition: none; } }
+`;
+
+/** The editor's tools: the strip, the corners, and (on a plain server) the page's own edits. `talk`: what talk.js gives them. */
+export async function makeTools(talk) {
+  const { stageEl, canvas, cam, erga, TEXT, stops, box, title, show, select, edit } = talk;
+  const api = erga ? null : (await import("./api.js")).default;
+  const host = document.createElement("talk-tools"),
+    root = host.attachShadow({ mode: "open" });
+  // (Erga's look for the controls: a shadow root needs a link of its own for the classes. The strip shows once it has come.)
+  const look = document.createElement("link");
+  look.rel = "stylesheet";
+  look.href = "/erga/erga.css";
+  const ready = new Promise((done) => {
+    look.onload = look.onerror = done;
+  });
+  root.innerHTML = `<style>${STYLE}</style><div class="c"><div class="strip erga-glass" role="toolbar" aria-label="Stops" hidden><div class="row"></div><div class="acts"></div></div><div class="say erga-pop" role="status" hidden></div><div class="layer"></div></div>`;
+  root.prepend(look);
+  document.documentElement.append(host);
+  await ready;
+  const strip = root.querySelector(".strip"),
+    row = root.querySelector(".row"),
+    acts = root.querySelector(".acts"),
+    sayEl = root.querySelector(".say"),
+    layer = root.querySelector(".layer");
+  requestAnimationFrame(() => requestAnimationFrame(() => strip.classList.add("live")));
+
+  const grip = hands(cam, layer, {
+    box,
+    // (In Erga the keys stay in the page's text, where Erga's undo hears them: a pressed corner is held, not focused.)
+    held: !!erga,
+    // (The caret goes with the held stop: an undo then leaves it there, and the talk on that stop.)
+    hold: talk.caretTo,
+    moving: talk.drawPath,
+    // A stop carries the smaller stops inside it.
+    carry: (el) => stops().filter((s) => s != el && inside(box(el), box(s))),
+    commit(el, to) {
+      const i = stops().indexOf(el);
+      if (i >= 0) edit("place", "place_stop", { stop: i + 1, x: to.x, y: to.y, width: to.w, carry: true }, i);
+    },
+    tap: (el) => select(stops().indexOf(el)),
+    start: (el) => select(stops().indexOf(el)),
+    // A stop that moves falls into line with the other stops: an edge to an edge, a middle to a middle. Not a turned
+    // stop, or under a turned camera; and not with Alt (or ⌘) down.
+    snap(el, from, dx, dy, e) {
+      if (from.r || cam.cam.r || e.altKey || e.metaKey) return null;
+      const others = stops()
+        .filter((s) => s != el)
+        .map(box)
+        .filter((b) => !b.r && !inside(from, b));
+      return snapMove(others, from, dx, dy, 6 / cam.cam.s);
+    },
+  });
+
+  // The strip: a chip for each stop in the talk's order (a press goes to it, a drag moves it in the order); beside
+  // them the current stop's earlier, later and delete, and a new stop after it. On a plain server also this page's own
+  // undo and redo, a copy to keep, and the way out. Each part is built again only when it would differ.
+  let shown = "";
+  function paintTools() {
+    const on = talk.editing(),
+      all = stops(),
+      n = all.length,
+      at = talk.at;
+    strip.hidden = !on;
+    // (The stop's number tells it: the editor may write its element anew after an edit.)
+    grip.select(on ? talk.cur : null, on ? at : null);
+    if (!on || drag) return;
+    const chips = all
+      .map((el, i) => {
+        const name = title(el, i);
+        return `<button type="button" class="erga-btn chip" data-i="${i}"${i == at ? ' aria-current="true"' : ""} aria-label="Stop ${i + 1}: ${esc(name)}" title="${esc(name)}"><b>${i + 1}</b><span>${esc(name)}</span></button>`;
+      })
+      .join("");
+    const mini = (act, name, icon, off) => button({ icon, name, act, disabled: off }).html;
+    const controls =
+      (n
+        ? sep +
+          mini("earlier", "Move this stop earlier", icons.back, at == 0) +
+          mini("later", "Move this stop later", icons.next, at == n - 1) +
+          mini("delete", "Delete this stop", icons.trash, n < 2) +
+          sep
+        : "") +
+      button({ icon: icons.plus, label: "Stop", name: "Add a stop after this one", act: "add", cls: "add" }).html +
+      (erga
+        ? ""
+        : sep +
+          mini("undo", "Undo", icons.undo, !past.length) +
+          mini("redo", "Redo", icons.redo, !future.length) +
+          mini("save", "Save a copy of this page", icons.download) +
+          button({ label: "Done", name: "Leave the editor", act: "done" }).html);
+    if (chips + controls == shown) return;
+    shown = chips + controls;
+    const a = root.activeElement,
+      focus = a?.dataset.act ? `[data-act="${a.dataset.act}"]` : a?.dataset.i ? `.chip[data-i="${a.dataset.i}"]` : null;
+    row.innerHTML = chips;
+    acts.innerHTML = controls;
+    if (focus) giveKeys(focus);
+    const now = row.querySelector('[aria-current="true"]');
+    if (now && row.scrollWidth > row.clientWidth) row.scrollLeft = clamp(now.offsetLeft - 40, 0, row.scrollWidth);
+    fade();
+  }
+  /** The chips' row scrolls when it has no room for them all: its edge fades where more of it is out of sight. */
+  function fade() {
+    row.classList.toggle("more-l", row.scrollLeft > 1);
+    row.classList.toggle("more-r", row.scrollLeft < row.scrollWidth - row.clientWidth - 1);
+  }
+  row.addEventListener("scroll", fade, { passive: true });
+  addEventListener("resize", fade);
+  function act(name) {
+    const n = talk.at + 1,
+      count = stops().length;
+    if (name == "add") edit("add", "add_stop", { after: count ? n : 0 }, count ? n : 0);
+    else if (name == "delete" && count > 1) edit("delete", "delete_stop", { stop: n }, Math.max(0, n - 2));
+    else if (name == "earlier" && n > 1) edit("order", "move_stop", { stop: n, to: n - 1 }, n - 2);
+    else if (name == "later" && n < count) edit("order", "move_stop", { stop: n, to: n + 1 }, n);
+    else if (name == "undo") undo();
+    else if (name == "redo") redo();
+    else if (name == "save") save();
+    else if (name == "done") leave();
+  }
+  // A press on the strip keeps the caret where it is, in the stop's text.
+  host.addEventListener("mousedown", (e) => e.preventDefault());
+  // In the strip, ← and → (Home and End) go from one control to the next, as in any toolbar.
+  strip.addEventListener("keydown", (e) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key) || e.altKey || e.ctrlKey || e.metaKey) return;
+    const all = [...strip.querySelectorAll("button:not(:disabled)")],
+      i = all.indexOf(root.activeElement);
+    if (i < 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    all[e.key == "Home" ? 0 : e.key == "End" ? all.length - 1 : clamp(i + (e.key == "ArrowLeft" ? -1 : 1), 0, all.length - 1)].focus();
+  });
+  let drag = null,
+    dragged = false;
+  strip.addEventListener("click", (e) => {
+    if (dragged) return void (dragged = false);
+    const chip = e.target.closest(".chip"),
+      name = e.target.closest("[data-act]")?.dataset.act;
+    if (chip) void show(+chip.dataset.i);
+    else if (name) act(name);
+  });
+  // A drag on a chip (a mouse or a pen) moves its stop in the order: a line shows where it goes.
+  row.addEventListener("pointerdown", (e) => {
+    const chip = e.target.closest(".chip");
+    if (chip && e.pointerType != "touch" && e.button == 0)
+      drag = { from: +chip.dataset.i, x0: e.clientX, id: e.pointerId, to: null, on: false };
+  });
+  row.addEventListener("pointermove", (e) => {
+    const d = drag;
+    if (!d || d.id != e.pointerId) return;
+    if (!d.on) {
+      if (Math.abs(e.clientX - d.x0) < 6) return;
+      d.on = true;
+      row.setPointerCapture(e.pointerId);
+    }
+    const chips = [...row.querySelectorAll(".chip")];
+    for (const chip of chips) chip.classList.remove("gap-l", "gap-r");
+    chips[d.from].classList.add("lift");
+    chips[d.from].style.translate = `${e.clientX - d.x0}px 0`;
+    let to = 0;
+    chips.forEach((chip, i) => {
+      if (i == d.from) return;
+      const b = chip.getBoundingClientRect();
+      if (e.clientX > b.left + b.width / 2) to = i < d.from ? i + 1 : i;
+    });
+    d.to = to;
+    if (to != d.from) chips[to].classList.add(to > d.from ? "gap-r" : "gap-l");
+  });
+  const drop = (e) => {
+    const d = drag;
+    if (!d || d.id != e.pointerId) return;
+    drag = null;
+    if (!d.on) return;
+    // (The click that follows the drag is not a press on the chip.)
+    dragged = true;
+    setTimeout(() => (dragged = false));
+    shown = "";
+    paintTools();
+    if (e.type == "pointerup" && d.to != null && d.to != d.from) edit("order", "move_stop", { stop: d.from + 1, to: d.to + 1 }, d.to);
+  };
+  row.addEventListener("pointerup", drop);
+  row.addEventListener("pointercancel", drop);
+  // Esc during a drag of a chip puts the chip back (before the talk's own keys see it).
+  addEventListener(
+    "keydown",
+    (e) => {
+      const d = drag;
+      if (e.key != "Escape" || !d?.on) return;
+      e.preventDefault();
+      e.stopPropagation();
+      drag = null;
+      if (row.hasPointerCapture(d.id)) row.releasePointerCapture(d.id);
+      // (The click that may follow, when the hand lets go, is not a press on a chip.)
+      dragged = true;
+      addEventListener("pointerup", () => setTimeout(() => (dragged = false)), { once: true, capture: true });
+      shown = "";
+      paintTools();
+    },
+    true
+  );
+
+  // ---- on a plain server: the page's own edits, made on the page in this browser, with undo, redo and a copy to keep
+
+  /** A few words to the person, for a few seconds. */
+  let saying = 0;
+  function say(text) {
+    sayEl.textContent = text;
+    sayEl.hidden = false;
+    clearTimeout(saying);
+    saying = setTimeout(() => (sayEl.hidden = true), 5000);
+  }
+  /** The stage (or a copy of the page that holds one) as the page's source has it: without what the scripts add. */
+  function clean(top) {
+    const s = top.matches(".stage") ? top : top.querySelector(".stage");
+    s.classList.remove("overview", "editing", "dragging");
+    const cv = s.querySelector(".canvas");
+    cv.removeAttribute("style");
+    cv.querySelector(":scope > svg.path")?.replaceChildren();
+    for (const el of cv.querySelectorAll(".current")) el.classList.remove("current");
+    for (const el of cv.querySelectorAll("[data-n]")) el.removeAttribute("data-n");
+    for (const el of cv.querySelectorAll("[contenteditable]")) {
+      el.removeAttribute("contenteditable");
+      // (The browser leaves a line break in a text that was emptied.)
+      if (el.childNodes.length == 1 && el.firstChild.nodeName == "BR") el.replaceChildren();
+    }
+    for (const el of s.querySelectorAll(":scope > [data-depth]")) {
+      el.style.removeProperty("transform");
+      if (!el.getAttribute("style")) el.removeAttribute("style");
+    }
+    return top;
+  }
+  const past = [],
+    future = [];
+  /** The canvas as it is now, and the stop the talk is at. */
+  const snap = () => ({ html: clean(stageEl.cloneNode(true)).querySelector(".canvas").innerHTML, at: talk.at });
+  /** Keeps the canvas as it is now, before a change to it. */
+  function record() {
+    const s = snap();
+    if (past.at(-1)?.html != s.html) past.push(s);
+    if (past.length > 200) past.shift();
+    future.length = 0;
+  }
+  function restore(from, to) {
+    if (!from.length) return;
+    to.push(snap());
+    const s = from.pop();
+    // (The stop that the change was on is the current one again.)
+    talk.backTo(s.at);
+    canvas.innerHTML = s.html;
+  }
+  const undo = () => restore(past, future);
+  const redo = () => restore(future, past);
+  // An element goes with the white space before it (its line's indentation): the page's code keeps its lines, as
+  // Erga writes them.
+  const lead = (n) => (n?.previousSibling?.nodeType == 3 && !n.previousSibling.data.trim() ? n.previousSibling : null),
+    padOf = (n) => /\n([ \t]*)$/.exec(lead(n)?.data ?? "")?.[1] ?? "";
+  /** One of the talk's edits (api.js), made on the page: its operations, each on the element that its selector names. */
+  function apply(name, input) {
+    const ops = api.apply(clean(stageEl.cloneNode(true)).outerHTML, name, input);
+    if (!Array.isArray(ops)) {
+      talk.forget();
+      return void say(ops?.refused ?? "The edit did nothing.");
+    }
+    record();
+    // (All the operations name the page as it is before the edit.)
+    const q = (s) => (s ? document.querySelector(s) : null),
+      found = ops.map((op) => ({ op, el: q(op.el), by: q(op.before ?? op.after ?? op.into ?? op.prepend) }));
+    /** Puts an element, with the white space before it, where the operation says: by the element `by`. */
+    const put = (op, by, nodes) => {
+      if (op.before) (lead(by) ?? by).before(...nodes);
+      else if (op.after) by.after(...nodes);
+      else if (op.prepend) by.prepend(...nodes);
+      else if (by.lastChild?.nodeType == 3 && !by.lastChild.data.trim()) by.lastChild.before(...nodes);
+      else by.append(...nodes);
+    };
+    let added = null;
+    for (const { op, el, by } of found) {
+      if (op.op == "insert" && by) {
+        const beside = op.into || op.prepend ? by.lastElementChild : by,
+          pad = beside ? padOf(beside) : padOf(by) + "  ",
+          t = document.createElement("template");
+        t.innerHTML = op.html.replace(/\n/g, "\n" + pad);
+        added ??= t.content.firstElementChild;
+        put(op, by, [document.createTextNode("\n" + pad), ...t.content.childNodes]);
+      } else if (op.op == "move" && el && by) put(op, by, [lead(el) ?? document.createTextNode("\n" + padOf(by)), el]);
+      else if (op.op == "remove" && el) {
+        lead(el)?.remove();
+        el.remove();
+      } else if (op.op == "attr" && el) op.value == null ? el.removeAttribute(op.name) : el.setAttribute(op.name, op.value);
+    }
+    // A new stop's title is selected, to type over.
+    const first = added?.matches(".stop") ? added.querySelector(TEXT) : null;
+    if (first) {
+      arm();
+      first.focus({ preventScroll: true });
+      getSelection()?.selectAllChildren(first);
+    }
+  }
+  /** The stops' text takes typing (plain text). */
+  const PLAIN = (() => {
+    const d = document.createElement("div");
+    d.setAttribute("contenteditable", "plaintext-only");
+    return d.contentEditable == "plaintext-only" ? "plaintext-only" : "true";
+  })();
+  function arm() {
+    for (const t of canvas.querySelectorAll(TEXT)) {
+      if (!t.closest(".stop") || t.querySelector(TEXT)) continue;
+      if (talk.own && t.getAttribute("contenteditable") != PLAIN) t.setAttribute("contenteditable", PLAIN);
+      else if (!talk.own && t.hasAttribute("contenteditable")) t.removeAttribute("contenteditable");
+    }
+  }
+  function leave() {
+    talk.leave();
+    arm();
+  }
+  /** Downloads the page as it is now: index.html, for the talk's folder. */
+  function save() {
+    const page = document.documentElement.cloneNode(true);
+    for (const el of page.querySelectorAll("erga-steps, talk-tools")) el.remove();
+    page.classList.remove("dragging", "stage-pan");
+    if (!page.getAttribute("class")) page.removeAttribute("class");
+    const html = clean(page)
+      .outerHTML.replace(/^(<html[^>]*>)(?=<head)/, "$1\n")
+      .replace(/\s*<\/body>\s*<\/html>$/, "\n</body>\n</html>");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(["<!doctype html>\n" + html + "\n"], { type: "text/html" }));
+    a.download = "index.html";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    say("Saved a copy: index.html. Put it in the talk's folder.");
+  }
+  if (!erga) {
+    // Typing: a pause, or another block, starts a new step of undo. Enter starts a new line of text after this one;
+    // Backspace in an empty one takes it out. ⌘Z and ⌘⇧Z (Ctrl elsewhere) undo and redo.
+    let typed = null,
+      typedAt = 0;
+    canvas.addEventListener("beforeinput", (e) => {
+      if (!talk.own) return;
+      // (The browser's own Undo and Redo, from its menu: this page's.)
+      if (e.inputType == "historyUndo" || e.inputType == "historyRedo") {
+        e.preventDefault();
+        return void (e.inputType == "historyUndo" ? undo() : redo());
+      }
+      const t = performance.now();
+      if (e.target != typed || t - typedAt > 1000) record();
+      typed = e.target;
+      typedAt = t;
+    });
+    canvas.addEventListener("keydown", (e) => {
+      const t = talk.own && e.target.closest?.(TEXT);
+      if (!t || e.isComposing) return;
+      if (e.key == "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        record();
+        const line = document.createElement(t.tagName == "LI" ? "li" : "p");
+        t.after(document.createTextNode("\n" + padOf(t)), line);
+        arm();
+        line.focus({ preventScroll: true });
+      } else if (e.key == "Backspace" && !t.textContent) {
+        e.preventDefault();
+        // (A stop keeps its one heading, which names it, and its last text.)
+        const stop = t.closest(".stop");
+        if (stop.querySelectorAll(TEXT).length < 2 || (t.matches("h1, h2, h3") && stop.querySelectorAll("h1, h2, h3").length < 2)) return;
+        record();
+        const all = [...t.closest(".stop").querySelectorAll(TEXT)],
+          to = all[all.indexOf(t) - 1] ?? all[all.indexOf(t) + 1],
+          list = t.parentElement;
+        lead(t)?.remove();
+        t.remove();
+        // (A list with no item left goes with its last item.)
+        if (list.matches("ul, ol") && !list.children.length) list.remove();
+        to.focus({ preventScroll: true });
+        getSelection()?.selectAllChildren(to);
+        getSelection()?.collapseToEnd();
+      } else if (e.key == "Escape") t.blur();
+    });
+    addEventListener("keydown", (e) => {
+      if (!talk.own || !(e.metaKey || e.ctrlKey) || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k != "z" && k != "y") return;
+      e.preventDefault();
+      if (k == "y" || e.shiftKey) redo();
+      else undo();
+    });
+  }
+  /**
+   * The control of the tools that has the keys now (a corner, a button of the strip): what gives them back to it,
+   * after an edit that put the caret in the page. None has them: null.
+   */
+  function focus() {
+    const a = root.activeElement;
+    if (!a) return null;
+    const find = a.dataset.handle
+      ? `.erga-handle[data-handle="${a.dataset.handle}"]`
+      : a.dataset.act
+        ? `[data-act="${a.dataset.act}"]`
+        : `.chip[data-i="${a.dataset.i}"]`;
+    return () => requestAnimationFrame(() => giveKeys(find));
+  }
+  /** Gives the keys to a control of the tools. A button that is off now: the one before it that is on, else the one after. */
+  function giveKeys(find) {
+    const el = root.querySelector(find);
+    if (!el?.disabled) return void el?.focus({ preventScroll: true });
+    const all = [...acts.querySelectorAll("button")],
+      i = all.indexOf(el),
+      on = (b) => !b.disabled;
+    (all.slice(0, i).reverse().find(on) ?? all.slice(i + 1).find(on))?.focus({ preventScroll: true });
+  }
+  return { hands: grip, paint: paintTools, apply, arm, focus, height: () => (strip.hidden ? 0 : strip.offsetHeight) };
+}

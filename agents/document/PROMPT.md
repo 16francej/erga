@@ -133,7 +133,8 @@ attributes, new elements of other kinds.
 
     A view that the user moves by hand (a canvas's camera, a map) goes in
     the address too, once it rests: `#@1280,640,0.5` is the camera at that
-    point and zoom. The page loads again for each change to
+    point and zoom (in a talk, `#3@1280,640,0.5`: stop 3, with the camera
+    there). The page loads again for each change to
     its script: Erga brings back what the browser holds (the address, each
     scroll position, `history.state`), and the user sees the old page until
     the new one shows the same view. A view that only a script's variables
@@ -152,9 +153,12 @@ address is a path with no host (`/erga/steps/editor.js`): each Erga server
 serves its own. The page's own code shows each step. A page without
 `window.ergaSteps` and erga/steps has no steps.
 
-For a deck, start from the `slides` template. It holds its own code, which
-defines `window.ergaSteps`: `slides.js` and `api.js`. Keep that code, and
-change it when the user asks for a deck that works another way.
+For a deck, start from the `slides` template; for a talk that moves over one
+large canvas, start from the `canvas-slides` template. Each holds its own
+code, which defines `window.ergaSteps`: the slides template's `slides.js` and
+`api.js`, the canvas-slides template's `talk.js` and `api.js`. Keep that
+code, and change it when the user asks for a deck or a talk that works
+another way.
 
 To make another page a presentation, import erga/steps in its `<head>` and
 define the steps in its own script:
@@ -183,8 +187,11 @@ define the steps in its own script:
 `go(n)` shows step n (from 0). The page dispatches `ergastep` when its step
 or its steps change. `image(i, { width, height })` can give a small picture
 of step i (a canvas, a Blob or an image's address), and `slide(i)` the slide
-of a step, for a slide that builds up in parts. Keep the step in the address
-(rule 11).
+of a step, for a slide that builds up in parts. A page with a view of all its
+steps gives `overview(on)` (it shows or leaves that view, and answers whether
+it shows: the bar then has a button for it) and `away()` (true while the page
+shows something other than its current step: back then goes to that step).
+Keep the step in the address (rule 11).
 
 A deck from the `slides` template holds one `<section class="slide">` for
 each slide, as children of `<body>`. Each element directly in a slide is a
@@ -197,6 +204,22 @@ people type in the boxes, drag them, and add, move or delete slides (⌘⇧Enter
 adds one). Its edits are the page's own API (`api.js`): `read` with op
 `document_api` lists them (`add_slide`, `move_slide`, `add_box`, `set_box`,
 `add_image` and more, and erga/text's for the text). Use them.
+
+A talk from the `canvas-slides` template holds one `<main class="stage">`
+with one `<div class="canvas">` in it, and on the canvas a
+`<section class="stop">` for each step, in the talk's order. A stop's style
+places it (`left`, `top` and `width` in px: its height is 9/16 of its width,
+and its text scales with it) and turns it (`rotate`: the camera turns to meet
+it). A small stop inside a large one is a zoom-in. Its heading names the
+step. `talk.js` moves the camera (Erga's stage, `/erga/stage.js`), draws the
+path between the stops, and defines `window.ergaZoom`, so Erga's zoom keys
+zoom the camera. In the editor, people type in the stops, drag them, and add,
+delete and order them in the talk's strip. Those edits are the page's own
+API (`api.js`): `add_stop`, `delete_stop`, `move_stop` and `place_stop`. Use
+them. The look is yours to write in the page's style: colours and typefaces
+(erga.css's tokens; a dark talk has `data-theme="dark"` on `<html>`), artwork
+on the canvas between the stops, and a backdrop that moves slower than the
+stops (a child of the stage with `data-depth="0.3"`).
 
 For a block diagram or a board of images, start from the `canvas` template:
 a white canvas with no edges, and no presentation. It holds one
@@ -220,10 +243,11 @@ page's `<style>`. People draw on it by hand with the page's own edits
 them). Use them too (`call_edit`): one call adds a whole diagram, and you
 place the boxes, not the lines.
 
-An image that a user drops on a deck or a canvas goes in by the page's own
-edit `add_image` (`api.js`; `read` with op `document_api` lists it): on a
-slide under its text (or on a new slide), on a canvas at a point. Use it
-too (`call_edit`), after you wrote the image's file.
+An image that a user drops on a deck, a talk or a canvas goes in by the
+page's own edit `add_image` (`api.js`; `read` with op `document_api` lists
+it): on a slide under its text (or on a new slide), in a talk at a point of
+the canvas or in a stop, on a canvas at a point. Use it too (`call_edit`),
+after you wrote the image's file.
 
 A page that places dropped files itself defines
 `window.ergaDrop = ({ x, y, files, final }) => ...`: Erga calls it while
