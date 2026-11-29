@@ -2,7 +2,11 @@
 // step controls over a presentation, which the page draws itself (libs/steps/ui/steps.ts: <erga-steps>'s shadow root).
 // The document's page runs in the tab's frame (#frame), on the document's own origin: `inPage` evaluates in it.
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Page } from "playwright-core";
+import { SIGN } from "../helpers/drops";
+import { ROOT } from "../helpers/env";
 import { agentClosed, goto, settle, until, type Server, type Tab } from "../helpers/fixtures";
 import { pointerOnPage } from "../helpers/press";
 
@@ -184,3 +188,46 @@ export const fills = (page: Page) =>
       r.height == innerHeight
     );
   });
+
+/** The sign for dragged files on the page: its parts, each with its text and its box in the page's window. */
+export const sign = (page: Page) => inPage<{ part: string; box: number[] }[]>(page, SIGN);
+/** The page's images: where each is written (its parent's class), its style, its box on the screen, and whether it has loaded. */
+export const pictures = (page: Page) =>
+  inPage<{ src: string; in: string; style: string; box: number[]; loaded: boolean }[]>(
+    page,
+    `[...document.querySelectorAll("img")].map((i) => { const r = i.getBoundingClientRect(); return { src: i.getAttribute("src"), in: i.parentElement.className.split(" ")[0], style: i.getAttribute("style"), box: [r.left, r.top, r.width, r.height].map(Math.round), loaded: i.complete && i.naturalWidth > 0 }; })`
+  );
+/** The browser logs an error for each image that its element asked for before its bytes were there: no other error. */
+export const expected = (tab: Tab) =>
+  tab.errors.splice(0, tab.errors.length, ...tab.errors.filter((e) => !/Failed to load resource/.test(e)));
+/** Two boxes are the same, to a pixel. */
+export const near = (a: number[], b: number[]) => a.length == b.length && a.every((n, i) => Math.abs(n - b[i]) <= 1.5);
+
+/**
+ * A template's files at `site` (an address with no server behind it), as a plain server gives them: each page as it
+ * is, and Erga's shared parts at their paths there (/erga/<path>, and the builds they send on to). The page's text
+ * names no server. Nothing comes from Google's fonts.
+ */
+export async function servedAsItIs(page: Page, s: Server, site: string) {
+  await page.route(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//, (r) => r.abort());
+  await page.route(`${site}**`, async (r) => {
+    const path = new URL(r.request().url()).pathname;
+    if (/^\/_?erga\//.test(path)) {
+      const res = await fetch(s.root + path);
+      return r.fulfill({
+        status: res.status,
+        contentType: res.headers.get("content-type") ?? "text/javascript",
+        body: Buffer.from(await res.arrayBuffer()),
+      });
+    }
+    const [template, file = "index.html"] = new URL(r.request().url()).pathname.slice(1).split("/");
+    try {
+      return r.fulfill({
+        contentType: file.endsWith(".js") ? "text/javascript" : "text/html",
+        body: readFileSync(join(ROOT, "templates", template, file || "index.html")),
+      });
+    } catch {
+      return r.fulfill({ status: 404, body: "" });
+    }
+  });
+}

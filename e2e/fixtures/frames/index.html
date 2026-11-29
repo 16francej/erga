@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Frames</title>
+<script type="module" src="/erga/steps/editor.js"></script>
+<script type="module" src="canvas.js"></script>
+<meta name="erga-api" content="api.js">
+<style>
+  /* One large white canvas with frames on it (canvas.js moves the camera; erga/steps draws back, forward and the list).
+     Each frame is a step: the camera glides to the next frame in one smooth move. Drag to move around the canvas; scroll to move it, pinch (or ctrl and scroll) to zoom.
+     To move a frame, change its left and top; to add one, copy a section with class "frame" (its h2 is the step's name).
+     An image dropped on the canvas goes where the pointer is (api.js, add_image): on the canvas, or in a frame, which it moves with. */
+  :root {
+    --bg: #ffffff; --ink: #18202c; --muted: #566273;
+    --a: #2f6fd6; --b: #d4623a; --c: #2c9a6a; --d: #8a55c9;
+    --display: "Instrument Sans", "Helvetica Neue", Arial, sans-serif;
+    --body: "Literata", Georgia, "Times New Roman", serif;
+  }
+  html, body { margin: 0; height: 100%; overflow: clip; background: var(--bg); color: var(--ink); }
+  .stage { position: fixed; inset: 0; overflow: clip; cursor: grab; touch-action: none; }
+  .stage.dragging, .stage.dragging * { cursor: grabbing; user-select: none; }
+  .canvas { position: absolute; left: 0; top: 0; width: 3600px; height: 2200px; transform-origin: 0 0; }
+  .path { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .path path { fill: none; stroke: #dde2e9; stroke-width: 6; stroke-dasharray: 2 22; stroke-linecap: round; }
+  .frame { position: absolute; box-sizing: border-box; width: 960px; height: 540px; padding: 72px 84px; display: flex; flex-direction: column; justify-content: center; gap: 24px;
+    cursor: pointer; }
+  .frame.current { cursor: auto; }
+  .frame h2 { margin: 0; font: 700 64px/1.1 var(--display); letter-spacing: -.015em; color: var(--accent, var(--a)); }
+  .frame p { margin: 0; font: 400 32px/1.45 var(--body); color: var(--muted); }
+  .frame:nth-of-type(2) { --accent: var(--b); }
+  .frame:nth-of-type(3) { --accent: var(--c); }
+  .frame:nth-of-type(4) { --accent: var(--d); }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="canvas">
+    <svg class="path" viewBox="0 0 3600 2200" aria-hidden="true"><path d="M720 590 C 1200 1000, 1700 300, 2280 760 S 2800 1500, 2240 1640 S 1200 1500, 900 1640"/></svg>
+    <section class="frame" style="left: 240px; top: 320px;">
+      <h2>One big canvas</h2>
+      <p>Every idea in this talk sits on one large canvas. Each step brings one frame into view.</p>
+    </section>
+    <section class="frame" style="left: 1800px; top: 220px;">
+      <h2>Glide to the next</h2>
+      <p>To go to the next frame, the camera glides across the canvas in one smooth move.</p>
+    </section>
+    <section class="frame" style="left: 2340px; top: 1180px;">
+      <h2>Make it yours</h2>
+      <p>Type over the text in the editor. To move a frame, change its left and top.</p>
+    </section>
+    <section class="frame" style="left: 420px; top: 1400px;">
+      <h2>Add a frame</h2>
+      <p>Copy a section with the class frame. It becomes a step of its own, named by its heading.</p>
+    </section>
+  </div>
+</div>
+</body>
+</html>

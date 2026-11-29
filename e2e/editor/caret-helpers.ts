@@ -147,20 +147,3 @@ export async function zoom(ed: Editor) {
   return Math.abs(height - (await ed.eval<number>(`document.getElementById("frame").offsetHeight`))) <= 1 ? level : 0;
 }
 
-/**
- * A new document from a template (as "New" makes it), open in the editor in the test's tab at a window size, as
- * someone who keeps the agent pane closed; the page's errors fail the test. Its timers run at their real speed.
- */
-export async function openNew(tab: Tab, server: Server, template: string, size: { width: number; height: number }) {
-  const made = await fetch(`${server.root}/new?template=${template}`, { redirect: "manual" });
-  const address = server.root + (made.headers.get("location") ?? "").replace(/[?&]edit=?$/, "");
-  tab.strict = true;
-  await tab.page.setViewportSize(size);
-  await agentClosed(tab.page);
-  await tab.page.goto(`${address}?edit`);
-  const ed = editor(tab.page, { address, dir: "", file: "" });
-  await ed.loaded();
-  await ed.frame(`${F}.fonts.ready.then(() => true)`);
-  await settle(tab.page);
-  return ed;
-}

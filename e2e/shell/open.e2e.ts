@@ -358,8 +358,8 @@ journey("a page that keeps its view in its address, in the viewer and in the edi
   // a frame; then the page showed its start for a moment before the camera came back. And the editor's caret below
   // the window counted as the page's overflow: the frame moved up.
   test("editor: a canvas dragged away, its caret out of the window, stays as it is when an agent changes its script, and when the person loads the tab again: the camera, the frame, the history, on every frame the tab paints", async () => {
-    const made = await fetch(`${s.root}/new?template=canvas`, { redirect: "manual" });
-    const canvas = s.root + (made.headers.get("location") ?? "").replace(/[?&]edit=?$/, "");
+    // (A canvas of frames that a camera glides over, with its own script: e2e/fixtures/frames.)
+    const { address: canvas } = await s.fixture("frames");
     await page.goto(`${canvas}?edit`);
     const ed = editor(page, { address: canvas, dir: "", file: "" });
     await ed.loaded();

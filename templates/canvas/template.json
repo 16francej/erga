@@ -1,6 +1,6 @@
 {
   "id": "canvas",
   "name": "Canvas",
-  "description": "Frames on one big canvas; each step glides to the next.",
+  "description": "A white canvas for block diagrams and images.",
   "order": 3
 }

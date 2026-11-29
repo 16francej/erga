@@ -1,9 +1,10 @@
 // New documents from the templates: the picker on the documents page, in the viewer and on the homepage makes each
 // one. A deck of slides steps by its buttons, the arrow keys and its list, viewing and editing; it goes full screen
-// and comes back at the same step; and a presentation keeps working served as it is, with no viewer.
+// and comes back at the same step. A presentation keeps working served as it is,
+// with no viewer. (The canvas template: canvas.e2e.ts.)
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { dragTo, onDisk, SIGN } from "../helpers/drops";
+import { dragTo, onDisk } from "../helpers/drops";
 import { F, openEditor, type Editor } from "../helpers/editor";
 import { ROOT } from "../helpers/env";
 import { expect, journey, servers, settle, test, until, type Page, type Tab } from "../helpers/fixtures";
@@ -19,6 +20,7 @@ import {
   controlShown,
   editorReady,
   escape,
+  expected,
   fills,
   focusOn,
   full,
@@ -26,25 +28,15 @@ import {
   inPage,
   newDoc,
   openTab,
+  pictures,
   rawKey,
   scrollToStep,
+  servedAsItIs,
+  sign,
   viewerBack,
 } from "./templates";
 
 const s = await servers.main();
-
-/** The sign for dragged files on the page: its parts, each with its text and its box in the page's window. */
-const sign = (page: Page) => inPage<{ part: string; box: number[] }[]>(page, SIGN);
-/** The page's images: where each is written (its parent's class), its style, its box on the screen, and whether it has loaded. */
-const pictures = (page: Page) =>
-  inPage<{ src: string; in: string; style: string; box: number[]; loaded: boolean }[]>(
-    page,
-    `[...document.querySelectorAll("img")].map((i) => { const r = i.getBoundingClientRect(); return { src: i.getAttribute("src"), in: i.parentElement.className.split(" ")[0], style: i.getAttribute("style"), box: [r.left, r.top, r.width, r.height].map(Math.round), loaded: i.complete && i.naturalWidth > 0 }; })`
-  );
-/** The browser logs an error for each image that its element asked for before its bytes were there: no other error. */
-const expected = (tab: Tab) => tab.errors.splice(0, tab.errors.length, ...tab.errors.filter((e) => !/Failed to load resource/.test(e)));
-/** Two boxes are the same, to a pixel. */
-const near = (a: number[], b: number[]) => a.length == b.length && a.every((n, i) => Math.abs(n - b[i]) <= 1.5);
 
 journey("a new document from the picker", () => {
   let page: Page;
@@ -511,54 +503,6 @@ journey("the Slides template: a deck of two slides", () => {
   });
 });
 
-journey("a canvas takes a dropped image where the pointer is", () => {
-  let page: Page;
-
-  test("over the empty canvas, a box at the pointer at the canvas's zoom; dropped, the image is on the canvas there; over a frame, the frame's outline, and the image belongs to the frame", async ({
-    tab,
-  }) => {
-    page = tab.page;
-    const made = await newDoc(s, "canvas");
-    await openTab(tab, `${made.address}?edit`, { width: 1200, height: 800 }); // the journey's one page load
-    await editorReady(page);
-    await expect.poll(async () => (await bar(page)).shown).toBe(true);
-    // A point of the canvas with no frame under it, and the canvas's zoom there.
-    const space = await inPage<{ x: number; y: number; zoom: number }>(
-      page,
-      `(() => { const c = document.querySelector(".canvas"), zoom = c.getBoundingClientRect().width / c.offsetWidth; for (const [x, y] of [[150, 150], [1050, 150], [150, 650], [1050, 650], [600, 120]]) if (!document.elementFromPoint(x, y)?.closest(".frame")) return { x, y, zoom }; return null; })()`
-    );
-    expect(space, "the canvas has free space in view").not.toBeNull();
-    // (Before: the image went into the nearest frame's text, not where the pointer was.)
-    const over = await dragTo(page, space, [onDisk("spot.png")]);
-    const shown = await sign(page);
-    expect(shown.map((x) => x.part)).toEqual(["ghost", `chip Imageon the canvas, at ${Math.round(space.zoom * 100)}%`]);
-    // The box: an image of a size not known yet (480 by 320 px of the canvas), its middle at the pointer.
-    expect(near(shown[0].box, [space.x - 240 * space.zoom, space.y - 160 * space.zoom, 480 * space.zoom, 320 * space.zoom])).toBe(true);
-    await over.drop();
-    await expect.poll(async () => (await pictures(page)).length).toBe(1);
-    const [image] = await pictures(page);
-    // On the canvas, not in a frame: 200 by 150 px of the canvas as its file is, its middle where the pointer was.
-    expect(image).toMatchObject({ src: "images/spot.png", in: "canvas" });
-    expect(image.style).toMatch(/^position: absolute; left: -?\d+px; top: -?\d+px; width: 200px; height: auto; border-radius: 6px;?$/);
-    expect(near(image.box, [space.x - 100 * space.zoom, space.y - 75 * space.zoom, 200 * space.zoom, 150 * space.zoom])).toBe(true);
-    await expect.poll(async () => (await pictures(page))[0].loaded, { timeout: 10_000 }).toBe(true);
-    // Over a frame: its outline, and its name in the label. The image is written in the frame, placed from its corner.
-    const frame = await inPage<{ x: number; y: number; left: number; top: number }>(
-      page,
-      `(() => { const f = document.querySelector(".frame"), p = f.querySelector("p").getBoundingClientRect(), r = f.getBoundingClientRect(); return { x: Math.round(p.left + 60), y: Math.round(p.bottom + 40), left: r.left, top: r.top }; })()`
-    );
-    const into = await dragTo(page, frame, [onDisk("mine.png")]);
-    const framed = await sign(page);
-    expect(framed.map((x) => x.part)).toEqual(["into", "ghost", "chip Imagein the frame “One big canvas”"]);
-    await into.drop();
-    await expect.poll(async () => (await pictures(page)).find((i) => i.src == "images/mine.png")?.in).toBe("frame");
-    const mine = (await pictures(page)).find((i) => i.src == "images/mine.png")!;
-    expect(Math.abs(mine.box[0] + mine.box[2] / 2 - frame.x) <= 2 && Math.abs(mine.box[1] + mine.box[3] / 2 - frame.y) <= 2).toBe(true);
-    await expect.poll(async () => (await pictures(page)).every((i) => i.loaded), { timeout: 10_000 }).toBe(true);
-    expected(tab);
-  });
-});
-
 journey("a page with steps: its controls, viewing and editing, and full screen", () => {
   let page: Page;
   /** Clicks the bar's way out of full screen, with the mouse. */
@@ -859,29 +803,7 @@ journey("a presentation served as it is, with no viewer", () => {
 
   test("the slides template: the bar shows the steps; → and the bar's buttons step; the list names the slides", async ({ tab }) => {
     page = tab.page;
-    // A template's files at SITE, as a server gives its homepage's site: each page as it is, and Erga's libraries at
-    // their paths there (/erga/<name>/editor.js, and the build it imports). The page's text names no server.
-    await page.route(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//, (r) => r.abort());
-    await page.route(`${SITE}**`, async (r) => {
-      const path = new URL(r.request().url()).pathname;
-      if (/^\/_?erga\//.test(path)) {
-        const res = await fetch(s.root + path);
-        return r.fulfill({
-          status: res.status,
-          contentType: res.headers.get("content-type") ?? "text/javascript",
-          body: Buffer.from(await res.arrayBuffer()),
-        });
-      }
-      const [template, file = "index.html"] = new URL(r.request().url()).pathname.slice(1).split("/");
-      try {
-        return r.fulfill({
-          contentType: file.endsWith(".js") ? "text/javascript" : "text/html",
-          body: readFileSync(join(ROOT, "templates", template, file || "index.html")),
-        });
-      } catch {
-        return r.fulfill({ status: 404, body: "" });
-      }
-    });
+    await servedAsItIs(page, s, SITE);
     await page.goto(`${SITE}slides/index.html`);
     await expect.poll(async () => (await stepBar()).at).toBe("1 / 2");
     expect((await stepBar()).shown).toBe(true);
@@ -929,17 +851,5 @@ journey("a presentation served as it is, with no viewer", () => {
       text: ["Literata", "17px"],
       editor: false,
     });
-  });
-
-  test("the canvas template: the bar shows its frames, and → moves the camera to the next one", async () => {
-    await page.goto(`${SITE}canvas/index.html`);
-    await expect.poll(async () => (await stepBar()).at).toMatch(/^1 \/ \d+$/);
-    const count = Number((await stepBar()).at.split(" / ")[1]);
-    expect(count).toBeGreaterThan(1);
-    await page.mouse.click(5, 5);
-    await rawKey(page, "ArrowRight");
-    await expect.poll(async () => (await stepBar()).at).toBe(`2 / ${count}`);
-    expect(await page.evaluate(() => [...document.querySelectorAll(".frame")].findIndex((f) => f.classList.contains("current")))).toBe(1);
-    expect(new URL(page.url()).hash).toBe("#2");
   });
 });

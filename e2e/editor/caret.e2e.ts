@@ -15,7 +15,6 @@ import {
   drawn,
   hosts,
   onPage,
-  openNew,
   selected,
   startOf,
   stop,
@@ -615,26 +614,26 @@ journey("a selection by keys across blocks, and its copy and cut", () => {
   });
 });
 
-// The caret keeps its shape at every zoom: on a page that scales its text itself (the Canvas template's camera, a
-// transform) and with the page zoomed in the editor. It is a thin bar 1.5 to 3 px wide on the screen (by the text's
-// size there), and as tall as the line on the screen. (The editor's zoom keys go to the canvas's camera,
-// window.ergaZoom: the test takes that away to reach the editor's zoom.)
-test("the caret is a thin bar as tall as its line at every zoom: the canvas's camera and the editor's zoom", async ({ tab }) => {
-  const ed = await openNew(tab, s, "canvas", { width: 1100, height: 720 });
+// The caret keeps its shape at every zoom: on a page that scales its text itself (a board with a camera of its own, a
+// transform: e2e/fixtures/pan) and with the page zoomed in the editor. It is a thin bar 1.5 to 3 px wide on the screen
+// (by the text's size there), and as tall as the line on the screen.
+test("the caret is a thin bar as tall as its line at every zoom: a page's own camera and the editor's zoom", async ({ tab }) => {
+  await tab.page.setViewportSize({ width: 1100, height: 720 });
+  const ed = await openEditor(tab, s, "pan");
   /** The drawn caret on the screen (in the tab's pixels): its box, the line's height there, and the text's scale. */
   type Caret = { width: number; height: number; line: number; off: number; scale: number } | null;
   const CARET = `(() => {
     const c = ${F}.querySelector("erga-caret");
     if (!c || getComputedStyle(c).display == "none") return null;
     const k = window.ergaFrame?.zoom ?? 1, r = c.getBoundingClientRect(), s = ${F}.getSelection().getRangeAt(0).getBoundingClientRect();
-    const h = ${F}.querySelector(".frame.current p");
+    const h = ${F}.querySelector(".card h2");
     return { width: r.width * k, height: r.height * k, line: s.height * k,
       off: Math.abs(r.left + r.width / 2 - s.left) * k + Math.abs(r.top - s.top) * k, scale: h.getBoundingClientRect().height / h.offsetHeight * k };
   })()`;
-  /** The canvas's camera at zoom `by`, its current frame in the middle (the template's own `place`). */
+  /** The board's camera at zoom `by`, its card in the middle. */
   const camera = (by: number) =>
     ed.frame(`(() => {
-      const c = ${F}.querySelector(".canvas"), f = ${F}.querySelector(".frame.current");
+      const c = ${F}.querySelector(".board"), f = ${F}.querySelector(".card");
       const x = f.offsetLeft + f.offsetWidth / 2, y = f.offsetTop + f.offsetHeight / 2;
       c.style.transform = "translate(" + (innerWidth / 2 - x * ${by}) + "px, " + (innerHeight / 2 - y * ${by}) + "px) scale(${by})";
       dispatchEvent(new Event("scroll"));
@@ -657,17 +656,16 @@ test("the caret is a thin bar as tall as its line at every zoom: the canvas's ca
   };
 
   // A page without a zoom of its own, so the keys zoom the page in the editor (the shell hears of it with the page's next news).
-  await ed.frame(`(() => { delete window.ergaZoom; return true; })()`);
   await expect
     .poll(async () => {
       await ed.frame(`${F}.dispatchEvent(new Event("scroll"))`);
       return ed.eval(`document.documentElement.classList.contains("erga-page-zooms")`);
     })
     .toBe(false);
-  // The caret in the current frame's paragraph, after its third word.
+  // The caret in the card's heading, after its first word.
   const at = await ed.frame<{ x: number; y: number }>(`(() => {
-    const t = ${F}.querySelector(".frame.current p").firstChild, rg = ${F}.createRange();
-    rg.setStart(t, 18); rg.setEnd(t, 19);
+    const t = ${F}.querySelector(".card h2").firstChild, rg = ${F}.createRange();
+    rg.setStart(t, 5); rg.setEnd(t, 6);
     const r = rg.getBoundingClientRect();
     return { x: r.left, y: r.top + r.height / 2 };
   })()`);
@@ -711,7 +709,7 @@ test("the caret is a thin bar as tall as its line at every zoom: the canvas's ca
       gap: Math.abs(caret.height - caret.line),
     });
   }
-  // All at once, so a failure shows every zoom's caret. The paragraph's text is 32 px: 2.7 px of caret at 100%,
+  // All at once, so a failure shows every zoom's caret. The heading's text is 32 px: 2.7 px of caret at 100%,
   // 1.5 px at least (2 on a 1x screen) when it shows smaller, 3 px at most when larger.
   for (const k of seen) {
     const all = JSON.stringify(seen);

@@ -168,7 +168,7 @@ test("a shared part too large for the static files comes from the blob store, wh
 });
 
 test("agents read the shared parts as the document /erga/shared: ls, read and grep; cp copies one into a document; nothing changes them", async () => {
-  const { manifest, assets, engine } = await shared();
+  const { manifest, assets, font, engine } = await shared();
   const s = server({ manifest, assets });
   await s.blobs.put(engine, ENGINE, ENGINE.length);
   const p = await person(s);
@@ -211,13 +211,14 @@ test("agents read the shared parts as the document /erga/shared: ls, read and gr
   const copied = await p.tool("cp", { document: "/erga/shared", from: "erga.css", to: "look/", to_document: id });
   expect(copied.result.written).toEqual(["look/erga.css"]);
   expect(await (await p.get(`/d/${id}/doc/look/erga.css`)).text()).toBe(CSS);
-  const before = s.blobs.data.size;
+  const had = new Set(s.blobs.data.keys());
   const rest = await p.tool("cp", { document: "/erga/shared", from: ".", to: "erga/", to_document: id });
   expect(rest.result.written.sort()).toEqual(["erga/controls.js", "erga/erga.css", "erga/fonts/inter.woff2", "erga/typst/compiler.wasm"]);
   expect(new Uint8Array(await (await p.get(`/d/${id}/doc/erga/fonts/inter.woff2`)).arrayBuffer())).toEqual(FONT);
   expect(new Uint8Array(await (await p.get(`/d/${id}/doc/erga/typst/compiler.wasm`)).arrayBuffer())).toEqual(ENGINE);
-  // (One new blob: the typeface. The engine's was there.)
-  expect(s.blobs.data.size).toBe(before + 1);
+  // A new blob: the typeface. The engine's was there. (Not by their number: a version of the document that is cut
+  // meanwhile keeps its text files in the store too. Was a failure of the gate on a busy machine: 4 blobs, not 3.)
+  expect([had.has(font), s.blobs.data.has(font), had.has(engine)]).toEqual([false, true, true]);
   // Not into a document that the caller may only read, and not with no document named.
   const other = await person(s);
   expect(

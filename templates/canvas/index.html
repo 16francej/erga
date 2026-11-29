@@ -2,59 +2,54 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>A canvas presentation</title>
-<script type="module" src="/erga/steps/editor.js"></script>
-<script type="module" src="canvas.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Canvas</title>
+<link rel="stylesheet" href="/erga/erga.css">
 <meta name="erga-api" content="api.js">
+<script type="module" src="/erga/canvas/canvas.js"></script>
+<script>
+  // (The canvas's script comes from Erga's shared parts. Where a server has none, the page says so.)
+  addEventListener("load", () => {
+    if (!document.querySelector(".canvas-ui"))
+      document.body.insertAdjacentHTML("beforeend", '<p style="position: absolute; left: 24px; right: 24px; top: 40%; text-align: center; font: 15px/1.6 system-ui, sans-serif">This page needs a web server that has Erga\u2019s shared parts in a folder named erga at its root.</p>');
+  });
+</script>
 <style>
-  /* One large white canvas with frames on it (canvas.js moves the camera; erga/steps draws back, forward and the list).
-     Each frame is a step: the camera glides to the next frame in one smooth move. Drag to move around the canvas; scroll to move it, pinch (or ctrl and scroll) to zoom.
-     To move a frame, change its left and top; to add one, copy a section with class "frame" (its h2 is the step's name).
-     An image dropped on the canvas goes where the pointer is (api.js, add_image): on the canvas, or in a frame, which it moves with. */
-  :root {
-    --bg: #ffffff; --ink: #18202c; --muted: #566273;
-    --a: #2f6fd6; --b: #d4623a; --c: #2c9a6a; --d: #8a55c9;
-    --display: "Instrument Sans", "Helvetica Neue", Arial, sans-serif;
-    --body: "Literata", Georgia, "Times New Roman", serif;
-  }
-  html, body { margin: 0; height: 100%; overflow: clip; background: var(--bg); color: var(--ink); }
-  .stage { position: fixed; inset: 0; overflow: clip; cursor: grab; touch-action: none; }
-  .stage.dragging, .stage.dragging * { cursor: grabbing; user-select: none; }
-  .canvas { position: absolute; left: 0; top: 0; width: 3600px; height: 2200px; transform-origin: 0 0; }
-  .path { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-  .path path { fill: none; stroke: #dde2e9; stroke-width: 6; stroke-dasharray: 2 22; stroke-linecap: round; }
-  .frame { position: absolute; box-sizing: border-box; width: 960px; height: 540px; padding: 72px 84px; display: flex; flex-direction: column; justify-content: center; gap: 24px;
-    cursor: pointer; }
-  .frame.current { cursor: auto; }
-  .frame h2 { margin: 0; font: 700 64px/1.1 var(--display); letter-spacing: -.015em; color: var(--accent, var(--a)); }
-  .frame p { margin: 0; font: 400 32px/1.45 var(--body); color: var(--muted); }
-  .frame:nth-of-type(2) { --accent: var(--b); }
-  .frame:nth-of-type(3) { --accent: var(--c); }
-  .frame:nth-of-type(4) { --accent: var(--d); }
+  /* A canvas with no edges. Each thing on it is one element in the element with the class "canvas", placed by its
+     left and top in px. Each thing has an id.
+       A box:     div class="box" id="b1" style="left: 40px; top: 40px; width: 150px; height: 64px", with its name in a p.
+       A text:    p class="text" id="t1" style="left: 40px; top: 140px".
+       An image:  img id="i1" src="images/photo.png" style="left: 40px; top: 200px; width: 320px".
+       An arrow:  p class="arrow" id="a1" data-from="b1" data-to="b2", with its label as its text. It names the ids of
+                  its two ends (or a point of the canvas: "420,180"), and holds no coordinates: canvas.js draws its line.
+     For a look, give things a class and write its rule here: .store { background: #eaf2ff; border-color: #2f6fd6; }
+     The colours and the typeface are tokens of /erga/erga.css (--bg, --ink, --muted, --display): set one here to change it.
+     /erga/canvas/canvas.js moves the camera and draws the arrows, and loads the editor with the pencil. api.js has the
+     canvas's own edits (add, change, delete), which the editor and agents use. */
+  html { height: 100%; overflow: hidden; background: var(--bg); cursor: grab; touch-action: none; overscroll-behavior: none;
+    user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+  html.stage-pan { cursor: grabbing; }
+  /* The body is the window: the canvas moves in it, and what goes past its edges is cut off. It is clear: the page's
+     ground is on html, and the arrows' lines show under the body. */
+  body { position: fixed; inset: 0; overflow: hidden; overflow: clip; background: none; }
+  .canvas { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; font: 500 15px/1.3 var(--display); }
+  .canvas > * { position: absolute; box-sizing: border-box; margin: 0; }
+  .box { display: grid; place-items: center; padding: 6px 10px; background: var(--bg); border: 1.5px solid var(--ink);
+    border-radius: 10px; text-align: center; }
+  .box p { margin: 0; max-width: 100%; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .text { padding: 2px 4px; white-space: pre; }
+  .canvas > img { height: auto; border-radius: 6px; -webkit-user-drag: none; }
+  p.arrow { padding: 1px 6px; border-radius: 4px; background: var(--bg); color: var(--muted); font-size: 13px; white-space: pre;
+    transform: translate(-50%, -50%); }
+  p.arrow:empty { display: none; }
+  /* The arrows' lines, which canvas.js draws. A line has its arrow's classes: .arrow.dashed { stroke-dasharray: 6 5; } */
+  .canvas-arrows { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; transform-origin: 0 0; }
+  .canvas-arrows g { color: var(--ink); }
+  .canvas-arrows .line { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .canvas-arrows .head { fill: currentColor; stroke: none; }
 </style>
 </head>
 <body>
-<div class="stage">
-  <div class="canvas">
-    <svg class="path" viewBox="0 0 3600 2200" aria-hidden="true"><path d="M720 590 C 1200 1000, 1700 300, 2280 760 S 2800 1500, 2240 1640 S 1200 1500, 900 1640"/></svg>
-    <section class="frame" style="left: 240px; top: 320px;">
-      <h2>One big canvas</h2>
-      <p>Every idea in this talk sits on one large canvas. Each step brings one frame into view.</p>
-    </section>
-    <section class="frame" style="left: 1800px; top: 220px;">
-      <h2>Glide to the next</h2>
-      <p>To go to the next frame, the camera glides across the canvas in one smooth move.</p>
-    </section>
-    <section class="frame" style="left: 2340px; top: 1180px;">
-      <h2>Make it yours</h2>
-      <p>Type over the text in the editor. To move a frame, change its left and top.</p>
-    </section>
-    <section class="frame" style="left: 420px; top: 1400px;">
-      <h2>Add a frame</h2>
-      <p>Copy a section with the class frame. It becomes a step of its own, named by its heading.</p>
-    </section>
-  </div>
-</div>
+<div class="canvas" data-erga-noedit></div>
 </body>
 </html>

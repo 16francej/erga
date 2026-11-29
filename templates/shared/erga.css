@@ -40,6 +40,7 @@
                     checklists, quotes, code, tables, pictures, dividers). Its rules have the lowest weight (:where):
                     a rule of the page's own wins. While it is empty, its title and its first line say so in grey,
                     to someone who edits
+     .erga-outline, .erga-handle, .erga-guide    a selected box in a page's editor, its handles and its guide lines (place.js)
      The parts that controls.js builds: .erga-btn, .erga-sep, .erga-switch (.erga-switch-thumb, .erga-choice),
      .erga-keys (.erga-key, .erga-key-plain), .erga-menu (.erga-mi). */
 
@@ -147,6 +148,28 @@ body {
 /* A control that goes pale while someone types, as Erga's bars do (controls.js, quiet). */
 .erga-quiet { transition: opacity var(--erga-show-ms) var(--erga-ease); }
 .erga-quiet.is-quiet:not(:hover, :focus-within) { opacity: 0.55; transition-duration: var(--erga-hide-ms); }
+
+/* A selected box in a page's editor (place.js): its outline; its handles, each a small square with its middle on the
+   outline (place it by its left and top; data-handle is "n", "ne", "e", "se", "s", "sw", "w" or "nw"); and the line
+   that shows what a box fell into line with. An editor puts them in a layer over the page: they take no room. */
+.erga-outline {
+  position: absolute; box-sizing: border-box; border: 1.5px solid var(--erga-caret); border-radius: 2px; pointer-events: none;
+}
+.erga-handle {
+  position: absolute; box-sizing: border-box; width: 9px; height: 9px; margin: -4.5px; border: 1.5px solid var(--erga-caret);
+  border-radius: 2px; background: var(--bg); pointer-events: auto; touch-action: none;
+}
+/* (A handle takes a press a little way around it.) */
+.erga-handle::after { content: ""; position: absolute; inset: -7px; }
+.erga-handle[data-handle="n"], .erga-handle[data-handle="s"] { cursor: ns-resize; }
+.erga-handle[data-handle="e"], .erga-handle[data-handle="w"] { cursor: ew-resize; }
+.erga-handle[data-handle="nw"], .erga-handle[data-handle="se"] { cursor: nwse-resize; }
+.erga-handle[data-handle="ne"], .erga-handle[data-handle="sw"] { cursor: nesw-resize; }
+@media (pointer: coarse) {
+  .erga-handle { width: 13px; height: 13px; margin: -6.5px; }
+  .erga-handle::after { inset: -12px; }
+}
+.erga-guide { position: absolute; background: #e5488f; pointer-events: none; }
 
 /* A button (controls.js, button) and one choice of a switch (chooser). Their sizes and tones are those of the buttons
    in Erga's bars: 34px high, icons of 19px with strokes of 1.6px. */

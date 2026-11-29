@@ -71,6 +71,8 @@ const PRESSES: Record<string, number> = {
   "e2e/page-model/page-model.e2e.ts": 1,
   "e2e/shell/open.e2e.ts": 1,
   "e2e/shell/panels.e2e.ts": 1,
+  // (A drag on a canvas: it draws a box, pulls an arrow out of a dot, moves the camera.)
+  "e2e/templates/canvas.e2e.ts": 1,
   "e2e/templates/templates.e2e.ts": 3,
   "e2e/templates/templates.ts": 2,
   "e2e/versions/versions.e2e.ts": 1,

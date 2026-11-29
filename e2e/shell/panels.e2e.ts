@@ -4,9 +4,9 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "playwright-core";
-import { openNew, SETTLED_ZOOM } from "../editor/caret-helpers";
-import { DISK_MS, F, openEditor, type Editor } from "../helpers/editor";
-import { expect, journey, servers, test } from "../helpers/fixtures";
+import { SETTLED_ZOOM } from "../editor/caret-helpers";
+import { DISK_MS, editor, F, openEditor, type Editor } from "../helpers/editor";
+import { agentClosed, expect, journey, servers, test } from "../helpers/fixtures";
 import { pointerOnPage, pressOn } from "../helpers/press";
 import { agentPrompt } from "../../client/common/agent-prompt";
 import { atRest, soon } from "./shell";
@@ -531,19 +531,31 @@ journey("the panels and the bars over a page", () => {
 
   // Was Pete's complaint: around a canvas, the band behind the bars and the room beside the agent's pane were the
   // shell's, not the canvas. The canvas template takes what they cover itself (window.ergaInset).
-  test("a canvas has the whole window, under the bars and the agent's pane; its frame stays in the part they leave clear", async ({
+  test("a canvas has the whole window, under the bars and the agent's pane; its tools and its view's middle stay in the part they leave clear", async ({
     tab,
   }) => {
-    const canvas = await openNew(tab, s, "canvas", { width: 1100, height: 800 });
+    // (A new canvas has no text for Erga's editor: the page is ready when the canvas's own tools show.)
+    const made = await fetch(`${s.root}/new?template=canvas`, { redirect: "manual" });
+    const address = s.root + (made.headers.get("location") ?? "").replace(/[?&]edit=?$/, "");
+    tab.strict = true;
+    await tab.page.setViewportSize({ width: 1100, height: 800 });
+    await agentClosed(tab.page);
+    await tab.page.goto(`${address}?edit`);
+    const canvas = editor(tab.page, { address, dir: "", file: "" });
     await soon(() => canvas.eval<number[]>(FRAME)).toEqual([0, 0]);
     expect(
       await canvas.eval<number[]>(`[document.getElementById("frame").offsetWidth, document.getElementById("frame").offsetHeight]`)
     ).toEqual([1100, 800]);
-    /** The canvas's current frame on the screen (the page has the whole window: its own coordinates), once it rests there. */
-    const current = `(() => { const r = ${F}.querySelector(".frame.current").getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); })()`;
-    /** Whether the current frame is in the clear part: below the bars, right of the pane (`left`), and in its middle. */
+    /** The canvas's tools on the screen (the page has the whole window: its own coordinates), once they rest there. */
+    const tools = `(() => { const t = ${F}.querySelector(".canvas-ui")?.shadowRoot?.querySelector(".ed:not([hidden]) .tools"); if (!t) return null; const r = t.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); })()`;
+    /** The canvas's point (its x) in the middle of the clear part right of `left`, as the camera shows it now. */
+    const middle = (left: number) =>
+      canvas.frame<number>(`Math.round(${(left + 1100) / 2} - new DOMMatrix(getComputedStyle(${F}.querySelector(".canvas")).transform).e)`);
+    /** Whether the tools are in the clear part: below the bars, right of the pane (`left`), and in its middle. */
     const clear = async (left: number) => {
-      const [l, t, r, b] = await canvas.frame<number[]>(current);
+      const at = await canvas.frame<number[] | null>(tools);
+      if (!at) return null;
+      const [l, t, r, b] = at;
       return {
         belowTheBars: t >= 56,
         inTheWindow: r <= 1100 && b <= 800,
@@ -555,12 +567,17 @@ journey("the panels and the bars over a page", () => {
     const open = () => canvas.eval<boolean>(`document.body.classList.contains("agent-open")`);
     if (await open()) await canvas.eval(`window.ergaAgent.show(false)`);
     await soon(() => clear(0)).toEqual(all);
-    // The agent's pane opens over the canvas: the frame's box stays, and the camera moves the frame out from under it.
+    // The view rests in the page's address: the canvas's point in the middle of the clear part.
+    const noted = async () => Number(/^#@(-?\d+),/.exec(await canvas.frame<string>("location.hash"))?.[1]);
+    await soon(async () => (await noted()) == (await middle(0))).toBe(true);
+    const point = await middle(0);
+    // The agent's pane opens over the canvas: the frame's box stays, and the camera moves the view's middle out from under it.
     await canvas.eval(`window.ergaAgent.show(true)`);
     await soon(open).toBe(true);
     const pane = await canvas.eval<number>(PANE);
     expect(pane).toBeGreaterThan(300);
     await soon(() => clear(pane)).toEqual(all);
+    await soon(() => middle(pane)).toBe(point);
     expect(await canvas.eval<number[]>(FRAME)).toEqual([0, 0]);
   });
 });

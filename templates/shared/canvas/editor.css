@@ -1,0 +1,60 @@
+/* canvas/editor.css: where the canvas's editor puts its controls (editor-ui.js), in the canvas's shadow root.
+   Their look is Erga's (../erga.css: the glass, the buttons, a selection's outline and handles). The page's styles do
+   not reach them, and theirs do not reach the page. */
+
+.ed { position: absolute; inset: 0; }
+
+/* What the editor draws on the things: never in the page's source. */
+.ov { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.ov > * { position: absolute; }
+/* A corner takes a press a little way around it: outwards only, so it does not cover its thing. */
+.ov .erga-handle[data-handle="nw"]::after { inset: -9px -1px -1px -9px; }
+.ov .erga-handle[data-handle="ne"]::after { inset: -9px -9px -1px -1px; }
+.ov .erga-handle[data-handle="sw"]::after { inset: -1px -1px -9px -9px; }
+.ov .erga-handle[data-handle="se"]::after { inset: -1px -9px -9px -1px; }
+/* The blue dot beside a thing: an arrow comes out of it. */
+.ov .dot { width: 12px; height: 12px; margin: -6px; border-radius: 50%; background: var(--erga-caret); box-shadow: 0 0 0 2.5px var(--bg), 0 1px 3px rgba(0, 0, 0, 0.3);
+  pointer-events: auto; cursor: crosshair; opacity: 0.6; transition: opacity 0.12s, transform 0.12s; }
+.ov .dot::after { content: ""; position: absolute; inset: -8px; }
+.ov .dot:hover { opacity: 1; transform: scale(1.25); }
+/* (A finger: the last press was a touch, on any screen.) */
+.coarse .ov .erga-handle { width: 13px; height: 13px; margin: -6.5px; }
+.coarse .ov .dot { width: 16px; height: 16px; margin: -8px; opacity: 0.85; }
+.coarse .ov .dot::after { inset: -11px; }
+.coarse .ov .erga-handle[data-handle="nw"]::after { inset: -13px -1px -1px -13px; }
+.coarse .ov .erga-handle[data-handle="ne"]::after { inset: -13px -13px -1px -1px; }
+.coarse .ov .erga-handle[data-handle="sw"]::after { inset: -1px -1px -13px -13px; }
+.coarse .ov .erga-handle[data-handle="se"]::after { inset: -1px -13px -13px -1px; }
+.ov .marq { border: 1px solid var(--erga-caret); background: var(--erga-selection); border-radius: 2px; }
+.ov .target { border: 2px solid var(--erga-caret); border-radius: 8px; }
+.ov .drop { inset: 8px; border: 2px dashed var(--erga-caret); border-radius: 12px; background: color-mix(in srgb, var(--erga-caret) 5%, transparent); }
+
+/* The tools: a glass bar at the bottom, in the middle of the part that Erga's bars leave clear. */
+.tools { position: absolute; left: calc(var(--il) + (100% - var(--il) - var(--ir)) / 2); bottom: calc(14px + var(--ib) + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 4px; pointer-events: auto;
+  transition: left 0.36s var(--erga-move); }
+.tools .erga-btn, .selbar .erga-btn { width: 34px; padding: 0; }
+.coarse .tools .erga-btn, .coarse .selbar .erga-btn, .narrow .tools .erga-btn { width: 40px; height: 40px; }
+.narrow .tools { gap: 0; }
+.narrow .tools .erga-btn { width: min(40px, (100vw - 44px) / 7); }
+/* Between the lower corners of a narrow window: Erga's own round button sits in one of them. */
+.narrow.erga .tools .erga-btn { width: max(32px, min(40px, (100vw - 152px) / 7)); }
+.narrow .tools .erga-sep { margin: 0 2px; }
+/* The tool in hand. */
+.tools .erga-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--erga-caret) 13%, transparent); }
+/* (A finger leaves no hover behind it.) */
+@media (hover: none) {
+  .erga-btn:hover:not([disabled]):not(:active) { background: transparent; color: var(--erga-soft); }
+  .erga-btn[aria-pressed="true"]:hover:not([disabled]) { color: var(--erga-caret); }
+  .tools .erga-btn[aria-pressed="true"]:hover:not([disabled]) { background: color-mix(in srgb, var(--erga-caret) 13%, transparent); }
+}
+.selbar { position: absolute; display: flex; gap: 2px; padding: 3px; transform: translateX(-50%); pointer-events: auto; }
+.back { position: absolute; left: calc(var(--il) + (100% - var(--il) - var(--ir)) / 2); bottom: calc(72px + var(--ib) + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%); border-radius: 999px; pointer-events: auto; }
+.back .erga-btn { height: 32px; padding: 0 10px; border-radius: 999px; font-size: 12.5px; }
+.hint { transition: opacity 0.2s; }
+.toast { position: absolute; left: calc(var(--il) + (100% - var(--il) - var(--ir)) / 2); bottom: calc(118px + var(--ib) + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%); width: max-content; max-width: min(420px, calc(100% - 32px - var(--il) - var(--ir))); padding: 9px 12px;
+  line-height: 1.4; text-align: center; pointer-events: none; }
+/* (As high as the part of a phone's screen that its own bar covers at the top.) */
+.safe { position: absolute; left: 0; top: 0; width: 0; height: env(safe-area-inset-top, 0px); visibility: hidden; }
