@@ -316,6 +316,74 @@ journey("Tab in a page that has lists", () => {
     await ed.press("ControlOrMeta+z");
     await expect.poll(() => ed.source()).toBe(start);
   });
+
+  // A phone has no Tab key and no ⌘Z: before, a list could not be nested there, and an edit could not be undone.
+  test("with a finger for a pointer, the tools are a row at the window's bottom: Indent, Outdent, Undo and Redo change the item, Bold is on for the next letter, and the bar over a selection stays away; the last key leaves the text", async ({
+    tab,
+  }) => {
+    const page = tab.page;
+    // (The page's frame is a process of its own: the finger is set there.)
+    const cdp = await page.context().newCDPSession(page.frames().find((f) => f != page.mainFrame() && /[?&]erga-edit/.test(f.url()))!);
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+    const dock = <T>(expr: string) => ed.controls<T>(`((D) => ${expr})(C.getElementById("dock"))`);
+    const off = (act: string) => dock<string>(`D.querySelector('[data-act="${act}"]').getAttribute("aria-disabled")`);
+    const tap = (button: string) => ed.clickIn("erga-controls", `#dock ${button}`);
+    await caret(ed, "ul.todo > li:nth-child(2)", 3);
+    await expect.poll(() => dock<boolean>("!D.hidden")).toBe(true);
+    // As wide as the window, at its bottom.
+    expect(await dock<number[]>(`((r) => [r.left, innerWidth - r.right, innerHeight - r.bottom])(D.getBoundingClientRect())`)).toEqual([
+      0, 0, 0,
+    ]);
+    const was = await ed.count("ul.todo li li");
+    expect(await off("indent")).toBe("false");
+    await tap('[data-act="indent"]');
+    await expect.poll(() => ed.count("ul.todo li li")).toBe(was + 1);
+    // (Nothing to do again after a new edit: Redo is off.)
+    await expect.poll(() => off("redo")).toBe("true");
+    expect(await focused(ed)).toBe(true);
+    await tap('[data-act="outdent"]');
+    await expect.poll(() => ed.count("ul.todo li li")).toBe(was);
+    await tap('[data-act="undo"]');
+    await expect.poll(() => ed.count("ul.todo li li")).toBe(was + 1);
+    await expect.poll(() => off("redo")).toBe("false");
+    await tap('[data-act="redo"]');
+    await expect.poll(() => ed.count("ul.todo li li")).toBe(was);
+    await tap('[data-style="strong"]');
+    await expect.poll(() => dock<string>(`D.querySelector('[data-style="strong"]').getAttribute("aria-pressed")`)).toBe("true");
+    // (A phone's keyboard composes each word: the composed word is bold too. It was plain, and the next typed letter bold.)
+    await ed.compose(["B", "Bo"], "Bold");
+    await expect.poll(() => ed.source()).toContain("<strong>Bold</strong>");
+    await ed.type("!");
+    await expect.poll(() => ed.source()).toContain("<strong>Bold!</strong>");
+    // Bold off again: the next composed word is plain, after the bold ones.
+    await tap('[data-style="strong"]');
+    await ed.compose(["o"], "off");
+    await expect.poll(() => ed.source()).toContain("<strong>Bold!</strong>off");
+    expect(await focused(ed)).toBe(true);
+    // A phone's keyboard composes each word, also after a space: the word goes into the text. (The row asked the
+    // editor about the text at each composed letter, while the page was ahead of it: the editor locked the block, and
+    // every word after it was lost.)
+    // (At the block's end: the space before the word is a hard one in the text, and a plain one on the page.)
+    await ed.press("End");
+    await ed.type(" ");
+    const ime = await page.context().newCDPSession(page);
+    await ime.send("Input.imeSetComposition", { text: "l", selectionStart: 1, selectionEnd: 1 });
+    // (The page draws with the first letter composed: the row would ask then.)
+    await ed.settle();
+    await ime.send("Input.insertText", { text: "list" });
+    await ime.detach();
+    await expect.poll(() => ed.source()).toContain("the plots list</li>");
+    expect(await ed.count(".erga-locked")).toBe(0);
+    // A selection has the row: no bar over it, where a phone has its own menu.
+    await ed.press("Shift+ArrowLeft");
+    await ed.settle();
+    expect(await ed.controls<boolean>(`C.getElementById("fmt").hidden`)).toBe(true);
+    await tap('[data-act="done"]');
+    await expect.poll(() => dock<boolean>("D.hidden")).toBe(true);
+    expect(await focused(ed)).toBe(false);
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+    await cdp.detach();
+  });
 });
 
 // A page of its own: it needs more than 250 blocks.

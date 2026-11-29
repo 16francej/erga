@@ -5,7 +5,8 @@
 // is documented and seen in the wild: Google Docs (the <b style="font-weight:normal"> wrapper,
 // bold and italic as inline styles, lists nested by aria-level), Word (mso-list paragraphs with
 // a marker to drop, <o:p>, conditional comments), Pages (Cocoa HTML Writer: formatting by class
-// rules in <style>), Notion, and Slack (lists nested by data-indent).
+// rules in <style>), Notion, Slack (lists nested by data-indent), and a spreadsheet (Google Sheets: a table of cells
+// with their styles, under a <google-sheets-html-origin>).
 
 export interface Payload {
   html?: string;
@@ -82,4 +83,15 @@ export const slack: Payload = {
 
 export const plain: Payload = {
   text: "Dear team,\nthe launch moved to May.\n\nWhat to do:\n- tell sales\n  - today\n- update the page\n\n1. one\n2. two\n\nThanks,\nAnn",
+};
+
+const cell = (text: string, more = "") =>
+  `<td style="overflow:hidden;padding:2px 3px 2px 3px;vertical-align:bottom;${more}" data-sheets-value="{&quot;1&quot;:2,&quot;2&quot;:&quot;${text}&quot;}">${text}</td>`;
+export const sheets: Payload = {
+  html:
+    `<google-sheets-html-origin><style type="text/css"><!--td {border: 1px solid #cccccc;}br {mso-data-placement:same-cell;}--></style>` +
+    `<table xmlns="http://www.w3.org/1999/xhtml" cellspacing="0" cellpadding="0" dir="ltr" border="1" style="table-layout:fixed;font-size:10pt;font-family:Arial;width:0px;border-collapse:collapse;border:none" data-sheets-root="1"><colgroup><col width="100"/><col width="100"/></colgroup><tbody>` +
+    `<tr style="height:21px;">${cell("Plot", "font-weight:bold;")}${cell("Yield", "font-weight:bold;")}</tr>` +
+    `<tr style="height:21px;">${cell("North")}${cell("12", "text-align:right;")}</tr></tbody></table>`,
+  text: "Plot\tYield\nNorth\t12",
 };

@@ -396,8 +396,12 @@ journey("the caret and a selection on a board that pans", () => {
     const before = await drawn(ed);
     const side = await onPage(ed, 960, 300);
     await pointerOnPage(ed.page, side.x, side.y);
+    await ed.page.mouse.wheel(0, 10);
+    await drawn(ed, (c) => c.y < before.y - 8);
+    // Scrolled out of the column's sight, the caret goes with its text, as the browser's own does: it is not drawn
+    // outside the column. (In a code block with a long line, it showed beside the block and made the page wider.)
     await ed.page.mouse.wheel(0, 120);
-    await drawn(ed, (c) => c.y < before.y - 40);
+    await expect.poll(async () => (await ed.frame<Caret | null>(CARET))?.shown).toBe(false);
   });
 });
 

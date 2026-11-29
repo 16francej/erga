@@ -13,6 +13,7 @@ import { PageEditor } from "../../libs/text/ui/editor";
 import { pasteBlocks } from "../../libs/text/ui/edit";
 import { styleKey } from "../../libs/text/ui/format";
 import { tableRow } from "../../libs/text/ui/markdown";
+import { cellStep } from "../../libs/text/ui/input";
 import { cut, paste } from "../../libs/text/ui/clipboard";
 import type * as C from "../../libs/text/api/clipboard";
 import { stepTypedSpan } from "../../libs/text/api/source";
@@ -77,12 +78,13 @@ class Keys {
       "Shift+Enter": () => ed.enter(true),
       Backspace: () => ed.deleteChar(false),
       Delete: () => ed.deleteChar(true),
-      // (As the editor's keydown: Tab in a table's last cell adds a row; false in any other place.)
-      Tab: () => tableRow(ed.core) || ed.indentItem(false),
-      "Shift+Tab": () => ed.indentItem(true),
+      // (As the editor's keydown: Tab in a table's last cell adds a row, in another cell it goes to the next one.)
+      Tab: () => tableRow(ed.core) || cellStep(ed.core, false) || ed.indentItem(false),
+      "Shift+Tab": () => cellStep(ed.core, true) || ed.indentItem(true),
       "Mod+b": () => styleKey(ed.core, "strong"),
       "Mod+i": () => styleKey(ed.core, "em"),
       "Mod+u": () => styleKey(ed.core, "u"),
+      "Mod+Shift+x": () => styleKey(ed.core, "s"),
       "Mod+e": () => styleKey(ed.core, "code"),
       "Mod+\\": () => ed.clearStyles(),
       Undo: () => ed.undo(),

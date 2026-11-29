@@ -582,7 +582,7 @@ test("the file tools on a document of many pages: ls, new, read, mv, grep and rm
   await d.ok("new", { path: "notes/2026/" });
   expect(files(await ls({ path: "notes/2026" }))).toEqual([]);
   await d.ok("new", { path: "notes/2026/first" });
-  expect((await d.ok("read", { path: "notes/2026/first.html" })).text).toContain("<h1>Untitled</h1>");
+  expect((await d.ok("read", { path: "notes/2026/first.html" })).text).toContain('<main class="erga-prose">\n  <h1></h1>');
   await d.ok("mv", { from: "notes", to: "journal" });
   expect(files(await ls({ glob: "journal/**/*.html" }))).toEqual(["journal/2026/first.html"]);
   expect((await d.ok("grep", { pattern: "two folders down" })).text.startsWith("blog/post.html:")).toBe(true);

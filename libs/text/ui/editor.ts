@@ -42,7 +42,19 @@ import {
 } from "./core";
 import { mapMarks, paintMarks, playTyping, rangesIn, setPeers } from "./marks";
 import { applyChanges, changed, isStale, keepView, render, restoreView, teardown, topText, upToDate } from "./render";
-import { currentSelection, deleteChar, enter, indentItem, insertText, make, redo, replaceRange, takePageEdits, undo } from "./edit";
+import {
+  canIndent,
+  currentSelection,
+  deleteChar,
+  enter,
+  indentItem,
+  insertText,
+  make,
+  redo,
+  replaceRange,
+  takePageEdits,
+  undo,
+} from "./edit";
 import {
   blockType,
   clearStyles,
@@ -53,8 +65,12 @@ import {
   setBlockType,
   setLink,
   styleBlocker,
+  styleKey,
+  styleOn,
+  styleStop,
   toggleStyle,
 } from "./format";
+import { hasHistory } from "./history";
 import { slashBlock, slashText } from "./markdown";
 import { bind, dropEdit, handOver, insertFiles, placeAt, release, takeHeld, unbind } from "./input";
 
@@ -100,6 +116,10 @@ export class PageEditor {
 
   get hasFocus(): boolean {
     return hasFocus(this.core);
+  }
+
+  get composing(): boolean {
+    return this.core.composing;
   }
 
   render(): void {
@@ -217,6 +237,31 @@ export class PageEditor {
 
   toggleStyle(style: InlineStyle): string | null {
     return toggleStyle(this.core, style);
+  }
+
+  /** A style's key or button: on the selection; at a caret, on the text typed next. */
+  styleKey(style: InlineStyle): void {
+    styleKey(this.core, style);
+  }
+
+  /** Whether the style is on: on the whole selection, or at a caret on the text typed next. */
+  styleOn(style: InlineStyle): boolean {
+    return styleOn(this.core, style);
+  }
+
+  /** Why the text here can't be styled (a selection's, or the text typed next at a caret); null if it can. */
+  styleStop(): string | null {
+    return styleStop(this.core);
+  }
+
+  /** Whether Tab (`out`: Shift+Tab) would change the text here. */
+  canIndent(out: boolean): boolean {
+    return canIndent(this.core, out);
+  }
+
+  /** Whether there is a step to undo (`redo`: to redo). */
+  hasHistory(redo = false): boolean {
+    return hasHistory(this.core.state, redo);
   }
 
   clearStyles(): string | null {

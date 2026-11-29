@@ -166,6 +166,22 @@ export function linesOf(html: string, o: { link?: LinkOf; images?: boolean } = {
     path[depth - 1] = type;
     return path;
   };
+  /** A table cell's content as one block's inline content: the blocks in it are its lines. */
+  const cellOf = (cell: Element, outer: Marks) => {
+    const runs: Run[] = [];
+    const read = (n: Node, marks: Marks) => {
+      if (n.nodeType == 3) return void runs.push({ text: n.nodeValue!, marks });
+      if (n.nodeType != 1) return;
+      const el = n as Element;
+      if (dropped(el, declarations(el, rules))) return;
+      if (el.localName == "br") return void runs.push({ br: true });
+      if (BLOCK.test(el.localName) && runs.some((r) => "text" in r && /\S/.test(r.text))) runs.push({ br: true });
+      const inner = marksOf(el, marks, rules, o.link);
+      el.childNodes.forEach((c) => read(c, inner));
+    };
+    cell.childNodes.forEach((c) => read(c, outer));
+    return render(linkPlainRuns(runs), false, false);
+  };
   const kids = (n: Node, ctx: Ctx) => n.childNodes.forEach((c) => walk(c, ctx));
   const walk = (n: Node, ctx: Ctx) => {
     if (n.nodeType == 3) {
@@ -193,6 +209,31 @@ export function linesOf(html: string, o: { link?: LinkOf; images?: boolean } = {
       return;
     }
     const marks = marksOf(el, ctx.marks, rules, o.link);
+    // A table of two columns or more (a web page's, a spreadsheet's, a word processor's): its rows, each cell's text
+    // with the inline allow-list. A table of one column is a page's layout: its cells are read as the blocks they hold.
+    if (name == "table" && !ctx.item && ctx.tag != "pre") {
+      const rows = [...el.querySelectorAll("tr")]
+        .filter((tr) => tr.closest("table") == el)
+        .map((tr) => [...tr.children].filter((c) => /^t[dh]$/.test(c.localName)).map((c) => cellOf(c, marks)))
+        .filter((r) => r.length);
+      const width = Math.max(0, ...rows.map((r) => r.length));
+      if (width > 1 && rows.some((r) => r.some((c) => c.text.trim()))) {
+        flush();
+        const blank = { html: "", text: "", md: "" };
+        const full = rows.map((r) => r.concat(Array(width - r.length).fill(blank)));
+        const md = (r: (typeof full)[number]) => `| ${r.map((c) => c.md.replace(/\|/g, "\\|").replace(/\n/g, " ")).join(" | ")} |`;
+        lines.push({
+          tag: "table",
+          list: [],
+          quote: ctx.quote,
+          html: "",
+          text: full.map((r) => r.map((c) => c.text).join("\t")).join("\n"),
+          md: [md(full[0]), `| ${full[0].map(() => "---").join(" | ")} |`, ...full.slice(1).map(md)].join("\n"),
+          rows: full.map((r) => r.map((c) => c.html)),
+        });
+        return;
+      }
+    }
     // Word's list paragraphs: <p style="mso-list:l0 level2 lfo1"> with a marker (dropped as mso-list:Ignore) that says the type.
     const word = /level(\d+)/.exec(d["mso-list"] ?? "");
     if (word && !ctx.item) {

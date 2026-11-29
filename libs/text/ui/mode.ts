@@ -7,7 +7,9 @@
 // this is how the editor shows them), which of the document's pages this is (`path`), this tab's own mark (`tab`: its
 // presence in the room carries it, so the viewer knows its own page's caret), how
 // much of the window's bottom the viewer's alerts take (`notes`, in px: the editor's own notes sit over them; when it
-// changes, the viewer says "erga-notes" with the new height), and what the tests set (`timescale`, `check`). `comment`: for a person who may comment and not edit (a commenter:
+// changes, the viewer says "erga-notes" with the new height), how much of the window's two bottom corners the viewer's
+// own button takes (`corners`: left and right, in px; the editor's row of tools on a phone keeps clear of it; when it
+// changes, the viewer says "erga-corners"), and what the tests set (`timescale`, `check`). `comment`: for a person who may comment and not edit (a commenter:
 // client/viewer/comment.ts sends it): the comments alone, on a page that nothing here changes.
 
 import type { Author } from "../../../shared/author";
@@ -22,6 +24,7 @@ export type EditMode =
       path: string;
       tab: string;
       notes: number;
+      corners: [number, number];
       timescale?: number;
       check?: boolean;
       comment?: true;

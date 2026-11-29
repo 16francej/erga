@@ -6,12 +6,20 @@
 // draw inside the page, in a shadow root of their own on its <html> (an erga- element: the editor's, which its walks
 // and its check pass by), with the editor's own look whatever the page's styles are; on a dark page, its dark look.
 // Their events stay theirs: the page's own handlers and the editor's below them never see them.
+//
+// Where the pointer is a finger (pointer: coarse), the style bar is a row at the window's bottom instead, over the
+// on-screen keyboard (the dock): above a selection there, the system's own menu and handles are in the way. It shows
+// while the text has the keys, for a caret too, and has what a phone's keyboard lacks: indent and outdent (Tab), undo
+// and redo, and a key that puts the keyboard away. The link bar still opens at the text.
 
 import type { InlineStyle } from "../api/source";
 import type { BlockType } from "../api/block-type";
+import { safeLink, UNSAFE_LINK } from "../api/format";
 import type { LinkEdit, LinkInfo } from "./types";
 import { linkTarget, type Place } from "../../../client/common/link-target";
+import { isMac } from "../../../client/common/app-keys";
 import { TOP_ROOM } from "../../../client/common/top-room";
+import { viewportVars } from "../../../client/common/viewport";
 
 /** What the controls ask of the editor on the page. */
 export interface ControlsPage {
@@ -27,6 +35,21 @@ export interface ControlsPage {
   setLink(edit: LinkEdit): string | null;
   readonly state: { selection: { main: { anchor: number; head: number } } };
   focus(): void;
+  /** For the dock: the keys the text has, the caret's place, and what its buttons do. */
+  readonly hasFocus: boolean;
+  /** A keyboard composes a word (an IME): its letters are on the page, not yet in the text. */
+  readonly composing: boolean;
+  coordsAtPos(pos: number): { top: number; bottom: number } | null;
+  textRanges(from: number, to: number): Range[];
+  styleKey(style: InlineStyle): void;
+  styleOn(style: InlineStyle): boolean;
+  indentItem(out: boolean): boolean;
+  undo(): boolean;
+  redo(): boolean;
+  hasHistory(redo?: boolean): boolean;
+  styleStop(): string | null;
+  canIndent(out: boolean): boolean;
+  leaveText(): void;
 }
 
 /** The controls' colours and font, light and dark (the comments' cards take them too: comments.ts). */
@@ -45,7 +68,7 @@ ${LOOK}
 .fmt { padding: 4px; border-radius: 10px; transform: translate(-50%, calc(-100% - 8px)); }
 .fmt.below { transform: translate(-50%, 8px); }
 [hidden] { display: none !important; }
-button { width: 30px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--chrome-hover);
+button { width: 30px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--chrome-hover); -webkit-tap-highlight-color: transparent;
   display: grid; place-items: center; cursor: pointer; font: inherit; padding: 0; flex: none; }
 button:hover { background: color-mix(in srgb, var(--chrome) 14%, transparent); }
 button[aria-pressed="true"] { background: color-mix(in srgb, var(--caret) 16%, transparent); color: var(--caret); }
@@ -91,17 +114,34 @@ button.tab { width: 100%; height: 28px; display: flex; align-items: center; just
 .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--bg); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25); transition: translate 160ms var(--ease); }
 .tab[aria-checked="true"] .switch { background: var(--caret); }
 .tab[aria-checked="true"] .switch::after { translate: 12px 0; }
-.pill { left: 50%; bottom: calc(20px + var(--lift, 0px)); transform: translateX(-50%); width: auto; height: auto; padding: 8px 14px; border-radius: 999px;
+.pill { left: 50%; bottom: calc(20px + var(--lift, 0px) + var(--dock-h, 0px)); transform: translateX(-50%); width: auto; height: auto; padding: 8px 14px; border-radius: 999px;
   font: 13px/1.3 var(--font); color: var(--fg); white-space: nowrap; }
 .pill b { color: var(--caret); font-weight: 600; }
-.note { left: 50%; bottom: calc(20px + var(--lift, 0px)); transform: translateX(-50%); max-width: min(480px, calc(100vw - 32px)); padding: 10px 14px;
+.note { pointer-events: none; left: 50%; bottom: calc(20px + var(--lift, 0px) + var(--dock-h, 0px)); transform: translateX(-50%); max-width: min(480px, calc(100vw - 32px)); padding: 10px 14px;
   border-radius: 10px; font: 13px/1.45 var(--font); animation: appear 140ms ease both; }
+.dock { left: 0; right: 0; bottom: 0; border-width: 1px 0 0; border-radius: 0; box-shadow: none;
+  background: color-mix(in srgb, var(--bg) 86%, transparent); -webkit-backdrop-filter: blur(14px) saturate(1.8); backdrop-filter: blur(14px) saturate(1.8);
+  padding-bottom: var(--dock-safe, 0px); touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+.dock-row { display: flex; align-items: center; gap: 1px; padding: 5px max(6px, env(safe-area-inset-right)) 5px max(6px, env(safe-area-inset-left));
+  overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.dock-row::-webkit-scrollbar { display: none; }
+.dock-row > button { flex: 1 1 40px; min-width: 27px; max-width: 46px; height: 40px; border-radius: 9px; }
+.dock-row > button.type { flex-basis: 52px; min-width: 40px; max-width: 58px; }
+.dock svg { width: 19px; height: 19px; }
+.dock svg.chev { width: 11px; height: 11px; }
+.dock button b { font-size: 16px; }
+.dock button i { font-size: 17px; }
+.dock .t { font-size: 14px; }
+.dock .grow { flex: 1 0 2px; }
+.dock .menu { left: 6px; top: auto; bottom: calc(100% + 6px); width: 200px; }
+.dock .menu button { width: 100%; height: 40px; display: flex; align-items: center; justify-content: flex-start; gap: 2px; padding: 0 8px 0 0; font-size: 15px; }
+.dock .menu .lead { width: 38px; }
 @media (pointer: coarse) {
   .fmt button { width: 38px; height: 36px; }
   .fmt button.type { width: 50px; }
   .fmt .menu button { height: 36px; }
   .row { height: 40px; }
-  button.tab { height: 36px; }
+  .fmt button.tab { width: 100%; height: 36px; }
   .link { width: min(340px, calc(100vw - 48px)); }
   .row input { font-size: 16px; }
 }
@@ -123,7 +163,14 @@ const ICON = {
   unlink:
     '<path d="M9.5 14.5 8 16a3 3 0 0 1-4.24-4.24L5.5 10"/><path d="M14.5 9.5 16 8a3 3 0 0 1 4.24 4.24L18.5 14"/><path d="M4 4l16 16"/>',
   tab: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 9h16"/>',
+  indent: '<path d="M4 6h16M11 12h9M4 18h16M4 9.5l3 2.5-3 2.5"/>',
+  outdent: '<path d="M4 6h16M11 12h9M4 18h16M7 9.5 4 12l3 2.5"/>',
+  undo: '<path d="M9 14 4.5 9.5 9 5"/><path d="M4.5 9.5H14a5.5 5.5 0 0 1 0 11h-3"/>',
+  redo: '<path d="M15 14l4.5-4.5L15 5"/><path d="M19.5 9.5H10a5.5 5.5 0 0 0 0 11h3"/>',
+  done: '<rect x="3.5" y="5" width="17" height="10.5" rx="2.5"/><path d="M7.5 9h.01M12 9h.01M16.5 9h.01M9 12h6" stroke-width="2"/><path d="m9.5 18.5 2.5 2.5 2.5-2.5"/>',
 };
+/** The keys' names in a button's label, as the person's keyboard has them. */
+const KEY = isMac ? { mod: "⌘", shift: "⇧", alt: "⌥" } : { mod: "Ctrl+", shift: "Shift+", alt: "Alt+" };
 const svg = (d: string, cls = "") => `<svg viewBox="0 0 24 24" aria-hidden="true"${cls && ` class="${cls}"`}>${d}</svg>`;
 const letters = (t: string) => `<span class="t">${t}</span>`;
 
@@ -168,17 +215,17 @@ const HTML = `
 <div class="card fmt" id="fmt" hidden role="toolbar" aria-label="Text style">
   <div class="panes" id="panes">
     <div class="pane" id="style">
-      <button type="button" class="type" id="type" data-act="type" aria-haspopup="menu" aria-expanded="false"><span id="type-sign"></span>${svg(ICON.down, "chev")}</button>
+      <button type="button" class="type" id="type" data-act="type" aria-label="Text type" aria-haspopup="menu" aria-expanded="false"><span id="type-sign"></span>${svg(ICON.down, "chev")}</button>
       <span class="sep" aria-hidden="true"></span>
-      <button type="button" data-style="strong" aria-label="Bold (⌘B)" title="Bold  ⌘B"><b>B</b></button>
-      <button type="button" data-style="em" aria-label="Italic (⌘I)" title="Italic  ⌘I"><i>I</i></button>
-      <button type="button" data-style="code" aria-label="Code (⌘E)" title="Code  ⌘E">${svg(ICON.code)}</button>
+      <button type="button" data-style="strong" aria-label="Bold (${KEY.mod}B)" title="Bold  ${KEY.mod}B"><b>B</b></button>
+      <button type="button" data-style="em" aria-label="Italic (${KEY.mod}I)" title="Italic  ${KEY.mod}I"><i>I</i></button>
+      <button type="button" data-style="code" aria-label="Code (${KEY.mod}E)" title="Code  ${KEY.mod}E">${svg(ICON.code)}</button>
       <span class="sep" aria-hidden="true"></span>
-      <button type="button" data-act="link" aria-label="Link (⌘⇧K)" title="Link  ⌘⇧K">${svg(ICON.link)}</button>
+      <button type="button" data-act="link" aria-label="Link (${KEY.mod}${KEY.shift}K)" title="Link  ${KEY.mod}${KEY.shift}K">${svg(ICON.link)}</button>
       <span class="sep" aria-hidden="true"></span>
-      <button type="button" data-act="clear" aria-label="Clear formatting (⌘\\)" title="Clear formatting  ⌘\\">${svg(ICON.clear)}</button>
+      <button type="button" data-act="clear" aria-label="Clear formatting (${KEY.mod}\\)" title="Clear formatting  ${KEY.mod}\\">${svg(ICON.clear)}</button>
       <span class="sep" aria-hidden="true"></span>
-      <button type="button" data-act="comment" aria-label="Comment (⌘⌥M)" title="Comment  ⌘⌥M">${svg(ICON.comment)}</button>
+      <button type="button" data-act="comment" aria-label="Comment (${KEY.mod}${KEY.alt}M)" title="Comment  ${KEY.mod}${KEY.alt}M">${svg(ICON.comment)}</button>
     </div>
     <div class="pane link" id="link" role="group" aria-label="Link" hidden>
       <div class="row">
@@ -206,6 +253,20 @@ const HTML = `
           `<button type="button" role="menuitemradio" data-type="${t.type}" aria-checked="false"><span class="lead" aria-hidden="true">${t.sign}</span>${t.label}</button>`
       )
       .join("")}
+  </div>
+</div>
+<div class="card dock" id="dock" hidden role="toolbar" aria-label="Text tools">
+  <div class="dock-row" id="dock-row">
+    <button type="button" class="type" id="dock-type" data-act="type" aria-label="Text type" aria-haspopup="menu" aria-expanded="false"><span id="dock-sign"></span>${svg(ICON.down, "chev")}</button>
+    <button type="button" data-style="strong" aria-label="Bold"><b>B</b></button>
+    <button type="button" data-style="em" aria-label="Italic"><i>I</i></button>
+    <button type="button" data-act="link" aria-label="Link">${svg(ICON.link)}</button>
+    <button type="button" data-act="outdent" aria-label="Outdent">${svg(ICON.outdent)}</button>
+    <button type="button" data-act="indent" aria-label="Indent">${svg(ICON.indent)}</button>
+    <button type="button" data-act="undo" aria-label="Undo">${svg(ICON.undo)}</button>
+    <button type="button" data-act="redo" aria-label="Redo">${svg(ICON.redo)}</button>
+    <span class="grow" aria-hidden="true"></span>
+    <button type="button" data-act="done" aria-label="Hide the keyboard">${svg(ICON.done)}</button>
   </div>
 </div>
 <div class="card note" id="note" role="status" hidden></div>
@@ -257,6 +318,8 @@ export function mountControls(
     linkUrl = $("link-url") as HTMLInputElement;
   const typeButton = $("type"),
     types = $("types");
+  const dock = $("dock"),
+    dockType = $("dock-type");
   const linkTab = fmt.querySelector<HTMLButtonElement>("[data-link=tab]")!,
     linkRemove = fmt.querySelector<HTMLButtonElement>("[data-link=remove]")!;
   const coarse = win.matchMedia("(pointer: coarse)"),
@@ -292,6 +355,12 @@ export function mountControls(
     }, 4000);
   }
 
+  /** The note goes: what it said is done with. */
+  function unexplain() {
+    win.clearTimeout(noteTimer);
+    $("note").hidden = true;
+  }
+
   // ------------------------------------------------------------ the style bar
 
   function queue() {
@@ -304,7 +373,9 @@ export function mountControls(
   }
   function hide() {
     closeTypes(false);
+    endMorph?.();
     fmt.hidden = true;
+    if (linking) markLinked(false);
     linking = null;
     stylePane.hidden = false;
     linkPane.hidden = true;
@@ -315,8 +386,14 @@ export function mountControls(
     // style bar about 46 px with its gap, the link bar about 114) must clear the shell's bars, which float over the
     // page's top: under them, a click on Bold is the shell's.
     const top = rect.top * z;
-    const below = top < TOP_ROOM + (linking ? 114 : 46) || coarse.matches;
-    const half = (linking ? 300 : coarse.matches ? 346 : 290) / 2 + 10;
+    const touch = coarse.matches;
+    const high = linking ? (touch ? 134 : 114) : 46;
+    // The window's part in sight, over the on-screen keyboard and the dock: on touch the bar goes below the text
+    // where it fits there, else above it (never under the keyboard); with a mouse, above where it has the room.
+    const floor = ((vv ? vv.offsetTop + vv.height : win.innerHeight) - (dockOn ? dock.offsetHeight : 0)) * z;
+    const room = top >= TOP_ROOM + high;
+    const below = touch ? rect.bottom * z + high + 8 <= floor || !room : !room;
+    const half = (linking ? (touch ? Math.min(340, win.innerWidth - 48) + 10 : 310) : 290) / 2 + 6;
     const width = win.innerWidth * z;
     fmt.style.left = Math.max(half, Math.min(width - half, (rect.left + rect.width / 2) * z)) + "px";
     fmt.style.top = (below ? rect.bottom : rect.top) * z + "px";
@@ -335,7 +412,10 @@ export function mountControls(
     } else if (!pane.hidden && from.hidden) return;
     else morph(from, pane);
   }
+  /** Ends the change of panes that runs, at once: a new one starts from where it would have ended. */
+  let endMorph: (() => void) | null = null;
   function morph(from: HTMLElement, to: HTMLElement) {
+    endMorph?.();
     morphing = true;
     const ms = still.matches ? 120 : 240;
     const w0 = panes.offsetWidth,
@@ -366,7 +446,10 @@ export function mountControls(
           { duration: ms, easing: "cubic-bezier(0.65, 0, 0.35, 1)", fill: "backwards" }
         );
       });
-    win.setTimeout(() => {
+    const timer = win.setTimeout(() => endMorph?.(), ms * 1.25);
+    endMorph = () => {
+      win.clearTimeout(timer);
+      endMorph = null;
       from.hidden = true;
       from.classList.remove("out");
       to.classList.remove("in");
@@ -374,10 +457,14 @@ export function mountControls(
       panes.style.width = panes.style.height = "";
       morphing = false;
       queue();
-    }, ms * 1.25);
+    };
   }
   function render() {
     unzoom();
+    // While a word is composed, the controls stay as they are: the page is ahead of the text that they ask about,
+    // and a question then (the dock's, at each letter) made the editor lock the block.
+    if (page.composing) return;
+    renderDock();
     if (linking == "selection" || morphing || linkPane.contains(root.activeElement) || !types.hidden) return;
     // (While a comment's box has the keys, as while the pointer is down: no bar.)
     if (pointerDown || o.writing()) {
@@ -387,7 +474,8 @@ export function mountControls(
     const rect = page.selectionRect(),
       link = page.linkAt();
     if (!link) linkDismissed = false;
-    if (rect) {
+    // (A finger's selection has the dock: the system's menu and handles are where the bar would go.)
+    if (rect && !coarse.matches) {
       linking = null;
       place(rect);
       const why = page.styleBlocker();
@@ -400,18 +488,9 @@ export function mountControls(
         if (b.dataset.act == "link") b.setAttribute("aria-pressed", String(!why && link != null));
         b.title = why ?? b.getAttribute("aria-label")!.replace(/ \((.+)\)$/, "  $1");
       }
-      const type = page.blockType(),
-        shown = TYPES.find((t) => t.type == type);
-      const name = `Text type: ${shown?.label ?? (type ? "mixed" : "none")}`;
-      const none = type ? "" : "Only paragraphs, headings, list items, quotes and code blocks change their type.";
-      $("type-sign").innerHTML = shown?.sign ?? letters(type ? "···" : "T");
-      typeButton.setAttribute("aria-label", name);
-      typeButton.setAttribute("aria-disabled", String(!type));
-      typeButton.dataset.why = none;
-      typeButton.title = none || name;
-      for (const b of types.querySelectorAll("button")) b.setAttribute("aria-checked", String(b.dataset.type == type));
+      showType(typeButton, $("type-sign"));
       showPane(stylePane);
-    } else if (link?.rect && link.inside && !linkDismissed) {
+    } else if (link?.rect && link.inside && !linkDismissed && !rect) {
       linking = "caret";
       linkSel = pageSel();
       fillLink(link.text, link);
@@ -419,8 +498,37 @@ export function mountControls(
       showPane(linkPane);
     } else hide();
   }
-  /** The type menu, under the bar, or over it where it has more room there; the focus goes to the type that is on. */
-  function openTypes() {
+  /** The type of the selection's blocks, on a type button and in the menu. */
+  function showType(button: HTMLElement, sign: HTMLElement) {
+    const type = page.blockType(),
+      shown = TYPES.find((t) => t.type == type);
+    const name = `Text type: ${shown?.label ?? (type ? "mixed" : "none")}`;
+    const none = type ? "" : "Only paragraphs, headings, list items, quotes and code blocks change their type.";
+    const html = shown?.sign ?? letters(type ? "···" : "T");
+    if (sign.innerHTML != html) sign.innerHTML = html;
+    button.setAttribute("aria-label", name);
+    button.setAttribute("aria-disabled", String(!type));
+    button.dataset.why = none;
+    button.title = none || name;
+    for (const b of types.querySelectorAll("button")) b.setAttribute("aria-checked", String(b.dataset.type == type));
+  }
+  /**
+   * The type menu, under the bar, or over it where it has more room there; the focus goes to the type that is on. From
+   * the dock: over it, and the focus stays in the text (the keyboard stays up).
+   */
+  function openTypes(inDock = false) {
+    (inDock ? dock : fmt).append(types);
+    if (inDock) {
+      // (The note is where the menu opens.)
+      unexplain();
+      types.hidden = false;
+      dockType.setAttribute("aria-expanded", "true");
+      types.classList.remove("up");
+      types.style.left = `${dockType.offsetLeft}px`;
+      types.style.maxHeight = `${Math.max(120, dock.getBoundingClientRect().top * o.zoom() - (win.visualViewport?.offsetTop ?? 0) - 20)}px`;
+      return;
+    }
+    types.style.left = "";
     const z = o.zoom(),
       y = parseFloat(fmt.style.top),
       below = fmt.classList.contains("below");
@@ -440,8 +548,22 @@ export function mountControls(
     const had = types.contains(root.activeElement);
     types.hidden = true;
     typeButton.setAttribute("aria-expanded", "false");
+    dockType.setAttribute("aria-expanded", "false");
     if (back && had) page.focus();
     queue();
+  }
+  /**
+   * The text the link bar is for stays marked while the keys are in the bar (the browser's own selection goes with
+   * the focus): a highlight over it (render.ts has its look), never written into the page.
+   */
+  type Highlights = { set(name: string, h: unknown): void; delete(name: string): void };
+  const marks = (win as unknown as { CSS?: { highlights?: Highlights } }).CSS?.highlights;
+  function markLinked(on: boolean) {
+    const Mark = (win as unknown as { Highlight?: new (...r: Range[]) => unknown }).Highlight;
+    const ranges = on && linkSel ? page.textRanges(Math.min(linkSel.anchor, linkSel.head), Math.max(linkSel.anchor, linkSel.head)) : [];
+    if (!marks || !Mark) return;
+    if (ranges.length) marks.set("erga-linked", new Mark(...ranges));
+    else marks.delete("erga-linked");
   }
   function setLinkTab(newTab: boolean) {
     linkTab.setAttribute("aria-checked", String(newTab));
@@ -462,18 +584,19 @@ export function mountControls(
     }
     const why = page.styleBlocker();
     if (why) {
-      explain(why);
+      explain(page.selectionRect() ? why : "Select the text to link first.");
       return;
     }
-    if (fmt.hidden) render();
-    if (fmt.hidden) return;
+    if (fmt.hidden && !coarse.matches) render();
+    if (fmt.hidden && !coarse.matches) return;
     const link = page.linkAt();
     linking = "selection";
     linkSel = pageSel();
     fillLink(link?.text ?? page.selectedText(), link);
-    const rect = page.selectionRect();
+    const rect = page.selectionRect() ?? link?.rect;
     if (rect) place(rect);
     showPane(linkPane);
+    markLinked(true);
     (link ? linkText : linkUrl).focus();
     (link ? linkText : linkUrl).select();
   }
@@ -485,7 +608,8 @@ export function mountControls(
   }
   /** Where the open button takes a link's address, read as the page reads it (client/common/link-target.ts). A mail address as it is. */
   function openable(href: string): string | null {
-    if (/^mailto:/i.test(href)) return href;
+    if (!safeLink(href)) return null;
+    if (/^(mailto|tel):/i.test(href)) return href;
     const p = o.place();
     let url: URL;
     try {
@@ -501,31 +625,45 @@ export function mountControls(
   function closeLink() {
     if (linking == "caret") linkDismissed = true;
     linking = null;
+    markLinked(false);
     page.focus();
     if (linkDismissed) hide();
     queue();
   }
   function applyLink(edit: { url: string; text?: string; self?: boolean }) {
+    // An address that can't be a link: the bar stays open on it, to correct it. (Closed, the keys went to the text,
+    // whose selection the next one replaced.)
+    if (edit.url && !safeLink(edit.url)) {
+      explain(UNSAFE_LINK);
+      linkUrl.focus();
+      linkUrl.select();
+      return;
+    }
     const wasCaret = linking == "caret",
       at = linkSel;
     closeLink();
     const why = page.setLink({ ...edit, at });
     if (why) explain(why);
+    else unexplain();
     if (wasCaret) linkDismissed = true;
     queue();
   }
   const applyFields = () =>
     applyLink({ url: linkAddress(linkUrl.value), text: linkText.value, self: linkTab.getAttribute("aria-checked") != "true" });
-  fmt.addEventListener("mousedown", (e) => {
+  const keepFocus = (e: Event) => {
     if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
-  });
-  fmt.addEventListener("click", (e) => {
+  };
+  fmt.addEventListener("mousedown", keepFocus);
+  dock.addEventListener("mousedown", keepFocus);
+  const clicked = (e: Event) => {
     const b = (e.target as Element).closest("button");
     if (!b) return;
     if (b.dataset.why) {
       explain(b.dataset.why);
       return;
     }
+    if (b.getAttribute("aria-disabled") == "true") return;
+    const inDock = dock.contains(b);
     const done = (why: string | null) => {
       if (why) explain(why);
       queue();
@@ -533,12 +671,19 @@ export function mountControls(
     const wasOpen = !types.hidden;
     closeTypes(true);
     if (b.dataset.type) done(page.setBlockType(b.dataset.type as BlockType));
-    else if (b == typeButton) {
-      if (!wasOpen) openTypes();
-    } else if (b.dataset.style) done(page.toggleStyle(b.dataset.style as InlineStyle));
+    else if (b.dataset.act == "type") {
+      if (!wasOpen) openTypes(inDock);
+    } else if (b.dataset.style && inDock) done((page.styleKey(b.dataset.style as InlineStyle), null));
+    else if (b.dataset.style) done(page.toggleStyle(b.dataset.style as InlineStyle));
     else if (b.dataset.act == "link") openLink();
     else if (b.dataset.act == "clear") done(page.clearStyles());
-    else if (b.dataset.act == "comment") {
+    else if (b.dataset.act == "indent" || b.dataset.act == "outdent") done((page.indentItem(b.dataset.act == "outdent"), null));
+    else if (b.dataset.act == "undo") done((page.undo(), null));
+    else if (b.dataset.act == "redo") done((page.redo(), null));
+    else if (b.dataset.act == "done") {
+      page.leaveText();
+      queue();
+    } else if (b.dataset.act == "comment") {
       hide();
       o.comment();
     } else if (b.dataset.link == "close") closeLink();
@@ -547,7 +692,7 @@ export function mountControls(
       const url = linkAddress(linkUrl.value),
         go = url && openable(url);
       if (go) win.open(go, "_blank", "noopener");
-      else explain(url ? "Only web, email and Erga addresses open from here." : "Type an address to open it.");
+      else explain(url ? "Only web, email and phone addresses open from here." : "Type an address to open it.");
     } else if (b.dataset.link == "tab") {
       const newTab = linkTab.getAttribute("aria-checked") != "true";
       setLinkTab(newTab);
@@ -558,7 +703,78 @@ export function mountControls(
         explain(why ?? (newTab ? "The link opens in a new tab" : "The link opens in this tab"));
       }
     }
-  });
+  };
+  fmt.addEventListener("click", clicked);
+  dock.addEventListener("click", clicked);
+
+  // ------------------------------------------------------------ the dock
+
+  let dockOn = false,
+    lastHead = -1,
+    lastKb = -1;
+  /** A finger went to the page since the text last had the keys: the dock never shows before someone means to type. */
+  let woke = false,
+    hadFocus = false;
+  const vv = win.visualViewport;
+  /** How much of the window's bottom the on-screen keyboard takes (in a frame that stops at the keyboard: none). */
+  const keyboard = () =>
+    vv ? viewportVars({ innerHeight: win.innerHeight, vvHeight: vv.height, vvOffsetTop: vv.offsetTop, vvScale: vv.scale }).kb : 0;
+  function renderDock() {
+    const has = page.hasFocus;
+    // (Not while the keys are in the link bar: they come back to the text.)
+    if (hadFocus && !has && !root.activeElement) woke = false;
+    hadFocus = has;
+    const on = coarse.matches && !o.writing() && woke && has;
+    if (on != dockOn) {
+      dockOn = on;
+      dock.hidden = !on;
+      if (!on && types.parentElement == dock) closeTypes(false);
+      lastHead = -1;
+    }
+    const kb = keyboard() * o.zoom();
+    // (The note and the pill sit over the dock and the keyboard.)
+    box.style.setProperty("--dock-h", `${(on ? dock.offsetHeight : 0) + kb}px`);
+    if (!on) return;
+    dock.style.bottom = `${kb}px`;
+    // (With no keyboard over it, the row keeps clear of the phone's own bar at the bottom.)
+    dock.style.setProperty("--dock-safe", kb ? "0px" : "env(safe-area-inset-bottom)");
+    showType(dockType, $("dock-sign"));
+    const link = page.linkAt(),
+      stop = page.styleStop();
+    for (const b of dock.querySelectorAll<HTMLButtonElement>("#dock-row button")) {
+      const act = b.dataset.act;
+      if (b.dataset.style) {
+        b.setAttribute("aria-pressed", String(!stop && page.styleOn(b.dataset.style as InlineStyle)));
+        b.setAttribute("aria-disabled", String(!!stop));
+        b.dataset.why = stop ?? "";
+      } else if (act == "link") {
+        // (No link in text that takes no style: code.)
+        b.setAttribute("aria-pressed", String(link != null));
+        b.setAttribute("aria-disabled", String(!!stop && !link));
+        b.dataset.why = (!link && stop) || "";
+      } else if (act == "undo" || act == "redo") b.setAttribute("aria-disabled", String(!page.hasHistory(act == "redo")));
+      else if (act == "indent" || act == "outdent") b.setAttribute("aria-disabled", String(!page.canIndent(act == "outdent")));
+    }
+    // The caret stays in sight over the row: when it moved, or the keyboard came or went; never against a scroll.
+    const head = page.state.selection.main.head;
+    if (head == lastHead && kb == lastKb) return;
+    lastHead = head;
+    lastKb = kb;
+    const caret = page.coordsAtPos(head),
+      top = dock.getBoundingClientRect().top * o.zoom();
+    if (caret && caret.bottom > top - 12) win.scrollBy(0, caret.bottom - top + 12);
+  }
+  const watched: [EventTarget, string][] = [
+    [doc, "focusin"],
+    [doc, "focusout"],
+    ...(vv
+      ? ([
+          [vv, "resize"],
+          [vv, "scroll"],
+        ] as [EventTarget, string][])
+      : []),
+  ];
+  for (const [t, type] of watched) t.addEventListener(type, queue, true);
   // The type menu's keys: the arrows, Home and End move in it (Tab too, as in any row of buttons), Escape closes it.
   types.addEventListener("keydown", (e) => {
     const items = [...types.querySelectorAll("button")],
@@ -622,6 +838,12 @@ export function mountControls(
     lift(px: number) {
       box.style.setProperty("--lift", `${px}px`);
     },
+    /** The viewer's own button takes `left` or `right` px of a bottom corner: the dock's keys stay clear of it. */
+    corners(left: number, right: number) {
+      const row = $("dock-row");
+      row.style.paddingLeft = left ? `${left + 4}px` : "";
+      row.style.paddingRight = right ? `${right + 4}px` : "";
+    },
     /** The page's colours: the controls take their dark look on a dark page. */
     dark(on: boolean) {
       box.classList.toggle("dark", on);
@@ -629,9 +851,17 @@ export function mountControls(
     get linking() {
       return linking;
     },
+    /** The type menu is open; `closeMenu` closes it (Escape). */
+    get menu() {
+      return !types.hidden;
+    },
+    closeMenu() {
+      closeTypes(true);
+    },
     /** A press on the page: the link bar being filled in applies first, to its own selection (the press moves the caret). */
     pressed() {
       if (linking && linkPane.contains(root.activeElement)) applyFields();
+      woke = true;
       pointerDown = true;
       linkDismissed = false;
       hide();
@@ -642,6 +872,8 @@ export function mountControls(
     },
     remove() {
       win.clearTimeout(noteTimer);
+      for (const [t, type] of watched) t.removeEventListener(type, queue, true);
+      markLinked(false);
       host.remove();
     },
   };

@@ -508,15 +508,12 @@ journey("a person's documents", () => {
     expect(await p.documents()).not.toContain(doc);
     expect(await listed()).toBeUndefined();
 
-    // A heading typed, then Save: the button goes, and the address follows the heading, still in the editor.
+    // The caret is in the new document's empty title. A heading typed, then Save: the button goes, and the address
+    // follows the heading, still in the editor.
     await ed.idle();
-    await ed.selectAllOf("h1");
     await ed.type("Groceries");
-    await ed.shows(`
-      # Groceries|
-
-      Start writing here.
-    `);
+    // (The title, and under it the empty first line.)
+    await expect.poll(() => ed.visible()).toBe("# Groceries|\n\n");
     await clickOn(page, "#quick .erga-scratch-save");
     await expect.poll(() => page.locator(".erga-scratch-save").count()).toBe(0);
     await expect.poll(() => new URL(page.url()).pathname).toBe(`/${p.login}/groceries`);

@@ -57,6 +57,25 @@ export interface Quote {
   blocks: Block[];
 }
 export type Block = Leaf | List | Quote;
+
+/**
+ * A paragraph cut at its first line break: the first line, and the other lines (null: it is one line, or its first
+ * break is inside a style, which the cut would break).
+ */
+export function firstLine(b: Leaf): [Leaf, Leaf | null] {
+  const at = b.html.indexOf("<br>");
+  const before = at < 0 ? "" : b.html.slice(0, at);
+  if (at < 0 || (before.match(/<[a-z]/gi)?.length ?? 0) != (before.match(/<\//g)?.length ?? 0)) return [b, null];
+  const cut = (text: string, mark: string): [string, string] => {
+    const i = text.indexOf(mark);
+    return i < 0 ? [text, ""] : [text.slice(0, i), text.slice(i + mark.length)];
+  };
+  const [text, md] = [cut(b.text, "\n"), cut(b.md, "  \n")];
+  return [
+    { tag: "p", html: before, text: text[0], md: md[0] },
+    { tag: "p", html: b.html.slice(at + 4), text: text[1], md: md[1] },
+  ];
+}
 const isList = (b: Block): b is List => b.tag == "ul" || b.tag == "ol";
 /** A list item: its text, and the lists nested in it. */
 export interface Item {

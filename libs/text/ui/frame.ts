@@ -121,6 +121,13 @@ function setNotes(px: unknown) {
   notes = typeof px == "number" && px > 0 ? px : 0;
   controls?.lift(notes);
 }
+/** How much of the window's bottom corners the viewer's own button takes, left and right, in px (mode.ts). */
+let corners: [number, number] = [0, 0];
+function setCorners(c: unknown) {
+  const px = (n: unknown) => (typeof n == "number" && n > 0 && n < 400 ? n : 0);
+  corners = Array.isArray(c) ? [px(c[0]), px(c[1])] : [0, 0];
+  controls?.corners(...corners);
+}
 
 window.addEventListener("message", (e: MessageEvent) => {
   if (e.source != window.parent || e.origin != SHELL) return;
@@ -131,6 +138,7 @@ window.addEventListener("message", (e: MessageEvent) => {
     signedOut = true;
     collab?.signedOut();
   } else if (e.data?.type == "erga-notes") setNotes(e.data.notes);
+  else if (e.data?.type == "erga-corners") setCorners(e.data.corners);
   else if (e.data?.type == "erga-full") wasFull ||= e.data.on === true && !!page;
   else if (e.data?.type == "erga-uploads-of" && e.data.files) {
     const files = (e.data as UploadsMessage).files;
@@ -171,6 +179,7 @@ function setMode(m: EditMode) {
   if (m.mode == "view") return send({ type: "view" });
   if (m.timescale) window.__ergaTimescale = m.timescale;
   setNotes(m.notes);
+  setCorners(m.corners);
   comments?.queue();
   send({ type: "told", mode: m });
 }
@@ -510,6 +519,7 @@ function edit(c: Collab, m: Editing, back: Carry | null) {
             });
             controls = made;
             made.lift(notes);
+            made.corners(...corners);
             unwatch.push(() => {
               made.remove();
               if (controls == made) controls = null;
@@ -591,7 +601,8 @@ function edit(c: Collab, m: Editing, back: Carry | null) {
       }
       if (e.key == "Escape" && !mod) {
         // (The link bar for the caret's link closes first: the caret stays in the link. Then an open comment.)
-        if (controls?.linking) controls.closeLink();
+        if (controls?.menu) controls.closeMenu();
+        else if (controls?.linking) controls.closeLink();
         else if (!comments?.cancel()) page?.leaveText();
         return true;
       }
@@ -959,6 +970,8 @@ function watchPage() {
     )
   );
   unwatch.push(listenAsEditor(d, "mouseup", () => (controls?.released(), comments?.queue()), true));
+  // (A finger that scrolls or holds ends its press with no mouseup.)
+  for (const type of ["pointerup", "pointercancel"]) unwatch.push(listenAsEditor(d, type, () => controls?.released(), true));
   // (Focusing or using this tab's page makes it the one its person is shown by: Collab.activate.)
   on(d, "keydown", () => collab?.activate(), true);
   on(win, "focus", () => (collab?.activate(), controls?.queue()), true);

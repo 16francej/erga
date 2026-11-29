@@ -75,6 +75,7 @@ const pasted: Record<string, string> = {
   notion: `<h2>Meeting notes</h2><p>We agreed on <strong>three</strong> things and one <em>maybe</em>. <a href="https://www.notion.so/team/abc123">Link</a> and <code>npm test</code>.</p><ul><li>Ship it<ul><li>tonight</li></ul></li><li>Tell people</li></ul><ol><li>One</li><li>Two</li></ol><blockquote><p>Keep it simple.</p></blockquote>`,
   slack: `<p id="empty">Hey <strong>team</strong>, the deploy is <em>done</em>. Logs: <a href="https://logs.example.com/x">https://logs.example.com/x</a><br>Second line</p><ul><li>step one<ul><li>sub step</li></ul></li><li>step two</li></ul><ol><li>first</li></ol><pre>npm run buildnpm test</pre><blockquote><p>quoted text</p></blockquote>`,
   web: `<h2>Release notes</h2><p>Version 2 is <strong>much</strong> faster and <em>quieter</em>. Read <a href="https://example.com/blog?a=1&amp;b=2">the blog</a>.</p><ul><li>Builds in <strong>half</strong> the time</li><li>Nested:<ul><li>one</li><li>two</li></ul></li></ul><ol><li>First</li><li>Second</li></ol><p id="empty">Line one<br>Line two</p>`,
+  sheets: `<table><thead><tr><th>Plot</th><th>Yield</th></tr></thead><tbody><tr><td>North</td><td>12</td></tr></tbody></table>`,
   plain: `<p id="empty">Dear team,<br>the launch moved to May.</p><p>What to do:</p><ul><li>tell sales<ul><li>today</li></ul></li><li>update the page</li></ul><ol><li>one</li><li>two</li></ol><p>Thanks,<br>Ann</p>`,
 };
 
@@ -100,7 +101,7 @@ journey("the clipboard in the editor", () => {
     await restored();
   });
 
-  test("a paste from Google Docs, Word, Pages, Notion, Slack, a web page or plain text keeps the formatting, not the styles; one undo takes it back", async () => {
+  test("a paste from Google Docs, Word, Pages, Notion, Slack, a web page, a spreadsheet or plain text keeps the formatting, not the styles; one undo takes it back", async () => {
     for (const [name, want] of Object.entries(pasted)) {
       await ed.clickEnd("#empty");
       await paste(ed, P[name as keyof typeof P] as P.Payload);

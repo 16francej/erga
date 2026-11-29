@@ -5,9 +5,15 @@ import * as M from "../../../shared/manuscript";
 import { escapeHtmlText } from "../../../shared/html";
 
 /** Inline styles the editor can apply to a selection. */
-export type InlineStyle = "strong" | "em" | "code" | "u";
+export type InlineStyle = "strong" | "em" | "code" | "u" | "s";
 
-export const STYLE_TAGS: Record<InlineStyle, string[]> = { strong: ["strong", "b"], em: ["em", "i"], code: ["code"], u: ["u"] };
+export const STYLE_TAGS: Record<InlineStyle, string[]> = {
+  strong: ["strong", "b"],
+  em: ["em", "i"],
+  code: ["code"],
+  u: ["u"],
+  s: ["s", "strike", "del"],
+};
 
 /** Inline elements that only style text, which clearing formatting takes off. */
 export const FORMAT_TAGS = new Set(["strong", "b", "em", "i", "code", "a", "u", "s", "strike", "del", "ins", "mark", "small", "sub", "sup", "kbd"]);

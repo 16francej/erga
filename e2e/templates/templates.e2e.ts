@@ -168,11 +168,58 @@ journey("a new document from the picker", () => {
     await expect.poll(async () => (await picker()).open).toBe(false);
     await clickIn(".erga-view-buttons .erga-new-btn");
     await clickIn('.erga-new-menu a[data-template="page"]');
-    expect(await fileOf(await inNewEditor(from))).toBe(template("doc"));
-    // The second document asks for the same font files as the first: the browser has them, and fetches none again
-    // (on a deployed server, where the documents' hosts are one site; here each document's host is a site of its own).
-    await expect.poll(fontFiles).toEqual(fonts);
-    // Code blocks and inline code in the Document template have distinct surfaces, reset inner <code>, and scroll without page blowout.
+    const made = await inNewEditor(from);
+    expect(await fileOf(made)).toBe(template("doc"));
+    await editorReady(page);
+    // The Document is empty. It says so in grey to the person who edits, in its title and in its first line, with
+    // the typefaces of Erga's look (/erga/erga.css), which are shared parts on the page's own origin.
+    const hint = (selector: string) => inPage<string>(page, `getComputedStyle(document.querySelector("${selector}"), "::before").content`);
+    await expect.poll(() => hint("main > h1")).toBe('"Untitled"');
+    expect(await hint("main > p")).toBe('"Start writing, or ask the agent"');
+    await expect
+      .poll(() =>
+        inPage<string[]>(
+          page,
+          `performance.getEntriesByType("resource").map((e) => new URL(e.name).pathname).filter((n) => /(instrument-sans|literata)[^/]*\\.woff2$/.test(n)).sort()`
+        )
+      )
+      .toEqual(["/erga/fonts/instrument-sans.woff2", "/erga/fonts/literata.woff2"]);
+    // The caret is in the title: the keys go there with no click, and Enter goes on to the first line. In each, a
+    // word that a keyboard composes (an IME, a phone's keyboard) is on the page before it is in the source: it goes
+    // into that block, and the block's hint goes with its first letter. (The hint showed over the letters. Then,
+    // without the hint's box, the browser composed in the block after.)
+    const cdp = await page.context().newCDPSession(page);
+    const composed = async (selector: string, letters: string, word: string) => {
+      await cdp.send("Input.imeSetComposition", { text: letters, selectionStart: letters.length, selectionEnd: letters.length });
+      await expect.poll(() => inPage<string>(page, `document.querySelector("${selector}").textContent`)).toBe(letters);
+      expect(await hint(selector)).toBe("none");
+      await cdp.send("Input.insertText", { text: word });
+    };
+    await composed("main > h1", "に", "日");
+    await page.keyboard.type("Plan");
+    await page.keyboard.press("Enter");
+    await composed("main > p", "か", "仮");
+    await page.keyboard.type("First.");
+    await cdp.detach();
+    await expect
+      .poll(async () => /<main[^]*<\/main>/.exec(await fileOf(made))?.[0])
+      .toBe('<main class="erga-prose">\n  <h1>日Plan</h1>\n  <p>仮First.</p>\n</main>');
+    expect([await hint("main > h1"), await hint("main > p")]).toEqual(["none", "none"]);
+    // A long line in a code block: the block scrolls to the caret by itself, and the page stays as wide as the window.
+    // (The caret went out of sight, and its mark made the page wider.)
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("/code");
+    await page.keyboard.press("Enter");
+    await page.keyboard.insertText("x".repeat(200));
+    await expect
+      .poll(() =>
+        inPage<boolean[]>(
+          page,
+          `(() => { const pre = document.querySelector("pre"), b = pre?.getBoundingClientRect(), c = document.querySelector("erga-caret")?.getBoundingClientRect(); return [pre?.scrollLeft > 0, !!c && c.width > 0 && c.left > b.left && c.right < b.right, document.documentElement.scrollWidth <= innerWidth]; })()`
+        )
+      )
+      .toEqual([true, true, true]);
+    // Code blocks and inline code in a Document have distinct surfaces, reset inner <code>, and scroll without page blowout.
     const code = await inPage<{
       preSurface: boolean;
       preRadius: string;
@@ -185,7 +232,7 @@ journey("a new document from the picker", () => {
     }>(
       page,
       `(() => {
-        const sec = document.querySelector("section");
+        const sec = document.querySelector("main");
         const p = document.createElement("p");
         p.innerHTML = 'Inline <code>npm test</code> check.';
         const pre = document.createElement("pre");
@@ -851,6 +898,37 @@ journey("a presentation served as it is, with no viewer", () => {
     expect(await page.evaluate(() => document.querySelector("slide-bar")?.shadowRoot?.querySelector<HTMLElement>(".bar")?.hidden)).toBe(
       true
     );
+  });
+
+  test("the Document template: the same look, with Erga's typefaces, and no editor", async () => {
+    await page.goto(`${SITE}doc/index.html`);
+    const look = () =>
+      page.evaluate(async () => {
+        const main = document.querySelector("main")!;
+        main.querySelector("h1")!.textContent = "Plan";
+        main.querySelector("p")!.textContent = "First.";
+        await document.fonts.ready;
+        const of = (e: Element) => getComputedStyle(e);
+        return {
+          column: of(main).maxWidth,
+          ground: of(document.body).backgroundColor,
+          title: [of(main.querySelector("h1")!).fontFamily.split(",")[0], of(main.querySelector("h1")!).fontSize],
+          text: [of(main.querySelector("p")!).fontFamily.split(",")[0], of(main.querySelector("p")!).fontSize],
+          loaded: [...document.fonts]
+            .filter((f) => f.status == "loaded")
+            .map((f) => f.family.replace(/["']/g, ""))
+            .sort(),
+          editor: !!document.querySelector("erga-controls") || document.body.isContentEditable,
+        };
+      });
+    await expect.poll(async () => (await look()).loaded).toEqual(["Instrument Sans", "Literata"]);
+    expect(await look()).toMatchObject({
+      column: "704px",
+      ground: "rgb(255, 255, 255)",
+      title: ['"Instrument Sans"', "36.8px"],
+      text: ["Literata", "17px"],
+      editor: false,
+    });
   });
 
   test("the canvas template: the bar shows its frames, and → moves the camera to the next one", async () => {

@@ -398,7 +398,7 @@ const TITLE_NOT_SAVED = {
 
   shell.requests = mountPageRequests(shell);
   // Your agent (server/pages/agent.ts: the page has it, viewing and editing): here, where it sits around the page, and how wide.
-  mountLayout($("agent"), $("agent").querySelector<HTMLElement>(".agent-head")!);
+  mountLayout($("agent"), $("agent").querySelector<HTMLElement>(".agent-head")!, page.setCorners);
   const agentPanel = () => window.ergaAgentPanel;
 
   // ---------------------------------------------------------------- shortcuts & wiring

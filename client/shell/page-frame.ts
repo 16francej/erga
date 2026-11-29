@@ -21,8 +21,8 @@ import type { NewFile } from "./uploads";
 /** What the keys of the page's alerts start with here: the page can't name one of the viewer's own. */
 const PAGE_KEY = "page/";
 
-/** What "edit" says, but the notes and the tests' settings, which this adds. */
-export type EditWord = Omit<Exclude<EditMode, { mode: "view" }>, "type" | "mode" | "notes" | "timescale" | "check">;
+/** What "edit" says, but the notes, the corners and the tests' settings, which this adds. */
+export type EditWord = Omit<Exclude<EditMode, { mode: "view" }>, "type" | "mode" | "notes" | "corners" | "timescale" | "check">;
 
 /** Caret and selection context reported by the page editor for agent prompts and feedback. */
 export interface PageContext {
@@ -88,6 +88,8 @@ export function mountPageFrame(c: PageFrameConfig) {
   const active = () => c.told().mode == "edit";
   /** How much of the window's bottom the alerts take, in px. */
   let notes = 0;
+  /** How much of the window's bottom corners the agent's button takes, left and right, in px. */
+  let corners: [number, number] = [0, 0];
   /** This browser is signed out: each page that comes is told (its editor's socket tries no more: libs/text/ui/frame.ts). */
   let out = false;
 
@@ -118,6 +120,7 @@ export function mountPageFrame(c: PageFrameConfig) {
       mode: told.mode,
       ...c.edit(told.key),
       notes,
+      corners,
       ...(timescale ? { timescale } : {}),
       ...(check ? { check } : {}),
     } satisfies EditMode);
@@ -282,6 +285,12 @@ export function mountPageFrame(c: PageFrameConfig) {
       if (px == notes) return;
       notes = px;
       if (active()) post({ type: "erga-notes", notes });
+    },
+    /** The agent's button takes `left` or `right` px of a bottom corner: the editor's row of tools on a phone keeps clear. */
+    setCorners(left: number, right: number) {
+      if (left == corners[0] && right == corners[1]) return;
+      corners = [left, right];
+      if (active()) post({ type: "erga-corners", corners });
     },
     /** A button of one of the page's alerts (or that the person closed it), to the editor in the page; false: not the page's. */
     act(key: string, action: string, row?: string): boolean {

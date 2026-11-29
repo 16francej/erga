@@ -6,6 +6,8 @@ import * as M from "../shared/manuscript";
 import { keys, parse, show, walk } from "./helpers/page-keys";
 import { clickBelow, leaveCode } from "../libs/text/api/blocks";
 import { textIn } from "../libs/text/api/source";
+import { safeLink } from "../libs/text/api/format";
+import * as C from "../libs/text/api/clipboard";
 import { slashItems } from "../libs/text/ui/slash";
 
 /** Each key in a place: the source, the keys, the source after them. */
@@ -221,6 +223,62 @@ const CASES: [string, string, string[], string][] = [
     ["Backspace", "!"],
     "<pre><code>let a = 1;!|After</code></pre>",
   ],
+  // A new document: an empty title over an empty first line.
+  [
+    "Enter at the end of a title over an empty paragraph goes into it",
+    "<h1>Title|</h1>\n<p></p>",
+    ["Enter", "a"],
+    "<h1>Title</h1>\n<p>a|</p>",
+  ],
+  [
+    "Enter at the end of a heading over a paragraph held open by a <br> goes into it",
+    "<h2>Plan|</h2>\n<p><br></p>\n<p>After</p>",
+    ["Enter"],
+    "<h2>Plan</h2>\n<p>|<br></p>\n<p>After</p>",
+  ],
+  [
+    "Enter at the end of a heading over a paragraph with text makes a paragraph",
+    "<h1>Title|</h1>\n<p>Text</p>",
+    ["Enter"],
+    "<h1>Title</h1>\n<p>|<br></p>\n<p>Text</p>",
+  ],
+  [
+    "Backspace in an empty title at the top of the page keeps the title",
+    "<h1>|</h1>\n<p>A</p>",
+    ["Backspace", "T"],
+    "<h1>T|</h1>\n<p>A</p>",
+  ],
+  [
+    "Backspace in an empty title over another title (Enter at the title's start made it) takes it away",
+    "<h1>|<br></h1>\n<h1>Title</h1>\n<p>A</p>",
+    ["Backspace"],
+    "<h1>|Title</h1>\n<p>A</p>",
+  ],
+  [
+    "Backspace in an empty heading lower in the page makes it a paragraph",
+    "<p>A</p>\n<h1>|<br></h1>",
+    ["Backspace"],
+    "<p>A</p>\n<p>|<br></p>",
+  ],
+  [
+    "Cmd+Shift+X strikes the text typed next through, and ends it again",
+    "<p>A|</p>",
+    [" ", "Mod+Shift+x", "gone", "Mod+Shift+x", "!"],
+    "<p>A <s>gone</s>!|</p>",
+  ],
+  // A table's cells, as in a word processor.
+  [
+    "Tab in a table's cell goes to the end of the next cell, and from a row's last cell to the next row",
+    "<table><tr><th>A|</th><th>B</th></tr><tr><td>C</td><td>D</td></tr></table>",
+    ["Tab", "1", "Tab", "2"],
+    "<table><tr><th>A</th><th>B1</th></tr><tr><td>C2|</td><td>D</td></tr></table>",
+  ],
+  [
+    "Shift+Tab in a table's cell goes to the cell before, and in the first cell it stays",
+    "<table><tr><td>A</td><td>B|</td></tr></table>",
+    ["Shift+Tab", "1", "Shift+Tab", "2"],
+    "<table><tr><td>A12|</td><td>B</td></tr></table>",
+  ],
   // An id is unique in the page: the element an edit adds loses an id (or a link's name) that the page has already.
   [
     "Enter inside a link with an id and a name: the second half of the link keeps its href, not its id or name",
@@ -236,6 +294,48 @@ for (const [name, src, ks, after] of CASES)
     for (const k of ks) ed.key(k);
     expect(ed.text).toBe(after);
   });
+
+test("a link's address is the web's, mail, a phone or a place here: never one that runs", () => {
+  for (const ok of [
+    "https://example.com/a",
+    "http://example.com",
+    "mailto:a@example.com",
+    "tel:+15551234",
+    "#part",
+    "/docs/a.html",
+    "notes.html",
+    "../x?y=1",
+  ])
+    expect(safeLink(ok)).toBe(true);
+  for (const no of [
+    "javascript:alert(1)",
+    " JavaScript:alert(1)",
+    "java\tscript:alert(1)",
+    "data:text/html,<script>1</script>",
+    "vbscript:x",
+    "file:///etc/passwd",
+  ])
+    expect(safeLink(no)).toBe(false);
+});
+
+test("lines pasted at a heading's end: the first is the heading's, the others are paragraphs under it", () => {
+  const paste = (src: string, text: string) => keys(src).pasteIn(C.fromText(text)).text;
+  // (A new document: the caret is in its empty title.)
+  expect(paste("<h1>|</h1>\n<p></p>", "Plan\nFirst\nSecond")).toBe("<h1>Plan</h1>\n<p>First<br>Second|</p>");
+  // (The last paragraph was a second heading.)
+  expect(paste("<h1>|</h1>\n<p></p>", "Plan\n\nFirst\n\nSecond")).toBe("<h1>Plan</h1>\n<p>First</p>\n<p>Second|</p>");
+  expect(paste("<h1>|</h1>\n<p></p>", "Plan\nFirst\n\nSecond")).toBe("<h1>Plan</h1>\n<p>First</p>\n<p>Second|</p>");
+  // (One line: the empty first line under the title stays.)
+  expect(paste("<h1>|</h1>\n<p></p>", "Plan")).toBe("<h1>Plan|</h1>\n<p></p>");
+  expect(paste("<h2>Day |</h2>\n<p>x</p>", "one\ntwo")).toBe("<h2>Day one</h2>\n<p>two|</p>\n<p>x</p>");
+  expect(paste("<h2>Day |</h2>", "one")).toBe("<h2>Day one|</h2>");
+  // In the middle of a heading, and in a paragraph: as before.
+  expect(paste("<h1>Ti|tle</h1>", "A\nB")).toBe("<h1>TiA<br>B|tle</h1>");
+  expect(paste("<p>|</p>", "A\nB")).toBe("<p>A<br>B|</p>");
+  // A block that is no text, pasted into the empty title of the page: it goes under the title, which stays.
+  expect(paste("<h1>|</h1>\n<p></p>", "- one\n- two")).toBe("<h1></h1>\n<ul>\n  <li>one</li>\n  <li>two|</li>\n</ul>");
+  expect(paste("<p>x</p>\n<h2>|</h2>", "- one")).toBe("<p>x</p>\n<ul>\n  <li>one|</li>\n</ul>");
+});
 
 test("one undo takes back each Tab", () => {
   const ed = keys("<p>A|</p>").key("Tab").key("Tab").key("Undo");

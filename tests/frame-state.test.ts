@@ -11,6 +11,7 @@ const mode = (key = "k1", mode: Editing["mode"] = "edit"): Editing => ({
   path: "index.html",
   tab: "t",
   notes: 0,
+  corners: [0, 0],
 });
 
 /** The steps in turn, from idle: the state after the last, and every effect on the way. */

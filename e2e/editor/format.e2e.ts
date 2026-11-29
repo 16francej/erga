@@ -343,6 +343,18 @@ journey("the format bar, the link bar, Markdown and the slash menu", () => {
     await expect.poll(() => linkBar(ed)).toBe(true);
     expect(await bar<string>(ed, "C.activeElement?.id")).toBe("link-url");
     expect(await field(ed, "link-text")).toBe("Plan");
+    // An address that runs code is refused, and the bar stays open on it, to correct it. (It closed: the next keys
+    // went to the text, and took the selected word's place.)
+    await ed.type("javascript:alert(1)");
+    await ed.press("Enter");
+    await expect
+      .poll(() => bar<string>(ed, `C.getElementById("note").hidden ? "" : C.getElementById("note").textContent`))
+      .toMatch(/^Only web, email and phone addresses/);
+    expect([await linkBar(ed), await bar<string>(ed, "C.activeElement?.id"), await field(ed, "link-url")]).toEqual([
+      true,
+      "link-url",
+      "javascript:alert(1)",
+    ]);
     await ed.type(away());
     await press(ed, "#fmt [data-link=tab]");
     await ed.press("Enter");

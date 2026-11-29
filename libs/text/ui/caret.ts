@@ -114,6 +114,7 @@ function attach(doc: Document, win: Window & typeof globalThis, zoomOf: () => nu
     const zoom = zoomOf(), scale = scaleOf(el);
     const box = caretBox(sel.getRangeAt(0), el, scale);
     if (!box) return "native";
+    if (cutOff(el, box)) return null;
     const cs = win.getComputedStyle(el);
     // On whole device pixels: the width in the screen's, the place in the page's.
     const dpr = win.devicePixelRatio || 1, px = dpr * zoom;
@@ -127,6 +128,24 @@ function attach(doc: Document, win: Window & typeof globalThis, zoomOf: () => nu
       height: snap(box.height),
       color: colorOf(el),
     };
+  }
+
+  /**
+   * Whether the caret is out of sight in a box that scrolls its own text (a code block's long line, scrolled away):
+   * the browser's own caret is cut off there, and this one would show beside the box, and widen the page.
+   */
+  function cutOff(el: Element, box: { left: number; top: number; height: number }): boolean {
+    for (let e: Element | null = el; e && e != doc.body && e != html; e = e.parentElement) {
+      if (e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight) continue;
+      const cs = win.getComputedStyle(e);
+      const r = e.getBoundingClientRect(),
+        left = r.left + e.clientLeft,
+        top = r.top + e.clientTop,
+        k = r.width / ((e as HTMLElement).offsetWidth || r.width || 1);
+      if (cs.overflowX != "visible" && (box.left < left - 1 || box.left > left + e.clientWidth * k + 1)) return true;
+      if (cs.overflowY != "visible" && (box.top + box.height < top || box.top > top + e.clientHeight * k)) return true;
+    }
+    return false;
   }
 
   /** How much larger than its own size an element shows (1 unless a transform scales it). */
@@ -227,18 +246,23 @@ function attach(doc: Document, win: Window & typeof globalThis, zoomOf: () => nu
   // Dark mode can change the text's colour, and so the caret's.
   const dark = win.matchMedia("(prefers-color-scheme: dark)"), recolor = () => { colors = new WeakMap(); queue(); };
   dark.addEventListener("change", recolor);
+  // (And the page's own switch of theme: a class, a style or data-theme on <html> or <body>.)
+  const themed = new win.MutationObserver(recolor);
+  themed.observe(html, { attributes: true, attributeFilter: ["class", "style", "data-theme"] });
+  if (doc.body) themed.observe(doc.body, { attributes: true, attributeFilter: ["class", "style", "data-theme"] });
   // The text around the caret can move without the selection changing: someone else's edit above it, an image that loads, a font.
   const sized = new win.ResizeObserver(() => queue());
   sized.observe(html);
   const changed = new win.MutationObserver(() => queue());
   changed.observe(doc, { childList: true, characterData: true, subtree: true });
   // A scroll, here or in an element, and a page that moves its text itself: a board panned by a drag, a transition.
-  watchMoves(doc, win, () => queue());
+  off.push(watchMoves(doc, win, () => queue()));
   queue();
   return () => {
     stopped = true;
     for (const f of off) f();
     dark.removeEventListener("change", recolor);
+    themed.disconnect();
     sized.disconnect();
     changed.disconnect();
     caret.remove();

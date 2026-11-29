@@ -222,6 +222,19 @@ export function linkOf(page: Page, from: number, to: number): { u: M.Unit; el: M
   return el ? { u: first.u, el } : null;
 }
 
+/** What the editor says of an address that safeLink refuses. */
+export const UNSAFE_LINK = "Only web, email and phone addresses, and places in this document, can be links.";
+
+/**
+ * Whether an address may be a link's: the web's, mail and phone, or a place in this site or page (no scheme). Never
+ * one that runs when clicked (javascript:, data:, vbscript:), however it is spaced.
+ */
+export function safeLink(url: string): boolean {
+  // (A browser reads a scheme through spaces, tabs and line breaks.)
+  const bare = url.replace(/[\u0000-\u0020]/g, "");
+  return /^(https?:|mailto:|tel:)/i.test(bare) || !/^[a-z][a-z0-9+.-]*:/i.test(bare);
+}
+
 /** A change to a link: an empty url takes it off; text and self, when given, replace its own. */
 export interface LinkChange {
   url: string;
@@ -242,6 +255,7 @@ export function applyLink(
   edit: LinkChange
 ): { changes: Change[]; text: { from: number; to: number; replaced: boolean } } | { why: string } {
   const src = page.src;
+  if (edit.url && !safeLink(edit.url)) return { why: UNSAFE_LINK };
   const href = escapeAttr(edit.url);
   const at = linkOf(page, from, to);
   const changes: Change[] = [];

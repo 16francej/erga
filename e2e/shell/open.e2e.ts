@@ -429,9 +429,14 @@ journey("a page that keeps its view in its address, in the viewer and in the edi
     });
     expect(again.moved, "⌘R: no frame with another view").toEqual([]);
     // A canvas made before it had the whole window (no window.ergaInset) sits below the bars, as a page that fills
-    // its window does. The editor's caret, below the window's bottom, is not the page's overflow: measured again (a
-    // resize), the page still fills its window.
-    await soon(() => ed.frame<boolean>(`${F}.querySelector("erga-caret.on")?.getBoundingClientRect().top > innerHeight`)).toBe(true);
+    // its window does. The caret's text is below the window's bottom, cut off by the canvas: the editor draws no
+    // caret there (libs/text/ui/caret.ts), which would be the page's overflow. Measured again (a resize), the page
+    // still fills its window.
+    await soon(() =>
+      ed.frame<boolean>(
+        `!${F}.querySelector("erga-caret.on") && ${F}.getSelection().getRangeAt(0).getBoundingClientRect().top > innerHeight`
+      )
+    ).toBe(true);
     await ed.frame(`delete window.ergaInset`);
     const size = page.viewportSize()!;
     await page.setViewportSize({ width: size.width + 40, height: size.height });

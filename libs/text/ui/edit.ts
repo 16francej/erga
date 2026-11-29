@@ -60,6 +60,12 @@ export function apply(ed: EditorCore, intent: Intent, sel: { anchor: number; hea
   return !!step;
 }
 
+/** Whether Tab (`out`: Shift+Tab) would change the text here: for a button's state. */
+export function canIndent(ed: EditorCore, out: boolean): boolean {
+  const step = rules(page(ed), currentSelection(ed), { kind: "indent", out });
+  return !!step && step != "stay" && step.changes.length > 0;
+}
+
 /** Makes a step of the editing rules: one transaction, one undo step as the step says. */
 export function take(ed: EditorCore, step: Step): void {
   const { anchor, head } = step.selection;
@@ -151,8 +157,19 @@ function caretInText(ed: EditorCore): void {
 function scrollCaretIntoView(ed: EditorCore): void {
   const win = ed.win;
   if (ed.headless || !win) return;
-  const r = coordsAtPos(ed, ed.state.selection.main.head);
+  const head = ed.state.selection.main.head;
+  const r = coordsAtPos(ed, head);
   if (!r) return;
+  // Text in a box that scrolls sideways by itself (a code block's long line, a wide table on a phone): the box goes
+  // to the caret. The browser does that for its own edits only.
+  const u = M.unitAt(ed.units, head);
+  for (let box = u && elOf(ed, u); box && box != ed.doc?.body; box = box.parentElement) {
+    if (box.scrollWidth <= box.clientWidth || !/auto|scroll/.test(win.getComputedStyle(box).overflowX)) continue;
+    const left = box.getBoundingClientRect().left + box.clientLeft,
+      pad = Math.min(24, box.clientWidth / 4);
+    if (r.left > left + box.clientWidth - pad) box.scrollLeft += r.left - (left + box.clientWidth - pad);
+    else if (r.left < left + pad) box.scrollLeft -= left + pad - r.left;
+  }
   const margin = Math.round(win.innerHeight * 0.25);
   if (r.top < 80) win.scrollBy(0, r.top - 80);
   else if (r.bottom > win.innerHeight - margin) win.scrollBy(0, r.bottom - (win.innerHeight - margin));

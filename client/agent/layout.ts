@@ -308,7 +308,7 @@ export function layoutVars(layout: Layout, view: View, shown: Shown): Record<str
  * body.agent-right when the agent is right of the document. Follows the
  * agent opening and closing and the window.
  */
-export function mountLayout(agent: HTMLElement, agentHead: HTMLElement): LayoutHandle {
+export function mountLayout(agent: HTMLElement, agentHead: HTMLElement, corners: (left: number, right: number) => void): LayoutHandle {
   const root = document.documentElement, body = document.body;
   body.dataset.ergaLayout = "1";
   const storage = localStore();
@@ -336,7 +336,11 @@ export function mountLayout(agent: HTMLElement, agentHead: HTMLElement): LayoutH
 
   function apply(l: Layout = layout, s: Shown = shown()) {
     const v = view(), g = geometry(l, v, s), agentSide = sideOf(l.order, "agent");
-    for (const [k, n] of Object.entries(layoutVars(l, v, s))) root.style.setProperty(k, px(n));
+    const vars = layoutVars(l, v, s);
+    for (const [k, n] of Object.entries(vars)) root.style.setProperty(k, px(n));
+    // The agent's button, while the panel is closed, is over one bottom corner of the document: how far it reaches in.
+    const fab = s.agent ? 0 : agentSide == "left" ? vars["--fab-x"] + FAB - g.frameL : v.width - vars["--fab-x"] - g.frameR;
+    corners(agentSide == "left" ? fab : 0, agentSide == "right" ? fab : 0);
     body.classList.toggle("agent-right", agentSide == "right");
     body.classList.toggle("layout-narrow", g.narrow);
     grip.show(agentSide, g.agent.w, agentMax(v));

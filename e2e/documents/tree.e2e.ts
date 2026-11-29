@@ -4,9 +4,10 @@
 //
 // The documents are DEV_LOGIN's, whose list on Documents holds every file's fixtures: the steps find their own rows
 // by the document's id.
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Frame } from "playwright-core";
+import { ROOT } from "../helpers/env";
 import { agentClosed, expect, journey, servers, settle, test, until, type Page } from "../helpers/fixtures";
 import { dragAt, onDisk } from "../helpers/drops";
 import { hold as holdInTab } from "../helpers/hold";
@@ -355,8 +356,7 @@ journey("a project's tree in the editor", () => {
     expect(r.entries).toEqual(expect.arrayContaining(["news/", "news/index.html", "news/post.html"]));
     await changing(page, () => op({ op: "new_page", path: "about.html" }));
     const template = await (await fetch(`${s.root}/d/${doc.id}/doc/about.html`)).text();
-    expect(template).toContain("<h1>Untitled</h1>");
-    expect(template).toContain("Start writing here.");
+    expect(template).toBe(readFileSync(join(ROOT, "templates/doc/index.html"), "utf8"));
     expect((await treeEvents(page)).length - before).toBeGreaterThanOrEqual(4);
     await expect
       .poll(async () => (await rows(page)).filter((x) => x[0] == "news" || x[0] == "about.html").map((x) => x.slice(0, 2).join(": ")))

@@ -37,6 +37,10 @@ html { overscroll-behavior: none; }
 body[contenteditable] { outline: none; }
 [data-erga-text] { cursor: text; }
 [data-erga-text].erga-empty { min-height: 1lh; }
+/* While letters are composed in an empty block (an IME: they are on the page before they are in the source), what
+   the page says of an empty block (a grey hint in its ::before) goes. The block keeps its class, and so its height:
+   without it the browser composes in the next block. */
+[data-erga-text].erga-empty.erga-composing::before { content: none !important; }
 [data-erga-text].erga-locked { cursor: default; }
 [data-erga-text] [contenteditable="false"] { cursor: default; }
 [data-erga-text] a[href] { cursor: text; }
@@ -44,6 +48,8 @@ html[data-erga-mod] [data-erga-text] a[href] { cursor: pointer; }
 html[data-erga-mod] [data-erga-text] a[href]:hover { text-decoration: underline; }
 /* An agent's new text that hasn't played yet (marks.ts, playTyping): there, unseen, until its typing gets to it. */
 ::highlight(erga-unshown) { color: transparent; text-decoration-color: transparent; }
+/* The text the link bar is for, while the keys are in the bar (controls.ts). */
+::highlight(erga-linked) { background-color: rgba(59, 124, 240, 0.26); }
 /* Comments (comments.ts): drawn over the text, never written into it; the thread in use, stronger. */
 ::highlight(erga-comment) { background-color: rgba(250, 204, 21, 0.3); text-decoration: underline 2px #e0b100; }
 ::highlight(erga-comment-on) { background-color: rgba(250, 204, 21, 0.55); text-decoration: underline 2px #e0b100; }
@@ -229,7 +235,7 @@ export function teardown(ed: EditorCore): void {
     else el.setAttribute("spellcheck", spell);
   }
   ed.own.clear();
-  for (const el of doc.querySelectorAll(".erga-locked, .erga-empty")) el.classList.remove("erga-locked", "erga-empty");
+  for (const el of doc.querySelectorAll(".erga-locked, .erga-empty")) el.classList.remove("erga-locked", "erga-empty", "erga-composing");
   for (const el of doc.querySelectorAll(`[${TEXT_ATTR}]`)) el.removeAttribute(TEXT_ATTR);
   doc.documentElement.removeAttribute("data-erga-mod");
   doc.documentElement.removeAttribute("data-erga-editing");
@@ -474,7 +480,7 @@ function reconcile(ed: EditorCore, changes: ChangeSet, oldUnits: M.Unit[], oldSr
     if (el.classList.contains("erga-locked")) el.removeAttribute("contenteditable");
     el.removeAttribute(TEXT_ATTR);
     ed.unitByEl.delete(el);
-    el.classList.remove("erga-empty", "erga-locked");
+    el.classList.remove("erga-empty", "erga-locked", "erga-composing");
     if (!el.classList.length) el.removeAttribute("class");
   }
   ed.units = units;

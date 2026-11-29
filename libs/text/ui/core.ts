@@ -236,8 +236,9 @@ export function makeHost(ed: EditorCore): void {
   if (!body) return;
   keepOwn(ed, body);
   if (!ed.leftText && !ed.readOnly) body.setAttribute("contenteditable", "true");
-  // No spellcheck: these are technical documents, full of names a dictionary flags.
-  body.setAttribute("spellcheck", "false");
+  // No spellcheck, unless the page asks for it (<body spellcheck="true">, as a document of prose does): most pages
+  // are technical, full of names a dictionary flags.
+  if (!body.hasAttribute("spellcheck")) body.setAttribute("spellcheck", "false");
   islands(ed, body);
 }
 
@@ -274,6 +275,8 @@ export function markIsland(ed: EditorCore, c: Element, inUnit: boolean): void {
 /** A unit element's parts: anything atomic inside it stays a normal widget, an island in the text. */
 export function prepareUnit(ed: EditorCore, el: Element): void {
   keepOwn(ed, el);
+  // (Code is never spelling: on a page that checks its prose.)
+  if (el.localName == "pre" && !el.hasAttribute("spellcheck")) el.setAttribute("spellcheck", "false");
   if (el.getAttribute("contenteditable") == "false" && !el.classList.contains("erga-locked")) el.removeAttribute("contenteditable");
   for (const atom of el.querySelectorAll("*"))
     if (M.ATOMIC.has(atom.localName)) {

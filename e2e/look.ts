@@ -32,6 +32,8 @@ then saves a screenshot and prints the page as a person sees it: "|" is the care
   --out     where the screenshot goes (default: a new folder in .e2e/shots/ of this checkout)
   --width   the window's width in px (default 1100; a phone: 390), and --height (default 800)
   --dark    the browser asks for dark pages (prefers-color-scheme: dark)
+  --touch   the browser is a phone's: a finger for a pointer (pointer: coarse), so the editor shows its row of
+            tools at the window's bottom; use it with --width 390
   --real    the editor's timed behaviour at a person's speed (default: ten times faster, as in the journeys):
             the save mark's check stays its 3 s
   --source  print the page's body as HTML too
@@ -128,6 +130,7 @@ const latency = option("--latency");
 const keep = flag("--keep"),
   source = flag("--source"),
   dark = flag("--dark"),
+  touch = flag("--touch"),
   real = flag("--real"),
   view = flag("--view");
 const pathArg = option("--path");
@@ -386,7 +389,11 @@ const server = {
 const browser = await chromium.launch();
 let code = 0;
 try {
-  const page = await browser.newPage({ viewport, colorScheme: dark ? "dark" : "light" });
+  const page = await browser.newPage({
+    viewport,
+    colorScheme: dark ? "dark" : "light",
+    ...(touch ? { hasTouch: true, isMobile: true } : {}),
+  });
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   // And the page editor's check: where the page does not show its HTML (libs/text/ui/check.ts).

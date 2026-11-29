@@ -36,6 +36,10 @@
      .erga-glass    a control's surface: the frosted glass of Erga's bars
      .erga-pop      a menu or a tool bar over the page: almost solid
      .erga-quiet    a control that goes pale while someone types (with .is-quiet: controls.js, quiet)
+     .erga-prose    a page of text: a column, and the look of each block that Erga's editor makes (headings, lists,
+                    checklists, quotes, code, tables, pictures, dividers). Its rules have the lowest weight (:where):
+                    a rule of the page's own wins. While it is empty, its title and its first line say so in grey,
+                    to someone who edits
      The parts that controls.js builds: .erga-btn, .erga-sep, .erga-switch (.erga-switch-thumb, .erga-choice),
      .erga-keys (.erga-key, .erga-key-plain), .erga-menu (.erga-mi). */
 
@@ -225,6 +229,92 @@ body {
 .erga-mi kbd { margin-left: auto; padding-left: 14px; font: 500 11px/1 var(--erga-ui); color: var(--erga-chrome); }
 @media (pointer: coarse) {
   .erga-mi { height: 40px; }
+}
+
+/* A page of text (class erga-prose on the element that holds it). */
+:where(.erga-prose) {
+  box-sizing: border-box; max-width: 44rem; margin: 0 auto; padding: 72px 20px 96px;
+  font-family: var(--body); font-size: 17px; line-height: 1.6; overflow-wrap: break-word;
+}
+:where(.erga-prose *) { box-sizing: border-box; }
+/* Each block: no margin of its own, then the space between two blocks, by what they are. */
+:where(.erga-prose) :where(h1, h2, h3, h4, h5, h6, p, ul, ol, li, pre, blockquote, table, figure, hr, dl, dd) { margin: 0; }
+:where(.erga-prose) :where(* + p, * + ul, * + ol, * + pre, * + blockquote, * + table, * + figure, * + dl) { margin-top: 0.8em; }
+:where(.erga-prose) :where(* + h2, * + section, * + article) { margin-top: 1.9em; }
+:where(.erga-prose) :where(* + h3, * + h4, * + h5, * + h6) { margin-top: 1.5em; }
+:where(.erga-prose) :where(h1 + *) { margin-top: 1.4em; }
+:where(.erga-prose) :where(h2 + *, h3 + *, h4 + *, h5 + *, h6 + *) { margin-top: 0.5em; }
+
+:where(.erga-prose) :where(h1, h2, h3, h4, h5, h6) { font-family: var(--display); line-height: 1.2; text-wrap: balance; }
+:where(.erga-prose h1) { font-size: 2.3rem; font-weight: 700; letter-spacing: -0.015em; line-height: 1.12; }
+:where(.erga-prose h2) { font-size: 1.45rem; font-weight: 600; letter-spacing: -0.005em; }
+:where(.erga-prose h3) { font-size: 1.15rem; font-weight: 600; }
+:where(.erga-prose) :where(h4, h5, h6) { font-size: 1rem; font-weight: 600; }
+:where(.erga-prose) :where(h5, h6) { color: var(--muted); }
+
+:where(.erga-prose a) { color: var(--accent); text-decoration-thickness: 0.06em; text-underline-offset: 0.16em; }
+:where(.erga-prose) :where(strong, b) { font-weight: 600; }
+:where(.erga-prose) :where(h1, h2, h3, h4, h5, h6) :where(strong, b) { font-weight: 700; }
+:where(.erga-prose) :where(s, del, strike, small) { color: var(--muted); }
+:where(.erga-prose small) { font-size: 0.85em; }
+:where(.erga-prose mark) { background: color-mix(in srgb, #f2c230 42%, transparent); color: inherit; border-radius: 3px; padding: 0 0.12em; }
+
+/* Lists. A checklist's item has a checkbox in the place of its bullet. */
+:where(.erga-prose) :where(ul, ol) { padding-left: 1.5em; }
+:where(.erga-prose) :where(li + li, li > ul, li > ol) { margin-top: 0.3em; }
+:where(.erga-prose li)::marker { color: var(--muted); }
+:where(.erga-prose ol > li)::marker { font-family: var(--display); font-size: 0.92em; font-weight: 500; }
+:where(.erga-prose li:has(> input[type="checkbox"]:first-child)) { list-style: none; }
+:where(.erga-prose li > input[type="checkbox"]:first-child) {
+  width: 1.05em; height: 1.05em; margin: 0 0.25em 0 -1.55em; vertical-align: -0.14em; accent-color: var(--accent);
+}
+
+:where(.erga-prose blockquote) { padding: 0.1em 0 0.1em 1.1em; border-left: 3px solid var(--line); color: var(--muted); font-style: italic; }
+:where(.erga-prose hr) { height: 0; border: 0; border-top: 1px solid var(--line); margin: 2.2em 0; }
+
+:where(.erga-prose) :where(code, kbd, samp) { font-family: var(--erga-mono); font-size: 0.84em; }
+:where(.erga-prose code) {
+  background: var(--code-bg); border: 1px solid var(--line); padding: 0.1em 0.36em; border-radius: 5px; overflow-wrap: anywhere;
+}
+:where(.erga-prose pre) {
+  background: var(--code-bg); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; overflow-x: auto;
+  font-family: var(--erga-mono); font-size: 0.875rem; line-height: 1.55; tab-size: 2; white-space: pre; overflow-wrap: normal;
+}
+:where(.erga-prose pre code) { background: none; border: 0; padding: 0; border-radius: 0; font-size: inherit; overflow-wrap: normal; }
+
+/* A table: its cells break at words, and split a long word with a hyphen. */
+:where(.erga-prose table) { width: 100%; border-collapse: collapse; border: 0; overflow-wrap: break-word; font-size: 0.94em; line-height: 1.45; }
+:where(.erga-prose) :where(th, td) {
+  padding: 0.5em 0.75em; border: 1px solid var(--line); text-align: left; vertical-align: top; -webkit-hyphens: auto; hyphens: auto;
+}
+:where(.erga-prose th) { font-family: var(--display); font-size: 0.9em; font-weight: 600; color: var(--muted); background: var(--code-bg); }
+
+:where(.erga-prose) :where(img, video, svg, canvas) { max-width: 100%; }
+:where(.erga-prose) :where(img, video) { height: auto; border-radius: 8px; }
+:where(.erga-prose figcaption) { margin-top: 0.5em; font-family: var(--display); font-size: 0.86em; color: var(--muted); }
+
+/* The grey words of a page with no text yet, where someone edits: Erga's editor marks a block that is empty. */
+:where(.erga-prose > h1:first-child, .erga-prose > h1:first-child + p:last-child, .erga-prose > p:only-child).erga-empty::before {
+  float: left; height: 0; pointer-events: none;
+  /* (Paler than the quiet text, and still clear to read on the page's ground, light or dark.) */
+  color: var(--muted);
+  color: light-dark(color-mix(in srgb, var(--muted) 90%, var(--bg)), color-mix(in srgb, var(--muted) 75%, var(--bg)));
+}
+:where(.erga-prose > h1:first-child).erga-empty::before { content: "Untitled"; }
+:where(.erga-prose > h1:first-child + p:last-child, .erga-prose > p:only-child).erga-empty::before { content: "Start writing, or ask the agent"; }
+
+@media (max-width: 480px) {
+  :where(.erga-prose) { padding: 64px 18px 80px; font-size: 16px; }
+  :where(.erga-prose h1) { font-size: 1.9rem; }
+  :where(.erga-prose h2) { font-size: 1.3rem; }
+  :where(.erga-prose pre) { padding: 12px 14px; font-size: 0.84rem; }
+  /* A table wider than the window scrolls by itself: the page does not. (Such a box is as narrow as its cells. Each
+     cell asks for the window's width, so a table that fits is as wide as the text, with columns of one width.) */
+  :where(.erga-prose table) { display: block; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  :where(.erga-prose) :where(th, td) { width: 100vw; min-width: 4.5em; padding: 0.45em 0.6em; }
+}
+@media print {
+  :where(.erga-prose) { max-width: none; padding: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {

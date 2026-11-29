@@ -7,6 +7,7 @@ import type { LinkEdit, LinkInfo } from "./types";
 import type { InlineStyle } from "../api/source";
 import { attrOf, textIn } from "../api/source";
 import * as F from "../api/format";
+import * as M from "../../../shared/manuscript";
 import { blocksIn, setBlockType as apiSetBlockType, typeOf, type BlockType } from "../api/block-type";
 import type { Change } from "../api/lists";
 import { domAtPos, type EditorCore } from "./core";
@@ -35,10 +36,30 @@ export function styleBlocker(ed: EditorCore): string | null {
   return F.styleSegments(page(ed), sel.from, sel.to).why;
 }
 
+/** Why the text here can't be styled: a selection's, or at a caret the text typed next; null if it can. */
+export function styleStop(ed: EditorCore): string | null {
+  const sel = currentSelection(ed);
+  if (!sel.empty) return F.styleSegments(page(ed), sel.from, sel.to).why;
+  const r = F.toggleStoredStyle(page(ed), sel.head, "strong", null);
+  return "why" in r ? r.why : null;
+}
+
 /** Whether the whole selection already has the style (for the toolbar's pressed state). */
 export function hasStyle(ed: EditorCore, style: InlineStyle): boolean {
   const sel = currentSelection(ed);
   return F.hasStyle(page(ed), sel.from, sel.to, style);
+}
+
+/**
+ * Whether the style is on, for a button that shows it: on the whole selection; at a caret, on the text typed next (a
+ * style key stored it, or the text around the caret has it).
+ */
+export function styleOn(ed: EditorCore, style: InlineStyle): boolean {
+  const sel = currentSelection(ed);
+  if (!sel.empty) return F.hasStyle(page(ed), sel.from, sel.to, style);
+  const live = ed.stored?.at == sel.head && ed.stored.doc == ed.state.doc ? ed.stored.styles : null;
+  const r = F.toggleStoredStyle(page(ed), sel.head, style, live);
+  return "styles" in r && !r.styles.get(style);
 }
 
 /** Bold, italic, code or underline on the selection (api/format.ts, toggleStyle). Returns null when done, or why not. */
@@ -156,7 +177,10 @@ export function selectedText(ed: EditorCore): string {
 /** The selection's rectangle in the frame's coordinates, if there is a non-empty one in the page. */
 export function selectionRect(ed: EditorCore): DOMRect | null {
   const sel = ed.doc?.getSelection?.();
-  if (!sel || sel.isCollapsed || !sel.rangeCount || ed.state.selection.main.empty) return null;
+  const main = ed.state.selection.main;
+  if (!sel || sel.isCollapsed || !sel.rangeCount || main.empty) return null;
+  // (From the end of a block to the start of the next, as a double-click beside a line gives: no text is selected.)
+  if (M.unitAt(ed.units, main.from) != M.unitAt(ed.units, main.to) && !textIn(ed.units, main.from, main.to)) return null;
   const r = sel.getRangeAt(0).getBoundingClientRect();
   return r.width || r.height ? r : null;
 }

@@ -266,6 +266,12 @@ function command(side: Side) {
   };
 }
 
+/** Whether there is a step to undo (`redo`: to redo), for a button's state. */
+export const hasHistory = (state: EditorState, redo = false): boolean => {
+  const hist = state.field(historyField, false);
+  return !!hist && (redo ? hist.undone : hist.done).length > 0;
+};
+
 /** Undoes the last history group; returns false when the undo stack is empty. */
 export const undo = command(Side.Done);
 

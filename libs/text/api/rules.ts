@@ -467,6 +467,9 @@ function deleteKey(page: Page, sel: Sel, forward: boolean): Step | null {
   // letter of bold text went). The caret, anywhere in it, is at both ends.
   const blank = !!placeholderBr(src, u) || emptyIn(src, u, u.contentFrom, u.contentTo);
   if (!forward && (blank || pos <= M.textStart(u))) {
+    // An empty title at the top of the page stays a title: a new document's, which names it. Over another title
+    // (Enter at the title's start made it), it goes.
+    if (blank && u.tag == "h1" && u.id == 0) return units[1]?.tag == "h1" ? join(page, 0, 1, pos, true) : null;
     const rule = backspaceBlock(src, u, pos);
     return rule ? { ...rule, undo: "own" } : join(page, u.id - 1, u.id, pos, false);
   }
@@ -621,6 +624,10 @@ function enterAt(page: Page, pos: number, shift: boolean): Step | null {
   const brBefore = emptyIn(src, u, u.contentFrom, pos) ? "<br>" : "";
   const brAfter = !box && (newTag != u.tag || emptyIn(src, u, pos, u.contentTo)) ? "<br>" : "";
   if (newTag != u.tag) {
+    // The end of a heading over an empty paragraph (a new document's title, over its first line): the caret goes into
+    // that paragraph, and no second empty one is made.
+    const next = emptyParagraphAfter(page, src, units, u);
+    if (next) return { changes: [], selection: { anchor: M.textStart(next) }, userEvent: "select", undo: "type" };
     // The end of a heading: close it as it was written and start a new, empty paragraph.
     const head = brBefore + src.slice(pos, u.contentTo) + src.slice(u.contentTo, u.to) + `\n${indent}<${newTag}>`;
     return step([{ from: pos, to: u.to, insert: head + `${brAfter}</${newTag}>` }], { anchor: pos + head.length }, "input", src);
@@ -691,6 +698,12 @@ function paste(page: Page, sel: Sel, blocks: C.Block[]): Step | null {
   pos = exitAnchorEnd(src, u, pos);
   const stack = M.inlineStackAt(src, u, pos);
   const indent = M.lineIndent(src, u.openFrom);
+  // A heading is one line: of lines pasted at its end, the first is the heading's, and the others are a paragraph.
+  const heading = /^h[1-6]$/.test(u.tag) && !contentIn(src, u, pos, u.contentTo);
+  if (heading && blocks[0]?.tag == "p") {
+    const [line, rest] = C.firstLine(blocks[0]);
+    if (rest) blocks = [line, rest, ...blocks.slice(1)];
+  }
   // In a list item, the pieces are items; an item with its text in a <p> splits as an item (lists.ts, itemSplit).
   const split = itemSplit(src, u);
   const inList = !!split || (u.tag == "li" && (u.node.parent?.tag == "ul" || u.node.parent?.tag == "ol"));
@@ -721,12 +734,15 @@ function paste(page: Page, sel: Sel, blocks: C.Block[]): Step | null {
       sep = "\n" + indent;
     const hasHead = contentIn(src, u, u.contentFrom, pos),
       hasTail = contentIn(src, u, pos, u.contentTo);
+    // (At a heading's end, the last paragraph stays a paragraph: only a block cut in two ends as it began.)
     const first = pieces[0].html,
-      last = pieces.length > 1 ? pieces.at(-1)!.html : null;
+      last = pieces.length > 1 && !heading ? pieces.at(-1)!.html : null;
+    // An empty title at the top of the page stays, over what is pasted there: it names the document.
+    const title = heading && u.tag == "h1" && u.id == 0;
     const middle = pieces.slice(first != null ? 1 : 0, last != null ? -1 : undefined).map((p) => ({ ...p }));
     // The block's first half, ended with the first paragraph; it goes if it would be empty.
-    const head = hasHead || first != null ? (hasHead ? M.closeTags(stack) : "") + (first ?? "") + close : "";
-    from = hasHead ? pos : first != null ? u.contentFrom : (split?.from ?? u.from);
+    const head = hasHead || first != null || title ? (hasHead ? M.closeTags(stack) : "") + (first ?? "") + close : "";
+    from = hasHead ? pos : first != null || title ? u.contentFrom : (split?.from ?? u.from);
     const keepTail = hasTail || last != null || (split && split.to == null);
     // Join pasted list blocks directly into compatible neighboring lists so no split lists remain.
     let joinedPrev: M.ElementNode | null = null;
@@ -761,6 +777,9 @@ function paste(page: Page, sel: Sel, blocks: C.Block[]): Step | null {
       insert += hasTail ? M.openTags(stack) : last == null ? "<br>" : "";
       to = hasTail ? pos : u.contentTo;
     } else to = joinedNext ? joinedNext.openTo : (split?.to ?? u.to);
+    // (Paragraphs pasted at a heading's end take the place of an empty paragraph under it: a new document's first line.)
+    const spare = heading && middle.length && !joinedNext ? emptyParagraphAfter(page, src, units, u) : null;
+    if (spare) to = spare.to;
   }
   const drops: { from: number; to: number }[] = from == pos && to == pos ? placeholderDrops(src, [u], pos, pos, true) : [];
   if (split?.drop && from > u.openFrom) drops.push({ from: split.drop.from, to: split.drop.to ?? split.drop.from });
@@ -777,6 +796,17 @@ function paste(page: Page, sel: Sel, blocks: C.Block[]): Step | null {
 }
 
 // ------------------------------------------------------------------ helpers
+
+/** The empty paragraph right after a block (a new document's first line, under its title), if the person may edit it. */
+function emptyParagraphAfter(page: Page, src: string, units: M.Unit[], u: M.Unit): M.Unit | null {
+  const next = units[u.id + 1];
+  const empty =
+    next?.tag == "p" &&
+    !/\S/.test(src.slice(u.to, next.from)) &&
+    (emptyIn(src, next, next.contentFrom, next.contentTo) || !!placeholderBr(src, next)) &&
+    page.editable(next);
+  return empty ? next : null;
+}
 
 /** The inline elements of a block that hold `pos`, outermost first. */
 export function inlineAt(u: M.Unit, pos: number): M.ElementNode[] {

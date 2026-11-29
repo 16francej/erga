@@ -16,6 +16,7 @@ import {
   placeholderBr,
   setChecked,
   stepTypedSpan,
+  textIn,
 } from "../api/source";
 import * as MD from "../api/markdown";
 import {
@@ -113,8 +114,16 @@ export function bind(ed: EditorCore): void {
     if (M.unitAt(ed.units, sel.from) != M.unitAt(ed.units, sel.to)) replaceRange(ed, sel.from, sel.to, "", "delete");
     ed.composing = true;
   });
+  // The composed letters are in the page before they are in the source: a block that was empty shows them, and no
+  // longer what the page says of an empty block (its grey hint: render.ts, erga-composing).
+  on("compositionupdate", (e) => {
+    // (The block by the page's own selection: the editor's stays where it was until the composition's end.)
+    const node = ours(ed, e) ? ed.doc?.getSelection()?.anchorNode : null;
+    const u = node ? unitOf(ed, node) : null;
+    if (u) elOf(ed, u)?.classList.toggle("erga-composing", !!(e as CompositionEvent).data);
+  });
   on("compositionend", (e) => {
-    if (ours(ed, e)) compositionend(ed);
+    if (ours(ed, e)) compositionend(ed, (e as CompositionEvent).data);
   });
   on("selectionchange", () => selectionchange(ed));
   // The page's window has the focus again (the shell closed a card): the text that had it takes it at once, before
@@ -173,6 +182,9 @@ export function bind(ed: EditorCore): void {
     } else if (ours(ed, e)) e.preventDefault();
   });
   on("mousedown", (e) => mousedown(ed, e));
+  on("dblclick", (e) => {
+    if (ours(ed, e)) lastWord(ed, e as MouseEvent);
+  });
   on("click", (e) => tick(ed, e));
   // Holding ⌘ (Mac) or Ctrl (other) shows links in editable text as clickable pointers (terminal convention).
   const setMod = (on: boolean) => doc.documentElement.toggleAttribute("data-erga-mod", on);
@@ -356,10 +368,38 @@ function snapCaret(ed: EditorCore, click: boolean): void {
   dispatch(ed, { selection: { anchor: pos }, userEvent: "select" });
 }
 
+/**
+ * A double-click on the right half of a block's last letter, or beside its last line: the browser selects the break
+ * after the block (from its end to the start of the next), which shows nothing, or, after the page's last block,
+ * nothing at all. The block's last word is selected, as in a word processor.
+ */
+function lastWord(ed: EditorCore, e: MouseEvent): void {
+  const dom = ed.doc?.getSelection();
+  const sel = dom ? readSelection(ed)?.main : null;
+  const u = sel && M.unitAt(ed.units, sel.from);
+  if (!dom || !sel || !u || sel.from != M.textEnd(u) || sel.from == M.textStart(u)) return;
+  if (sel.empty) {
+    // (Beside the block's own lines: a click in the space under it is not on a word.)
+    const box = elOf(ed, u)?.getBoundingClientRect();
+    if (!box || e.clientY < box.top || e.clientY > box.bottom) return;
+  } else if (M.unitAt(ed.units, sel.to) == u || textIn(ed.units, sel.from, sel.to)) return;
+  const end = domAtPos(ed, sel.from, -1);
+  if (!end) return;
+  dom.collapse(end.node, end.offset);
+  dom.modify("extend", "backward", "word");
+  const r = dom.rangeCount ? dom.getRangeAt(0) : null;
+  if (r && !r.collapsed) dom.setBaseAndExtent(r.startContainer, r.startOffset, r.endContainer, r.endOffset);
+}
+
 function mousedown(ed: EditorCore, e: MouseEvent): void {
   // Inside manuscript the browser doesn't follow links; a ⌘-click (Mac) or Ctrl-click (other) opens one in a new tab
   // (client/inline/reader.ts, on the click), leaving the caret and any selection where they were.
   if (e.button == 0 && followMod(e) && ours(ed, e) && (e.target as Element).closest?.("a[href]")) {
+    e.preventDefault();
+    return;
+  }
+  // A to-do item's checkbox takes the click (tick), never the focus: the caret stays where it is, and so do the keys.
+  if (e.button == 0 && (e.target as Element).matches?.('input[type="checkbox" i]') && unitOf(ed, e.target as Node)) {
     e.preventDefault();
     return;
   }
@@ -548,16 +588,19 @@ function keydown(ed: EditorCore, e: KeyboardEvent): boolean {
   const key = e.key.toLowerCase();
   let handled = false;
   if (key == "enter" && !mod && !e.altKey) handled = enter(ed, e.shiftKey);
+  else if (isMac && (key == "home" || key == "end") && !e.altKey && !e.ctrlKey) handled = lineEnd(ed, key == "end", e.shiftKey, e.metaKey);
   else if (key.startsWith("arrow")) handled = arrow(ed, e);
   else if (isMac && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && EMACS[key])
     handled = arrow(ed, { key: EMACS[key] } as KeyboardEvent);
-  else if (key == "tab" && !mod && !e.altKey) handled = (!e.shiftKey && tableRow(ed)) || indentItem(ed, e.shiftKey);
+  else if (key == "tab" && !mod && !e.altKey)
+    handled = (!e.shiftKey && tableRow(ed)) || cellStep(ed, e.shiftKey) || indentItem(ed, e.shiftKey);
   else if (mod && !e.altKey && key == "z") handled = e.shiftKey ? redo(ed) : undo(ed);
   else if (mod && !e.altKey && !e.shiftKey && key == "y" && !isMac) handled = redo(ed);
   else if (mod && !e.altKey && !e.shiftKey && key == "b") handled = styleKey(ed, "strong");
   else if (mod && !e.altKey && !e.shiftKey && key == "i") handled = styleKey(ed, "em");
   else if (mod && !e.altKey && !e.shiftKey && key == "e") handled = styleKey(ed, "code");
   else if (mod && !e.altKey && !e.shiftKey && key == "u") handled = styleKey(ed, "u");
+  else if (mod && !e.altKey && e.shiftKey && key == "x") handled = styleKey(ed, "s");
   else if (mod && !e.altKey && !e.shiftKey && key == "\\") {
     const why = clearStyles(ed);
     if (why) ed.config.onNotice?.(why);
@@ -658,6 +701,35 @@ function arrow(ed: EditorCore, e: KeyboardEvent): boolean {
   const out = leaveCode(src(ed), ed.units, u);
   if (!out || !verify(ed, u) || !lineEdge(ed, sel.head, true)?.onEdge) return false;
   take(ed, { ...out, undo: "own" });
+  return true;
+}
+
+/**
+ * Tab in a table's cell: the caret goes to the end of the next cell's text, and with Shift, of the cell before, as in
+ * a word processor. (Tab in the last cell makes a row: markdown.ts, tableRow.) False out of a table, and at its first
+ * cell with Shift.
+ */
+export function cellStep(ed: EditorCore, back: boolean): boolean {
+  const sel = currentSelection(ed);
+  const u = M.unitAt(ed.units, sel.head);
+  if (!u || !/^t[dh]$/.test(u.tag)) return false;
+  const to = ed.units[u.id + (back ? -1 : 1)];
+  const between = to && (back ? src(ed).slice(to.to, u.from) : src(ed).slice(u.to, to.from));
+  // (Shift+Tab in the first cell does nothing, and nothing else takes the key.)
+  if (!to || !/^t[dh]$/.test(to.tag) || /<\/?table\b/i.test(between ?? "")) return back;
+  dispatch(ed, { selection: { anchor: M.textEnd(to) }, userEvent: "select", scrollIntoView: true });
+  return true;
+}
+
+/**
+ * Home and End on a Mac: there the browser scrolls the page and leaves the caret, but a keyboard that has the keys is
+ * a PC's, and whoever presses them means the line's start and end, as in a word processor (with ⌘: the text's). With
+ * Shift, the selection goes there.
+ */
+function lineEnd(ed: EditorCore, forward: boolean, extend: boolean, whole: boolean): boolean {
+  const dom = ed.doc!.getSelection();
+  if (!dom?.focusNode) return false;
+  dom.modify(extend ? "extend" : "move", forward ? "forward" : "backward", whole ? "documentboundary" : "lineboundary");
   return true;
 }
 
@@ -766,11 +838,29 @@ function targetRange(ed: EditorCore, e: InputEvent): { from: number; to: number 
   return { from: Math.min(from, to), to: Math.max(from, to) };
 }
 
-function compositionend(ed: EditorCore): void {
+function compositionend(ed: EditorCore, word: string): void {
   ed.composing = false;
   const node = ed.doc?.getSelection?.()?.anchorNode;
   const u = node ? unitOf(ed, node) : null;
-  if (u) readBack(ed, u, "input.type.compose");
+  for (const el of ed.doc?.querySelectorAll(".erga-composing") ?? []) {
+    el.classList.remove("erga-composing");
+    if (!el.classList.length) el.removeAttribute("class");
+  }
+  if (!u) return;
+  // A style that waits for the next letters (⌘B at a caret; Bold in a phone's row of tools, whose keyboard composes
+  // each word) takes the composed word as it takes typed letters: the block is drawn as the text has it, without the
+  // word, and the editor types the word there. Only where the word is all that the composition changed.
+  const s = ed.stored,
+    el = elOf(ed, u);
+  const shown = el ? textNodes(ed, el).reduce((n, t) => n + t.nodeValue!.length, 0) : -1;
+  const had = u.runs.reduce((n, r) => n + r.text.length, 0);
+  if (word && el && s && s.at == ed.state.selection.main.head && s.doc == ed.state.doc && shown == had + word.length) {
+    redraw(ed, u, el);
+    syncDOMSelection(ed, true);
+    insertText(ed, word, null);
+    return;
+  }
+  readBack(ed, u, "input.type.compose");
 }
 
 /** Folds what the browser changed in a unit's text into the model. */

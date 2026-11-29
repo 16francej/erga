@@ -30,6 +30,7 @@ export function mountComment(base: string, me: Commenter): void {
       path: page(),
       tab,
       notes: 0,
+      corners: [0, 0],
     });
   };
   // Signed out (client/live/live.ts): no more keys are asked for, and the page's socket tries no more.
