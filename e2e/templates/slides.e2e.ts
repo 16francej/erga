@@ -1,0 +1,221 @@
+// A new deck from the Slides template (templates/slides, and its editor at /erga/deck/): it opens with one empty
+// slide; in the editor a person types in its boxes, adds a slide, presents over all of the window, and steps; the list
+// of slides follows; and an image dropped on a slide is a box there.
+import { dragTo, onDisk } from "../helpers/drops";
+import { expect, journey, servers, test, type Page } from "../helpers/fixtures";
+import {
+  atStep,
+  bar,
+  clickAway,
+  clickOn,
+  clickTextEnd,
+  editorReady,
+  escape,
+  expected,
+  fills,
+  full,
+  inPage,
+  newDoc,
+  openTab,
+  pictures,
+  pressDeck,
+  rawKey,
+  sign,
+} from "./templates";
+
+const s = await servers.main();
+
+journey("the Slides template: a new deck", () => {
+  let page: Page;
+  /** The slides that show, each with its box in the window. */
+  const showing = () =>
+    inPage<{ w: number; h: number; x: number; y: number }[] | null>(
+      page,
+      `[...document.querySelectorAll("body > .slide")].filter((e) => e.getClientRects().length).map((e) => { const r = e.getBoundingClientRect(); return { w: r.width, h: r.height, x: r.left, y: r.top }; })`
+    );
+  const close = (a: number, b: number) => Math.abs(a - b) <= 1.5;
+  /** One 16:9 slide shown, as large as the frame allows, in the middle. */
+  async function fits() {
+    const v = await showing(),
+      [vw, vh] = (await inPage<number[]>(page, "[innerWidth, innerHeight]")) ?? [0, 0];
+    if (v?.length != 1) return false;
+    const s = v[0];
+    return (
+      close(s.w / s.h, 16 / 9) &&
+      (close(s.w, vw) || close(s.h, vh)) &&
+      s.w <= vw + 1 &&
+      s.h <= vh + 1 &&
+      close(s.x, (vw - s.w) / 2) &&
+      close(s.y, (vh - s.h) / 2)
+    );
+  }
+  /** The text of the first element in the page that matches `selector`. */
+  const textOf = (selector: string) =>
+    inPage<string | null>(page, `document.querySelector(${JSON.stringify(selector)})?.textContent ?? null`);
+  /** A click in the middle of the first element in the page that matches `selector`. */
+  async function clickIn(selector: string) {
+    const r = await inPage<{ x: number; y: number }>(
+      page,
+      `(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`
+    );
+    await clickAway(page, r.x, r.y);
+  }
+  /** The list open, each slide drawn small in it, with these titles. */
+  async function listShown(labels: string[]) {
+    if (!(await bar(page)).open) await clickOn(page, ".toggle");
+    await expect
+      .poll(async () => {
+        const b = await bar(page);
+        return b.open && b.items.length == labels.length && b.items.every((i) => i.img.startsWith("blob:") && i.drawn > 0);
+      })
+      .toBe(true);
+    const b = await bar(page);
+    expect(b.items.map((i) => i.label)).toEqual(labels);
+    return b;
+  }
+
+  test("/new?template=slides makes a document; viewing at 1200 × 800, its one empty slide fits, and the controls say 1 / 1", async ({
+    tab,
+  }) => {
+    page = tab.page;
+    const made = await newDoc(s, "slides");
+    expect(made.status).toBe(302);
+    await openTab(tab, made.address, { width: 1200, height: 800 });
+    await expect.poll(async () => (await bar(page)).shown).toBe(true);
+    await atStep(page, 0, 1);
+    await expect.poll(fits).toBe(true);
+    // A reader gets no editor: the deck's own tools load when the pencil goes on.
+    expect(await inPage<boolean>(page, `!document.querySelector("deck-editor")`)).toBe(true);
+  });
+
+  test("viewing, ⌘+ draws the slide larger, and its window keeps its size; the wheel goes to the picture's edges and no further; ⌘0 puts it back", async () => {
+    /** The slide's width on the screen, the page's window, and the picture's bottom and right edges against the window's. */
+    const look = async () => {
+      const slide = (await showing())?.[0]?.w ?? 0;
+      const shell = await page.evaluate(() => {
+        const r = document.getElementById("frame")!.getBoundingClientRect();
+        return {
+          scale: (window as any).ergaFrames.scale() as number,
+          bottom: Math.round(r.bottom - innerHeight) || 0,
+          right: Math.round(r.right - innerWidth) || 0,
+        };
+      });
+      return {
+        slide: Math.round(slide * shell.scale),
+        vw: await inPage<number>(page, "innerWidth"),
+        bottom: shell.bottom,
+        right: shell.right,
+      };
+    };
+    const start = await look();
+    await page.keyboard.press("ControlOrMeta+Equal");
+    await page.keyboard.press("ControlOrMeta+Equal");
+    await expect.poll(async () => (await look()).slide).toBe(Math.round(start.slide * 1.25));
+    expect((await look()).vw).toBe(start.vw);
+    await page.mouse.move(600, 400);
+    await page.mouse.wheel(0, 3000);
+    await expect.poll(async () => (await look()).bottom).toBe(0);
+    for (let i = 0; i < 5; i++) await page.mouse.wheel(600, 0);
+    await expect.poll(async () => (await look()).right).toBe(0);
+    await page.keyboard.press("ControlOrMeta+0");
+    await expect.poll(look).toEqual(start);
+    await expect.poll(fits).toBe(true);
+  });
+
+  test("editing: a click in the title types there; the bar's Slide adds a slide with the caret in its heading; Present shows the slide alone over all of the window, and Escape comes back; forward, back and → outside the text step; the list shows both, and an edit shows there with a new picture", async () => {
+    await page.locator(".erga-edit-button").click();
+    await editorReady(page);
+    await expect
+      .poll(() => inPage<boolean>(page, `!!document.querySelector("deck-editor")?.shadowRoot?.querySelector(".ed:not([hidden])")`))
+      .toBe(true);
+    // The slide shows whole beside the list of slides, and the empty boxes say what to type.
+    await expect
+      .poll(async () => {
+        const v = await showing();
+        return v?.length == 1 && close(v[0].w / v[0].h, 16 / 9) && v[0].x >= 148;
+      })
+      .toBe(true);
+    expect(
+      await inPage<string[]>(
+        page,
+        `[...document.querySelector("deck-editor").shadowRoot.querySelectorAll(".fr .hint")].map((h) => h.textContent)`
+      )
+    ).toEqual(["Title", "Subtitle"]);
+    await clickIn(".box.title");
+    await page.keyboard.insertText("Launch");
+    await expect.poll(() => textOf("h1")).toBe("Launch");
+    // A new slide after this one, shown, with the caret in its heading.
+    await pressDeck(page, '.deckbar [data-act="add-slide"]');
+    await atStep(page, 1, 2);
+    await page.keyboard.insertText("Second");
+    await expect.poll(() => textOf("section:nth-of-type(2) h2")).toBe("Second");
+    // Present: the slide alone, with its own bar; the arrows step it, and Escape comes back to the editor.
+    const presenting = () =>
+      inPage<string | null>(
+        page,
+        `document.querySelector("deck-view").shadowRoot.querySelector(".pres:not([hidden]) .at")?.textContent ?? null`
+      );
+    await pressDeck(page, '.deckbar [data-act="present"]');
+    await expect.poll(presenting).toBe("2 / 2");
+    // (The page asks the viewer for its full screen: the frame is over Erga's bars and the agent.)
+    await expect.poll(() => full(page)).toBe("page");
+    expect(await fills(page)).toBe(true);
+    expect(await inPage<boolean>(page, `!document.querySelector("deck-editor")`)).toBe(true);
+    await rawKey(page, "ArrowLeft");
+    await expect.poll(presenting).toBe("1 / 2");
+    await escape(page);
+    await expect.poll(presenting).toBeNull();
+    await expect.poll(() => full(page)).toBe("");
+    await expect.poll(() => inPage<boolean>(page, `!!document.querySelector("deck-editor")`)).toBe(true);
+    await atStep(page, 0, 2);
+    await clickOn(page, ".next");
+    await atStep(page, 1, 2);
+    await clickOn(page, ".back");
+    await atStep(page, 0, 2);
+    await inPage(page, "document.activeElement.blur(), getSelection().removeAllRanges(), true");
+    await rawKey(page, "ArrowRight");
+    await atStep(page, 1, 2);
+    const before = await listShown(["Launch", "Second"]);
+    // Type into the second slide's heading: the list's label and picture follow.
+    await clickTextEnd(page, "h2");
+    await rawKey(page, "End");
+    await page.keyboard.insertText("!");
+    await expect
+      .poll(async () => {
+        const b = await bar(page);
+        return (
+          b.items[1]?.label == "Second!" &&
+          b.items[1].img.startsWith("blob:") &&
+          b.items[1].img != before.items[1].img &&
+          b.items[1].drawn > 0
+        );
+      })
+      .toBe(true);
+  });
+
+  test("an image dragged over a slide shows where it will be, around the pointer; dropped, it is a box of the slide there, and the text stays", async ({
+    tab,
+  }) => {
+    if ((await bar(page)).open) await clickOn(page, ".toggle");
+    // (A point of the slide with room around it for the image: a third of the slide wide.)
+    const [slide] = (await showing())!,
+      at = { x: Math.round(slide.x + slide.w * 0.6), y: Math.round(slide.y + slide.h * 0.6) };
+    const over = await dragTo(page, at, [onDisk("chart.png")]);
+    const shown = await sign(page);
+    expect(shown.map((x) => x.part)).toEqual(["into", "ghost", "chip Imageon slide 2"]);
+    await over.drop();
+    await expect.poll(async () => (await pictures(page)).filter((i) => i.box[2] > 0).length).toBe(1);
+    const [image] = (await pictures(page)).filter((i) => i.box[2] > 0);
+    // As wide as the sign was, and around the pointer as it was (the sign had no size to go by: 3 to 2; the image is 4 to 3).
+    const ghost = shown[1].box;
+    expect(
+      [image.box[0], image.box[2], image.box[1] + image.box[3] / 2].map((n, i) => Math.abs(n - [ghost[0], ghost[2], at.y][i]) <= 1.5)
+    ).toEqual([true, true, true]);
+    expect(image).toMatchObject({ src: "images/chart.png", in: "slide" });
+    expect(image.style).toMatch(/^left: [\d.]+%; top: [\d.]+%; width: [\d.]+%;?$/);
+    expect(await textOf("section:nth-of-type(2) h2")).toBe("Second!");
+    expect(await inPage<number>(page, "ergaSteps.count()")).toBe(2);
+    await expect.poll(async () => (await pictures(page))[0].loaded, { timeout: 10_000 }).toBe(true);
+    expected(tab);
+  });
+});

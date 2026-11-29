@@ -1,0 +1,120 @@
+/* deck/editor.css: the look of the deck editor's own controls, which deck/editor.js draws in a shadow root on the page.
+
+   The slides at the
+   side (a desktop) or under the slide (a phone), the deck's bar, the bar of a selected box, and over the slide the
+   outlines, edges, handles, hints and guides of its boxes. Colours and glass come from erga.css. Sizes that follow
+   the window are custom properties the script sets on .ed (--top, --dock-top, --film-top). */
+
+:host { all: initial; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+/* (Colours of the deck editor's own, the same in light and dark: they show over the slide, not over the page.) */
+.ed { --deck-warn: #d97706; --deck-warn-strong: #b45309; --deck-primary: #2563eb; --deck-primary-strong: #1d4ed8; }
+.bar { display: flex; align-items: center; gap: 2px; padding: 3px; white-space: nowrap; }
+.ed { position: fixed; inset: 0; z-index: 2147483000; pointer-events: none; outline: none; font: 14px/1.5 var(--erga-ui); color: var(--erga-ink);
+  -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; -webkit-font-smoothing: antialiased; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* The deck's bar: at the bottom on a desktop, under the slide on a phone. */
+.deckbar, .dock, .boxbar { position: absolute; z-index: 22; pointer-events: auto; }
+.deckbar { left: calc(50% + 74px); bottom: 14px; transform: translateX(-50%); }
+.phone .deckbar, .desktop .dock { display: none; }
+.dock { left: 10px; right: 10px; top: var(--dock-top); height: 46px; padding: 4px 5px; box-shadow: 0 1px 3px rgba(0, 0, 0, .12); }
+.dock .grow { flex: 1; }
+.boxbar { left: 0; top: 0; will-change: transform; }
+.phone .boxbar { display: none; }
+.grip { display: grid; place-items: center; flex: none; width: 24px; height: 34px; border-radius: 7px; cursor: grab; color: var(--erga-chrome); touch-action: none; }
+.grip:hover { background: var(--erga-hover); color: var(--erga-ink-strong); }
+.grip svg { width: 16px; height: 16px; }
+
+/* The slides. */
+.film { position: absolute; z-index: 5; pointer-events: auto; scrollbar-width: none; overscroll-behavior: contain; }
+.film::-webkit-scrollbar { display: none; }
+.film ol { position: relative; list-style: none; margin: 0; padding: 0; display: flex; gap: 10px; }
+.desktop .film { left: 0; top: var(--top); bottom: 0; width: 148px; overflow-y: auto; padding: 6px 0 72px; scroll-padding-block: 10px 16px; }
+.desktop .film ol { flex-direction: column; }
+.phone .film { left: 0; right: 0; top: var(--film-top); overflow-x: auto; padding: 4px 12px 10px; scroll-padding-inline: 12px; }
+.thumb { position: relative; display: flex; gap: 6px; }
+.pick { all: unset; display: block; flex: 1 1 auto; min-width: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.phone .pick { flex: none; }
+.desktop .thumb { padding: 0 14px 0 8px; }
+.phone .thumb { flex: none; width: 108px; flex-direction: column-reverse; gap: 5px; }
+.num { flex: none; width: 14px; padding-top: 3px; text-align: right; font: 500 11px/1 var(--erga-ui); color: var(--erga-soft); font-variant-numeric: tabular-nums; }
+.phone .num { width: auto; padding: 0; text-align: center; }
+.thumb.cur .num { color: var(--erga-link); }
+.mini { display: block; position: relative; aspect-ratio: 16 / 9; border-radius: 5px; overflow: hidden; background: #fff; box-shadow: 0 0 0 1px var(--erga-line); pointer-events: none; }
+.thumb.cur .mini { box-shadow: 0 0 0 2px var(--erga-caret); }
+.pick:focus-visible .mini { box-shadow: 0 0 0 2px var(--erga-caret), 0 0 0 5px color-mix(in srgb, var(--erga-caret) 30%, transparent); }
+.thumb.lift { z-index: 3; opacity: .9; pointer-events: none; }
+.thumb.lift .mini { box-shadow: 0 0 0 2px var(--erga-caret), 0 8px 20px rgba(0, 0, 0, .28); }
+.thumb.lift .more { display: none; }
+.more { position: absolute; right: 18px; top: 4px; display: none; place-items: center; width: 24px; height: 20px; padding: 0; border: 0; border-radius: 6px; cursor: pointer;
+  background: rgba(255, 255, 255, .94); color: #3f3f46; box-shadow: 0 0 0 .5px rgba(0, 0, 0, .16), 0 1px 3px rgba(0, 0, 0, .12); }
+.more svg { width: 16px; height: 16px; }
+.more:focus-visible { outline: 2px solid var(--erga-caret); outline-offset: 1px; }
+.phone .more { right: 4px; top: auto; bottom: 21px; width: 30px; height: 26px; }
+/* (A finger's size, though it looks smaller.) */
+.touch .more::after { content: ""; position: absolute; inset: -5px -3px; }
+.desktop .thumb:hover .more, .thumb.cur .more, .more:focus-visible, .more[aria-expanded="true"] { display: grid; }
+.addtile { flex: none; }
+.addtile button { display: grid; place-items: center; aspect-ratio: 16 / 9; padding: 0; border: 1.5px dashed color-mix(in srgb, var(--erga-chrome) 70%, transparent); border-radius: 5px; background: transparent; color: var(--erga-soft); cursor: pointer; }
+.addtile button:hover { color: var(--erga-caret); border-color: var(--erga-caret); }
+.addtile button:focus-visible { outline: 2px solid var(--erga-caret); outline-offset: 1px; }
+.addtile svg { width: 20px; height: 20px; }
+.desktop .addtile button { width: calc(100% - 42px); margin-left: 28px; }
+.phone .addtile button { width: 108px; }
+.ins { position: absolute; display: none; border-radius: 2px; background: var(--erga-caret); pointer-events: none; }
+.ins.on { display: block; }
+.desktop .ins { left: 28px; right: 14px; height: 3px; margin-top: -1.5px; }
+.phone .ins { top: 0; width: 3px; height: 61px; margin-left: -1.5px; }
+
+/* Over the slide: each box's frame (its outline, the edges that move it, the handles that set its width, its hint). */
+.curtains i { position: absolute; pointer-events: auto; }
+.stagewin { position: absolute; inset: 0; pointer-events: none; }
+/* (Nothing of a box shows outside the slide's window on a phone, or over the list of slides on a desktop.) */
+.stagewin { overflow: hidden; }
+.shield { position: absolute; inset: 0; display: none; touch-action: manipulation; }
+.touch .shield.on { display: block; pointer-events: auto; }
+.fr { position: absolute; left: 0; top: 0; border-radius: 2px; outline: 1.5px solid transparent; pointer-events: none; }
+.ed:not(.touch) .fr.hover, .ed:not(.touch) .fr:has(.edge:hover) { outline-color: color-mix(in srgb, var(--erga-caret) 45%, transparent); }
+.fr.sel, .ed:not(.touch) .fr.sel.hover { outline-color: var(--erga-caret); }
+.fr.sel:not(.text) { outline-width: 2px; }
+.fr.sel.over, .ed:not(.touch) .fr.sel.over.hover { outline-color: var(--deck-warn); }
+/* (In the box's upper right corner, or as near to it as is in sight: the script sets left and top.) */
+.flag { position: absolute; z-index: 3; left: 0; top: 4px; display: none; padding: 2px 6px; border-radius: 4px; background: var(--deck-warn-strong); color: #fff; font: 600 10.5px/1.3 var(--erga-ui); white-space: nowrap; }
+.fr.sel.over .flag { display: block; }
+.hint { position: absolute; inset: 0; overflow: hidden; white-space: nowrap; opacity: .3; pointer-events: none; }
+.edge { position: absolute; display: none; cursor: move; pointer-events: auto; touch-action: none; }
+.ed:not(.touch) .edge { display: block; }
+.edge.n, .edge.s { left: -6px; right: -6px; height: 11px; }
+.edge.n { top: -7px; }
+.edge.s { bottom: -7px; }
+.edge.w, .edge.e { top: -6px; bottom: -6px; width: 11px; }
+.edge.w { left: -7px; }
+.edge.e { right: -7px; }
+.grab { position: absolute; inset: 0; display: none; cursor: move; touch-action: none; }
+.touch .fr.sel:not(.text) .grab { display: block; pointer-events: auto; }
+/* A handle: a small square with its middle on the outline, never apart from the box. The area that takes a press
+   is larger than the square, and is not drawn. */
+.h { position: absolute; z-index: 2; top: 50%; display: none; width: 8px; height: 8px; margin-top: -4px; padding: 0; border-radius: 2px; background: #fff; border: 1.5px solid var(--erga-caret);
+  cursor: ew-resize; pointer-events: auto; touch-action: none; }
+.h::after { content: ""; position: absolute; inset: -7px; }
+.fr.sel .h { display: block; }
+.fr.sel.over .h { border-color: var(--deck-warn); }
+.h[data-side="w"] { left: -5px; }
+.h[data-side="e"] { right: -5px; }
+.touch .h { width: 9px; height: 9px; margin-top: -4.5px; }
+.touch .h::after { inset: -14px; }
+.touch .h[data-side="w"] { left: -5.5px; }
+.touch .h[data-side="e"] { right: -5.5px; }
+.touch .fr.text .h { display: none; }
+
+.erga-menu { pointer-events: auto; }
+.dock .erga-btn.strong { color: var(--erga-link); font-weight: 600; }
+/* The one button that starts the show. */
+.erga-btn.primary { padding: 0 11px 0 8px; background: var(--deck-primary); color: #fff; }
+.erga-btn.primary:hover:not([disabled]) { background: var(--deck-primary-strong); color: #fff; }
+/* A narrow bar keeps its icons and drops their words. */
+.tight .deckbar .erga-btn:not(.primary) svg + span { display: none; }

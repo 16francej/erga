@@ -164,6 +164,15 @@ export async function clickAway(page: Page, x: number, y: number) {
   await settle(page);
 }
 
+/** The deck editor's controls in the page (templates/shared/deck: <deck-editor>'s shadow root), as an expression in the page. */
+const DECK = `document.querySelector("deck-editor")?.shadowRoot`;
+/** Presses one of the deck editor's controls (the first that shows and matches `selector`) with the mouse. (Its bars stay where they are.) */
+export async function pressDeck(page: Page, selector: string) {
+  const at = `(() => { const e = [...(${DECK}?.querySelectorAll(${JSON.stringify(selector)}) ?? [])].find((e) => e.getClientRects().length); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`;
+  await until(async () => !!(await inPage(page, at)), 5000, `the deck editor shows ${selector}`);
+  const r = await inPage<{ x: number; y: number }>(page, at);
+  await clickAway(page, r.x, r.y);
+}
 /** "page" while the page is full screen, the frame over all of it. */
 export const full = (page: Page) =>
   page.evaluate(() =>

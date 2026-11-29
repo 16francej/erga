@@ -8,6 +8,10 @@
 // And the arrows pressed here, outside the viewer's text, go to the page ("erga-arrow"): a presentation steps by them,
 // whichever has the focus.
 //
+// A page with a button of its own for it (a deck's Present) asks for it the same way: "erga-full" { on: true }, at a
+// person's press in the page, which lets the browser allow it. Where the browser has no full screen (an iPhone), or
+// refuses it, the frame goes over the rest of this page all the same, and the page's way out leaves.
+//
 // What goes full screen is this page, with the frame over the rest of it (viewer.css, html.erga-full), not the frame
 // itself: Chrome sends the clicks on anything over a frame that is itself full screen to the frame. Safari before 16.4
 // names it all webkit…; where a page can't go full screen (an iPhone), the button stays hidden (viewer.css:
@@ -25,14 +29,31 @@ export function mountFull(): void {
     if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ""))) return;
     ergaFrames.send({ type: "erga-arrow", key: e.key });
   });
-  if (!(d.fullscreenEnabled || d.webkitFullscreenEnabled)) return;
-  root.classList.add("erga-can-full");
-  const full = () => (d.fullscreenElement || d.webkitFullscreenElement) == root;
+  const can = !!(d.fullscreenEnabled || d.webkitFullscreenEnabled);
+  if (can) root.classList.add("erga-can-full");
+  /** The frame is over all of this page with no full screen of the browser's (a page asked, and the browser has none or refused). */
+  let over = false;
+  const full = () => over || (d.fullscreenElement || d.webkitFullscreenElement) == root;
   const leave = () => {
-    if (d.exitFullscreen) d.exitFullscreen().catch(() => {});
+    if (over) {
+      over = false;
+      changed();
+    } else if (d.exitFullscreen) d.exitFullscreen().catch(() => {});
     else d.webkitExitFullscreen?.();
   };
   let back: Element | null = null;
+  /** Goes full screen. `asked`: a page asked (not this page's button): without the browser's full screen, the frame still goes over all. */
+  const enter = (asked = false) => {
+    back = document.activeElement;
+    const without = () => {
+      if (!asked || full()) return;
+      over = true;
+      changed();
+    };
+    if (!can) without();
+    else if (root.requestFullscreen) root.requestFullscreen().catch(without);
+    else root.webkitRequestFullscreen?.();
+  };
   const button = (e: Event) => (e.target as Element | null)?.closest?.(".erga-full-button");
   // The button keeps the focus where it was: in the page, which has the keys at once.
   document.addEventListener(
@@ -49,11 +70,9 @@ export function mountFull(): void {
       leave();
       return;
     }
-    back = document.activeElement;
-    if (root.requestFullscreen) root.requestFullscreen().catch(() => {});
-    else root.webkitRequestFullscreen?.();
+    enter();
   });
-  const changed = () => {
+  function changed() {
     const on = full();
     if (on == root.classList.contains("erga-full")) return;
     root.classList.toggle("erga-full", on);
@@ -61,11 +80,13 @@ export function mountFull(): void {
     else if (back instanceof HTMLElement && back.isConnected && back != document.body) back.focus({ preventScroll: true });
     ergaFrames.send({ type: "erga-full", on });
     dispatchEvent(new CustomEvent("erga-full", { detail: { on } }));
-  };
+  }
   // The page's controls: their way out, and their ask as they come (another page in the frame).
   addEventListener("message", (e) => {
     if (!ergaFrames.from(e)) return;
     if (e.data?.type == "erga-full" && e.data.on === false && full()) leave();
+    // (Only after a person's press: a page never takes the window by itself.)
+    else if (e.data?.type == "erga-full" && e.data.on === true && !full() && navigator.userActivation?.isActive !== false) enter(true);
     else if (e.data?.type == "erga-full-ask") ergaFrames.send({ type: "erga-full", on: full() });
   });
   document.addEventListener("fullscreenchange", changed);

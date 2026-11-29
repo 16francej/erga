@@ -102,7 +102,7 @@ describe("a page's operations", () => {
 });
 
 describe("the caret an edit names", () => {
-  // The slides template's own API (templates/slides/api.js), as the deck's bar calls it in the editor.
+  // A deck's edits, as a page's own API may answer them: a move, a removal and a change, each with the caret's place.
   const deck = `<body>
 <section class="slide" data-layout="title">
   <h1>One</h1>
@@ -114,11 +114,25 @@ describe("the caret an edit names", () => {
   <h2>Three</h2>
 </section>
 </body>`;
-  type Api = { apply(html: string, edit: string, input: unknown): unknown };
-  const slides = async (): Promise<Api> => (await import("../templates/slides/api.js" as string)).default;
+  const slide = (n: number) => `body > section:nth-of-type(${n})`;
+  const OPS: Record<string, (input: any) => unknown[]> = {
+    add_slide: ({ after }) => [{ op: "insert", html: `<section class="slide"><h2>New</h2></section>`, after: slide(after) }],
+    move_slide: ({ slide: n, to }) => [
+      to > n ? { op: "move", el: slide(n), after: slide(to) } : { op: "move", el: slide(n), before: slide(to) },
+      { op: "caret", el: slide(n) },
+    ],
+    delete_slide: ({ slide: n }) => [
+      { op: "remove", el: slide(n) },
+      { op: "caret", el: slide(n > 1 ? n - 1 : 2) },
+    ],
+    set_layout: ({ slide: n, layout }) => [
+      { op: "attr", el: slide(n), name: "data-layout", value: layout },
+      { op: "caret", el: slide(n) },
+    ],
+  };
   /** The new source, and the text from the caret on. */
   async function edit(name: string, input: unknown) {
-    const plan = planPageOps(deck, (await slides()).apply(deck, name, input));
+    const plan = planPageOps(deck, OPS[name](input) as never);
     if ("error" in plan) throw new Error(plan.error);
     const out = applyChanges(deck, plan.changes);
     return { out, caret: plan.caret && { from: out.slice(plan.caret.at, plan.caret.at + 60), select: plan.caret.select } };
@@ -156,40 +170,7 @@ describe("the caret an edit names", () => {
   });
 });
 
-describe("the slides template's add_image, which puts a dropped image on the page", () => {
-  type Api = { apply(html: string, edit: string, input: unknown): unknown };
-  const api = async (template: string): Promise<Api> => (await import(`../templates/${template}/api.js`)).default;
-  const made = (html: string, ops: unknown) => {
-    const plan = planPageOps(html, ops as never);
-    if ("error" in plan) throw new Error(plan.error);
-    return applyChanges(html, plan.changes);
-  };
-  const file = { src: "images/a&b.png", name: "a&b.png", width: 2400, height: 1600 };
-
-  test("slides: on a slide under its text, at a height in cqw; or on a new slide after it, under its name", async () => {
-    const deck = `<body>\n<section class="slide" data-layout="content">\n  <h2>Two</h2>\n  <p>Hello</p>\n</section>\n</body>`;
-    const slides = await api("slides");
-    const img = (h: number) =>
-      `<img src="images/a&amp;b.png" width="2400" height="1600" alt="a&amp;b.png" style="height: ${h}cqw; width: auto; max-width: 100%; align-self: flex-start; object-fit: contain">`;
-    expect(made(deck, slides.apply(deck, "add_image", { slide: 1, file, height: 30.5 }))).toContain(
-      `<p>Hello</p>\n  ${img(30.5)}\n</section>`
-    );
-    // (No height, as an agent may call it: one that leaves room. Never taller than the slide's space.)
-    expect(made(deck, slides.apply(deck, "add_image", { slide: 1, file }))).toContain(img(20));
-    expect(made(deck, slides.apply(deck, "add_image", { slide: 1, file, height: 90 }))).toContain(img(52));
-    expect(made(deck, slides.apply(deck, "add_image", { slide: 1, file, fresh: true }))).toContain(
-      `</section>\n<section class="slide" data-layout="content">\n  <h2>a&amp;b</h2>\n  ${img(36)}\n</section>`
-    );
-    expect(slides.apply(deck, "add_image", { slide: 2, file })).toEqual({ refused: "There's no slide 2: the deck has slides 1 to 1." });
-    expect(slides.apply(deck, "add_image", { slide: 1 })).toEqual({ refused: "file.src is the image's address from the page." });
-    const commented = `<body>\n<!-- <section class="slide"><h2>Old</h2></section> -->\n<section class="slide" data-layout="content">\n  <h2>One</h2>\n</section>\n<!-- <section class="slide"><h2>Draft</h2></section>\n</body>`;
-    expect(slides.apply(commented, "delete_slide", { slide: 1 })).toEqual({ refused: "A deck keeps at least one slide." });
-    expect(slides.apply(commented, "add_image", { slide: 2, file })).toEqual({
-      refused: "There's no slide 2: the deck has slides 1 to 1.",
-    });
-  });
-});
-
+// (The Slides template's add_image: tests/slides-template.test.ts.)
 describe("a page's API module, in the sandbox", () => {
   const code = `export default {
     name: "notes",

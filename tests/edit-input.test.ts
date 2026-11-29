@@ -17,8 +17,8 @@ test("an input that fits the edit's schema passes; one that doesn't says what is
   expect(inputProblem("move_slide", move, { slide: "3", to: 1.5 })).toBe(
     "move_slide's input is wrong: slide: Expected number; to: Expected an integer. document_api lists its input's schema."
   );
-  expect(inputProblem("set_layout", schemaOf(slidesApi, "set_layout"), { slide: 1, layout: "big" })).toMatch(
-    /layout: Expected "title" \| "content"/
+  expect(inputProblem("set_box", schemaOf(slidesApi, "set_box"), { slide: 1, box: 1, role: "big" })).toMatch(
+    /role: Expected "title" \| "heading" \| "body"/
   );
   expect(inputProblem("replace_text", schemaOf(textApi, "replace_text"), { selector: "h1", find: "a", text: "b", x: 1 })).toMatch(
     /: x: Expected no excess property\./

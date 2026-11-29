@@ -187,12 +187,16 @@ of a step, for a slide that builds up in parts. Keep the step in the address
 (rule 11).
 
 A deck from the `slides` template holds one `<section class="slide">` for
-each slide, as children of `<body>`, with a layout (`data-layout="title"`: a
-heading and a line, centred; `data-layout="content"`: a heading and points).
-In the editor, people type in the slides and add, move or delete slides with
-the deck's bar (⌘⇧Enter adds one). Its edits are the page's own API
-(`api.js`): `read` with op `document_api` lists them (`add_slide`, `delete_slide`,
-`move_slide`, `set_layout`, and erga/text's for the text). Use them.
+each slide, as children of `<body>`. Each element directly in a slide is a
+box, placed in percent of the slide by its style (`left`, `top`, `width`; its
+height fits its content). A text box is `<div class="box title">` (or
+`heading`, or `body`) with its text in it; an image is `<img class="box">`;
+a drawing of your own is a box with `data-erga-noedit`. The deck's look is
+the page's own CSS (`.slide`, `.box.title`): change it there. In the editor,
+people type in the boxes, drag them, and add, move or delete slides (⌘⇧Enter
+adds one). Its edits are the page's own API (`api.js`): `read` with op
+`document_api` lists them (`add_slide`, `move_slide`, `add_box`, `set_box`,
+`add_image` and more, and erga/text's for the text). Use them.
 
 For a block diagram or a board of images, start from the `canvas` template:
 a white canvas with no edges, and no presentation. It holds one

@@ -1,37 +1,163 @@
-// The deck: each <section class="slide"> is a 16:9 slide (index.html's style), shown one at a time, the slide in the
-// address (#3). It gives Erga its steps (window.ergaSteps: erga/steps draws back, forward and the list of slides,
-// each drawn small). In the editor, a bar over the slide adds, moves, lays out and deletes slides (⌘⇧Enter adds one),
-// with the deck's own edits (api.js). An image dropped on a slide fits its free space (window.ergaDrop, add_image).
+// The deck (index.html): each <section class="slide"> in <body> is a 16:9 slide, shown one at a time, the slide in the
+// address (#3). This script shows the slide, gives Erga its steps (window.ergaSteps: erga/steps draws back, forward
+// and the list), presents (the slide alone on black: a click, a swipe or a key steps), and says where a dropped
+// image lands (window.ergaDrop). The editor is not here: it loads from /erga/deck/ when the pencil goes on.
+//
+// Who turns the pencil on: in Erga, Erga does (window.ergaEditor.editing), and full screen is Erga's own button. On a
+// plain server the page has a pencil of its own (top right); what a person changes there stays in that browser
+// (localStorage) until they download the deck. An empty deck opens in the editor, as there is nothing to read.
+//
+// Trap: nothing here or in the editor changes a slide's own elements to draw itself (no class, no hidden attribute):
+// Erga's editor would never save it, and a copy of the deck would carry it. What shows is set in a style sheet of the
+// script's own (document.adoptedStyleSheets).
 
-const slides = () => [...document.querySelectorAll("body > section.slide")];
-let at = Math.max(0, (Number.parseInt(location.hash.slice(1), 10) || 1) - 1);
-/** The slide to show after the next change to the slides: one the bar just added or moved. */
-let next = null;
+import { button as make, icons as icon } from "/erga/controls.js";
+
+/** A button, as HTML (the bars here are written as one string, and hear their clicks by data-act). */
+const button = (o) => make(o).html;
+const reader = window.__ergaReader;
+const inErga = !!reader;
+const shell = reader?.config?.shell;
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const slides = () => [...document.querySelectorAll("body > section")];
+const hashAt = () => Math.max(0, (Number.parseInt(location.hash.slice(1), 10) || 1) - 1);
+
+/** A copy of an element as the deck's file has it: without what an editor adds while it works. */
+function clean(el) {
+  const copy = el.cloneNode(true);
+  for (const e of [copy, ...copy.querySelectorAll("*")]) {
+    if (e != copy && e.localName.startsWith("erga-")) {
+      e.remove();
+      continue;
+    }
+    // What an editor puts on while it works: Erga's marks (data-erga-noedit is the page's own word, in its file: it
+    // stays), and on a box, that the browser types in it.
+    const box = e.parentNode == copy;
+    for (const a of [...e.attributes])
+      if ((a.name.startsWith("data-erga") && a.name != "data-erga-noedit") || (box && a.name == "contenteditable"))
+        e.removeAttribute(a.name);
+    e.classList.remove("erga-empty", "erga-locked");
+    if (!e.classList.length) e.removeAttribute("class");
+    // (A browser keeps a <br> in a paragraph it emptied.)
+    if (e.localName == "br" && e.parentNode.childNodes.length == 1) e.remove();
+  }
+  return copy;
+}
+const sourceOf = () =>
+  slides()
+    .map((s) => clean(s).outerHTML)
+    .join("\n");
+const isEmpty = () => !slides().some((s) => s.textContent.trim() || s.querySelector("img, svg, video, canvas"));
+
+// ---------------------------------------------------------------- what a person changed, on a plain server
+
+const KEY = "deck:" + location.pathname;
+/** The deck as the file has it (a draft is of this file: a new file drops it). */
+const FILE = sourceOf();
+const draft = {
+  /** Whether this browser holds changes to the file, and whether the last ones were too large for it to keep. */
+  has: false,
+  lost: false,
+  load() {
+    try {
+      const d = JSON.parse(localStorage.getItem(KEY) ?? "null");
+      if (d?.file !== FILE || typeof d.html != "string") return;
+      const t = document.createElement("template");
+      t.innerHTML = d.html;
+      const fresh = [...t.content.children].filter((e) => e.localName == "section");
+      if (!fresh.length) return;
+      const old = slides();
+      old[0].before(...fresh);
+      for (const s of old) s.remove();
+      draft.has = true;
+    } catch {}
+  },
+  save() {
+    const html = sourceOf();
+    draft.has = html != FILE;
+    draft.lost = false;
+    try {
+      if (draft.has) localStorage.setItem(KEY, JSON.stringify({ file: FILE, html }));
+      else localStorage.removeItem(KEY);
+      // (An empty deck opened in the editor by itself: once it has words, the page still opens there.)
+      if (draft.has && localEdit) localStorage.setItem(KEY + ":edit", "1");
+    } catch {
+      // (More than the browser keeps for a page: large pictures. The deck is still whole on the page.)
+      draft.lost = true;
+    }
+    drawTop();
+  },
+  reset() {
+    try {
+      localStorage.removeItem(KEY);
+      localStorage.removeItem(KEY + ":edit");
+    } catch {}
+    location.reload();
+  },
+};
+if (!inErga) draft.load();
+
+// ---------------------------------------------------------------- the slide that shows
+
+let at = hashAt(),
+  /** The slide's element: it stays the one shown when slides come and go around it. */
+  cur = null,
+  /** The slide to show after the next change to the slides (the editor just added or moved one). */
+  next = null,
+  /** Presenting: null, or who started it ("page": a button here; "shell": Erga's full screen). */
+  presenting = null,
+  /** Erga's viewer shows the page over all of its window (its full screen), as it said last. */
+  shellFull = false,
+  /** A plain server's pencil. */
+  localEdit = false,
+  editor = null;
+
+const sheet = new CSSStyleSheet();
+document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+function paint() {
+  sheet.replaceSync(
+    `@media screen { html body > section { display: none !important; }\nhtml body > section:nth-of-type(${at + 1}) { display: block !important; } }\n` +
+      (presenting
+        ? `@media screen { html, html body { background: #000 !important; }\nhtml body > section { box-shadow: none !important; }\nerga-steps { display: none !important; } }\n`
+        : "") +
+      // (A plain server: the list of steps opens under the page's own bar.)
+      (inErga ? "" : "html { --erga-inset-top: 50px; }\n")
+  );
+}
 
 /** Shows slide `i` (from 0), and only it. */
 function show(i) {
   const all = slides();
-  at = Math.max(0, Math.min(all.length - 1, i));
-  all.forEach((s, k) => {
-    if (s.hidden != (k != at)) s.hidden = k != at;
-  });
+  at = clamp(i, 0, Math.max(0, all.length - 1));
+  cur = all[at] ?? null;
+  paint();
   if (location.hash != `#${at + 1}`) history.replaceState(history.state, "", `#${at + 1}`);
   dispatchEvent(new Event("ergastep"));
+  drawPres();
 }
+const step = (by) => show(at + by);
 
-/** A slide drawn small, for the list of slides: a copy of it with the page's styles, at that size, as an SVG picture. */
+const labelOf = (slide) =>
+  (slide?.querySelector(".box.title, .box.heading") ?? slide?.querySelector(".box"))?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+
+/** A slide drawn small, for the list of steps: a copy of it with the page's styles, as an SVG picture. */
 function picture(slide, { width, height }) {
   if (!slide) return null;
   const w = Math.round(Math.min(width, (height * 16) / 9)),
     h = Math.round((w * 9) / 16);
-  const copy = window.ergaEditor?.cleanClone ? window.ergaEditor.cleanClone(slide) : slide.cloneNode(true);
-  copy.removeAttribute("hidden");
-  const box = document.createElement("div");
-  const css = document.createElement("style");
-  css.textContent =
-    [...document.querySelectorAll("head style")].map((s) => s.textContent).join("\n") +
-    `\nsection.slide { width: ${w}px !important; height: ${h}px !important; }`;
-  box.append(css, copy);
+  let css = "";
+  for (const s of document.styleSheets) {
+    try {
+      for (const r of s.cssRules) if (!(r instanceof CSSFontFaceRule)) css += r.cssText + "\n";
+    } catch {}
+  }
+  const box = document.createElement("div"),
+    style = document.createElement("style");
+  style.textContent =
+    css +
+    `\nsection.slide { display: block !important; width: ${w}px !important; height: ${h}px !important; box-shadow: none !important; }`;
+  box.append(style, clean(slide));
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><foreignObject width="100%" height="100%">` +
     new XMLSerializer().serializeToString(box) +
@@ -39,143 +165,356 @@ function picture(slide, { width, height }) {
   return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
 }
 
+// Trap: erga/steps draws each step's picture in the window's shape (a page that fills its window). A deck's slides
+// are 16:9 whatever the window is: on a phone held upright the list would show tall grey slabs. So the list's
+// pictures get the slide's shape, by a style sheet in the list's own shadow root.
+function shapeList() {
+  const list = document.querySelector("erga-steps")?.shadowRoot;
+  if (!list) return false;
+  const shape = new CSSStyleSheet();
+  shape.replaceSync(".pic { aspect-ratio: 16 / 9 !important; }");
+  list.adoptedStyleSheets = [...list.adoptedStyleSheets, shape];
+  return true;
+}
+if (!shapeList()) addEventListener("load", shapeList, { once: true });
+
 window.ergaSteps = {
   count: () => slides().length,
   current: () => at,
   go: show,
-  label: (i) => slides()[i]?.querySelector("h1, h2")?.textContent?.trim() || `Slide ${i + 1}`,
+  label: (i) => labelOf(slides()[i]) || `Slide ${i + 1}`,
   image: (i, size) => picture(slides()[i], size),
 };
-show(at);
-// A slide added, removed or moved (by anyone): still one at a time, the same one, or the one the bar asked for.
-new MutationObserver(() => {
-  show(next ?? at);
-  next = null;
-}).observe(document.body, { childList: true });
 
-// Where a dropped image lands. Erga asks while files are dragged over the deck, and one more time at the drop (when it
-// knows the image's size): the answer is the box the image will have, the slide that takes it, a few words, and the
-// deck's own edit that puts it there (api.js, add_image). The image fits the free space under the slide's text, so a
-// slide never overflows; with less than a fifth of the slide free, it goes on a new slide after it. Any other file:
-// Erga's own rule (null).
-window.ergaDrop = ({ files, final }) => {
+// Where a dropped image lands (Erga asks while files are dragged over the deck, and at the drop): centred on the
+// pointer, a third of the slide wide, as a box of its own. The deck's edit add_image puts it there (api.js).
+window.ergaDrop = ({ x, y, files }) => {
   const file = files[0],
-    slide = slides()[at];
+    slide = cur;
   if (file?.kind != "image" || !slide) return null;
   const r = slide.getBoundingClientRect(),
-    cs = getComputedStyle(slide),
-    px = (v) => Number.parseFloat(v) || 0;
-  const last = slide.lastElementChild?.getBoundingClientRect();
-  const top = last ? last.bottom + px(cs.rowGap) : r.top + px(cs.paddingTop),
-    free = r.bottom - px(cs.paddingBottom) - top,
-    wide = r.width - px(cs.paddingLeft) - px(cs.paddingRight);
-  const ratio = (file.width ?? 3) / (file.height ?? 2);
-  if (free < r.height / 5) {
-    // A slide of its own: the image under a heading, in the space a new slide has for it.
-    const h = Math.min(wide * 0.36, wide / ratio);
-    if (final) next = at + 1;
-    return {
-      box: { x: r.left + px(cs.paddingLeft), y: r.bottom - px(cs.paddingBottom) - h, width: h * ratio, height: h },
-      into: slide,
-      label: `on a new slide after slide ${at + 1}`,
-      edit: "add_image",
-      input: { slide: at + 1, fresh: true, height: Math.round((h / wide) * 1000) / 10 },
-    };
-  }
-  const h = Math.min(free, wide / ratio);
+    ratio = (file.width ?? 3) / (file.height ?? 2);
+  const w = Math.max(2, Math.min(34, (60 * ratio * 9) / 16)),
+    h = ((w / ratio) * 16) / 9;
+  const left = clamp(((x - r.left) / r.width) * 100 - w / 2, 0, 100 - w),
+    top = clamp(((y - r.top) / r.height) * 100 - h / 2, 0, Math.max(0, 100 - h));
+  const r1 = (v) => Math.round(v * 10) / 10;
   return {
-    box: { x: r.left + px(cs.paddingLeft), y: top, width: h * ratio, height: h },
+    box: {
+      x: r.left + (left / 100) * r.width,
+      y: r.top + (top / 100) * r.height,
+      width: (w / 100) * r.width,
+      height: (h / 100) * r.height,
+    },
     into: slide,
-    label: `on slide ${at + 1}, in its free space`,
+    label: `on slide ${at + 1}`,
     edit: "add_image",
-    // (Its height in cqw, hundredths of the width of the slide's text: it scales with the slide.)
-    input: { slide: at + 1, height: Math.round((h / wide) * 1000) / 10 },
+    input: { slide: at + 1, x: r1(left), y: r1(top), w: r1(w) },
   };
 };
 
-// ---------------------------------------------------------------- in the editor
+// ---------------------------------------------------------------- the page's own controls (a shadow root on <html>)
 
-const editing = () => !!window.ergaEditor?.editing;
-const slideOf = (n) => (n && (n.nodeType == 1 ? n : n.parentElement))?.closest("body > section.slide") ?? null;
-
-/** Shows the slide holding the caret, if it isn't the one shown. */
-function followCaret() {
-  const slide = slideOf(document.getSelection()?.focusNode);
-  if (!slide) return;
-  const i = slides().indexOf(slide);
-  if (i >= 0 && (i != at || slide.hidden)) show(i);
-}
-
-// The slide with the caret shows after an undo or a redo: the caret is where the change was.
-// Not when the editor only puts its caret back (the page takes the focus again after a step).
-addEventListener("erga-edited", (e) => {
-  if (e.detail?.undo) followCaret();
-});
-
-// The bar: over the slide while the caret is in one, in a shadow root of its own on <html>, outside the deck's text.
-const host = document.createElement("slide-bar");
+const host = document.createElement("deck-view");
 const root = host.attachShadow({ mode: "open" });
-root.innerHTML = `<style>
+host.style.visibility = "hidden";
+root.innerHTML = `<link rel="stylesheet" href="/erga/erga.css">
+<style>
 :host { all: initial; }
-.bar { position: fixed; z-index: 2147483646; top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 2px;
-  padding: 4px; border-radius: 10px; background: #fff; border: 1px solid #e6e6ea; box-shadow: 0 8px 30px rgba(0, 0, 0, .08), 0 1px 2px rgba(0, 0, 0, .04);
-  font: 13px/1 "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; color: #3f3f46; }
-.bar[hidden] { display: none; }
-button { height: 28px; padding: 0 9px; border: 0; border-radius: 7px; background: transparent; color: inherit; font: inherit; white-space: nowrap; cursor: pointer; }
-button:hover { background: rgba(161, 161, 169, .14); }
-button:focus-visible { outline: 2px solid #3b7cf0; outline-offset: -2px; }
-.sep { width: 1px; height: 16px; margin: 0 2px; background: #e6e6ea; }
-</style><div class="bar" hidden role="toolbar" aria-label="Slides">
-<button type="button" data-act="add" title="New slide  ⌘⇧Enter">+ Slide</button>
-<button type="button" data-act="title" title="New title slide">+ Title</button>
-<span class="sep" aria-hidden="true"></span>
-<button type="button" data-act="up" title="Move up" aria-label="Move up">↑</button>
-<button type="button" data-act="down" title="Move down" aria-label="Move down">↓</button>
-<button type="button" data-act="layout" title="Change the layout"></button>
-<span class="sep" aria-hidden="true"></span>
-<button type="button" data-act="delete" title="Delete this slide">Delete</button>
+[hidden] { display: none !important; }
+.top { position: fixed; z-index: 2147483600; top: 8px; right: 8px; max-width: calc(100vw - 16px); height: 42px; box-sizing: border-box; padding: 0 5px; display: flex; align-items: center; gap: 2px; }
+.top .erga-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--erga-caret) 14%, transparent); }
+.top .erga-btn.danger { color: var(--erga-danger); }
+.note { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 0 6px 0 8px; color: var(--erga-soft); font: 500 12.5px/1.3 var(--erga-ui); white-space: nowrap; }
+.note.warn { color: color-mix(in srgb, #f59e0b 65%, var(--erga-ink-strong)); }
+.top:has(.danger) .note { display: none; }
+@media (max-width: 520px) { .note:not(.warn), .top .erga-btn:not(.danger) svg + span { display: none; } }
+.pres { position: fixed; inset: 0; z-index: 2147483640; outline: none; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+.presbar { display: flex; align-items: center; gap: 2px; position: absolute; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); padding: 3px; border-radius: 10px; transition: opacity 400ms ease; }
+.presbar.still { opacity: 0; pointer-events: none; }
+.presbar .at { min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .presbar { transition: none; } }
+</style>
+<div class="top erga-glass" role="toolbar" aria-label="Deck" hidden></div>
+<div class="pres" tabindex="-1" role="application" aria-label="Presenting. Arrow keys change the slide, Escape leaves." hidden>
+<div class="presbar erga-pop" role="toolbar" aria-label="Slides">${button({ act: "back", icon: icon.back, name: "Back" })}<span class="at" aria-live="polite"></span>${button({ act: "next", icon: icon.next, name: "Forward" })}${button({ act: "exit", icon: icon.exit, name: "Stop presenting  Esc" })}</div>
 </div>`;
+// (Out of sight until its styles are in; in sight anyway if they never come.)
+const seen = () => (host.style.visibility = "");
+for (const type of ["load", "error"]) root.querySelector("link").addEventListener(type, seen);
+setTimeout(seen, 3000);
 document.documentElement.append(host);
-const bar = root.querySelector(".bar"),
-  layoutButton = root.querySelector('[data-act="layout"]');
+const top = root.querySelector(".top"),
+  pres = root.querySelector(".pres"),
+  presbar = root.querySelector(".presbar");
 
-/** Shows the bar while the editor is on and the caret is in a slide. */
-function place() {
-  bar.hidden = !editing() || !slideOf(document.getSelection()?.anchorNode);
-  layoutButton.textContent = slides()[at]?.dataset.layout == "title" ? "Title layout" : "Content layout";
+/** A plain server's bar: the pencil, Present, and what to do with the changes this browser holds. */
+let asked = 0;
+function drawTop() {
+  if (inErga) return;
+  top.hidden = !!presenting;
+  const sure = Date.now() < asked;
+  top.innerHTML =
+    (draft.has
+      ? // (A reader sees only that there are changes, and what to do with them; the words show while editing.)
+        (draft.lost || editor
+          ? `<span class="note${draft.lost ? " warn" : ""}">${draft.lost ? "Too large to keep here: download it" : "Saved in this browser"}</span>`
+          : "") +
+        button({
+          act: "reset",
+          icon: sure ? "" : icon.reset,
+          label: sure ? "Discard changes?" : editor ? "Reset" : "",
+          name: sure ? "Discard every change and load the deck's file again" : "Go back to the deck's file",
+          cls: sure ? "danger" : "",
+        }) +
+        button({
+          act: "save",
+          icon: icon.download,
+          name: "Download the changed page (index.html): put it in the deck's folder, in place of the old one",
+        })
+      : "") +
+    (editor ? "" : button({ act: "present", icon: icon.present, label: "Present", name: "Present" })) +
+    button({ act: "edit", icon: icon.pencil, name: localEdit ? "Stop editing" : "Edit", pressed: localEdit });
 }
-document.addEventListener("selectionchange", place);
-addEventListener("erga-editing", place);
+top.addEventListener("mousedown", (e) => e.preventDefault());
+top.addEventListener("click", (e) => {
+  const a = e.target.closest("[data-act]")?.dataset.act;
+  if (a == "edit") setEditing(!localEdit);
+  else if (a == "present") present(true);
+  else if (a == "save") download();
+  else if (a == "reset") {
+    if (Date.now() < asked) return draft.reset();
+    asked = Date.now() + 4000;
+    drawTop();
+    setTimeout(drawTop, 4100);
+  }
+});
 
-/** One of the deck's edits (api.js) on the slide that shows (n, from 1); then slide `then` (from 0) shows. */
-function act(name) {
-  const n = at + 1,
-    count = slides().length;
-  const edits = {
-    add: ["add_slide", { after: n, layout: "content" }, n],
-    title: ["add_slide", { after: n, layout: "title" }, n],
-    up: n > 1 && ["move_slide", { slide: n, to: n - 1 }, n - 2],
-    down: n < count && ["move_slide", { slide: n, to: n + 1 }, n],
-    delete: ["delete_slide", { slide: n }, Math.max(0, n - 2)],
-    layout: ["set_layout", { slide: n, layout: slides()[at]?.dataset.layout == "title" ? "content" : "title" }, null],
-  };
-  const e = edits[name];
-  if (!e) return;
-  if (e[2] != null) next = e[2];
-  ergaEditor.call(e[0], e[1]);
+/**
+ * The deck's page as a file (index.html, for the deck's folder): the file as the server has it, character for
+ * character, with the slides as they are now in its <body>. (If the file can't be read again: the page as the
+ * browser has it.)
+ */
+async function download() {
+  let page = "";
+  try {
+    const r = await fetch(location.pathname, { cache: "no-store" }),
+      text = r.ok ? await r.text() : "",
+      open = /<body\b[^>]*>/i.exec(text),
+      end = text.toLowerCase().lastIndexOf("</body>");
+    if (open && end > open.index) page = text.slice(0, open.index + open[0].length) + "\n" + sourceOf() + "\n" + text.slice(end);
+  } catch {}
+  if (!page) {
+    const doc = document.documentElement.cloneNode(true);
+    for (const e of doc.querySelectorAll("deck-view, deck-editor, erga-steps, [data-erga]")) e.remove();
+    const old = [...doc.querySelectorAll("body > section")];
+    old.forEach((s, i) => s.replaceWith(clean(slides()[i])));
+    doc.removeAttribute("data-erga-editing");
+    page = "<!doctype html>\n" + doc.outerHTML + "\n";
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([page], { type: "text/html" }));
+  a.download = "index.html";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 }
-// The bar's presses keep the caret where it is (in the slide).
-host.addEventListener("mousedown", (e) => e.preventDefault());
-root.addEventListener("click", (e) => {
-  const b = e.target.closest("button[data-act]");
-  if (b) act(b.dataset.act);
+
+// ---------------------------------------------------------------- presenting
+
+let still = 0;
+function wake() {
+  presbar.classList.remove("still");
+  clearTimeout(still);
+  still = setTimeout(
+    () => presenting && !presbar.matches(":hover") && !presbar.contains(root.activeElement) && presbar.classList.add("still"),
+    2000
+  );
+}
+function drawPres() {
+  if (!presenting) return;
+  const n = slides().length;
+  presbar.querySelector(".at").textContent = `${at + 1} / ${n}`;
+  presbar.querySelector('[data-act="back"]').disabled = at == 0;
+  presbar.querySelector('[data-act="next"]').disabled = at >= n - 1;
+}
+/** Starts or stops presenting. `by`: who asks ("page": a button here; "shell": Erga's full screen came or went). */
+function present(on, by = "page") {
+  if (!!presenting == on) return;
+  const was = presenting;
+  presenting = on ? by : null;
+  pres.hidden = !on;
+  if (on) {
+    // Full screen. In Erga the page may not ask the browser: it asks Erga's viewer, which shows the page over all of
+    // its window (a person's press on Present lets the browser allow it).
+    if (by == "page" && !inErga) document.documentElement.requestFullscreen?.()?.catch?.(() => {});
+    else if (by == "page" && shell) parent.postMessage({ type: "erga-full", on: true }, shell);
+    wake();
+  } else {
+    if (shellFull && by == "page" && shell) parent.postMessage({ type: "erga-full", on: false }, shell);
+    if (document.fullscreenElement && !inErga) document.exitFullscreen?.()?.catch?.(() => {});
+  }
+  sync();
+  if (on) pres.focus({ preventScroll: true });
+}
+document.addEventListener("fullscreenchange", () => {
+  if (!document.fullscreenElement && presenting == "page" && !inErga) present(false);
 });
-// ⌘⇧Enter (Ctrl+Shift+Enter elsewhere): a new slide after this one, its title selected to type over.
-const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-addEventListener("keydown", (e) => {
-  if (e.defaultPrevented || e.key != "Enter" || !e.shiftKey || e.altKey || !(mac ? e.metaKey : e.ctrlKey) || bar.hidden) return;
-  e.preventDefault();
-  e.stopPropagation();
-  act("add");
+// Erga's full screen (client/viewer/full.ts): the page presents while it is on.
+addEventListener("message", (e) => {
+  if (!shell || e.source != parent || e.origin != shell || e.data?.type != "erga-full") return;
+  shellFull = e.data.on === true;
+  if (shellFull) present(true, "shell");
+  else if (presenting) present(false, "shell");
 });
-place();
+
+let swipe = null,
+  swiped = 0;
+// A press shows the bar again: a finger has no other way to it. A press that lands where the hidden bar is only shows
+// it: the buttons a person could not see are not pressed.
+let blind = false;
+pres.addEventListener("pointerdown", (e) => {
+  const r = presbar.getBoundingClientRect();
+  blind = presbar.classList.contains("still") && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+  wake();
+  swipe = blind || e.target.closest(".presbar") ? null : { x: e.clientX, y: e.clientY };
+});
+pres.addEventListener("pointerup", (e) => {
+  if (!swipe) return;
+  const dx = e.clientX - swipe.x,
+    dy = e.clientY - swipe.y;
+  swipe = null;
+  if (Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+  swiped = Date.now();
+  step(dx < 0 ? 1 : -1);
+});
+pres.addEventListener("pointermove", wake);
+pres.addEventListener("click", (e) => {
+  if (blind) return void (blind = false);
+  const a = e.target.closest("[data-act]")?.dataset.act;
+  if (a == "exit") return present(false);
+  if (a) return step(a == "back" ? -1 : 1);
+  if (e.target.closest(".presbar") || Date.now() - swiped < 400) return;
+  // A click goes forward; on a narrow screen its left third goes back.
+  step(innerWidth < 640 && e.clientX < innerWidth / 3 ? -1 : 1);
+});
+
+// The keys: while presenting, and for a reader. (erga/steps takes the left and right arrows; the editor has its own.)
+addEventListener(
+  "keydown",
+  (e) => {
+    if (editor || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+    const t = e.composedPath()[0];
+    if (!presenting && (t?.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(t?.tagName ?? ""))) return;
+    const k = e.key,
+      take = () => (e.preventDefault(), e.stopPropagation());
+    if (presenting && k == "Escape") return (take(), present(false));
+    if (presenting && t?.closest?.(".presbar") && (k == " " || k == "Enter")) return;
+    if (k == "ArrowDown" || k == "PageDown" || (k == " " && !e.shiftKey) || (presenting && k == "Enter")) take(), step(1);
+    else if (k == "ArrowUp" || k == "PageUp" || (k == " " && e.shiftKey) || (presenting && k == "Backspace")) take(), step(-1);
+    else if (k == "Home") take(), show(0);
+    else if (k == "End") take(), show(slides().length - 1);
+    // (The left and right arrows are the steps' library's. Where it did not load, they are the deck's.)
+    else if ((k == "ArrowRight" || k == "ArrowLeft") && !document.querySelector("erga-steps")) take(), step(k == "ArrowRight" ? 1 : -1);
+    else return;
+    if (presenting) wake();
+  },
+  true
+);
+// A reader's finger: a swipe to the side steps.
+let touch = null;
+addEventListener(
+  "touchstart",
+  (e) => (touch = !editor && !presenting && e.touches.length == 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null),
+  { passive: true }
+);
+addEventListener(
+  "touchend",
+  (e) => {
+    const t = e.changedTouches[0];
+    if (!touch || !t || editor || presenting) return;
+    const dx = t.clientX - touch.x,
+      dy = t.clientY - touch.y;
+    touch = null;
+    if (Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy) * 1.5) step(dx < 0 ? 1 : -1);
+  },
+  { passive: true }
+);
+
+// ---------------------------------------------------------------- the editor
+
+const editing = () => (inErga ? !!window.ergaEditor?.editing : localEdit);
+function setEditing(on) {
+  localEdit = on;
+  try {
+    localStorage.setItem(KEY + ":edit", on ? "1" : "0");
+  } catch {}
+  sync();
+}
+/** What the editor needs of the deck. */
+const deck = {
+  inErga,
+  slides,
+  clean,
+  get at() {
+    return at;
+  },
+  show,
+  /** The slide to show after the next change to the slides. */
+  showNext: (i) => (next = i),
+  present: () => present(true),
+  /** A plain server: what a person changed stays in this browser. */
+  changed: () => !inErga && draft.save(),
+};
+let loading = null,
+  mounting = false;
+/** Mounts or unmounts the editor, as the pencil and presenting say. */
+async function sync() {
+  const want = () => editing() && !presenting;
+  paint();
+  if (want() && !editor && !mounting) {
+    mounting = true;
+    try {
+      loading ??= import("/erga/deck/editor.js");
+      editor = await (await loading).mount(deck);
+    } catch (e) {
+      // (The next press of the pencil tries again.)
+      loading = null;
+      localEdit = false;
+      console.error("The deck's editor didn't load:", e);
+    } finally {
+      mounting = false;
+    }
+  }
+  if (!want() && editor) {
+    editor.unmount();
+    editor = null;
+  }
+  drawTop();
+  drawPres();
+}
+
+show(at);
+// A slide added, removed or moved (by anyone): still one at a time, the same one, or the one the editor asked for.
+new MutationObserver(() => {
+  const i = cur ? slides().indexOf(cur) : -1;
+  show(next ?? (i >= 0 ? i : at));
+  next = null;
+}).observe(document.body, { childList: true });
+addEventListener("hashchange", () => show(hashAt()));
+addEventListener("erga-editing", sync);
+// The slide with the caret shows after an undo or a redo in Erga's editor: the caret is where the change was.
+addEventListener("erga-edited", (e) => {
+  if (!e.detail?.undo) return;
+  const n = document.getSelection()?.focusNode,
+    slide = (n?.nodeType == 1 ? n : n?.parentElement)?.closest("body > section");
+  const i = slide ? slides().indexOf(slide) : -1;
+  if (i >= 0 && i != at) show(i);
+});
+if (!inErga) {
+  let kept = null;
+  try {
+    kept = localStorage.getItem(KEY + ":edit");
+  } catch {}
+  localEdit = kept == null ? isEmpty() : kept == "1";
+}
+sync();

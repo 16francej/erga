@@ -86,15 +86,17 @@ export async function probe(d: DocTools, view: Record<string, unknown>) {
   expect((await d.ok("view_page", view)).text).not.toMatch(/probeFn|404/);
 }
 
-/** Clicks a button of the deck's slide bar (data-act: add, title, up, down, layout, delete) with the mouse, as a person does. */
-export async function slideBar(ed: Editor, act: string) {
-  const r = await ed.frame<{ x: number; y: number } | null>(
-    `(() => { const b = ${F}.querySelector("slide-bar")?.shadowRoot?.querySelector('[data-act="${act}"]'); if (!b || b.closest("[hidden]")) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`
-  );
-  expect(r, `the slide bar shows its ${act} button`).not.toBeNull();
-  const f = await ed.frameAt();
-  await pointerOnPage(ed.page, f.x + r!.x, f.y + r!.y);
-  await ed.page.mouse.click(f.x + r!.x, f.y + r!.y);
+/** Presses one of the deck editor's controls on a deck (templates/shared/deck: the first that shows and matches `selector`), with the mouse. */
+export async function deckPress(ed: Editor, selector: string) {
+  const at = () =>
+    ed.frame<{ x: number; y: number } | null>(
+      `(() => { const e = [...(${F}.querySelector("deck-editor")?.shadowRoot?.querySelectorAll(${JSON.stringify(selector)}) ?? [])].find((e) => e.getClientRects().length); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`
+    );
+  await expect.poll(at, { message: `the deck editor shows ${selector}` }).not.toBeNull();
+  const r = (await at())!,
+    f = await ed.frameAt();
+  await pointerOnPage(ed.page, f.x + r.x, f.y + r.y);
+  await ed.page.mouse.click(f.x + r.x, f.y + r.y);
 }
 
 /** Clicks a button (by its class) on the view whose heading is `name` (e2e/fixtures/page-api), or the "New view" row of the list it's in. */

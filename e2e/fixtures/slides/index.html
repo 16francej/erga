@@ -2,40 +2,56 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>A deck</title>
+<link rel="stylesheet" href="/erga/erga.css">
 <script type="module" src="/erga/steps/editor.js"></script>
 <script type="module" src="slides.js"></script>
 <meta name="erga-api" content="api.js">
 <style>
-  /* A deck of 16:9 slides (Google Slides' shape), one at a time, as large as the window allows: slides.js shows them
-     and adds slides in the editor (with api.js), and erga/steps draws back, forward and the list of slides. Sizes
-     inside a slide are in cqw (hundredths of the slide's width), so everything scales with it. */
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #f1f3f4; }
+  /* A deck of 16:9 slides, one at a time, as large as the window allows (slides.js shows them; erga/steps draws
+     back, forward and the list). Each element directly in a slide is a box, placed in percent of the slide: left and
+     width of its width, top of its height; its height fits its content. A text box has one of three text styles as a
+     class (title, heading, body); a title's first line is an h1 element and a heading's an h2, so the deck is named
+     after its first title. Sizes inside a slide are in cqw (hundredths of the slide's width), so everything scales with it.
+     To change the deck's look, change the rules for .slide and .box here; the deck's edits (api.js) add, move and
+     style slides and boxes. A box that is not text for a person to type (a drawing) has data-erga-noedit. */
+  :root { --bg: #f1f3f4; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #1b1c20; } }
+  :root[data-theme="dark"] { --bg: #1b1c20; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg, #f1f3f4); }
   body { display: grid; place-items: center; }
-  .slide { grid-area: 1 / 1; container-type: inline-size; box-sizing: border-box; overflow: hidden;
-    width: min(100vw, calc(100vh * 16 / 9)); height: min(100vh, calc(100vw * 9 / 16));
-    padding: 5.5cqw 6.5cqw; display: flex; flex-direction: column; justify-content: flex-start; gap: 2.5cqw; background: #fff;
-    font-family: Arial, Helvetica, sans-serif; color: #202124; box-shadow: 0 1px 3px rgba(60, 64, 67, .3); }
-  .slide[hidden] { display: none; }
-  .slide h1, .slide h2, .slide p, .slide ul { margin: 0; }
-  .slide h1 { font-size: 7.2cqw; font-weight: 400; line-height: 1.15; }
-  .slide h2 { font-size: 5cqw; font-weight: 400; line-height: 1.2; }
-  .slide p, .slide li { font-size: 2.5cqw; line-height: 1.4; }
-  /* The title slide: its title and subtitle in the middle. */
-  .slide[data-layout="title"] { justify-content: center; align-items: stretch; text-align: center; gap: 2cqw; }
-  .slide[data-layout="title"] p { font-size: 3.3cqw; color: #5f6368; }
+  .slide { position: relative; box-sizing: border-box; aspect-ratio: 16 / 9; container-type: inline-size; overflow: hidden;
+    background: #fff; color: #202124; font-family: var(--erga-ui, system-ui, sans-serif); box-shadow: 0 1px 3px rgba(60, 64, 67, .3); }
+  body > .slide { grid-area: 1 / 1; width: min(100vw, 100vh * 16 / 9); width: min(100vw, 100dvh * 16 / 9); }
+  body > .slide ~ .slide { display: none; }
+  .box { position: absolute; box-sizing: border-box; margin: 0; padding: .7cqw 1cqw; overflow-wrap: anywhere; }
+  .box :is(p, h1, h2, h3, ul, ol) { margin: 0; font: inherit; letter-spacing: inherit; }
+  .box :is(p, h1, h2) { min-height: 1lh; }
+  .box :is(ul, ol) { padding-left: 1.3em; }
+  .box a { color: #1a73e8; }
+  .box.title { font-size: 6.4cqw; line-height: 1.12; font-weight: 600; letter-spacing: -.02em; }
+  .box.heading { font-size: 4.4cqw; line-height: 1.18; font-weight: 600; letter-spacing: -.012em; }
+  .box.body { font-size: 2.8cqw; line-height: 1.42; }
+  img.box, svg.box, video.box { padding: 0; height: auto; }
+  /* Printed (or saved as PDF): every slide, one on each page. */
+  @page { size: 13.333in 7.5in; margin: 0; }
+  @media print {
+    html, body { height: auto; overflow: visible; background: none; }
+    body { display: block; }
+    body > .slide, body > .slide ~ .slide { display: block; width: 100vw; box-shadow: none; break-after: page; break-inside: avoid; }
+    deck-view, deck-editor, erga-steps { display: none !important; }
+  }
 </style>
 </head>
 <body>
-  <section class="slide" data-layout="title">
-    <h1>Launch plan</h1>
-    <p>For the team</p>
+  <section class="slide">
+    <div class="box title" data-hint="Title" style="left: 6%; top: 32%; width: 88%; text-align: center"><h1>Launch plan</h1></div>
+    <div class="box body" data-hint="Subtitle" style="left: 6%; top: 52%; width: 88%; text-align: center"><p>For the team</p></div>
   </section>
-  <section class="slide" data-layout="content">
-    <h2>Steps</h2>
-    <ul>
-      <li>Write the notes</li>
-    </ul>
+  <section class="slide">
+    <div class="box heading" data-hint="Title" style="left: 6%; top: 10%; width: 88%"><h2>Steps</h2></div>
+    <div class="box body" data-hint="Text" style="left: 6%; top: 30%; width: 88%"><ul><li>Write the notes</li></ul></div>
   </section>
 </body>
 </html>
