@@ -16,6 +16,11 @@
 // Fetch-Dest), and the pages origin would answer with the file as it is, with no reader script and no editor: the
 // worker adds `x-erga-page` (shared/offline.ts). e2e/sync/two-people.e2e.ts (the editor in a second tab) loads a frame
 // through the worker.
+//
+// Trap: on a pages origin, a tab's own page is the network's, never the worker's (`pages`). The server sends such a tab
+// to the app's host (server/documents/pages-origin.ts, tabAddress), and it knows a tab by Sec-Fetch-Dest, which the
+// worker's own fetch doesn't say: through the worker the tab said "Not found". e2e/viewer/reader.e2e.ts opens such a
+// tab with the worker there.
 
 import { KEPT_AT, keptAddress, OFFLINE_CACHE, PAGE_HEADER, pencilAddress } from "../../shared/offline";
 import { keepWrite } from "../common/offline";
@@ -36,7 +41,8 @@ interface Ev {
 /** How long a copy is kept after its last good answer: a pages origin's files change address with its token's day. */
 const KEEP_MS = 14 * 24 * 3600_000;
 
-export default function offlineWorker(): void {
+/** `pages`: this is a document's pages origin, not the app's (server/pages/worker.ts). */
+export default function offlineWorker(pages = false): void {
   const sw = self as unknown as Scope;
   let pruned = 0;
 
@@ -45,7 +51,7 @@ export default function offlineWorker(): void {
     if (r.method != "GET" || r.headers.has("range") || r.headers.has("x-erga-check")) return null;
     const u = new URL(r.url);
     if (u.origin == location.origin && /^\/(api|auth|mcp|oauth|tokens|__erga)(\/|$)|^\/erga-sw\.js$/.test(u.pathname)) return null;
-    if (r.mode == "navigate") return "page";
+    if (r.mode == "navigate") return pages && r.destination == "document" ? null : "page";
     if (u.pathname.startsWith("/_erga/")) return "built";
     return u.origin == location.origin || r.mode == "cors" ? "file" : null;
   }

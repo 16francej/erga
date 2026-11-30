@@ -34,7 +34,7 @@ import type { Role } from "../../document/model/access.ts";
 import { BUILD_HEADER, CHECK_HEADER, pageBuild } from "../live.ts";
 import { type Platform, type Session, whoOf } from "../platform.ts";
 import { handOff } from "../identity/index.ts";
-import { pagesOrigin, pagesToken } from "./pages-origin.ts";
+import { FILE, pagesOrigin, pagesToken } from "./pages-origin.ts";
 import {
   accountHtml,
   accountOf,
@@ -155,9 +155,6 @@ const refused = (session: Session, doc: { id: string; owner: string }, asked: bo
 <p id="ask-note" role="status" data-asked="${esc(doc.owner)} sees your request on their documents list.">${asked ? `${esc(doc.owner)} sees your request on their documents list.` : ""}${inlineScript("ask-access")}`,
     403
   );
-
-/** An address under a document's that names a file that isn't a page: its last part has an extension, not .html. */
-const FILE = /(?:^|\/)[^/]+\.(?!html?$)[a-z0-9]+$/i;
 
 /** A page's address under its document's, as the address bar has it. */
 const suffix = (canonical: string) => (canonical ? `/${canonical.split("/").map(encodeURIComponent).join("/")}` : "");

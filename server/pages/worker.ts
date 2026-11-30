@@ -7,9 +7,9 @@ import { inlineCall, inlineFunction } from "./inline.ts";
 
 export { CLEAR_PATH, WORKER_PATH } from "../../shared/offline.ts";
 
-/** The worker's script: asked again on each visit (no-cache), so a new release's comes at once. */
-export const serveWorker = () =>
-  HttpServerResponse.text(`(${inlineFunction("offline-sw")})();\n`, {
+/** The worker's script: asked again on each visit (no-cache), so a new release's comes at once. `pages`: for a document's pages origin. */
+export const serveWorker = (pages: boolean) =>
+  HttpServerResponse.text(`(${inlineFunction("offline-sw")})(${pages});\n`, {
     contentType: "text/javascript; charset=utf-8",
     headers: { "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff" },
   });

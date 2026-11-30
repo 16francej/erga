@@ -345,6 +345,32 @@ journey("a reader opens a document with several pages", () => {
     expect(`${await where(page)} ${(await styled(page))?.h1}`).toBe(`${doc.path}/about About us`);
   });
 
+  // Before, the tab said "Not found", or showed the page with no viewer around it (erga.dev, 30 November).
+  test("a tab at an address of the pages origin lands on the page in Erga's viewer: an Erga address that the page's script opens, and a page's own address under its pass", async () => {
+    // (The app's host as the server names it for a pages origin: localhost, on its port.)
+    const erga = s.root.replace("127.0.0.1", "localhost");
+    /** The address of the tab that `open` opens, once the viewer there shows the page with `heading`; the tab closes. */
+    const lands = async (open: () => Promise<unknown>, heading: string) => {
+      const tab = page.context().waitForEvent("page");
+      await open();
+      const p = await tab;
+      await docShows(p, heading);
+      const at = p.url();
+      await p.close();
+      return at;
+    };
+    expect(await lands(() => docFrame(page)!.evaluate((to) => void window.open(to), `${doc.path}/blog?x=1#top`), "The blog")).toBe(
+      `${erga}${doc.path}/blog?x=1#top`
+    );
+    // The link's address as the browser has it, for "Open Link in New Tab" and "Copy Link Address": under the page's pass.
+    const own = await link("A post").evaluate((a: HTMLAnchorElement) => a.href);
+    expect(new URL(own).pathname).toMatch(/^\/t\/[^/]+\/(@[^/]+\/)?blog\/spring-migration\.html$/);
+    expect(await lands(() => page.evaluate((to) => void window.open(to), own), "Spring migration")).toBe(
+      `${erga}${doc.path}/blog/spring-migration`
+    );
+    expect(`${page.context().pages().length} ${await where(page)}`).toBe(`1 ${doc.path}/about`);
+  });
+
   test("from the reader, the pencil to the first edit: typing edits the page's own file", async () => {
     await page.evaluate(() => history.back());
     await expect.poll(async () => `${await where(page)} ${(await styled(page))?.h1}`).toBe(`${doc.path}/blog The blog`);
@@ -541,20 +567,22 @@ journey("a reader opens a document with several pages", () => {
   });
 
   test("a page two folders down shows whole at its own address on the document's origin: its stylesheet, image and font come from the folders above", async () => {
-    const viewer = await (await fetch(doc.address)).text();
-    const files = /<meta name="erga-pages" content="([^"]+)">/.exec(viewer)![1].replaceAll("&amp;", "&");
-    await page.goto(`${files}blog/drafts/owls.html`);
+    // (In the viewer's frame: a tab at the page's own address there goes to the viewer too.)
+    await page.goto(`${doc.address}/blog/drafts/owls`);
     const look = () =>
-      page.evaluate(async () => {
-        if (document.readyState != "complete") return null;
-        await document.fonts.ready;
-        const img = document.getElementById("owl") as HTMLImageElement;
-        return {
-          width: getComputedStyle(document.body).maxWidth,
-          image: img.complete ? img.naturalWidth : 0,
-          font: [...document.fonts].some((f) => f.family.replace(/["']/g, "") == "Field" && f.status == "loaded"),
-        };
-      });
+      inDoc(
+        page,
+        `(async () => {
+          if (document.readyState != "complete") return null;
+          await document.fonts.ready;
+          const img = document.getElementById("owl");
+          return {
+            width: getComputedStyle(document.body).maxWidth,
+            image: img.complete ? img.naturalWidth : 0,
+            font: [...document.fonts].some((f) => f.family.replace(/["']/g, "") == "Field" && f.status == "loaded"),
+          };
+        })()`
+      );
     await expect.poll(look).toEqual({ width: "608px", image: 120, font: true });
   });
 });

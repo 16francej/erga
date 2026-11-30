@@ -9,6 +9,9 @@
 // Trap: a pass carries the document's share counter (document/model/access.ts, `shares`), and the document refuses a pass
 // from before a share ended. A test that asks the document for a file with a checked key sends `x-erga-shares` too.
 // An open page keeps its old pass: after a share ends, its next file gets a 403 until the person loads the page again.
+// Trap: a tab that opens an address here goes to the app's host (tabAddress). That host is the server's own, and the
+// request's path goes after it as text. Never `new URL(path, origin)`: a path "//evil.example" would name the host.
+// And never a file under a pass: the app sends a tab there itself (view.ts), so the two would send it back and forth.
 
 import * as Effect from "effect/Effect";
 import { call, ctx, fromWeb } from "../http.ts";
@@ -141,6 +144,45 @@ export async function readPagesClaims(
   } catch {
     return null;
   }
+}
+
+/** An address under a document's that names a file that isn't a page: its last part has an extension, not .html. */
+export const FILE = /(?:^|\/)[^/]+\.(?!html?$)[a-z0-9]+$/i;
+
+/** The app's own origin, for a request that came to a pages origin: the deploy's (locally: localhost, on the same port); null: unknown here. */
+function appOrigin(url: URL, platform: Platform): string | null {
+  const local = url.hostname.endsWith(".localhost");
+  const host = platform.deploy.app ?? (local ? "localhost" : null);
+  if (!host) return null;
+  const origin = `${local ? url.protocol : "https:"}//${host}${local && url.port ? `:${url.port}` : ""}`;
+  // (Never a pages origin itself: the tab would come back here.)
+  return isPagesSite(new URL(origin), platform) ? null : origin;
+}
+
+/**
+ * Where a tab goes that opened an address of a pages origin (the browser's "Open Link in New Tab" on a link that a
+ * page wrote root-relative, a page's window.open, a copied address): the same path and query on the app's host, where
+ * it is an Erga address (client/common/link-target.ts reads a click on it so). A page under a pass
+ * (/t/<token>/about.html) goes to its document's address there (/<owner>/<id>/about.html, which goes on to the
+ * canonical one), without the viewer's own marks in its query (?erga-edit): the pass is checked no more, and the app
+ * says who may see the document. Null: the request stays here. Not a tab's own GET (Sec-Fetch-Dest: a frame's page,
+ * a page's fetch, a socket; the editor's fetch of its page), a file under a pass (FILE: the app itself sends a tab
+ * there, view.ts), or a server that doesn't know its app's host.
+ */
+export function tabAddress(request: Request, url: URL, platform: Platform): string | null {
+  if (request.method != "GET" || request.headers.get("sec-fetch-dest") != "document") return null;
+  const app = appOrigin(url, platform);
+  if (!app) return null;
+  const rest = /^\/t\/[^/]+(?:\/@[^/]+)?(\/.*)$/.exec(url.pathname)?.[1];
+  if (rest == null) return `${app}${url.pathname}${url.search}`;
+  const doc = pagesHost(url, platform);
+  const path = Result.getOrNull(Result.try(() => decodeURIComponent(rest)));
+  if (!doc || path == null || FILE.test(path)) return null;
+  const query = url.search
+    .slice(1)
+    .split("&")
+    .filter((q) => q && !q.startsWith("erga-"));
+  return `${app}/${doc.owner}/${doc.id}${rest == "/" ? "" : rest}${query.length ? `?${query.join("&")}` : ""}`;
 }
 
 /**

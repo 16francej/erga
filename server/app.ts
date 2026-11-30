@@ -63,7 +63,7 @@ import { adminGate, isAdminPath } from "./admin/index.ts";
 import { agentApi, isAgentPath } from "../agents/person/routes.ts";
 import { DOMAIN_LLM_PATH, domainLlmApi, isPageLlmPath, pageLlmApi } from "../agents/page-llm.ts";
 import { serverApi, unauthorized } from "./api.ts";
-import { documentRoutes, ergaAddress, isKeyedOp, isPagesSite, workerHere } from "./documents/index.ts";
+import { documentRoutes, ergaAddress, isKeyedOp, isPagesSite, tabAddress, workerHere } from "./documents/index.ts";
 import { domainOf, ERGA, LIVE_FILES, liveDoc, nothing, serveDomain, serveLiveFile, serveRoot, serveSitePath } from "./sites/index.ts";
 import { DEVICE_AUTH, DEVICE_DONE, DEVICE_POLL } from "../gate/core.ts";
 import {
@@ -333,7 +333,7 @@ const route = (url: URL, outside: Outside): Route =>
     // Erga's service worker (pages/worker.ts), on the app's origin and on a document's own pages origin: never on a
     // shared pages host, where the origin isn't one document's.
     if (path == WORKER_PATH && (request.method == "GET" || request.method == "HEAD"))
-      return workerHere(url, p) ? serveWorker() : text("Not found", 404);
+      return workerHere(url, p) ? serveWorker(isPagesSite(url, p)) : text("Not found", 404);
     // A pages origin's page that deletes its offline copies: sign-out frames it (client/inline/sign-out.ts).
     if (path == CLEAR_PATH && request.method == "GET" && isPagesSite(url, p)) return serveClear();
     // A page of the documents' site with nothing on it: the list of documents frames it, so that a gate in front runs
@@ -351,6 +351,9 @@ const route = (url: URL, outside: Outside): Route =>
       const part = sharedPathOf(path);
       if (part != null && (request.method == "GET" || request.method == "HEAD")) return yield* serveShared(part);
       if (isKeyedOp(url)) return yield* serverApi;
+      // A tab that opened an address here (not the viewer's frame): on to the app's host, where the address is Erga's.
+      const tab = tabAddress(request, url, p);
+      if (tab) return redirect(tab, 302, { "Cache-Control": "no-store" });
       return yield* documentRoutes;
     }
     // This file's own routes. Signing in: each function answers its path's methods itself.
