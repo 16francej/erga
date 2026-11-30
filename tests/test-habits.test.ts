@@ -84,7 +84,7 @@ const PAUSES: Record<string, number> = {
   "e2e/helpers/editor.ts": 1,
   "e2e/helpers/fixtures.ts": 1,
   "e2e/helpers/server.ts": 2,
-  "tests/agent-turn.test.ts": 2,
+  "tests/agent-turn.test.ts": 1,
   "tests/document.test.ts": 1,
   "tests/shared-helpers.test.ts": 1,
 };

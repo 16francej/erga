@@ -69,8 +69,8 @@ export class ChatTables {
   }
 
   /**
-   * A run given up (nothing woke it for too long), or stopped while no agent was live: it shows as stopped. The
-   * messages that waited go into the conversation, unanswered, as a Stop leaves them (agents/turn.ts).
+   * A run given up (nothing woke it for too long): it shows as stopped. The messages that waited go into the
+   * conversation, unanswered.
    */
   stop(scope: string): void {
     const s = this.load(scope);

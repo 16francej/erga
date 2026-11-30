@@ -86,8 +86,7 @@ export type FromBridge =
 
 /**
  * Messages PersonAgent sends to the local bridge daemon over /api/agent/bridge.
- * `prompt`: a user message from the browser chat panel (or @erga comment) for `doc`.
- * `abort`: stop the current turn on `doc`.
+ * `prompt`: a user message from the browser chat panel (or @erga comment) for `doc`; it steers a turn that runs.
  * `reset`: start a fresh conversation on `doc`.
  * `answer`: the user's Approve/Deny answer to a pending permission/question card `id`.
  * `model`: optional model change inside the local agent.
@@ -102,10 +101,6 @@ export type ToBridge =
       context: string | null;
       files?: Attachment[];
       id?: string;
-    }
-  | {
-      type: "abort";
-      doc: string | null;
     }
   | {
       type: "reset";

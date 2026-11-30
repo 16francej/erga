@@ -84,7 +84,7 @@ async function agentTurn(ed: Editor, steps: unknown[]) {
   return {
     done: until(
       async () =>
-        (await replies()) > before && !(await ed.eval<boolean>(`document.getElementById("agent-send").classList.contains("stop")`)),
+        (await replies()) > before && !(await ed.eval<boolean>(`document.getElementById("agent-fab").classList.contains("busy")`)),
       10_000,
       "the agent's turn ends"
     ),

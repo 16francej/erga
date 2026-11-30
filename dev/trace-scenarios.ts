@@ -90,10 +90,6 @@ class TracedAcpHandle extends DriverEvents implements AgentHandle {
     fn?.();
   }
 
-  async abort(): Promise<void> {
-    this.releaseTurn();
-  }
-
   async answer(id: string, approve: boolean, choice?: string): Promise<boolean> {
     this.emitTrace()({ from: "sbridge", to: "sagent", proto: "acp", op: "permission_answer", milestone: true });
     const fn = this.pendingPerm;

@@ -72,10 +72,6 @@ const ToBridgeSchema = Schema.fromJsonString(
       id: Schema.optionalKey(Schema.String),
     }),
     Schema.Struct({
-      type: Schema.Literal("abort"),
-      doc: Schema.NullOr(Schema.String),
-    }),
-    Schema.Struct({
       type: Schema.Literal("reset"),
       doc: Schema.NullOr(Schema.String),
     }),

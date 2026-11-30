@@ -7,8 +7,11 @@ import type { LogEvent } from "../../shared/agent-log.ts";
 
 export type AgentProcess = Subprocess<"pipe", "pipe", "pipe">;
 
-/** Normalized stream event emitted by a local agent handle (LogEvent + turn_done). */
-export type DriverEvent = LogEvent | { readonly t: "turn_done" };
+/**
+ * Normalized stream event emitted by a local agent handle: a LogEvent, turn_done (the turn ended), or held (the
+ * agent refused a message while it worked, and the handle keeps it for the turn's end).
+ */
+export type DriverEvent = LogEvent | { readonly t: "turn_done" } | { readonly t: "held" };
 
 /** Attachment forwarded from Erga's chat panel to a local ACP session. */
 export interface LocalAttachment {
@@ -57,8 +60,8 @@ export interface AgentHandle {
   readonly models: readonly ModelOption[];
   readonly model: string | null;
   readonly closed: boolean;
+  /** A message; while the agent works it steers the turn. Ends when the agent answered it. */
   prompt(input: { text: string; attachments?: readonly LocalAttachment[] }): Promise<void>;
-  abort(): Promise<void>;
   answer(callId: string, approve: boolean, choice?: string): Promise<boolean>;
   setModel?(modelId: string): Promise<boolean>;
   onEvent(listener: (ev: DriverEvent) => void): () => void;

@@ -1,8 +1,10 @@
 // Local daemon IO helpers: single Unix socket RPC (~/.erga/state/bridge.sock),
-// exclusive single-instance daemon lock (~/.erga/state/daemon.lock), safe owned-file
-// cleanup, Erga document lookup, and copying local folders into a managed dir.
+// exclusive single-instance daemon lock (~/.erga/state/daemon.lock), the event log
+// (~/.erga/state/bridge.log), safe owned-file cleanup, Erga document lookup, and
+// copying local folders into a managed dir.
 
 import {
+  appendFileSync,
   closeSync,
   constants,
   existsSync,
@@ -12,7 +14,9 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { copyFile, mkdir, readdir } from "node:fs/promises";
@@ -28,6 +32,29 @@ export function daemonSocketPath(home = ergaHome()): string {
 /** Exclusive single-instance lockfile for the Erga bridge daemon (mode 0600). */
 export function daemonLockPath(home = ergaHome()): string {
   return join(stateDir(home), "daemon.lock");
+}
+
+/** The daemon's event log (mode 0600): what happened and when, to find the cause of a message that went wrong. */
+export function eventLogPath(home = ergaHome()): string {
+  return join(stateDir(home), "bridge.log");
+}
+
+/** The log's size at which it becomes bridge.log.1 (the one before it goes) and a new log starts: two files at most. */
+export const EVENT_LOG_MAX = 512 * 1024;
+
+/** One event of the log: its name, and facts about it. Never a message's text, a path or a token. */
+export type DaemonEvent = { readonly ev: string } & Readonly<Record<string, string | number | boolean | null>>;
+
+/** Adds one event to the log, as a JSON line with its time. A log that can't be written never stops the daemon. */
+export function appendEvent(home: string, event: DaemonEvent, max = EVENT_LOG_MAX): void {
+  const path = eventLogPath(home);
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    if (existsSync(path) && statSync(path).size >= max) renameSync(path, `${path}.1`);
+    appendFileSync(path, `${JSON.stringify({ at: new Date().toISOString(), ...event })}\n`, { mode: 0o600 });
+  } catch {
+    /* best effort */
+  }
 }
 
 export interface FileIdentity {

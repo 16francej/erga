@@ -41,7 +41,6 @@ export interface AgentSession {
   messages(): readonly ChatMessage[];
   /** A message, with any files attached; `id` is the sending tab's id for it (the transcript's copy carries it). */
   prompt(text: string, context: string | null, files?: Attachment[], id?: string): void;
-  abort(): void;
   /** The person's answer to the tool call that waits for their Approve: false when none waits by that id. */
   answer(id: string, approve: boolean): boolean;
   reset(): Promise<void>;
@@ -122,7 +121,6 @@ export function startAgent(opts: {
     log: () => loop.log,
     messages: () => loop.messages,
     prompt: (text, context, files = [], id) => loop.prompt(text, context, files, id),
-    abort: loop.abort,
     answer: loop.answer,
     reset: () => loop.reset(),
     subscribe: loop.subscribe,

@@ -21,7 +21,7 @@ if (KEY) await own();
 const LIVE = { timeout: 300_000, skip: KEY ? false : "a live check: ERGA_LIVE_AGENT=1 and ANTHROPIC_API_KEY run it" };
 const TURN_MS = 120_000;
 
-const working = (ed: Editor) => ed.eval<boolean>(`document.getElementById("agent-send").classList.contains("stop")`);
+const working = (ed: Editor) => ed.eval<boolean>(`document.getElementById("agent-fab").classList.contains("busy")`);
 /** Sends `text` to the agent and waits until it has finished. */
 async function ask(ed: Editor, text: string) {
   await ed.openAgent();

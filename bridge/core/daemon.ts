@@ -10,6 +10,8 @@
 // 4. Persist active mounts & ACP sessions in ~/.erga/state/bindings.json (mode 0600)
 //    so turn-safe <200 ms self-updates restart at idle and resume sessions via
 //    `session/load` / `session/resume` with `reconnect: true`.
+// 5. Keep the event log (~/.erga/state/bridge.log): each message, turn end, connect
+//    and disconnect, with its time and no message text.
 
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
@@ -33,6 +35,7 @@ import {
 import { ErgaBridgeClient } from "./bridge-client.ts";
 import {
   acquireDaemonLock,
+  appendEvent,
   copyIntoManaged,
   daemonSocketPath,
   resolveDocument,
@@ -264,6 +267,15 @@ export class ErgaDaemon {
     return join(stateDir(this.home), "bindings.json");
   }
 
+  /** Adds an event to the log (daemon-io.ts): what happened to which agent, never what a message says. */
+  private event(
+    ev: string,
+    conn?: Pick<AgentConnection, "id" | "agent" | "docId">,
+    facts: Record<string, string | number | boolean> = {}
+  ): void {
+    appendEvent(this.home, { ev, ...(conn ? { conn: conn.id, agent: conn.agent, doc: conn.docId } : {}), ...facts });
+  }
+
   /** Acquires the exclusive single-instance daemon lock for `ERGA_HOME` (idempotent per instance). */
   acquireLock(): boolean {
     if (this.lock) {
@@ -278,6 +290,7 @@ export class ErgaDaemon {
   async start(): Promise<boolean> {
     if (!this.acquireLock()) return false;
     this.healthyTimer = setTimeout(() => markCurrentHealthy(this.home), 5_000);
+    this.event("start", undefined, { version: this.version, pid: process.pid });
     await this.restoreBindings();
     return true;
   }
@@ -538,6 +551,7 @@ export class ErgaDaemon {
         return t;
       },
       onMessage: (msg) => void this.handleBridgeMessage(id, msg),
+      onStatus: (up) => this.event(up ? "erga_up" : "erga_down", { id, agent: driver.id, docId }),
       log: this.log,
     });
 
@@ -579,6 +593,7 @@ export class ErgaDaemon {
     }
 
     this.persistBindings();
+    this.event("connect", conn, { session: handle.sessionId });
     return {
       ok: true,
       id,
@@ -602,7 +617,12 @@ export class ErgaDaemon {
         conn.client.sendEvent(conn.docId, ev);
         return;
       }
+      if (ev.t == "held") {
+        this.event("held", conn);
+        return;
+      }
       if (ev.t == "turn_done") {
+        this.event("turn_end", conn);
         this.setConnBusy(conn, false);
         const mount = conn.docId ? this.mounts.get(mountKey(conn.origin, conn.docId)) : undefined;
         const finish = () => {
@@ -617,6 +637,7 @@ export class ErgaDaemon {
     });
     conn.unsubClose = conn.handle.onClose(() => {
       if (this.connections.get(conn.id)?.handle !== conn.handle) return;
+      this.event("agent_closed", conn);
       this.setConnBusy(conn, false);
       this.connections.delete(conn.id);
       conn.client.stop();
@@ -636,6 +657,7 @@ export class ErgaDaemon {
     if (!conn) return;
 
     if (msg.type == "update") {
+      this.event("update", conn, { version: msg.version });
       await this.applyUpdateOffer({ version: msg.version, sha256: msg.sha256 });
       return;
     }
@@ -644,16 +666,14 @@ export class ErgaDaemon {
       const mount = msg.doc ? this.mounts.get(mountKey(conn.origin, msg.doc)) : undefined;
       const attachments = saveAttachmentsToDisk(conn.cwd, msg.files);
       const text = buildPromptText(msg, mount, conn.cwd);
+      // (steer: the agent works, so the message joins its turn.)
+      this.event("prompt", conn, { chars: msg.text.length, files: attachments.length, steer: conn.busy });
       await conn.handle.prompt({ text, attachments });
       return;
     }
 
-    if (msg.type == "abort") {
-      await conn.handle.abort();
-      return;
-    }
-
     if (msg.type == "answer") {
+      this.event("answer", conn, { approve: msg.approve });
       await conn.handle.answer(msg.id, msg.approve, msg.choice);
       return;
     }
@@ -664,6 +684,7 @@ export class ErgaDaemon {
     }
 
     if (msg.type == "reset") {
+      this.event("reset", conn);
       const prev = conn.handle;
       conn.unsubEvent();
       conn.unsubClose();
@@ -691,6 +712,7 @@ export class ErgaDaemon {
   async disconnectAgent(id: string): Promise<boolean> {
     const conn = this.connections.get(id);
     if (!conn) return false;
+    this.event("disconnect", conn);
     this.connections.delete(id);
     this.setConnBusy(conn, false);
     conn.unsubEvent();
@@ -734,6 +756,7 @@ export class ErgaDaemon {
     if (this.stopPromise) return this.stopPromise;
     this.stopPromise = (async () => {
       this.stopped = true;
+      if (this.lock) this.event("stop");
       if (this.healthyTimer) {
         clearTimeout(this.healthyTimer);
         this.healthyTimer = null;

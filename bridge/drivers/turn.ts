@@ -1,0 +1,60 @@
+// The turn of one ACP session (bridge/drivers/acp.ts runs it): one state, and what each event does to it. No IO
+// here: `acpTurnStep` answers the new state and the effects, and the handle does them.
+//
+//   idle     no prompt is with the agent.
+//   working  prompts are with the agent (`inFlight`): the first started the turn, and each later one steers it. The
+//            turn ends when the last of them is answered, never before. `held`: prompts that the agent refused while
+//            it worked; the first goes, alone, when the last prompt in flight is answered.
+//
+// Trap: an agent may answer the first prompt's request the moment a second one comes, long before the turn ends
+// (Antigravity does; Claude Code and Codex also work on after the first answer). So one answer never says that the
+// turn ended: only the count does. Not one of the three refused a prompt during a turn: only the tests' agent does.
+
+export type AcpTurn<P> = { readonly at: "idle" } | { readonly at: "working"; readonly inFlight: number; readonly held: readonly P[] };
+
+export type AcpTurnEvent<P> =
+  /** A message from Erga. */
+  | { readonly on: "prompt"; readonly prompt: P }
+  /**
+   * The agent answered a prompt's request. `error`: why it failed, or null. `alone`: no other prompt was in flight
+   * when this one went. A prompt that fails and was not alone was refused because the agent worked.
+   */
+  | { readonly on: "answered"; readonly prompt: P; readonly error: string | null; readonly alone: boolean };
+
+export type AcpTurnEffect<P> =
+  | { readonly do: "send"; readonly prompt: P; readonly alone: boolean }
+  | { readonly do: "busy"; readonly busy: boolean }
+  /** The agent refused the prompt while it worked: the handle keeps it for the turn's end. */
+  | { readonly do: "held" }
+  | { readonly do: "error"; readonly text: string }
+  /** The prompt is done with: answered, or failed. */
+  | { readonly do: "settled"; readonly prompt: P }
+  | { readonly do: "turn_done" };
+
+export const ACP_IDLE = { at: "idle" } as const;
+
+export function acpTurnStep<P>(t: AcpTurn<P>, ev: AcpTurnEvent<P>): [AcpTurn<P>, AcpTurnEffect<P>[]] {
+  if (ev.on == "prompt") {
+    if (t.at == "idle")
+      return [
+        { at: "working", inFlight: 1, held: [] },
+        [
+          { do: "busy", busy: true },
+          { do: "send", prompt: ev.prompt, alone: true },
+        ],
+      ];
+    // After a prompt that waits, in the order sent.
+    if (t.held.length) return [{ ...t, held: [...t.held, ev.prompt] }, [{ do: "held" }]];
+    return [{ ...t, inFlight: t.inFlight + 1 }, [{ do: "send", prompt: ev.prompt, alone: false }]];
+  }
+  if (t.at == "idle") return [t, []];
+  const refused = ev.error != null && !ev.alone;
+  const held = refused ? [...t.held, ev.prompt] : t.held;
+  const effects: AcpTurnEffect<P>[] = refused
+    ? [{ do: "held" }]
+    : [...(ev.error != null ? [{ do: "error", text: ev.error } as const] : []), { do: "settled", prompt: ev.prompt }];
+  if (t.inFlight > 1) return [{ at: "working", inFlight: t.inFlight - 1, held }, effects];
+  const [first, ...rest] = held;
+  if (first !== undefined) return [{ at: "working", inFlight: 1, held: rest }, [...effects, { do: "send", prompt: first, alone: true }]];
+  return [ACP_IDLE, [...effects, { do: "busy", busy: false }, { do: "turn_done" }]];
+}

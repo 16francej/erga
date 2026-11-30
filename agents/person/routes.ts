@@ -91,11 +91,11 @@ interface Asked {
 }
 
 /**
- * Stops the turn, starts a new conversation, switches the model ({ model }: one the person can use, from the next
+ * Starts a new conversation, switches the model ({ model }: one the person can use, from the next
  * turn), or gives the person's answer ({ id }) to the tool call `id` that waits for it (a delete, a share with anyone,
  * a token's revoke, an admin change: an operation's `asks`): run it, or not.
  */
-const control = (what: "abort" | "reset" | "model" | "approve" | "deny") => (a: Asked) =>
+const control = (what: "reset" | "model" | "approve" | "deny") => (a: Asked) =>
   Effect.gen(function* () {
     const b = what == "model" ? yield* body(a.request, ModelBody, {}) : {};
     const answered = what == "approve" || what == "deny" ? yield* body(a.request, AnswerBody, {}) : {};
@@ -146,7 +146,6 @@ export const ROUTES: readonly RouteRow<(a: Asked) => Route>[] = [
     action: "A message to your agent",
     ...PANEL_ROW,
   },
-  { method: "POST", path: "/api/agent/abort", run: control("abort"), action: "Stop your agent", ...PANEL_ROW },
   { method: "POST", path: "/api/agent/reset", run: control("reset"), action: "Start a new conversation with your agent", ...PANEL_ROW },
   { method: "POST", path: "/api/agent/model", run: control("model"), action: "Switch your agent's model", ...PANEL_ROW },
   { method: "POST", path: "/api/agent/approve", run: control("approve"), action: "Approve a call your agent asks for", ...PANEL_ROW },

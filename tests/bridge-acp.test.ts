@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { ALLOW_SESSION_CHOICE, createAcpDriver, permissionChoices } from "../bridge/drivers/acp.ts";
 import { detectAgents, parseCommandString, resolveAgentPreset } from "../bridge/drivers/presets.ts";
 import type { DriverEvent } from "../bridge/drivers/stdio.ts";
+import { ACP_IDLE, acpTurnStep, type AcpTurn, type AcpTurnEvent } from "../bridge/drivers/turn.ts";
 
 async function until(fn: () => boolean, timeoutMs = 4_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -26,6 +27,13 @@ const out = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
 let permCount = 0;
 let pendingPerm = null;
 let pendingPromptId = null;
+// A turn that goes on until the test ends it: "long" starts it. "join" (a second prompt) joins it, and its first
+// request is answered at once, as Antigravity does; "finish" (a third) ends it. "refuse" is refused while it goes
+// on; session/set_model ends it.
+let longId = null;
+let joinId = null;
+const say = (text) => out({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } } });
+const end = (id) => out({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
 
 rl.on("line", (line) => {
   if (!line.trim()) return;
@@ -55,6 +63,11 @@ rl.on("line", (line) => {
     });
   }
   if (msg.method == "session/set_model") {
+    if (longId != null) {
+      say("Long done");
+      end(longId);
+      longId = null;
+    }
     return out({ jsonrpc: "2.0", id: msg.id, result: {} });
   }
   if (msg.method == "session/set_mode") {
@@ -62,6 +75,21 @@ rl.on("line", (line) => {
   }
   if (msg.method == "session/prompt") {
     const text = (msg.params?.prompt ?? []).map((b) => b.text || "").join(" ");
+    if (text.includes("long")) return void (longId = msg.id);
+    if (longId != null && text.includes("join")) {
+      end(longId);
+      longId = null;
+      return void (joinId = msg.id);
+    }
+    if (joinId != null && text.includes("finish")) {
+      say("Joined");
+      end(joinId);
+      joinId = null;
+      return end(msg.id);
+    }
+    if (longId != null && text.includes("refuse")) {
+      return out({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "A prompt is already running" } });
+    }
     out({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Thinking..." } } } });
     if (text.includes("need-perm")) {
       permCount++;
@@ -86,15 +114,6 @@ rl.on("line", (line) => {
     out({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" } } });
     out({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Echo: " + text } } } });
     return out({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
-  }
-  if (msg.method == "session/cancel") {
-    if (pendingPromptId != null) {
-      const id = pendingPromptId;
-      pendingPromptId = null;
-      pendingPerm = null;
-      out({ jsonrpc: "2.0", id, result: { stopReason: "cancelled" } });
-    }
-    return;
   }
   if (msg.method === undefined && pendingPerm && msg.id == pendingPerm.id) {
     const outcome = msg.result?.outcome;
@@ -177,6 +196,92 @@ test("ACP driver handles initialize, mcpServers, streaming, permission choices, 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a message during a turn steers it: the agent stays at work until the last prompt is answered", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "erga-acp-steer-"));
+  try {
+    const driver = createAcpDriver({ id: "fake", label: "Fake ACP", command: process.execPath, args: [writeFakeAcpServer(dir)] });
+    const handle = await driver.open({ cwd: dir });
+    const events: DriverEvent[] = [];
+    handle.onEvent((ev) => events.push(ev));
+    const kinds = () =>
+      events.flatMap((e) =>
+        e.t == "busy" ? [`busy ${e.busy}`] : e.t == "text" ? [e.delta] : e.t == "thinking" || e.t == "tool" ? [] : [e.t]
+      );
+    let answered = 0;
+    const count = () => void answered++;
+
+    // The agent answers the first prompt's request the moment the second comes: the turn has not ended.
+    void handle.prompt({ text: "long" }).then(count);
+    void handle.prompt({ text: "join" }).then(count);
+    await until(() => answered == 1);
+    expect(kinds()).toEqual(["busy true"]);
+    await handle.prompt({ text: "finish" });
+    await until(() => answered == 2);
+    expect(kinds()).toEqual(["busy true", "Joined", "busy false", "turn_done"]);
+
+    // An agent that refuses a prompt while it works: the handle keeps it, with no error, and sends it at the turn's end.
+    events.length = 0;
+    void handle.prompt({ text: "long" });
+    const kept = handle.prompt({ text: "refuse this" });
+    await until(() => events.some((e) => e.t == "held"));
+    expect(kinds()).toEqual(["busy true", "held"]);
+    expect(await handle.setModel?.("m2")).toBe(true);
+    await kept;
+    expect(kinds()).toEqual(["busy true", "held", "Long done", "Echo: refuse this", "busy false", "turn_done"]);
+    await handle.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the ACP turn: prompts in flight are counted, a refused one waits for the turn's end, and a failed one alone is an error", () => {
+  type P = string;
+  const walk = (events: AcpTurnEvent<P>[]) => {
+    let t: AcpTurn<P> = ACP_IDLE;
+    return events.map((ev) => {
+      const [n, fx] = acpTurnStep(t, ev);
+      t = n;
+      const state = n.at == "idle" ? "idle" : `working ${n.inFlight}${n.held.length ? ` held ${n.held.join(",")}` : ""}`;
+      return [
+        state,
+        ...fx.map((f) => (f.do == "send" ? `send ${f.prompt}${f.alone ? "" : " steer"}` : f.do == "busy" ? `busy ${f.busy}` : f.do)),
+      ].join(" | ");
+    });
+  };
+  const prompt = (p: P): AcpTurnEvent<P> => ({ on: "prompt", prompt: p });
+  const ok = (p: P, alone = false): AcpTurnEvent<P> => ({ on: "answered", prompt: p, error: null, alone });
+  const failed = (p: P, alone = false): AcpTurnEvent<P> => ({ on: "answered", prompt: p, error: "no", alone });
+  expect(walk([prompt("a"), prompt("b"), ok("a", true), ok("b")])).toEqual([
+    "working 1 | busy true | send a",
+    "working 2 | send b steer",
+    "working 1 | settled",
+    "idle | settled | busy false | turn_done",
+  ]);
+  // Refused while the agent works: kept, with the prompts sent after it, in order; each goes alone at a turn's end.
+  expect(walk([prompt("a"), prompt("b"), failed("b"), prompt("c"), ok("a", true), ok("b", true), ok("c", true)])).toEqual([
+    "working 1 | busy true | send a",
+    "working 2 | send b steer",
+    "working 1 held b | held",
+    "working 1 held b,c | held",
+    "working 1 held c | settled | send b",
+    "working 1 | settled | send c",
+    "idle | settled | busy false | turn_done",
+  ]);
+  // The refusal came after the turn ended: the prompt goes at once.
+  expect(walk([prompt("a"), prompt("b"), ok("a", true), failed("b")])).toEqual([
+    "working 1 | busy true | send a",
+    "working 2 | send b steer",
+    "working 1 | settled",
+    "working 1 | held | send b",
+  ]);
+  // A prompt that fails alone is an error, and the turn ends.
+  expect(walk([prompt("a"), failed("a", true), ok("a")])).toEqual([
+    "working 1 | busy true | send a",
+    "idle | error | settled | busy false | turn_done",
+    "idle",
+  ]);
 });
 
 test("permissionChoices orders Deny, Allow, Always and appends Allow all (session)", () => {

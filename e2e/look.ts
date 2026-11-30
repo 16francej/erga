@@ -57,7 +57,7 @@ Steps, one argument each, in order:
                        scripted test model (agents/models.ts): "@script [steps]" in the text plays the steps.
                        (A server that --keep left running before a look with say: has no agent.)
   ask:<text>           sends the text to the agent, and does not wait: the screenshot shows the turn as it runs
-                       (a script's last step with "delay": 20000 holds it). The look stops the turn at its end.
+                       (a script's last step with "delay": 20000 holds it). The look ends the turn afterwards (a new conversation).
   wait:<text>          waits until the page shows the text: an edit of the agent's, for example
   open:<fixture>       opens another document in the same tab, in the editor: a copy of that folder of e2e/fixtures.
                        The same name opens the same copy again (the name of --doc: the first document). The agent's
@@ -536,9 +536,9 @@ try {
   await ed.idle().catch(() => ed.settle());
   await barRests();
   await page.screenshot({ path: out });
-  // A turn that still runs (ask:) stops here: the next look on a kept server finds the agent at rest.
-  if (await page.locator("#agent-send.stop").count()) {
-    await page.click("#agent-send.stop");
+  // A turn that still runs (ask:) ends here, with a new conversation: the next look on a kept server finds the agent at rest.
+  if (await page.locator("#agent-fab.busy").count()) {
+    await page.click("#agent-reset");
     await page.waitForFunction(() => !document.getElementById("agent-fab")!.classList.contains("busy"));
   }
   console.log(await ed.visible());

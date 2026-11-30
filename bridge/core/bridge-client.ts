@@ -1,7 +1,7 @@
 // Outbound WebSocket client to Erga's /api/agent/bridge endpoint.
 // Keeps one persistent connection per connected standalone agent, reconnects
 // with backoff, replays document bindings with `reconnect: true`, streams
-// chat-native LogEvents, and dispatches incoming prompt/abort/reset/answer/model/update frames.
+// chat-native LogEvents, and dispatches incoming prompt/reset/answer/model/update frames.
 
 import type { Log, LogEvent } from "../../shared/agent-log.ts";
 import type { BridgeModel, FromBridge, ToBridge } from "../../shared/bridge-protocol.ts";

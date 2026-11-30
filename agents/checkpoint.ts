@@ -194,17 +194,14 @@ export class Checkpoints {
     await this.step();
   }
 
-  /**
-   * Stop (agents/turn.ts): the messages sent before it are no longer waiting (the turn puts them in the messages,
-   * unanswered), so a restart doesn't answer them. A run goes on after a restart only for messages sent after Stop.
-   */
+  /** A new conversation was asked (agents/turn.ts): the messages sent before it are no longer waiting, so a restart doesn't answer them. */
   unqueue(messages: readonly ChatMessage[]): Promise<void> {
     this.state.queued = this.state.queued.filter((m) => !messages.includes(m));
     this.state.running = this.state.queued.length > 0;
     return this.save();
   }
 
-  /** The run ended (done, stopped or failed): it goes on only for messages still waiting. */
+  /** The run ended (done or failed): it goes on only for messages still waiting. */
   ended(): Promise<void> {
     this.state.running = this.state.queued.length > 0;
     return this.step();

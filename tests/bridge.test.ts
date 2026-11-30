@@ -28,7 +28,7 @@ import { PersonAgents } from "../agents/person/sessions.ts";
 import type { ChatSql } from "../agents/chat-store.ts";
 import { cachedToken, saveToken } from "../bridge/core/auth.ts";
 import { ErgaDaemon } from "../bridge/core/daemon.ts";
-import { copyIntoManaged } from "../bridge/core/daemon-io.ts";
+import { appendEvent, copyIntoManaged, eventLogPath } from "../bridge/core/daemon-io.ts";
 import { sha256Hex, writePinnedOrigin } from "../bridge/core/updater.ts";
 import { YjsDiskSync } from "../bridge/core/yjs-sync.ts";
 import { DriverEvents, type AgentDriver, type AgentHandle, type OpenSessionOptions } from "../bridge/drivers/stdio.ts";
@@ -93,10 +93,6 @@ class FakeAcpHandle extends DriverEvents implements AgentHandle {
     fn?.();
   }
 
-  async abort(): Promise<void> {
-    this.releaseHeldTurn();
-  }
-
   async answer(id: string, approve: boolean, choice?: string): Promise<boolean> {
     this.answers.push({ id, approve, choice });
     return true;
@@ -114,6 +110,22 @@ class FakeAcpHandle extends DriverEvents implements AgentHandle {
     for (const fn of [...this.closeFns]) fn();
   }
 }
+
+test("the event log is cut at its size: the log so far becomes bridge.log.1, and no third file is kept", () => {
+  const home = mkdtempSync("/tmp/erga-event-log-");
+  try {
+    const sizes = () =>
+      [eventLogPath(home), `${eventLogPath(home)}.1`].map((p) => (existsSync(p) ? readFileSync(p, "utf8").trim().split("\n").length : 0));
+    for (let i = 0; i < 3; i++) appendEvent(home, { ev: "prompt", n: i }, 100);
+    // (Each line is some 55 bytes: the third finds the log at its size.)
+    expect(sizes()).toEqual([1, 2]);
+    for (let i = 3; i < 6; i++) appendEvent(home, { ev: "prompt", n: i }, 100);
+    expect(sizes()).toEqual([2, 2]);
+    expect(JSON.parse(readFileSync(eventLogPath(home), "utf8").trim().split("\n").at(-1)!)).toMatchObject({ ev: "prompt", n: 5 });
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
 
 // ---------------------------------------------------------------- 1. Bridge state machine & per-session thread isolation
 
@@ -629,6 +641,32 @@ test("ErgaDaemon connects ACP agents, defers updates during active turns, and re
 
     // Restarting daemon restores mounts and resumes ACP session via resumeId with reconnect: true!
     await daemon.stop();
+
+    // The event log has each step with its time, and nothing of what the message says.
+    const logText = readFileSync(eventLogPath(home), "utf8");
+    const logged = logText
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(logged.every((e) => !Number.isNaN(Date.parse(String(e.at))))).toBe(true);
+    expect(logged.map((e) => e.ev).filter((ev) => !String(ev).startsWith("erga_"))).toEqual([
+      "start",
+      "connect",
+      "prompt",
+      "update",
+      "turn_end",
+      "stop",
+    ]);
+    expect(logged.find((e) => e.ev == "prompt")).toMatchObject({
+      conn: connected.ok ? connected.id : "",
+      agent: "antigravity",
+      doc: "doc1",
+      chars: 11,
+      files: 0,
+      steer: false,
+    });
+    expect(logged.some((e) => e.ev == "erga_up")).toBe(true);
+    expect(logText).not.toContain("HOLD");
     fromBridge.length = 0;
     const daemon2 = new ErgaDaemon({ version: "v2", home, defaultOrigin: origin, driverFactory });
     try {

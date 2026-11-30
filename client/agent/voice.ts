@@ -62,7 +62,7 @@ export interface VoiceControl {
   /** True while this module is writing to #agent-input programmatically. */
   readonly writing: boolean;
   /** Syncs current agent busy/asking/off/attachment state into the state machine and refreshes voice chrome. */
-  sync(status: { busy: boolean; asking: boolean; off: string | null; readingFiles: number; files: number; holdQueue?: boolean }): void;
+  sync(status: { busy: boolean; asking: boolean; off: string | null; readingFiles: number; files: number }): void;
   /** Notifies the state machine that the user edited #agent-input manually. */
   inputEdited(value: string): void;
   /** Notifies the state machine that the user submitted #agent-input manually (stays armed). */

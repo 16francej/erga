@@ -225,8 +225,8 @@ journey("a page with parts of its own: keys go where the caret is", () => {
       "the page's editor has both changes"
     );
     expect([WAS, NOW]).toContain(await ed.textOf("#target"));
-    // The turn ends (the person stops it): the page loads again, shows both changes, and edits.
-    await ed.page.click("#agent-send.stop");
+    // The turn ends (the person starts a new conversation): the page loads again, shows both changes, and edits.
+    await ed.page.click("#agent-reset");
     await expect.poll(() => ed.textOf("#target"), { timeout: 10_000 }).toBe(NOW);
     await ed.loaded();
     await ed.clickEnd("#target");
@@ -241,8 +241,8 @@ journey("a deck that changes on disk and by an agent while the person types", ()
   /** The text of the slide's paragraph (1 to 3): the page shows one slide, and holds all. */
   const para = (n: number) => ed.textOf(`.slide:nth-of-type(${n}) p`);
   const TITLE = ".current h1";
-  /** Whether the agent is at work: its button says Stop. */
-  const working = (ed: Editor) => ed.eval<boolean>(`document.getElementById("agent-send").classList.contains("stop")`);
+  /** Whether the agent is at work: its round button says so. */
+  const working = (ed: Editor) => ed.eval<boolean>(`document.getElementById("agent-fab").classList.contains("busy")`);
 
   // Pete saw "Applying change set to a document with the wrong length" while he edited his deck: an edit from outside
   // that came while the page loaded again went to the new page twice.
@@ -361,7 +361,7 @@ journey("a deck that changes on disk and by an agent while the person types", ()
   test("while an agent edits the source the page stays editable and concurrent typing merges without reload", async () => {
     const loaded = await ed.frame<number>(`performance.timeOrigin`);
     await ed.openAgent();
-    // The agent's run: one edit, then a long thought. The person types while it runs and stops it below.
+    // The agent's run: one edit, then a long thought. The person types while it runs, and ends it below (a new conversation).
     await agentPlays(ed, [
       {
         tool: "edit",
@@ -379,8 +379,8 @@ journey("a deck that changes on disk and by an agent while the person types", ()
     await expect.poll(() => ed.disk(), { timeout: DISK_MS }).toContain("<h1>Third slide one two three now!?</h1>");
     expect(ed.disk()).toContain("<h2>From the agent.</h2>");
     expect(await ed.frame<number>(`performance.timeOrigin`), "no reload during agent source edit").toBe(loaded);
-    await ed.page.click("#agent-send.stop");
-    await until(async () => !(await working(ed)), 10_000, "the agent stops");
+    await ed.page.click("#agent-reset");
+    await until(async () => !(await working(ed)), 10_000, "the agent's turn ends");
   });
 
   test("a page's own edit (call_edit) by the agent doesn't lock: the page stays editable while the agent works", async () => {
@@ -397,7 +397,7 @@ journey("a deck that changes on disk and by an agent while the person types", ()
       { text: "Done.", delay: 12_000 },
     ]);
     await expect.poll(() => ed.textOf(".slide:nth-of-type(2) h1")).toBe("Middle slide");
-    // The agent still works (its button says Stop), and nothing is locked: the person types on.
+    // The agent still works, and nothing is locked: the person types on.
     expect(await working(ed)).toBe(true);
     expect(await lockNote(ed)).toBe("");
     await ed.clickEnd(TITLE);
@@ -406,8 +406,8 @@ journey("a deck that changes on disk and by an agent while the person types", ()
       .poll(() => ed.disk(), { timeout: DISK_MS })
       .toMatch(/<h1>Middle slide<\/h1>[\s\S]*<h1>Third slide one two three now!\?!<\/h1>/);
     expect(await working(ed)).toBe(true);
-    await ed.page.click("#agent-send.stop");
-    await until(async () => !(await working(ed)), 10_000, "the agent stops");
+    await ed.page.click("#agent-reset");
+    await until(async () => !(await working(ed)), 10_000, "the agent's turn ends");
   });
 });
 

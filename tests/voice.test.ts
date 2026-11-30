@@ -183,7 +183,7 @@ test("busy and asking states queue spoken prompts and auto-drain only when idle 
   expect(drained.effects).toEqual([{ t: "dispatch-prompt", text: "Add dark mode tokens" }]);
 });
 
-test("queue-send-now, queue-drop, conversation-reset, and Stop holdQueue work cleanly", () => {
+test("queue-send-now, queue-drop and conversation-reset work cleanly", () => {
   const { state: queued } = run(initialVoiceState(true), [
     [{ t: "toggle" }],
     [{ t: "rec-start" }],
@@ -202,17 +202,8 @@ test("queue-send-now, queue-drop, conversation-reset, and Stop holdQueue work cl
   ]);
   expect(queued.queue.map((q) => q.text)).toEqual(["First follow-up", "Second follow-up"]);
 
-  // Explicit Stop holds queue instead of draining.
-  const stopped = voiceStep(
-    queued,
-    { t: "agent-status", busy: false, asking: false, off: null, readingFiles: 0, files: 0, holdQueue: true },
-    11_000
-  );
-  expect(stopped.effects).toEqual([]);
-  expect(stopped.state.queue.length).toBe(2);
-
-  // Send now dispatches head immediately.
-  const sentNow = voiceStep(stopped.state, { t: "queue-send-now", id: stopped.state.queue[0].id }, 11_100);
+  // Send now dispatches head immediately, while the agent works: it steers the turn.
+  const sentNow = voiceStep(queued, { t: "queue-send-now", id: queued.queue[0].id }, 11_100);
   expect(sentNow.effects).toEqual([{ t: "dispatch-prompt", text: "First follow-up" }]);
   expect(sentNow.state.queue.map((q) => q.text)).toEqual(["Second follow-up"]);
 

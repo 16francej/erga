@@ -8,7 +8,7 @@
 //   POST /api/agent              { text, context, page? }: a message; context is the page note (the page open, what is
 //                                selected), page the editor's context for a feedback (the setting feedback_context)
 //   (each of them with ?doc=<the document's id> on a page of a document: that document's thread)
-//   POST /api/agent/abort|reset|model|approve|deny
+//   POST /api/agent/reset|model|approve|deny
 //   /api/agent/events            { type: "agent", ev } for this person's agent (a WebSocket)
 //   GET|DELETE /api/agent/conversation   the conversation, kept on the server (read on mount); a new one
 //
@@ -225,7 +225,6 @@ function hideHint() {
   hint.hidden = true;
   hint.classList.remove("sticky", "error");
 }
-let holdAfterStop = false;
 let voice: VoiceControl | null = null;
 let blocked: BlockedState = IDLE_BLOCKED;
 let conn: ConnectionState = IDLE_CONNECTION;
@@ -308,12 +307,11 @@ function renderBusy() {
   blocked = nextBlocked.state;
   if (nextBlocked.expand) window.ergaAgent?.show(true, { focus: false, persist: false });
   const disc = disconnectedReason();
-  const stop = !disc && busy && !input.value.trim() && !att.files.length && !att.reading;
-  const why = off ?? disc ?? (stop ? null : blocker());
-  send.textContent = stop ? "Stop" : "Send";
-  send.classList.toggle("stop", stop);
+  // The button is always Send, never Stop: a second click of a double-click meets an empty box, and does nothing. A
+  // message is the way to change what the agent does: it steers the turn that runs.
+  const why = off ?? disc ?? blocker();
   send.setAttribute("aria-disabled", String(!!why));
-  send.title = why ?? (stop ? "Stop the agent" : busy ? "Send (Enter); the agent will take it into account as it works" : "Send (Enter)");
+  send.title = why ?? (busy ? "Send (Enter); the agent will take it into account as it works" : "Send (Enter)");
   $("agent-fab").classList.toggle("busy", busy);
   input.placeholder = off ? "The agent is off" : disc ? disc : busy ? "Add to this turn…" : "Ask the agent…";
   // (Drawn again only when it changed: the key field below it keeps what's typed.)
@@ -324,9 +322,7 @@ function renderBusy() {
     }
     noKeyLinks();
   } else if (hint.dataset.off) hideHint();
-  const holdQueue = holdAfterStop && !busy;
-  if (holdQueue) holdAfterStop = false;
-  voice?.sync({ busy, asking, off: off ?? disc, readingFiles: att.reading, files: att.files.length, holdQueue });
+  voice?.sync({ busy, asking, off: off ?? disc, readingFiles: att.reading, files: att.files.length });
 }
 
 /**
@@ -439,7 +435,6 @@ function sendPrompt(text: string, clearInput = false): boolean {
     } else showHint(why ?? "Type a message to send it.");
     return false;
   }
-  holdAfterStop = false;
   if (clearInput) {
     voice?.manualSend();
     input.value = "";
@@ -514,10 +509,11 @@ input.addEventListener("input", () => {
 input.addEventListener("keydown", (e) => { if (e.key == "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendNow(); } });
 $("agent-form").addEventListener("submit", (e) => {
   e.preventDefault();
-  if (send.classList.contains("stop")) {
-    holdAfterStop = true;
-    call("/api/agent/abort", { method: "POST" });
-  } else sendNow();
+  sendNow();
+});
+// The second click of a double-click on Send does nothing: the first one sent the message, and the box is empty.
+send.addEventListener("click", (e) => {
+  if (e.detail > 1) e.preventDefault();
 });
 $("agent-reset").addEventListener("click", () => {
   if (disconnectedReason()) {

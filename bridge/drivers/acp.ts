@@ -22,6 +22,7 @@ import {
   type ModelOption,
   type OpenSessionOptions,
 } from "./stdio.ts";
+import { ACP_IDLE, acpTurnStep, type AcpTurn, type AcpTurnEffect, type AcpTurnEvent } from "./turn.ts";
 
 /** Synthetic choice id that approves the current prompt and auto-approves the rest of the session. */
 export const ALLOW_SESSION_CHOICE = "__erga_allow_session__";
@@ -59,6 +60,12 @@ interface PendingPermission {
   toolName: string;
   path: string | null;
   options: readonly AcpPermissionOption[];
+}
+
+/** One message from Erga, as ACP content blocks; `done`: its request is answered (or failed). */
+interface SentPrompt {
+  readonly blocks: Record<string, unknown>[];
+  readonly done: () => void;
 }
 
 interface AcpSessionResult {
@@ -120,6 +127,8 @@ class AcpHandle extends DriverEvents implements AgentHandle {
   private _model: string | null = null;
   private availableModes: string[] = [];
   private autoApproveSession = false;
+  /** The turn (./turn.ts): the prompts with the agent, and those that wait for the turn's end. */
+  private turn: AcpTurn<SentPrompt> = ACP_IDLE;
 
   constructor(
     private readonly proc: AgentProcess,
@@ -154,6 +163,9 @@ class AcpHandle extends DriverEvents implements AgentHandle {
   private markClosed(): void {
     if (this._closed) return;
     this._closed = true;
+    // The prompts that waited for the turn's end end with the session.
+    if (this.turn.at == "working") for (const p of this.turn.held) p.done();
+    this.turn = ACP_IDLE;
     for (const fn of [...this.closeListeners]) fn();
     this.closeListeners.clear();
   }
@@ -288,29 +300,55 @@ class AcpHandle extends DriverEvents implements AgentHandle {
       }
     }
     if (!blocks.length) return;
-    this.emit({ t: "busy", busy: true });
-    try {
-      await this.request("session/prompt", { sessionId: this._sessionId, prompt: blocks });
-    } catch (e) {
-      this.emit({ t: "error", text: e instanceof Error ? e.message : String(e) });
-    } finally {
-      for (const [id, t] of this.activeTools) {
-        if (t.name == "ask_question") this.emit({ t: "tool", id, name: t.name, path: t.path, status: "done" });
+    // A prompt that comes while the agent works steers the turn; the promise ends when the agent answered this one.
+    await new Promise<void>((done) => this.go({ on: "prompt", prompt: { blocks, done } }));
+  }
+
+  /** The turn takes an event (./turn.ts), and its effects happen here. */
+  private go(ev: AcpTurnEvent<SentPrompt>): void {
+    const [next, effects] = acpTurnStep(this.turn, ev);
+    this.turn = next;
+    for (const fx of effects) this.effect(fx);
+  }
+
+  private effect(fx: AcpTurnEffect<SentPrompt>): void {
+    switch (fx.do) {
+      case "send": {
+        const { prompt, alone } = fx;
+        void this.request("session/prompt", { sessionId: this._sessionId, prompt: prompt.blocks }).then(
+          () => this.answered(prompt, null, alone),
+          (e) => this.answered(prompt, e instanceof Error ? e.message : String(e), alone)
+        );
+        return;
       }
-      this.activeTools.clear();
-      this.emit({ t: "busy", busy: false });
-      this.emit({ t: "turn_done" });
+      case "busy":
+        if (!fx.busy) {
+          for (const [id, t] of this.activeTools) {
+            if (t.name == "ask_question") this.emit({ t: "tool", id, name: t.name, path: t.path, status: "done" });
+          }
+          this.activeTools.clear();
+        }
+        this.emit({ t: "busy", busy: fx.busy });
+        return;
+      case "held":
+        this.emit({ t: "held" });
+        return;
+      case "error":
+        this.emit({ t: "error", text: fx.text });
+        return;
+      case "settled":
+        fx.prompt.done();
+        return;
+      case "turn_done":
+        this.emit({ t: "turn_done" });
+        return;
     }
   }
 
-  async abort(): Promise<void> {
-    if (this._closed || !this._sessionId) return;
-    for (const [callId, perm] of this.permissions) {
-      this.write({ jsonrpc: "2.0", id: perm.rpcId, result: { outcome: { outcome: "cancelled" } } });
-      this.emit({ t: "tool", id: callId, name: perm.toolName, path: perm.path, status: "error", detail: "Canceled" });
-    }
-    this.permissions.clear();
-    this.write({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: this._sessionId } });
+  private answered(prompt: SentPrompt, error: string | null, alone: boolean): void {
+    // A session that closed has no turn to end: its prompts end with it.
+    if (this._closed) prompt.done();
+    else this.go({ on: "answered", prompt, error, alone });
   }
 
   async answer(callId: string, approve: boolean, choice?: string): Promise<boolean> {

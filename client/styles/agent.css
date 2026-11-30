@@ -153,7 +153,6 @@ body.layout-dragging, body.layout-dragging * { cursor: grabbing !important; user
 @media (prefers-reduced-motion: reduce) { .agent-field { transition: none; } }
 .agent-compose textarea:focus { border-color: color-mix(in srgb, var(--caret) 60%, var(--rule)); }
 .agent-send { flex: none; height: 38px; padding: 0 12px; border: 0; border-radius: 12px; background: var(--fg-strong); color: var(--bg); font: 600 13px var(--font-text); cursor: pointer; }
-.agent-send.stop { background: var(--code-bg); color: var(--fg); }
 .agent-send[aria-disabled="true"] { opacity: 0.4; cursor: not-allowed; }
 /* Attachments: the paperclip, the chips above the box, the panel lit up while files are dragged over it, and the chips in a sent message. */
 .agent-attach { flex: none; height: 38px; width: 34px; color: var(--soft); }

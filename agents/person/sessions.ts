@@ -703,13 +703,7 @@ export class PersonAgents {
     return emptyLog();
   }
 
-  async agentControl(
-    login: string,
-    doc: string | null,
-    op: "abort" | "reset" | "model" | "approve" | "deny",
-    model?: string,
-    choice?: string
-  ) {
+  async agentControl(login: string, doc: string | null, op: "reset" | "model" | "approve" | "deny", model?: string, choice?: string) {
     const scope = scopeOf(login, doc);
     if (op == "model") {
       const origin = this.originOf(login);
@@ -742,18 +736,6 @@ export class PersonAgents {
     const bState = this.bridgesOf(login);
     const active = activeBridge(bState, doc);
     if (active) {
-      if (op == "abort") {
-        const tid = bridgeThreadId(active, doc);
-        this.sendBridge(login, active.id, { type: "abort", doc });
-        const log = this.localLogOf(login, doc, active.id, tid);
-        if (log.busy) {
-          const ev: LogEvent = { t: "busy", busy: false };
-          reduce(log, ev);
-          this.saveLocalLog(login, doc, active.id, tid, log);
-          this.event({ type: "agent", thread: localThreadKey(active.id, tid), ev }, login, scope);
-        }
-        return { ok: true };
-      }
       if (op == "reset") {
         await this.clearConversation(login, doc);
         return { ok: true };
@@ -775,14 +757,9 @@ export class PersonAgents {
     const s = this.agents.get(scope);
     if (!s) {
       if (op == "reset") await this.clearConversation(login, doc);
-      if (op == "abort" && this.chats.running().some((r) => r.scope == scope)) {
-        this.chats.stop(scope);
-        this.event({ type: "agent", thread: EMBEDDED_THREAD, ev: { t: "busy", busy: false } }, login, scope);
-      }
-      return { ok: op == "abort" || op == "reset", reason: "the agent hasn't started" };
+      return { ok: op == "reset", reason: "the agent hasn't started" };
     }
-    if (op == "abort") s.agent.abort();
-    else if (op == "approve" || op == "deny") {
+    if (op == "approve" || op == "deny") {
       if (!s.agent.answer(model ?? "", op == "approve")) return { ok: false, reason: "that call no longer waits for your answer" };
     } else if (op == "reset") await this.clearConversation(login, doc);
     return { ok: true, ...modelState(s.agent) };

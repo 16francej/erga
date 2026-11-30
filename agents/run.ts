@@ -87,7 +87,7 @@ export interface LoopHooks {
   /** A tool call started (`about` its path) or ended. */
   toolStarted?(name: string, about: string | null): void;
   toolEnded?(): void;
-  /** A run started, or ended (done, stopped or failed): before the transcript says so. */
+  /** A run started, or ended (done or failed): before the transcript says so. */
   busy?(on: boolean): void;
   /** The model changed by itself: the one it was on can't be used now (its key went, or the admin turned it off). */
   modelChanged?(): void;
@@ -145,8 +145,6 @@ export interface AgentLoop {
    * `id` is the sending tab's id for it: the transcript's copy carries it.
    */
   prompt(text: string, context: string | null, files: Attachment[], id?: string): void;
-  /** Stop: the run ends after the tool call that runs now; the messages sent before it are never answered. */
-  abort(): void;
   /** The person's answer to the tool call `id` that waits for it (asking): run it, or not. False when no such call waits. */
   answer(id: string, approve: boolean): boolean;
   /** Forgets the conversation, once the run ended. */
@@ -170,8 +168,8 @@ export function toolMessage(id: string, name: string, out: ToolOutput, isFailure
  */
 export const MAX_STEPS = 100;
 
-/** A call that never began because the person stopped the run: what the model hears. */
-const NOT_RUN = "The user stopped the run before this call began. It did not run.";
+/** A call that never began, with no run to begin it (a restart found it so): what the model hears. */
+const NOT_RUN = "The run ended before this call began. It did not run.";
 
 /** A call the person did not approve, and the calls of its turn after it: what the model hears. */
 const DENIED = "The user did not approve this call. It did not run. Do not call it again unless they ask for it.";
@@ -280,8 +278,6 @@ export function startLoop(opts: LoopOptions): AgentLoop {
   let now: Turn = IDLE;
   /** Messages sent while a run goes on: the model has them at its next turn. */
   const steering: ChatMessage[] = [];
-  /** Messages sent after Stop, before the run ended: they start the next run. */
-  const held: ChatMessage[] = [];
   let run: Fiber.Fiber<void> | null = null;
   /** Who waits for a new conversation (`reset`). */
   const resets: (() => void)[] = [];
@@ -341,8 +337,8 @@ export function startLoop(opts: LoopOptions): AgentLoop {
   };
 
   /**
-   * Runs one tool call: marked as begun first, its arguments checked against its schema, its result kept. Stop never
-   * cuts it: what it changes lands before the run says it stopped, and the model hears its result.
+   * Runs one tool call: marked as begun first, its arguments checked against its schema, its result kept. A new
+   * conversation never cuts it: what it changes lands before the run ends.
    */
   const runCall = (call: { id: string; name: string; params: unknown }) =>
     Effect.gen(function* () {
@@ -507,15 +503,6 @@ export function startLoop(opts: LoopOptions): AgentLoop {
       if (!calls && !steering.length) return null;
     }
   }).pipe(
-    // Stopped: each call of the turn that never began gets a result, so the messages stay whole for the next run.
-    Effect.onInterrupt(() =>
-      Effect.sync(() => {
-        for (const call of open()) {
-          messages = [...messages, toolMessage(call.id, call.name, failure(NOT_RUN), true)];
-          toolEnded(call.id, call.name, failure("Stopped."), true);
-        }
-      })
-    ),
     Effect.onExit((exit) =>
       Effect.promise(async () => {
         run = null;
@@ -523,7 +510,7 @@ export function startLoop(opts: LoopOptions): AgentLoop {
         emit({ t: "busy", busy: false });
         await checkpoints.ended();
         const asking = Exit.isSuccess(exit) ? exit.value : null;
-        step({ e: "ended", steered: steering.length > 0, held: held.length > 0, ...(asking ? { asking } : {}) });
+        step({ e: "ended", steered: steering.length > 0, ...(asking ? { asking } : {}) });
       })
     ),
     Effect.asVoid
@@ -562,9 +549,6 @@ export function startLoop(opts: LoopOptions): AgentLoop {
       case "steer":
         if (message) steering.push(message);
         return;
-      case "hold":
-        if (message) held.push(message);
-        return;
       case "start":
         run = Effect.runFork(runLoop);
         return;
@@ -573,16 +557,6 @@ export function startLoop(opts: LoopOptions): AgentLoop {
         return;
       case "interrupt":
         if (run) Effect.runFork(Fiber.interrupt(run));
-        return;
-      case "settle":
-        for (const m of steering.splice(0)) {
-          messages = [...messages, m];
-          void checkpoints.took(m);
-        }
-        void checkpoints.ended();
-        return;
-      case "release":
-        steering.push(...held.splice(0));
         return;
       case "deny":
         for (const call of open()) {
@@ -594,7 +568,6 @@ export function startLoop(opts: LoopOptions): AgentLoop {
         return;
       case "clear": {
         steering.length = 0;
-        held.length = 0;
         paths.clear();
         messages = [];
         bound = null;
@@ -666,7 +639,6 @@ export function startLoop(opts: LoopOptions): AgentLoop {
       checkpoints.queue(message);
       step({ e: "prompt" }, message);
     },
-    abort: () => step({ e: "stop" }),
     answer(id, approve) {
       if (now.at != "asking" || now.id != id) return false;
       step({ e: approve ? "approve" : "deny", id });
@@ -693,8 +665,8 @@ export function startLoop(opts: LoopOptions): AgentLoop {
         if (cut) emit({ t: "error", text: CUT });
       } else {
         // The last turn's calls: a result kept is used, a call that began and didn't finish is not run again (the
-        // model hears that it stopped, and checks). A call that never began runs with the run; with no run (the
-        // person stopped it), it gets a result that says so.
+        // model hears that it stopped, and checks). A call that never began runs with the run; with no run, it gets
+        // a result that says so.
         for (const call of open()) {
           const known = state.calls[call.id];
           if (known?.result) messages = [...messages, known.result];
@@ -715,7 +687,7 @@ export function startLoop(opts: LoopOptions): AgentLoop {
         going = cut && !!end && (end.role != "assistant" || open().length > 0);
         await checkpoints.resumed(going, queued);
       }
-      step({ e: "resumed", going, steered: steering.length > 0, held: held.length > 0 });
+      step({ e: "resumed", going, steered: steering.length > 0 });
       // `step` changed `now`.
       const after: Turn = now as Turn;
       if (after.at != "running" && log.busy) emit({ t: "busy", busy: false });

@@ -75,8 +75,6 @@ export type VoiceEvent =
       readonly off: string | null;
       readonly readingFiles: number;
       readonly files: number;
-      /** True after an explicit Stop: keep queued items visible instead of draining at once. */
-      readonly holdQueue?: boolean;
     }
   | { readonly t: "queue-send-now"; readonly id: string }
   | { readonly t: "queue-drop"; readonly id: string }
@@ -511,7 +509,7 @@ export function voiceStep(
         readingFiles: ev.readingFiles,
         files: ev.files,
       };
-      if (!next.agentBusy && !next.agentAsking && !next.agentOff && next.readingFiles == 0 && next.queue.length > 0 && !ev.holdQueue) {
+      if (!next.agentBusy && !next.agentAsking && !next.agentOff && next.readingFiles == 0 && next.queue.length > 0) {
         const [head, ...rest] = next.queue;
         next = { ...next, queue: rest, agentBusy: true };
         effects.push({ t: "dispatch-prompt", text: head.text });
