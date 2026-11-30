@@ -156,15 +156,15 @@ function makeFakeServer(opts: {
         emit({ from: "sagent", to: "worker", proto: "http", op: "GET", path: p, status: 200, milestone: true });
         return new Response("# Erga\n", { headers: { "Content-Type": "text/markdown" } });
       }
-      if (req.method == "GET" && p == "/plugin/install.sh") {
+      if (req.method == "GET" && p == "/bridge/install.sh") {
         emit({ from: "sagent", to: "worker", proto: "http", op: "GET", path: p, status: 200, milestone: true });
         return new Response("#!/bin/sh\n");
       }
-      if (req.method == "GET" && p == "/plugin/bridge.json") {
+      if (req.method == "GET" && p == "/bridge/latest.json") {
         emit({ from: "sbridge", to: "worker", proto: "http", op: "GET", path: p, status: 200, milestone: true });
-        return Response.json({ version: opts.bundleVersion, sha256: bundleSha, url: "/plugin/bridge.js" });
+        return Response.json({ version: opts.bundleVersion, sha256: bundleSha });
       }
-      if (req.method == "GET" && p == "/plugin/bridge.js") {
+      if (req.method == "GET" && p == "/bridge/bridge.js") {
         emit({ from: "sbridge", to: "worker", proto: "http", op: "GET", path: p, status: 200, milestone: true });
         return new Response(new Uint8Array(opts.bundleBytes));
       }
@@ -340,9 +340,9 @@ async function runConnectScenario(authMode: "device" | "pkce"): Promise<TraceEve
     const { events } = await withTrace(async (emit) => {
       activeEmit = emit;
       await fetch(`${origin}/llms.txt`);
-      await fetch(`${origin}/plugin/install.sh`);
-      await fetch(`${origin}/plugin/bridge.json`);
-      await fetch(`${origin}/plugin/bridge.js`);
+      await fetch(`${origin}/bridge/install.sh`);
+      await fetch(`${origin}/bridge/latest.json`);
+      await fetch(`${origin}/bridge/bridge.js`);
       writePinnedOrigin(origin, home);
 
       if (authMode == "device") {

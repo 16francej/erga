@@ -366,13 +366,14 @@ Erga is a multiplayer HTML page editor. Pick how to connect:
 
 ## 1. Local bridge (recommended with shell access)
 Syncs files over Yjs and connects to Erga's chat pane over ACP + MCP.
-Install if \`erga-agent\` is missing:
-  curl -fsSL ${origin}/plugin/install.sh | sh
+Install if \`erga-bridge\` is missing:
+  curl -fsSL ${origin}/bridge/install.sh | sh
 Connect (Yjs sync + Erga chat pane):
-  erga-agent connect <document-url>
+  erga-bridge connect <document-url>
 Files only (Yjs sync, keep your terminal):
-  erga-agent open <document-url>
-Headless login: \`erga-agent login --device\`
+  erga-bridge open <document-url>
+Headless login: \`erga-bridge login --device\`
+Stdio MCP tools: \`erga-bridge mcp\`
 
 ## 2. Remote MCP (no shell)
 Streamable HTTP: ${origin}/mcp

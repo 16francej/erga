@@ -866,7 +866,6 @@ export class PersonAgents {
           type: "update",
           version: latest.version,
           sha256: latest.sha256,
-          url: "/plugin/bridge.js",
         });
       }
       return Promise.all(tasks).then(() => {});

@@ -1,36 +1,43 @@
 // Unit tests for bridge auto-updater:
 // - Pure updateStep state machine
-// - Pinned-origin security boundary (HTTPS required, cross-origin refused)
+// - Pinned-origin security boundary (HTTPS required)
 // - SHA-256 verification and atomic current/previous symlink swap
-// - 5-second crash rollback in the POSIX launcher shim (~/.erga/bin/erga-agent)
-// - Server /plugin/bridge.json, /plugin/bridge.js, /plugin/install.sh endpoints
+// - 5-second crash rollback in the POSIX launcher (~/.erga/bridge/erga-bridge)
+// - The server's installer (/bridge/install.sh), run for real against /bridge/latest.json and /bridge/bridge.js
 
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import * as Y from "yjs";
 import { saveToken } from "../bridge/core/auth.ts";
 import { daemonSocketPath } from "../bridge/core/daemon-io.ts";
 import {
+  bridgeDir,
   downloadAndSwap,
   markCurrentHealthy,
+  pinnedUrl,
   readPinnedOrigin,
-  resolvePinnedUrl,
-  runtimeDir,
   sha256Hex,
   updateStep,
-  writeLauncherShim,
   writePinnedOrigin,
 } from "../bridge/core/updater.ts";
 import { files, roomInfo } from "../document/model/content.ts";
 import { respond } from "../server/http.ts";
-import { serveBridgeBundle, serveBridgeInstaller, serveBridgeManifest, useAssets } from "../server/pages/index.ts";
+import { serveBridgeBundle, serveBridgeInstaller, serveBridgeLatest, useAssets } from "../server/pages/index.ts";
 import type { Platform } from "../server/platform.ts";
+import { launcherScript } from "../shared/bridge-install.ts";
 import { encodeStart } from "../shared/room-socket.ts";
 import { Decoder, Encoder, readSyncMessage, writeSyncStep1 } from "../shared/yjs-protocol.ts";
 
 const CLI = join(import.meta.dir, "..", "bridge", "core", "cli.ts");
+
+/** Writes the launcher where the installer puts it (~/.erga/bridge/erga-bridge). Its path. */
+function writeLauncher(home: string): string {
+  const path = join(bridgeDir(home), "erga-bridge");
+  writeFileSync(path, launcherScript(), { mode: 0o755 });
+  return path;
+}
 
 async function until(fn: () => boolean | Promise<boolean>, timeoutMs = 5_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -77,14 +84,14 @@ test("updateStep transitions cleanly across check, manifest, swapped, and fail",
   expect(c1.effects).toEqual([{ do: "fetch_manifest" }]);
 
   // Same version returns to idle with no download effect.
-  const same = updateStep(c1.state, { on: "manifest", manifest: { version: "v1", sha256: "abc", url: "/plugin/bridge.js" } });
+  const same = updateStep(c1.state, { on: "manifest", manifest: { version: "v1", sha256: "abc" } });
   expect(same.state).toEqual({ at: "idle", version: "v1" });
   expect(same.effects).toEqual([]);
 
   // Newer version starts download_and_swap.
-  const dl = updateStep(c1.state, { on: "manifest", manifest: { version: "v2", sha256: "def", url: "/plugin/bridge.js" } });
+  const dl = updateStep(c1.state, { on: "manifest", manifest: { version: "v2", sha256: "def" } });
   expect(dl.state.at).toBe("downloading");
-  expect(dl.effects).toEqual([{ do: "download_and_swap", manifest: { version: "v2", sha256: "def", url: "/plugin/bridge.js" } }]);
+  expect(dl.effects).toEqual([{ do: "download_and_swap", manifest: { version: "v2", sha256: "def" } }]);
 
   // Swapped while idle requests restart immediately.
   const done = updateStep(dl.state, { on: "swapped", nextVersion: "v2", bundlePath: "/tmp/bridge.js", busy: false });
@@ -103,14 +110,13 @@ test("updateStep transitions cleanly across check, manifest, swapped, and fail",
   expect(err.state).toEqual({ at: "error", version: "v1", message: "sha256 mismatch" });
 });
 
-test("resolvePinnedUrl enforces pinned HTTPS origin and refuses untrusted cross-origin URLs", () => {
-  expect(resolvePinnedUrl("https://erga.dev", "/plugin/bridge.js")).toBe("https://erga.dev/plugin/bridge.js");
-  expect(resolvePinnedUrl("http://127.0.0.1:4400", "/plugin/bridge.js")).toBe("http://127.0.0.1:4400/plugin/bridge.js");
-  expect(() => resolvePinnedUrl("http://erga.example", "/plugin/bridge.js")).toThrow(/non-HTTPS/i);
-  expect(() => resolvePinnedUrl("https://erga.dev", "https://evil.example/bridge.js")).toThrow(/untrusted origin/i);
+test("pinnedUrl names a path of the pinned server, and refuses a server that is not HTTPS (but this machine's own)", () => {
+  expect(pinnedUrl("https://erga.dev", "/bridge/bridge.js")).toBe("https://erga.dev/bridge/bridge.js");
+  expect(pinnedUrl("http://127.0.0.1:4400", "/bridge/bridge.js")).toBe("http://127.0.0.1:4400/bridge/bridge.js");
+  expect(() => pinnedUrl("http://erga.example", "/bridge/bridge.js")).toThrow(/non-HTTPS/i);
 });
 
-test("downloadAndSwap verifies SHA-256, flips symlinks, and POSIX shim rolls back a fast-crashing bundle", async () => {
+test("downloadAndSwap verifies SHA-256, flips symlinks, and the launcher rolls back a fast-crashing bundle", async () => {
   const goodV1 = new TextEncoder().encode('console.log("ok-v1:" + process.argv.slice(2).join(","));\n');
   const badV2 = new TextEncoder().encode('console.error("crash-v2"); process.exit(1);\n');
   const shaV1 = sha256Hex(goodV1);
@@ -122,7 +128,7 @@ test("downloadAndSwap verifies SHA-256, flips symlinks, and POSIX shim rolls bac
     port: 0,
     fetch(req) {
       const p = new URL(req.url).pathname;
-      if (p == "/plugin/bridge.js") return new Response(new Uint8Array(served));
+      if (p == "/bridge/bridge.js") return new Response(new Uint8Array(served));
       return new Response("not found", { status: 404 });
     },
   });
@@ -131,19 +137,18 @@ test("downloadAndSwap verifies SHA-256, flips symlinks, and POSIX shim rolls bac
   const origin = `http://127.0.0.1:${server.port}`;
 
   try {
+    expect(readPinnedOrigin(home)).toBe(null);
     writePinnedOrigin(origin, home);
     expect(readPinnedOrigin(home)).toBe(origin);
 
     // Bad SHA-256 must be rejected without touching current symlink.
-    await expect(downloadAndSwap(origin, { version: "v1", sha256: "0000000000000000", url: "/plugin/bridge.js" }, home)).rejects.toThrow(
-      /SHA-256 mismatch/
-    );
+    await expect(downloadAndSwap(origin, { version: "v1", sha256: "0000000000000000" }, home)).rejects.toThrow(/SHA-256 mismatch/);
 
-    // Valid v1 installs and runs cleanly through the launcher shim.
-    const r1 = await downloadAndSwap(origin, { version: "v1", sha256: shaV1, url: "/plugin/bridge.js" }, home);
+    // Valid v1 installs and runs cleanly through the launcher.
+    const r1 = await downloadAndSwap(origin, { version: "v1", sha256: shaV1 }, home);
     expect(readFileSync(r1.bundlePath, "utf8")).toContain("ok-v1");
     markCurrentHealthy(home);
-    const shim = writeLauncherShim(home);
+    const shim = writeLauncher(home);
 
     const run1 = Bun.spawnSync([shim, "hello"], {
       env: { ...process.env, ERGA_HOME: home, ERGA_BUN_BIN: process.execPath },
@@ -153,11 +158,11 @@ test("downloadAndSwap verifies SHA-256, flips symlinks, and POSIX shim rolls bac
     expect(run1.exitCode).toBe(0);
     expect(run1.stdout.toString().trim()).toBe("ok-v1:hello");
 
-    // Upgrade to crashing v2: shim catches exit != 0 in <5 s without .healthy, rolls back to v1, and re-execs!
+    // Upgrade to crashing v2: the launcher catches exit != 0 in <5 s without .healthy, rolls back to v1, and re-execs!
     served = badV2;
-    await downloadAndSwap(origin, { version: "v2", sha256: shaV2, url: "/plugin/bridge.js" }, home);
-    expect(readlinkSync(join(runtimeDir(home), "current"))).toContain("v2");
-    expect(readlinkSync(join(runtimeDir(home), "previous"))).toContain("v1");
+    await downloadAndSwap(origin, { version: "v2", sha256: shaV2 }, home);
+    expect(readlinkSync(join(bridgeDir(home), "current"))).toContain("v2");
+    expect(readlinkSync(join(bridgeDir(home), "previous"))).toContain("v1");
 
     const run2 = Bun.spawnSync([shim, "after-rollback"], {
       env: { ...process.env, ERGA_HOME: home, ERGA_BUN_BIN: process.execPath },
@@ -166,68 +171,99 @@ test("downloadAndSwap verifies SHA-256, flips symlinks, and POSIX shim rolls bac
     });
     expect(run2.exitCode).toBe(0);
     expect(run2.stdout.toString().trim()).toBe("ok-v1:after-rollback");
-    expect(readlinkSync(join(runtimeDir(home), "current"))).toContain("v1");
+    expect(readlinkSync(join(bridgeDir(home), "current"))).toContain("v1");
   } finally {
     server.stop(true);
     rmSync(home, { recursive: true, force: true });
   }
 });
 
-test("server /plugin/bridge.json, /plugin/bridge.js, and /plugin/install.sh serve the built bridge bundle", async () => {
-  const bundleText = 'console.log("erga-bridge-test");\n';
-  const bundleSha = sha256Hex(new TextEncoder().encode(bundleText));
-  const files: Record<string, string> = { "/_erga/bridge-abc1234567.js": bundleText };
-  const fakePlatform = {
-    assets: async (req: Request) => {
-      const hit = files[new URL(req.url).pathname];
-      return hit != null ? new Response(hit) : new Response("not found", { status: 404 });
-    },
+test("the server's installer installs the bridge: the program, its launcher, the server it updates from, and the command on PATH", async () => {
+  const bundleText = 'console.log("bridge-test:" + process.argv.slice(2).join(","));\n';
+  const sha256 = sha256Hex(new TextEncoder().encode(bundleText));
+  const platform = {
+    assets: async (req: Request) =>
+      new URL(req.url).pathname == "/_erga/bridge-abc1234567.js" ? new Response(bundleText) : new Response("not found", { status: 404 }),
   } as unknown as Platform;
-
-  useAssets({
-    files: { "page.js": "/_erga/main-1.js", "style.css": "/_erga/style-1.css" },
-    deps: {},
-    frame: [],
-    integrity: {},
-    fonts: { css: "", preload: "", page: "" },
-    bridge: {
-      file: "/_erga/bridge-abc1234567.js",
-      version: "abc1234567",
-      sha256: bundleSha,
-      size: bundleText.length,
+  const bridge = { file: "/_erga/bridge-abc1234567.js", version: "abc1234567", sha256, size: bundleText.length };
+  const assets = (b: typeof bridge) =>
+    useAssets({
+      files: { "page.js": "/_erga/main-1.js", "style.css": "/_erga/style-1.css" },
+      deps: {},
+      frame: [],
+      integrity: {},
+      fonts: { css: "", preload: "", page: "" },
+      bridge: b,
+    });
+  const routes = {
+    "/bridge/install.sh": serveBridgeInstaller,
+    "/bridge/latest.json": serveBridgeLatest,
+    "/bridge/bridge.js": serveBridgeBundle,
+  };
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      const route = routes[new URL(req.url).pathname as keyof typeof routes];
+      return route ? respond(route, req, platform) : new Response("not found", { status: 404 });
     },
   });
+  const origin = `http://127.0.0.1:${server.port}`;
+  // A person's home folder, with nothing in it: the installer writes only there.
+  const userHome = mkdtempSync(join(tmpdir(), "erga-install-"));
+  const bin = join(userHome, ".local", "bin");
+  const tools = `${dirname(process.execPath)}:/usr/bin:/bin`;
+  const install = async (path: string, home = userHome) => {
+    const script = await (await fetch(`${origin}/bridge/install.sh`)).text();
+    // (Not spawnSync: the server that the script asks is in this process.)
+    const run = Bun.spawn(["sh", "-c", script], { env: { HOME: home, PATH: path }, stdout: "pipe", stderr: "pipe" });
+    const [out, err, code] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
+    return { code, out: out.trim().split("\n"), err: err.trim() };
+  };
 
   try {
-    const mRes = await respond(serveBridgeManifest, new Request("https://erga.example/plugin/bridge.json"), fakePlatform);
-    expect(mRes.status).toBe(200);
-    const manifest = (await mRes.json()) as Record<string, unknown>;
-    expect(manifest).toEqual({
-      version: "abc1234567",
-      sha256: bundleSha,
-      size: bundleText.length,
-      url: "/plugin/bridge.js",
-      asset: "/_erga/bridge-abc1234567.js",
+    assets(bridge);
+    expect(await (await fetch(`${origin}/bridge/latest.json`)).json()).toEqual({ version: "abc1234567", sha256, size: bundleText.length });
+
+    // ~/.local/bin is not on PATH: the installer says so, with the command's full path.
+    expect(await install(tools)).toEqual({
+      code: 0,
+      out: ["Installed erga-bridge abc1234567", `${bin} is not on your PATH. Run: ${bin}/erga-bridge connect <document-url>`],
+      err: "",
     });
+    const home = join(userHome, ".erga");
+    expect(readFileSync(join(bridgeDir(home), "versions", "abc1234567", "bridge.js"), "utf8")).toBe(bundleText);
+    expect(readlinkSync(join(bridgeDir(home), "current"))).toBe(join(bridgeDir(home), "versions", "abc1234567"));
+    expect(readFileSync(join(bridgeDir(home), "erga-bridge"), "utf8")).toBe(launcherScript());
+    expect(readlinkSync(join(bin, "erga-bridge"))).toBe(join(bridgeDir(home), "erga-bridge"));
+    expect(readPinnedOrigin(home)).toBe(origin);
 
-    const jsRes = await respond(serveBridgeBundle, new Request("https://erga.example/plugin/bridge.js"), fakePlatform);
-    expect(jsRes.status).toBe(200);
-    expect(jsRes.headers.get("x-erga-bridge-sha256")).toBe(bundleSha);
-    expect(await jsRes.text()).toBe(bundleText);
+    // With ~/.local/bin on PATH, the command runs the installed version by its name alone.
+    const ran = Bun.spawnSync(["sh", "-c", "erga-bridge hello"], { env: { HOME: userHome, PATH: `${bin}:${tools}` }, stdout: "pipe" });
+    expect(ran.stdout.toString().trim()).toBe("bridge-test:hello");
+    expect((await install(`${bin}:${tools}`)).out).toEqual(["Installed erga-bridge abc1234567", "Run: erga-bridge connect <document-url>"]);
 
-    const shRes = await respond(serveBridgeInstaller, new Request("https://erga.example/plugin/install.sh"), fakePlatform);
-    expect(shRes.status).toBe(200);
-    const sh = await shRes.text();
-    expect(sh).toContain("https://erga.example");
-    expect(sh).toContain("/plugin/bridge.json");
-    expect(sh).toContain("/plugin/bridge.js");
-    expect(sh).toContain("update.json");
+    // A download that is not the version the server names: nothing of it is installed.
+    assets({ ...bridge, version: "bad0000000", sha256: "0".repeat(64) });
+    const refused = await install(tools);
+    expect(refused.code).toBe(1);
+    expect(refused.err).toBe(`The download's SHA-256 is ${sha256}, not ${"0".repeat(64)}. Nothing was installed.`);
+    expect(existsSync(join(bridgeDir(home), "versions", "bad0000000", "bridge.js"))).toBe(false);
+    expect(readlinkSync(join(bridgeDir(home), "current"))).toBe(join(bridgeDir(home), "versions", "abc1234567"));
+
+    // A machine with no Bun: the installer stops before it writes anything.
+    const bare = mkdtempSync(join(tmpdir(), "erga-install-"));
+    const noBun = await install("/usr/bin:/bin", bare);
+    rmSync(bare, { recursive: true, force: true });
+    expect(noBun).toEqual({ code: 1, out: [""], err: "erga-bridge needs Bun. Install it (https://bun.sh), then run this again." });
   } finally {
     useAssets(null);
+    server.stop(true);
+    rmSync(userHome, { recursive: true, force: true });
   }
 });
 
-test("erga-agent connect starts daemon when stopped, replaces stale legacy daemon, and never returns ok without a connection", async () => {
+test("erga-bridge connect starts daemon when stopped, replaces stale legacy daemon, and never returns ok without a connection", async () => {
   const serverDoc = new Y.Doc();
   serverDoc.transact(() => {
     roomInfo(serverDoc).set("epoch", "ep-1");
@@ -294,7 +330,7 @@ test("erga-agent connect starts daemon when stopped, replaces stale legacy daemo
   let legacyServer: ReturnType<typeof Bun.serve> | null = null;
   try {
     // 1. When a stale legacy daemon returns `{"ok": true, "origin": ...}` without creating a connection,
-    //    `erga-agent connect` must replace it (when idle) and establish a real connection.
+    //    `erga-bridge connect` must replace it (when idle) and establish a real connection.
     const sock = daemonSocketPath(home);
     let legacyStopped = false;
     legacyServer = Bun.serve({
@@ -325,18 +361,18 @@ test("erga-agent connect starts daemon when stopped, replaces stale legacy daemo
     expect(replacedJson.sessionId).toBe("sess-connect-1");
     expect(replacedJson.docId).toBe("doc1");
 
-    // Stop the daemon and verify `erga-agent connect` starts it from `running: false`.
+    // Stop the daemon and verify `erga-bridge connect` starts it from `running: false`.
     expect((await runCli(["stop"])).code).toBe(0);
     await until(async () => JSON.parse((await runCli(["status"])).stdout).running === false);
 
-    // 2. When connecting fails (bridge WS rejects), `erga-agent connect` must exit non-zero and never return ok: true.
+    // 2. When connecting fails (bridge WS rejects), `erga-bridge connect` must exit non-zero and never return ok: true.
     rejectBridgeWs = true;
     const failed = await runCli(["connect", `${origin}/d/doc1`, "--acp", `${process.execPath} ${acpScript}`]);
     expect(failed.code).not.toBe(0);
     const failedJson = JSON.parse(failed.stdout) as Record<string, unknown>;
     expect(failedJson.ok).toBe(false);
 
-    // 3. With bridge WS healthy and daemon stopped, `erga-agent connect` starts the daemon and creates a connection.
+    // 3. With bridge WS healthy and daemon stopped, `erga-bridge connect` starts the daemon and creates a connection.
     expect((await runCli(["stop"])).code).toBe(0);
     await until(async () => JSON.parse((await runCli(["status"])).stdout).running === false);
     rejectBridgeWs = false;
@@ -352,7 +388,7 @@ test("erga-agent connect starts daemon when stopped, replaces stale legacy daemo
     expect(st.connections?.length).toBe(1);
 
     // 4. Even if a daemon refuses `/stop` and returns `{"ok": true, "origin": ...}` with no connection,
-    //    `erga-agent connect` must NEVER silently return ok: true.
+    //    `erga-bridge connect` must NEVER silently return ok: true.
     expect((await runCli(["stop"])).code).toBe(0);
     await until(async () => JSON.parse((await runCli(["status"])).stdout).running === false);
     legacyServer = Bun.serve({
@@ -380,7 +416,7 @@ test("erga-agent connect starts daemon when stopped, replaces stale legacy daemo
   }
 });
 
-test("erga-agent update restarts an idle running older daemon onto the new bundle version", async () => {
+test("erga-bridge update restarts an idle running older daemon onto the new bundle version", async () => {
   const [v1Bytes, v2Bytes] = await Promise.all([buildBridgeBundle("v1"), buildBridgeBundle("v2")]);
   const v1Sha = sha256Hex(v1Bytes);
   const v2Sha = sha256Hex(v2Bytes);
@@ -391,10 +427,8 @@ test("erga-agent update restarts an idle running older daemon onto the new bundl
     port: 0,
     fetch(req) {
       const p = new URL(req.url).pathname;
-      if (p == "/plugin/bridge.json") {
-        return Response.json({ version: served.version, sha256: served.sha256, size: served.bytes.length, url: "/plugin/bridge.js" });
-      }
-      if (p == "/plugin/bridge.js") return new Response(new Uint8Array(served.bytes));
+      if (p == "/bridge/latest.json") return Response.json({ version: served.version, sha256: served.sha256, size: served.bytes.length });
+      if (p == "/bridge/bridge.js") return new Response(new Uint8Array(served.bytes));
       return new Response("not found", { status: 404 });
     },
   });
@@ -412,11 +446,11 @@ test("erga-agent update restarts an idle running older daemon onto the new bundl
   let shim = "";
   try {
     writePinnedOrigin(origin, home);
-    await downloadAndSwap(origin, { version: "v1", sha256: v1Sha, url: "/plugin/bridge.js" }, home);
+    await downloadAndSwap(origin, { version: "v1", sha256: v1Sha }, home);
     markCurrentHealthy(home);
-    shim = writeLauncherShim(home);
+    shim = writeLauncher(home);
 
-    // Start v1 daemon in background via the real launcher shim (so process.argv[1] resolves into releases/v1).
+    // Start v1 daemon in background via the real launcher (so process.argv[1] resolves into versions/v1).
     const daemonProc = Bun.spawn([shim, "daemon", "--server", origin], { env, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
     daemonProc.unref();
     await until(async () => {
@@ -428,7 +462,7 @@ test("erga-agent update restarts an idle running older daemon onto the new bundl
     const before = JSON.parse((await runShim(shim, ["status"])).stdout) as { pid: number; version: string };
     expect(before.version).toBe("v1");
 
-    // Publish v2 on the server and run `erga-agent update`.
+    // Publish v2 on the server and run `erga-bridge update`.
     served = { version: "v2", sha256: v2Sha, bytes: v2Bytes };
     const upd = await runShim(shim, ["update"]);
     expect(upd.code).toBe(0);

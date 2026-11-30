@@ -1,5 +1,5 @@
-// Local daemon IO helpers: single Unix socket RPC (~/.erga/bridge.sock),
-// exclusive single-instance daemon lock (~/.erga/daemon.lock), safe owned-file
+// Local daemon IO helpers: single Unix socket RPC (~/.erga/state/bridge.sock),
+// exclusive single-instance daemon lock (~/.erga/state/daemon.lock), safe owned-file
 // cleanup, Erga document lookup, and copying local folders into a managed dir.
 
 import {
@@ -18,16 +18,16 @@ import {
 import { copyFile, mkdir, readdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { ignored } from "../../document/model/pages.ts";
-import { defaultOrigin, ergaFetch, ergaHome, normalizeOrigin } from "./auth.ts";
+import { defaultOrigin, ergaFetch, ergaHome, normalizeOrigin, stateDir } from "./auth.ts";
 
 /** Single local Unix socket for the Erga bridge daemon (mode 0600). */
 export function daemonSocketPath(home = ergaHome()): string {
-  return join(home, "bridge.sock");
+  return join(stateDir(home), "bridge.sock");
 }
 
 /** Exclusive single-instance lockfile for the Erga bridge daemon (mode 0600). */
 export function daemonLockPath(home = ergaHome()): string {
-  return join(home, "daemon.lock");
+  return join(stateDir(home), "daemon.lock");
 }
 
 export interface FileIdentity {
@@ -309,7 +309,7 @@ export async function copyIntoManaged(srcDir: string, dstDir: string, sub = ""):
   }
 }
 
-/** Sends one RPC request to the running local bridge daemon over ~/.erga/bridge.sock; null if not running. */
+/** Sends one RPC request to the running local bridge daemon over ~/.erga/state/bridge.sock; null if not running. */
 export async function daemonRpc<T = Record<string, unknown>>(
   path: string,
   body?: unknown,

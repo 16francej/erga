@@ -278,7 +278,7 @@ test("PersonAgents streams native chat events, isolates local threads, relays pe
     bridge.message(
       JSON.stringify({ type: "hello", id: "agy-1", agent: "antigravity", label: "Antigravity", version: "old111", doc: "doc1" })
     );
-    expect(toBridge[0]).toEqual({ type: "update", version: "new999", sha256: "deadbeef", url: "/plugin/bridge.js" });
+    expect(toBridge[0]).toEqual({ type: "update", version: "new999", sha256: "deadbeef" });
 
     bridge.message(JSON.stringify({ type: "bind", doc: "doc1", label: "Antigravity (repo)", sessionId: "conv-1" }));
     await until(() => tabMsgs.some((m) => m.type == "model" && m.thread == "local:agy-1:conv-1"));
@@ -546,7 +546,7 @@ test("ErgaDaemon connects ACP agents, defers updates during active turns, and re
       if (url.pathname == "/d/doc1/api/start") {
         return new Response(new Uint8Array(encodeStart({ type: "hello", epoch: "ep-1" }, Y.encodeStateAsUpdate(serverDoc))));
       }
-      if (url.pathname == "/plugin/bridge.js") return new Response(new Uint8Array(v2Bytes));
+      if (url.pathname == "/bridge/bridge.js") return new Response(new Uint8Array(v2Bytes));
       if (url.pathname == "/d/doc1/api/room" || url.pathname == "/api/agent/bridge") {
         if (srv.upgrade(req, { data: { path: url.pathname } })) return undefined;
       }
@@ -618,7 +618,7 @@ test("ErgaDaemon connects ACP agents, defers updates during active turns, and re
     bridgeWs!.send(JSON.stringify({ type: "prompt", doc: "doc1", text: "HOLD please", context: null }));
     await until(() => daemon.status().activeTurns == 1);
 
-    bridgeWs!.send(JSON.stringify({ type: "update", version: "v2", sha256: v2Sha, url: "/plugin/bridge.js" }));
+    bridgeWs!.send(JSON.stringify({ type: "update", version: "v2", sha256: v2Sha }));
     await until(() => daemon.status().updateState.at == "pending_restart");
     expect(restarts).toEqual([]);
 

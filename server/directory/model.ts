@@ -104,6 +104,7 @@ export const RESERVED = new Set([
   "setup",
   "tokens",
   "api",
+  "bridge",
   "fonts",
   "doc",
   "t",

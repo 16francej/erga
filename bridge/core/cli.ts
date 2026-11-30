@@ -1,21 +1,21 @@
 #!/usr/bin/env bun
-// Local Erga bridge CLI (`erga-agent`).
-// Talks to a single background daemon (~/.erga/bridge.sock) that mirrors Erga
+// Local Erga bridge CLI (`erga-bridge`).
+// Talks to a single background daemon (~/.erga/state/bridge.sock) that mirrors Erga
 // documents via YjsDiskSync and connects standalone ACP agents (Antigravity,
 // Claude Code, Codex, Pi, Gemini CLI, OpenCode, or custom `--acp "<cmd>"`) into
 // Erga's native embedded chat pane.
 //
 // Subcommands:
-//   erga-agent connect [doc-url] [--agent <preset>] [--acp "<cmd>"] [--cwd <dir>] [--resume <id>] [--model <id>] [--auto-approve] [--device] [--server <url>]
-//   erga-agent open    [doc-url] [--connect] [--agent <preset>] [--create] [--title <t>] [--from <dir>] [--server <url>]
-//   erga-agent unmount <doc-id> [--server <url>]
-//   erga-agent agents
-//   erga-agent status
-//   erga-agent update  [--check]
-//   erga-agent login   [server-url] [--device|--local] [--no-open]
-//   erga-agent mcp     [--server <url>]
-//   erga-agent daemon  [--server <url>]
-//   erga-agent stop
+//   erga-bridge connect [doc-url] [--agent <preset>] [--acp "<cmd>"] [--cwd <dir>] [--resume <id>] [--model <id>] [--auto-approve] [--device] [--server <url>]
+//   erga-bridge open    [doc-url] [--connect] [--agent <preset>] [--create] [--title <t>] [--from <dir>] [--server <url>]
+//   erga-bridge unmount <doc-id> [--server <url>]
+//   erga-bridge agents
+//   erga-bridge status
+//   erga-bridge update  [--check]
+//   erga-bridge login   [server-url] [--device|--local] [--no-open]
+//   erga-bridge mcp     [--server <url>]
+//   erga-bridge daemon  [--server <url>]
+//   erga-bridge stop
 
 import { existsSync, realpathSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
@@ -24,7 +24,7 @@ import { defaultOrigin, ergaHome, login, normalizeOrigin } from "./auth.ts";
 import { ErgaDaemon } from "./daemon.ts";
 import { daemonRpc, daemonSocketPath, isPidAlive, parseDocumentRef, readDaemonLock } from "./daemon-io.ts";
 import { runMcpServer } from "./mcp-server.ts";
-import { BRIDGE_VERSION, downloadAndSwap, fetchUpdateManifest, readPinnedOrigin, runtimeDir, writePinnedOrigin } from "./updater.ts";
+import { BRIDGE_VERSION, bridgeDir, downloadAndSwap, fetchUpdateManifest, readPinnedOrigin } from "./updater.ts";
 
 const CLIENT_NAME = "Erga Bridge";
 
@@ -55,21 +55,16 @@ function realOrResolve(p: string): string {
   }
 }
 
-/** Command to launch the installed runtime release (`current`), or null if not installed. */
+/** The installed bridge's launcher (~/.erga/bridge/erga-bridge, which starts `current`), or null if not installed. */
 export function installedCommand(home = ergaHome()): { command: string; prefix: string[] } | null {
-  const shim = join(home, "bin", "erga-agent");
-  const cur = join(runtimeDir(home), "current", "bridge.js");
-  if (existsSync(shim) && existsSync(cur)) return { command: shim, prefix: [] };
-  if (existsSync(cur)) return { command: process.execPath, prefix: [cur] };
-  return null;
+  const launcher = join(bridgeDir(home), "erga-bridge");
+  return existsSync(launcher) && existsSync(join(bridgeDir(home), "current", "bridge.js")) ? { command: launcher, prefix: [] } : null;
 }
 
-/** Resolves how to re-invoke this process (works via `bun cli.ts`, installed runtime shim/current, or compiled binary). */
+/** Resolves how to re-invoke this process: the installed launcher when it runs an installed version, else `bun cli.ts`. */
 export function selfCommand(home = ergaHome()): { command: string; prefix: string[] } {
   const script = process.argv[1];
-  const compiled = !script || script.startsWith("/$bunfs/") || script == process.execPath;
-  if (compiled) return { command: process.execPath, prefix: [] };
-  const relRoot = `${realOrResolve(join(runtimeDir(home), "releases"))}${sep}`;
+  const relRoot = `${realOrResolve(join(bridgeDir(home), "versions"))}${sep}`;
   if (realOrResolve(script).startsWith(relRoot)) {
     const installed = installedCommand(home);
     if (installed) return installed;
@@ -184,7 +179,7 @@ async function waitForDaemonVersion(targetVersion: string, prevPid?: number, tim
 async function restartDaemonToCurrent(server: string, self: { command: string; prefix: string[] }): Promise<DaemonStatus> {
   const cur = await daemonRpc<DaemonStatus>("/status", undefined, 1_500);
   if (cur?.ok && !(await stopRunningDaemon(cur.pid))) {
-    throw new Error(`Could not stop running bridge daemon (pid ${cur.pid ?? "unknown"}). Run \`erga-agent stop\` and retry.`);
+    throw new Error(`Could not stop running bridge daemon (pid ${cur.pid ?? "unknown"}). Run \`erga-bridge stop\` and retry.`);
   }
   return await spawnDaemon(installedCommand() ?? self, server);
 }
@@ -200,19 +195,19 @@ async function main(): Promise<void> {
   }
 
   if (cmd == "help" || flags.help) {
-    console.log(`erga-agent (${BRIDGE_VERSION}) — chat-native Erga bridge (ACP + MCP + Yjs)
+    console.log(`erga-bridge (${BRIDGE_VERSION}) — chat-native Erga bridge (ACP + MCP + Yjs)
 
 Usage:
-  erga-agent connect [doc-url] [--agent <name>] [--acp "<cmd>"] [--cwd <dir>] [--resume <id>] [--model <id>] [--auto-approve] [--device]
-  erga-agent open    [doc-url] [--connect] [--agent <name>] [--create] [--title <t>] [--from <dir>]
-  erga-agent unmount <doc-id>
-  erga-agent agents
-  erga-agent status
-  erga-agent update  [--check]
-  erga-agent login   [server-url] [--device|--local] [--no-open]
-  erga-agent mcp     [--server <url>]
-  erga-agent daemon  [--server <url>]
-  erga-agent stop`);
+  erga-bridge connect [doc-url] [--agent <name>] [--acp "<cmd>"] [--cwd <dir>] [--resume <id>] [--model <id>] [--auto-approve] [--device]
+  erga-bridge open    [doc-url] [--connect] [--agent <name>] [--create] [--title <t>] [--from <dir>]
+  erga-bridge unmount <doc-id>
+  erga-bridge agents
+  erga-bridge status
+  erga-bridge update  [--check]
+  erga-bridge login   [server-url] [--device|--local] [--no-open]
+  erga-bridge mcp     [--server <url>]
+  erga-bridge daemon  [--server <url>]
+  erga-bridge stop`);
     return;
   }
 
@@ -222,7 +217,6 @@ Usage:
     const target = pos[0] ? normalizeOrigin(pos[0]) : server;
     const modeChoice = flags.device ? "device" : flags.local ? "local" : "auto";
     await login(target, CLIENT_NAME, { log, mode: modeChoice, ...(flags["no-open"] ? { open: false } : {}) });
-    if (!readPinnedOrigin()) writePinnedOrigin(target);
     console.log(`Signed in to ${target}.`);
     return;
   }
@@ -280,10 +274,7 @@ Usage:
   if (cmd == "connect") {
     const docArg = pos[0];
     const targetOrigin = docArg ? parseDocumentRef(docArg, server).origin : server;
-    if (flags.device) {
-      await login(targetOrigin, CLIENT_NAME, { log, mode: "device", ...(flags["no-open"] ? { open: false } : {}) });
-      if (!readPinnedOrigin()) writePinnedOrigin(targetOrigin);
-    }
+    if (flags.device) await login(targetOrigin, CLIENT_NAME, { log, mode: "device", ...(flags["no-open"] ? { open: false } : {}) });
     const req = {
       origin: targetOrigin,
       ...(docArg ? { document: parseDocumentRef(docArg, targetOrigin).ref } : {}),
@@ -321,7 +312,7 @@ Usage:
         JSON.stringify(
           {
             ok: false,
-            error: "Local Erga bridge daemon did not establish an agent connection. Run `erga-agent stop` and retry.",
+            error: "Local Erga bridge daemon did not establish an agent connection. Run `erga-bridge stop` and retry.",
             response: res,
           },
           null,
@@ -381,7 +372,7 @@ Usage:
 
   if (cmd == "unmount") {
     const docId = pos[0];
-    if (!docId) throw new Error("Provide a document id to unmount (from `erga-agent status`).");
+    if (!docId) throw new Error("Provide a document id to unmount (from `erga-bridge status`).");
     const body = typeof flags.server == "string" ? { origin: server, docId } : { docId };
     const res = await daemonRpc<{ ok?: boolean }>("/unmount", body, 5_000);
     console.log(JSON.stringify(res ?? { ok: false }, null, 2));
@@ -430,7 +421,10 @@ Usage:
     }
 
     const pinned = readPinnedOrigin();
-    if (!pinned) throw new Error("No pinned update origin in ~/.erga/update.json. Install via /plugin/install.sh or sign in first.");
+    if (!pinned)
+      throw new Error(
+        `This bridge has no server to update from (~/.erga/bridge/origin). Install it: curl -fsSL ${server}/bridge/install.sh | sh`
+      );
     const manifest = await fetchUpdateManifest(pinned);
     const currentVer = before?.ok && typeof before.version == "string" ? before.version : BRIDGE_VERSION;
     if (checkOnly || manifest.version == currentVer) {
@@ -474,7 +468,7 @@ Usage:
     return;
   }
 
-  throw new Error(`Unknown command "${cmd}". Run "erga-agent help".`);
+  throw new Error(`Unknown command "${cmd}". Run "erga-bridge help".`);
 }
 
 if (import.meta.main) {

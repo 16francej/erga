@@ -464,7 +464,7 @@ describe("behind Cloudflare Access", () => {
       "/oauth/device_authorization",
       "/mcp",
       "/llms.txt",
-      "/plugin",
+      "/bridge",
     ]);
     const form = {
       method: "POST",
@@ -483,12 +483,12 @@ describe("behind Cloudflare Access", () => {
       await open("/llms.txt", { headers: { authorization: "Bearer a.forged.token" } }),
     ]).toEqual([401, 200, 200, 400, 400, 401, 401, 401, 401]);
     expect(upstream.seen.length).toBe(before);
-    // POST /oauth/device_authorization and GET /llms.txt + /plugin/* pass through as nobody so cold agents can discover and install the bridge.
+    // POST /oauth/device_authorization and GET /llms.txt + /bridge/* pass through as nobody so cold agents can discover and install the bridge.
     expect((await whoOf(await handle(new Request(`https://${SHELL}/oauth/device_authorization`, { method: "POST" }), mount))).who).toEqual({
       kind: "none",
     });
     expect((await whoOf(await handle(new Request(`https://${SHELL}/llms.txt`), mount))).who).toEqual({ kind: "none" });
-    expect((await whoOf(await handle(new Request(`https://${SHELL}/plugin/install.sh`), mount))).who).toEqual({ kind: "none" });
+    expect((await whoOf(await handle(new Request(`https://${SHELL}/bridge/install.sh`), mount))).who).toEqual({ kind: "none" });
   });
 });
 

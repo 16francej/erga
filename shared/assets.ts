@@ -36,7 +36,7 @@ export interface AssetManifest {
    * /erga/<path> (server/pages/shared.ts), and which agents read as the document /erga/shared.
    */
   shared?: Record<string, SharedPart>;
-  /** Built local bridge JS bundle served at /plugin/bridge.js and /plugin/bridge.json. */
+  /** The local bridge, built with the release: served at /bridge/bridge.js, named by /bridge/latest.json. */
   bridge?: {
     file: string;
     version: string;

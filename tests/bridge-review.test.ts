@@ -6,15 +6,15 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import * as Y from "yjs";
 import type { ChatSql } from "../agents/chat-store.ts";
 import { activeBridge, bridgeStep, EMPTY_BRIDGES, panelOptions } from "../agents/person/bridge.ts";
 import { PersonAgents } from "../agents/person/sessions.ts";
-import { defaultOrigin, login, saveToken } from "../bridge/core/auth.ts";
+import { defaultOrigin, login, saveToken, stateDir } from "../bridge/core/auth.ts";
 import { ErgaBridgeClient } from "../bridge/core/bridge-client.ts";
 import { ErgaDaemon } from "../bridge/core/daemon.ts";
-import { daemonRpc, daemonSocketPath } from "../bridge/core/daemon-io.ts";
+import { daemonLockPath, daemonRpc, daemonSocketPath } from "../bridge/core/daemon-io.ts";
 import { YjsDiskSync } from "../bridge/core/yjs-sync.ts";
 import { assets, files, roomInfo } from "../document/model/content.ts";
 import { digest } from "../document/room/room.ts";
@@ -420,6 +420,7 @@ test("ErgaDaemon deduplicates concurrent mounts and restricts bridge.sock permis
     await daemon.start();
     daemon.startSocket();
     expect(statSync(home).mode & 0o777).toBe(0o700);
+    expect(statSync(stateDir(home)).mode & 0o777).toBe(0o700);
     expect(statSync(daemonSocketPath(home)).mode & 0o777).toBe(0o600);
 
     const [a, b] = await Promise.all([
@@ -548,7 +549,7 @@ test("concurrent daemon startups enforce a single instance and reclaim stale dea
     winner.kill("SIGTERM");
     expect(await winner.exited).toBe(0);
     expect(existsSync(sock)).toBe(false);
-    const lockPath = join(home, "daemon.lock");
+    const lockPath = daemonLockPath(home);
     expect(existsSync(lockPath)).toBe(false);
 
     // 4. Write a stale lock referencing a guaranteed-dead PID, then race 2 daemons to reclaim it.
@@ -592,7 +593,7 @@ test("concurrent daemon startups enforce a single instance and reclaim stale dea
 test("exiting older daemon does not unlink a newer daemon's live bridge.sock or daemon.lock", async () => {
   const home = mkdtempSync("/tmp/erga-daemon-safe-stop-");
   const sock = daemonSocketPath(home);
-  const lockPath = join(home, "daemon.lock");
+  const lockPath = daemonLockPath(home);
   const env = { ...process.env, ERGA_HOME: home, ERGA_TOKEN: "" };
 
   const older = Bun.spawn([process.execPath, BRIDGE_CLI, "daemon"], { env, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
@@ -606,7 +607,7 @@ test("exiting older daemon does not unlink a newer daemon's live bridge.sock or 
     });
 
     // Replace bridge.sock and daemon.lock with a newer live server's socket and lockfile.
-    const tmpNewSock = join(home, ".newer.sock");
+    const tmpNewSock = join(dirname(sock), ".newer.sock");
     newerServer = Bun.serve({
       unix: tmpNewSock,
       fetch(req) {
@@ -636,7 +637,7 @@ test("exiting older daemon does not unlink a newer daemon's live bridge.sock or 
     rmSync(lockPath, { force: true });
 
     expect(d1.startSocket()).toBe(true);
-    const tmpSecond = join(home, ".second.sock");
+    const tmpSecond = join(dirname(sock), ".second.sock");
     newerServer = Bun.serve({
       unix: tmpSecond,
       fetch() {

@@ -91,7 +91,7 @@ export type FromBridge =
  * `reset`: start a fresh conversation on `doc`.
  * `answer`: the user's Approve/Deny answer to a pending permission/question card `id`.
  * `model`: optional model change inside the local agent.
- * `update`: tells the bridge daemon a newer verified release bundle is available on this server.
+ * `update`: tells the bridge daemon that this server has a newer version of it (at /bridge/bridge.js).
  */
 export type ToBridge =
   | {
@@ -127,5 +127,4 @@ export type ToBridge =
       type: "update";
       version: string;
       sha256: string;
-      url: string;
     };

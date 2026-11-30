@@ -82,9 +82,9 @@ export const GATE_OPEN_PATHS: readonly string[] = [
   DEVICE_AUTH,
   DEVICE_POLL,
   "/llms.txt",
-  "/plugin/install.sh",
-  "/plugin/bridge.json",
-  "/plugin/bridge.js",
+  "/bridge/install.sh",
+  "/bridge/latest.json",
+  "/bridge/bridge.js",
 ];
 
 const GATE_ALL_ROUTES: readonly { method: string; path: string }[] = [

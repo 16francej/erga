@@ -1,14 +1,14 @@
 // Bridge auto-updater: pure turn-safe state machine (`updateStep`) + thin IO owner.
-// Security invariant: only downloads updates from the single pinned install
-// origin recorded in ~/.erga/update.json (HTTPS required except localhost),
-// verifies SHA-256 before atomically flipping ~/.erga/runtime/current, and
-// pairs with a 5-second crash-rollback POSIX launcher shim (~/.erga/bin/erga-agent).
+// Security invariant: it downloads an update only from the one server that the
+// installer recorded in ~/.erga/bridge/origin (HTTPS required except localhost),
+// and verifies its SHA-256 before it atomically flips ~/.erga/bridge/current. The
+// launcher (shared/bridge-install.ts) goes back to `previous` when a new version
+// stops in its first 5 seconds.
 // Turn safety: if any ACP turn is active when a verified bundle swaps, enters
 // `pending_restart` and restarts only once `turn_idle` arrives.
 
 import { createHash } from "node:crypto";
 import {
-  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -20,16 +20,17 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { BRIDGE_BUNDLE, BRIDGE_LATEST } from "../../shared/bridge-install.ts";
 import { ergaHome, normalizeOrigin } from "./auth.ts";
 
 /** Current bridge version stamped into the bundle at build time (or "dev" when run from source). */
 export const BRIDGE_VERSION: string =
   typeof process != "undefined" && process.env.ERGA_BRIDGE_VERSION ? process.env.ERGA_BRIDGE_VERSION : "dev";
 
+/** The newest version on the server: what /bridge/latest.json and the server's update offer say. */
 export interface UpdateManifest {
   readonly version: string;
   readonly sha256: string;
-  readonly url: string;
 }
 
 export type UpdateState =
@@ -94,55 +95,37 @@ export function updateStep(state: UpdateState, ev: UpdateEvent): { state: Update
   }
 }
 
-export interface UpdateConfig {
-  origin: string;
+/** ~/.erga/bridge: the program. Only the installer and this updater write here. */
+export function bridgeDir(home = ergaHome()): string {
+  return join(home, "bridge");
 }
 
-export function updateConfigPath(home = ergaHome()): string {
-  return join(home, "update.json");
-}
+const originPath = (home: string) => join(bridgeDir(home), "origin");
 
-export function runtimeDir(home = ergaHome()): string {
-  return join(home, "runtime");
-}
-
-/** Reads the single pinned update origin from ~/.erga/update.json; null when not configured. */
+/** The one server this install updates from (~/.erga/bridge/origin, which the installer writes); null: not installed. */
 export function readPinnedOrigin(home = ergaHome()): string | null {
-  const p = updateConfigPath(home);
-  if (!existsSync(p)) return null;
   try {
-    const parsed = JSON.parse(readFileSync(p, "utf8")) as Partial<UpdateConfig>;
-    return typeof parsed.origin == "string" && parsed.origin ? normalizeOrigin(parsed.origin) : null;
+    return normalizeOrigin(readFileSync(originPath(home), "utf8").trim());
   } catch {
     return null;
   }
 }
 
-/** Records the pinned update origin in ~/.erga/update.json (mode 0600). */
+/** Records the server this install updates from, as the installer does. */
 export function writePinnedOrigin(origin: string, home = ergaHome()): void {
-  const p = updateConfigPath(home);
-  mkdirSync(dirname(p), { recursive: true, mode: 0o700 });
-  const tmp = `${p}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify({ origin: normalizeOrigin(origin) }, null, 2) + "\n", { mode: 0o600 });
-  renameSync(tmp, p);
+  mkdirSync(bridgeDir(home), { recursive: true, mode: 0o700 });
+  writeFileSync(originPath(home), `${normalizeOrigin(origin)}\n`);
 }
 
 const isLocalHost = (host: string) => host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]";
 
-/**
- * Resolves `url` strictly against `pinnedOrigin`. Refuses cross-origin URLs and
- * refuses non-HTTPS origins except loopback addresses for local development/tests.
- */
-export function resolvePinnedUrl(pinnedOrigin: string, rawUrl: string): string {
+/** `path` on the pinned server. Refuses a server that is not HTTPS, except this machine's own (development, tests). */
+export function pinnedUrl(pinnedOrigin: string, path: string): string {
   const pinned = new URL(pinnedOrigin);
   if (pinned.protocol != "https:" && !isLocalHost(pinned.hostname)) {
     throw new Error(`Refusing non-HTTPS update origin "${pinned.origin}".`);
   }
-  const resolved = new URL(rawUrl, pinned.origin);
-  if (resolved.origin != pinned.origin) {
-    throw new Error(`Refusing update from untrusted origin "${resolved.origin}" (pinned: "${pinned.origin}").`);
-  }
-  return resolved.toString();
+  return pinned.origin + path;
 }
 
 export function sha256Hex(bytes: Uint8Array): string {
@@ -160,15 +143,14 @@ function atomicSymlink(target: string, linkPath: string): void {
 
 /** Fetches the latest bridge manifest from `pinnedOrigin`. */
 export async function fetchUpdateManifest(pinnedOrigin: string): Promise<UpdateManifest> {
-  const url = resolvePinnedUrl(pinnedOrigin, "/plugin/bridge.json");
-  const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+  const res = await fetch(pinnedUrl(pinnedOrigin, BRIDGE_LATEST), { signal: AbortSignal.timeout(10_000) });
   if (!res.ok) throw new Error(`Update manifest failed (${res.status})`);
   const data = (await res.json()) as Partial<UpdateManifest>;
-  if (!data.version || !data.sha256 || !data.url) throw new Error("Incomplete bridge update manifest.");
-  return { version: data.version, sha256: data.sha256, url: data.url };
+  if (!data.version || !data.sha256) throw new Error("Incomplete bridge update manifest.");
+  return { version: data.version, sha256: data.sha256 };
 }
 
-/** Downloads `manifest.url` from `pinnedOrigin`, verifies SHA-256, and flips `previous`/`current` symlinks. */
+/** Downloads the bridge from `pinnedOrigin`, verifies SHA-256 against `manifest`, and flips `previous`/`current` symlinks. */
 export async function downloadAndSwap(
   pinnedOrigin: string,
   manifest: UpdateManifest,
@@ -176,8 +158,7 @@ export async function downloadAndSwap(
 ): Promise<{ version: string; bundlePath: string }> {
   const safeVer = manifest.version.replace(/[^a-zA-Z0-9._-]+/g, "_");
   if (!safeVer) throw new Error("Invalid bridge update version.");
-  const url = resolvePinnedUrl(pinnedOrigin, manifest.url);
-  const res = await fetch(url, { signal: AbortSignal.timeout(20_000) });
+  const res = await fetch(pinnedUrl(pinnedOrigin, BRIDGE_BUNDLE), { signal: AbortSignal.timeout(20_000) });
   if (!res.ok) throw new Error(`Bridge download failed (${res.status})`);
   const bytes = new Uint8Array(await res.arrayBuffer());
   const actual = sha256Hex(bytes);
@@ -185,12 +166,12 @@ export async function downloadAndSwap(
     throw new Error(`SHA-256 mismatch for bridge ${safeVer}: expected ${manifest.sha256}, got ${actual}.`);
   }
 
-  const rt = runtimeDir(home);
-  const relDir = join(rt, "releases", safeVer);
+  const rt = bridgeDir(home);
+  const relDir = join(rt, "versions", safeVer);
   mkdirSync(relDir, { recursive: true, mode: 0o700 });
   const bundlePath = join(relDir, "bridge.js");
   const tmpFile = `${bundlePath}.${process.pid}.tmp`;
-  writeFileSync(tmpFile, bytes, { mode: 0o755 });
+  writeFileSync(tmpFile, bytes);
   renameSync(tmpFile, bundlePath);
 
   const currentLink = join(rt, "current");
@@ -210,55 +191,11 @@ export async function downloadAndSwap(
 
 /** Marks the currently running installed release healthy (suppresses rollback after startup succeeds). */
 export function markCurrentHealthy(home = ergaHome()): void {
-  const cur = join(runtimeDir(home), "current");
+  const cur = join(bridgeDir(home), "current");
   if (!existsSync(cur)) return;
   try {
     writeFileSync(join(cur, ".healthy"), `${Date.now()}\n`);
   } catch {
     /* ignore */
   }
-}
-
-/**
- * Minimal POSIX launcher shim installed at ~/.erga/bin/erga-agent.
- * Executes ~/.erga/runtime/current/bridge.js via bun; if a newly swapped
- * bundle crashes within 5 seconds before writing .healthy, rolls `current`
- * back to `previous` and re-executes once.
- */
-export function launcherShimScript(): string {
-  return `#!/bin/sh
-set -eu
-HOME_DIR="\${ERGA_HOME:-\$HOME/.erga}"
-RT="\$HOME_DIR/runtime"
-CUR="\$RT/current"
-PREV="\$RT/previous"
-BUN_BIN="\${ERGA_BUN_BIN:-\$(command -v bun 2>/dev/null || echo "\$HOME/.bun/bin/bun")}"
-if [ ! -x "\$BUN_BIN" ]; then
-  echo "erga-agent requires Bun (https://bun.sh)" >&2
-  exit 1
-fi
-START=\$(date +%s)
-set +e
-"\$BUN_BIN" "\$CUR/bridge.js" "\$@"
-CODE=\$?
-set -e
-ELAPSED=\$(( \$(date +%s) - START ))
-if [ "\$CODE" -ne 0 ] && [ "\$ELAPSED" -lt 5 ] && [ ! -f "\$CUR/.healthy" ] && [ -e "\$PREV/bridge.js" ]; then
-  TARGET=\$(readlink "\$PREV" || echo "\$PREV")
-  ln -sfn "\$TARGET" "\$CUR"
-  exec "\$BUN_BIN" "\$CUR/bridge.js" "\$@"
-fi
-exit "\$CODE"
-`;
-}
-
-/** Installs the launcher shim into ~/.erga/bin/erga-agent (mode 0755). */
-export function writeLauncherShim(home = ergaHome()): string {
-  const binPath = join(home, "bin", "erga-agent");
-  mkdirSync(dirname(binPath), { recursive: true, mode: 0o700 });
-  const tmp = `${binPath}.${process.pid}.tmp`;
-  writeFileSync(tmp, launcherShimScript(), { mode: 0o755 });
-  chmodSync(tmp, 0o755);
-  renameSync(tmp, binPath);
-  return binPath;
 }

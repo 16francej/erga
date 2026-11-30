@@ -1,4 +1,4 @@
-// Tests for the MCP proxy (`erga-agent mcp`) and CLI unmount (`erga-agent unmount`).
+// Tests for the MCP proxy (`erga-bridge mcp`) and CLI unmount (`erga-bridge unmount`).
 
 import { expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
@@ -65,7 +65,7 @@ function makeMcpClient(args: string[], env: Record<string, string>) {
   };
 }
 
-test("erga-agent mcp proxies remote Erga tools without duplicate local tools or permission hacks", async () => {
+test("erga-bridge mcp proxies remote Erga tools without duplicate local tools or permission hacks", async () => {
   const remoteTools = [
     { name: "documents", description: "Manage documents", inputSchema: { type: "object", properties: {} } },
     { name: "page", description: "Inspect live page", inputSchema: { type: "object", properties: {} } },
@@ -106,7 +106,7 @@ test("erga-agent mcp proxies remote Erga tools without duplicate local tools or 
     const init = (await client.rpc("initialize", { protocolVersion: "2025-06-18" })) as {
       result?: { instructions?: string };
     };
-    expect(init.result?.instructions).toContain("erga-agent open");
+    expect(init.result?.instructions).toContain("erga-bridge open");
 
     const beforeAuth = (await client.rpc("tools/list")) as { result?: { tools?: Array<{ name: string }> } };
     expect((beforeAuth.result?.tools ?? []).map((t) => t.name)).toEqual(["erga_api"]);
@@ -135,7 +135,7 @@ test("erga-agent mcp proxies remote Erga tools without duplicate local tools or 
   }
 });
 
-test("erga-agent mcp dispatches stdio requests concurrently so a slow tool call does not block ping", async () => {
+test("erga-bridge mcp dispatches stdio requests concurrently so a slow tool call does not block ping", async () => {
   let releaseTool!: () => void;
   const toolGate = new Promise<void>((r) => (releaseTool = r));
   let toolStarted!: () => void;
@@ -193,7 +193,7 @@ test("erga-agent mcp dispatches stdio requests concurrently so a slow tool call 
   }
 });
 
-test("erga-agent unmount closes a mounted document over bridge.sock without requiring --server", async () => {
+test("erga-bridge unmount closes a mounted document over bridge.sock without requiring --server", async () => {
   const serverDoc = new Y.Doc();
   serverDoc.transact(() => {
     roomInfo(serverDoc).set("epoch", "ep-1");

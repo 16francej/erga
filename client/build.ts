@@ -291,7 +291,7 @@ async function build(): Promise<void> {
   // the shell, which live.ts compares with the server's.)
   files["editor.html"] = put(`editor-${hashOf(enc(editor))}.html`, enc(editor));
 
-  // Local bridge bundle (~200 KB JS, served at /plugin/bridge.js + /plugin/bridge.json for <200 ms self-updates).
+  // The local bridge: one JavaScript file, served at /bridge/bridge.js and named by /bridge/latest.json (server/pages/bridge.ts).
   const bridgeSrcHash = (() => {
     const h = new Bun.CryptoHasher("sha256");
     for (const dir of ["bridge/core", "bridge/drivers"]) {

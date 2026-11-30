@@ -1,4 +1,4 @@
-// Local Erga bridge daemon (~/.erga/bridge.sock): a single lightweight process
+// Local Erga bridge daemon (~/.erga/state/bridge.sock): a single lightweight process
 // managing shared YjsDiskSync document mirrors (~/.erga/docs/...) and standalone
 // ACP agent sessions connected to Erga's native embedded chat pane.
 //
@@ -6,8 +6,8 @@
 // 1. Mount Erga documents locally via YjsDiskSync (shared across all agents).
 // 2. Spawn and bridge any standalone ACP agent (Antigravity, Claude Code, Codex,
 //    Pi, Gemini CLI, OpenCode, or custom `--acp "<cmd>"`) over /api/agent/bridge.
-// 3. Inject `erga-agent mcp` into every ACP session via standard `mcpServers`.
-// 4. Persist active mounts & ACP sessions in ~/.erga/bindings.json (mode 0600)
+// 3. Inject `erga-bridge mcp` into every ACP session via standard `mcpServers`.
+// 4. Persist active mounts & ACP sessions in ~/.erga/state/bindings.json (mode 0600)
 //    so turn-safe <200 ms self-updates restart at idle and resume sessions via
 //    `session/load` / `session/resume` with `reconnect: true`.
 
@@ -26,6 +26,7 @@ import {
   getAccessToken,
   normalizeOrigin,
   startDeviceLogin,
+  stateDir,
   waitForDeviceLogin,
   type PendingDeviceAuth,
 } from "./auth.ts";
@@ -260,7 +261,7 @@ export class ErgaDaemon {
   }
 
   private bindingsPath(): string {
-    return join(this.home, "bindings.json");
+    return join(stateDir(this.home), "bindings.json");
   }
 
   /** Acquires the exclusive single-instance daemon lock for `ERGA_HOME` (idempotent per instance). */
@@ -281,16 +282,19 @@ export class ErgaDaemon {
     return true;
   }
 
-  /** Starts the local Unix socket RPC server (~/.erga/bridge.sock, mode 0600); false if another daemon holds the lock. */
+  /** Starts the local Unix socket RPC server (~/.erga/state/bridge.sock, mode 0600); false if another daemon holds the lock. */
   startSocket(): boolean {
     if (!this.acquireLock()) return false;
     if (this.server) return true;
     const sock = daemonSocketPath(this.home);
     mkdirSync(dirname(sock), { recursive: true, mode: 0o700 });
-    try {
-      chmodSync(dirname(sock), 0o700);
-    } catch {
-      /* best effort */
+    // Only this user reads the bridge's folder: it holds the sign-ins, and the documents' copies.
+    for (const dir of [this.home, dirname(sock)]) {
+      try {
+        chmodSync(dir, 0o700);
+      } catch {
+        /* best effort */
+      }
     }
     // Bind a private temp socket path, chmod 0600, then atomically rename into place so
     // Bun's internal server.stop() unlink can never unlink another daemon's live bridge.sock.
@@ -486,7 +490,7 @@ export class ErgaDaemon {
     const tok = await getAccessToken(origin, CLIENT_NAME, { interactive: !req.nonBlockingAuth, log: this.log });
     if (!tok) {
       if (req.nonBlockingAuth) return await this.beginNonBlockingAuth(origin);
-      throw new Error(`Not signed in to ${origin}. Run erga-agent login.`);
+      throw new Error(`Not signed in to ${origin}. Run erga-bridge login.`);
     }
 
     const mount = req.document ? await this.ensureMount(origin, req.document, { interactive: !req.nonBlockingAuth }) : undefined;
@@ -632,7 +636,7 @@ export class ErgaDaemon {
     if (!conn) return;
 
     if (msg.type == "update") {
-      await this.applyUpdateOffer({ version: msg.version, sha256: msg.sha256, url: msg.url });
+      await this.applyUpdateOffer({ version: msg.version, sha256: msg.sha256 });
       return;
     }
 

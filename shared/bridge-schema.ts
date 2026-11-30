@@ -95,7 +95,6 @@ const ToBridgeSchema = Schema.fromJsonString(
       type: Schema.Literal("update"),
       version: Schema.String,
       sha256: Schema.String,
-      url: Schema.String,
     }),
   ])
 );

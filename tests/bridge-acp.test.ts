@@ -126,7 +126,7 @@ test("ACP driver handles initialize, mcpServers, streaming, permission choices, 
     const driver = createAcpDriver({ id: "fake", label: "Fake ACP", command: process.execPath, args: [loadScript] });
     const handle = await driver.open({
       cwd: dir,
-      mcpServers: [{ name: "erga", command: "erga-agent", args: ["mcp"] }],
+      mcpServers: [{ name: "erga", command: "erga-bridge", args: ["mcp"] }],
     });
     expect(handle.sessionId).toBe("sess-1:erga");
     expect(handle.model).toBe("m1");

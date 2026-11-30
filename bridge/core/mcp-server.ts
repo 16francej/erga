@@ -1,7 +1,8 @@
-// Stdio MCP proxy for Erga's remote API (`<origin>/mcp`).
-// Reuses the shared OAuth token store (bridge/core/auth.ts) so users sign in
-// once for both local Yjs sync (`erga-agent open`) and remote Erga tools
-// (`page`, `documents`, `read`, `edit`, `settings`, `people`, `skill`).
+// `erga-bridge mcp`: a stdio MCP server that forwards to the Erga server's own MCP (`<origin>/mcp`). It holds no
+// tool's logic: tools/list and tools/call go to the server as they are, so the server's tools (agents/tools.ts) are the
+// only ones. What it adds: the bridge's sign-in (bridge/core/auth.ts), so a person signs in once for the local file
+// sync (`erga-bridge open`) and for the tools, and a few lines of instructions about the local bridge. Before the
+// sign-in it can't read the server's list: then it shows one tool, erga_api, which signs in and passes any call on.
 
 import { homedir } from "node:os";
 import { cachedToken, defaultOrigin, ergaFetch, getAccessToken, normalizeOrigin } from "./auth.ts";
@@ -36,7 +37,7 @@ const FALLBACK_API_TOOL: McpToolDef = {
 };
 
 const LOCAL_INSTRUCTIONS = `Erga local bridge is active (ACP + MCP + Yjs).
-- Run \`erga-agent connect <url>\` to mount a live Yjs room clone and connect a standalone agent into Erga's native chat pane, or \`erga-agent open <url>\` (or \`erga-agent open --create --title "<title>"\`) for live Yjs file sync while staying in your own terminal.
+- Run \`erga-bridge connect <url>\` to mount a live Yjs room clone and connect a standalone agent into Erga's native chat pane, or \`erga-bridge open <url>\` (or \`erga-bridge open --create --title "<title>"\`) for live Yjs file sync while staying in your own terminal.
 - If a command returns needsAuth: true, show the user the verificationUriComplete link and userCode so they can approve in any browser, then retry once they confirm.
 - Edit the mounted document's files directly on disk using your native file tools: every edit syncs live via Yjs CRDT with 3-way rebase.
 - Use Erga's MCP tools (page, documents, read, edit, settings, people) for live page screenshots/console (view_page, page_log, page_input, open_page), page API calls (call_edit), comments, version history, publishing, and sharing.`;

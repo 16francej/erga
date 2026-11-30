@@ -1,6 +1,6 @@
 // OAuth 2.1 + PKCE + Dynamic Client Registration against any Erga instance
 // (gate/core.ts, server/identity/authorize.ts). One shared token store
-// (~/.erga/auth.json, mode 0600) serves Yjs room sync, the local MCP proxy,
+// (~/.erga/state/auth.json, mode 0600) serves Yjs room sync, the local MCP proxy,
 // and the agent pane bridge so the user approves once per agent & server.
 
 import { createHash, randomBytes } from "node:crypto";
@@ -28,8 +28,13 @@ export function ergaHome(): string {
   return process.env.ERGA_HOME || DEFAULT_ERGA_DIR;
 }
 
+/** ~/.erga/state: what the running bridge remembers (sign-ins, open documents and sessions), its socket and its lock. */
+export function stateDir(home = ergaHome()): string {
+  return join(home, "state");
+}
+
 function authPath(): string {
-  return join(ergaHome(), "auth.json");
+  return join(stateDir(), "auth.json");
 }
 
 function tokenKey(origin: string, clientName: string): string {
@@ -462,7 +467,7 @@ export async function ergaFetch(
 ): Promise<Response> {
   const origin = normalizeOrigin(rawOrigin);
   const token = await getAccessToken(origin, clientName, opts);
-  if (!token) throw new Error(`Not signed in to ${origin}. Run erga-agent login or erga-agent open.`);
+  if (!token) throw new Error(`Not signed in to ${origin}. Run erga-bridge login or erga-bridge open.`);
   const go = (bearer: string) => {
     const headers = new Headers(init.headers);
     headers.set("Authorization", `Bearer ${bearer}`);

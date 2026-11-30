@@ -5,7 +5,7 @@
 // 2. Negative tests prove the harness catches every bug class audited in
 //    projects/chat-native-bridge/ (premature /llms.txt, unmounted clone write,
 //    wrong /oauth/device endpoint, fabricated R2 hop in view_page, silently
-//    omitted /api/start, overbroad /plugin/*, stale 12 h TTL, invalid bridge
+//    omitted /api/start, overbroad /bridge/*, stale 12 h TTL, invalid bridge
 //    frames, and proposal vs verified planned-tag enforcement).
 
 import { expect, test } from "bun:test";
@@ -112,7 +112,7 @@ test("L1 + L2 live gate() oracle catches POST /oauth/device and invalid openPath
       sbridge: { title: "Bridge", lifecycle: { states: ["installed"], initial: "installed" } },
       edge: {
         title: "Gate",
-        openPaths: ["/_edge/sign-in", "/oauth/token", "/oauth/device", "/plugin/*"],
+        openPaths: ["/_edge/sign-in", "/oauth/token", "/oauth/device", "/bridge/*"],
         constants: { shellCookieDays: 0.5 },
       },
       worker: { title: "Worker" },
@@ -145,7 +145,7 @@ test("L1 + L2 live gate() oracle catches POST /oauth/device and invalid openPath
   expect(res.ok).toBe(false);
   const codes = res.issues.map((i) => `${i.layer}:${i.code}`);
   expect(codes).toContain("L1:INVALID_OPEN_PATH"); // /oauth/device
-  expect(codes).toContain("L1:OVERBROAD_OPEN_PATH"); // /plugin/*
+  expect(codes).toContain("L1:OVERBROAD_OPEN_PATH"); // /bridge/*
   expect(codes).toContain("L1:MISSING_OPEN_PATH"); // omitted /oauth/register
   expect(codes).toContain("L1:CONSTANT_DRIFT"); // 12 h != 30 d
   expect(codes).toContain("L1:MISSING_ROUTE"); // POST /oauth/device

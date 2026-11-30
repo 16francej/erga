@@ -34,7 +34,7 @@ export { NEW_DOC_STYLE, newDocMenu, type Template, templateById, TEMPLATES } fro
 export { inlineCall, inlineScript, inlineStyle } from "./inline.ts";
 export { CLEAR_PATH, serveClear, serveWorker, WORKER_PATH } from "./worker.ts";
 export { SHARED_DOCUMENT, serveShared, sharedParts, sharedPathOf, sharedText } from "./shared.ts";
-export { serveBridgeBundle, serveBridgeInstaller, serveBridgeManifest } from "./plugin.ts";
+export { serveBridgeBundle, serveBridgeInstaller, serveBridgeLatest } from "./bridge.ts";
 export {
   asset,
   assetManifest,
