@@ -2,7 +2,7 @@
 // /ada/site, framed on its pages origin under its token.
 import { expect, test } from "bun:test";
 import { followMod } from "../client/common/app-keys";
-import { linkTarget, type Place } from "../client/common/link-target";
+import { editClick, linkTarget, type EditClick, type LinkTarget, type Place } from "../client/common/link-target";
 
 const FRAME = "https://abcd1234-ada.erga-pages.dev",
   PREFIX = "/t/tok.mac/",
@@ -80,4 +80,40 @@ test("followMod matches Cmd on Mac and Ctrl on non-Mac, ignoring Alt and wrong-p
   expect(followMod(m(false, true), false)).toBe(true);
   expect(followMod(m(true, false), false)).toBe(false);
   expect(followMod(m(false, true, true), false)).toBe(false);
+});
+
+test("editing, a ⌘-click follows a link in this tab; with Shift, the middle button, or to another site: a new tab", () => {
+  const page: LinkTarget = { kind: "page", path: "blog/", frame: `${FRAME}${PREFIX}blog/`, public: `${SHELL}/ada/site/blog` },
+    erga: LinkTarget = { kind: "erga", url: `${SHELL}/bob/notes` },
+    out: LinkTarget = { kind: "out", url: "https://example.com/" };
+  const click = (to: LinkTarget, c: Partial<EditClick> = {}) =>
+    editClick(to, { mod: false, shift: false, aux: false, text: true, target: "", own: false, mailto: false, ...c });
+  // In the text: a click and a Shift-click are the editor's, also on target="_blank".
+  for (const to of [page, erga, out]) {
+    expect(click(to)).toBeNull();
+    expect(click(to, { shift: true })).toBeNull();
+    expect(click(to, { target: "_blank" })).toBeNull();
+    expect(click(to, { mod: true, shift: true })).toBe("tab");
+    expect(click(to, { aux: true })).toBe("tab");
+  }
+  expect(click(page, { mod: true })).toBe("page");
+  expect(click(page, { mod: true, own: true })).toBe("page");
+  expect(click(page, { mod: true, target: "_blank" })).toBe("page");
+  expect(click(erga, { mod: true })).toBe("here");
+  expect(click(out, { mod: true })).toBe("tab");
+  expect(click({ kind: "file" }, { mod: true })).toBe("file");
+  expect(click({ kind: "none" }, { mod: true, mailto: true })).toBe("file");
+  expect(click({ kind: "none" }, { mod: true })).toBe("stay");
+  // Out of the text (a menu of the page): a click follows as before, and a ⌘-click as in the text.
+  const menu = (to: LinkTarget, c: Partial<EditClick> = {}) => click(to, { text: false, ...c });
+  expect(menu(page)).toBe("page");
+  expect(menu(page, { own: true })).toBeNull();
+  expect(menu(page, { shift: true })).toBe("tab");
+  expect(menu(page, { mod: true })).toBe("page");
+  expect(menu(erga)).toBe("tab");
+  expect(menu(erga, { target: "_self" })).toBe("here");
+  expect(menu(erga, { target: "other" })).toBeNull();
+  expect(menu(erga, { mod: true })).toBe("here");
+  expect(menu(out, { target: "_self" })).toBe("tab");
+  expect(menu({ kind: "file" }, { mod: true })).toBeNull();
 });

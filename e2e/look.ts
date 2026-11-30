@@ -50,6 +50,7 @@ Steps, one argument each, in order:
   click:<selector>     clicks at the end of the element's text (a CSS selector in the page)
   below:<selector>     clicks in the empty space below the element (a CSS selector in the page)
   triple:<selector>    clicks three times in the element's text: the browser selects its block
+  hover:<selector>     puts the pointer on the element's text, and gives a link's tooltip the time to show
   tap:<selector>       clicks a control of Erga's window around the page: tap:#btn-settings opens the settings
   bar:<selector>       clicks a control of the editor's own bar on the page (over a selection): bar:#type opens the type menu
   say:<text>           sends the text to the agent in its panel, and waits for the turn's end. The agent is the
@@ -450,7 +451,7 @@ try {
       )
       .catch(() => {});
   for (const step of args) {
-    const [, verb, rest] = /^(type|click|below|triple|tap|bar|shot|say|ask|wait|shows|open):([\s\S]*)$/.exec(step) ?? [];
+    const [, verb, rest] = /^(type|click|below|triple|hover|tap|bar|shot|say|ask|wait|shows|open):([\s\S]*)$/.exec(step) ?? [];
     if (verb == "type") await ed.type(rest);
     else if (step == "offline") {
       await page.context().setOffline(true);
@@ -505,6 +506,16 @@ try {
     } else if (verb == "triple") {
       const at = await ed.rectOf(rest, 0.3);
       await ed.click(at.x, at.y, { clickCount: 3 });
+    } else if (verb == "hover") {
+      const at = await ed.rectOf(rest, 0.3);
+      // (The page scrolled to the element, which takes a tooltip away: the pointer moves after that.)
+      await ed.frame(`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(null))))`);
+      await page.mouse.move(at.x - 3, at.y);
+      await page.mouse.move(at.x, at.y);
+      // (A link's tooltip shows after the pointer rests on it: up to a second for it.)
+      await ed.frame(
+        `new Promise((done) => { const t = document.querySelector("erga-controls")?.shadowRoot.getElementById("tip"), end = performance.now() + 1000; const look = () => (!t || !t.hidden || performance.now() > end ? done(null) : requestAnimationFrame(look)); look(); })`
+      );
     } else if (verb == "bar") {
       await barRests();
       await ed.clickIn("erga-controls", rest);

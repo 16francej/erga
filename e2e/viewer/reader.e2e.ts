@@ -91,7 +91,7 @@ journey("a reader opens a document with several pages", () => {
     expect([edit.parts.left.t, edit.parts.left.b, edit.parts.right.t, edit.parts.right.b]).toEqual([8, 50, 8, 50]);
   });
 
-  test("in the editor, a click on a link in the text puts the caret there; a ⌘-click opens the page's address in a new tab, and so does a link out of the document", async () => {
+  test("in the editor, a click on a link in the text puts the caret there; a ⌘-click opens the page in the editor, in this tab; with Shift, in a new tab, and so does a link out of the document", async () => {
     await ed.settle();
     // Plain click and Shift-click on an editable link (even with target="_blank") stay in the editor.
     await inDoc(page, `document.querySelector("p a").setAttribute("target", "_blank")`);
@@ -108,12 +108,29 @@ journey("a reader opens a document with several pages", () => {
     await expect.poll(cursor).toBe("text");
     await link("about us").click({ modifiers: ["Shift"] });
     expect(page.context().pages()).toHaveLength(1);
-    // Modifier-click follows the link in a new tab without clearing an existing selection.
+    // The pointer rests on the link: its tooltip, with the page's public address and the click that follows it.
+    const tip = () => ed.controls<string>(`C.getElementById("tip").hidden ? "" : C.getElementById("tip").textContent`);
+    // ⌘⇧-click follows the link in a new tab without clearing an existing selection.
     await ed.press("ControlOrMeta+a");
     const selBefore = await ed.frame<string>(`${F}.getSelection().toString()`);
     expect(selBefore.length).toBeGreaterThan(0);
-    expect(await opened(() => link("about us").click({ modifiers: ["ControlOrMeta"] }))).toBe(`${doc.address}/about`);
+    await pointerOnPage(page, 5, 300);
+    await link("about us").hover();
+    await expect.poll(tip).toMatch(new RegExp(`^${new URL(doc.address).host}/.*about(⌘|Ctrl)-click to open$`));
+    expect(await opened(() => link("about us").click({ modifiers: ["ControlOrMeta", "Shift"] }))).toBe(`${doc.address}/about`);
     expect(await ed.frame<string>(`${F}.getSelection().toString()`)).toBe(selBefore);
+    expect(await tip()).toBe("");
+    // ⌘-click: the page opens in the editor, in this tab; Back returns, in the editor too.
+    await link("about us").click({ modifiers: ["ControlOrMeta"] });
+    await expect
+      .poll(async () => `${await where(page)} ${await inDoc(page, `document.querySelector("h1").textContent`)}`)
+      .toBe(`${doc.path}/about?edit About us`);
+    expect(page.context().pages()).toHaveLength(1);
+    await page.evaluate(() => history.back());
+    await expect
+      .poll(async () => `${await where(page)} ${await inDoc(page, `document.querySelector("h1").textContent`)}`)
+      .toBe(`${doc.path}/blog?edit The blog`);
+    await ed.loaded();
     // Out of the document (/documents, and with the server's name): Erga's page, never in the frame.
     for (const name of ["Docs", "Full docs"]) expect(await opened(() => link(name).click()), name).toBe(`${s.root}/documents`);
     expect(`${await where(page)} ${await ed.textOf("h1")}`).toBe(`${doc.path}/blog?edit The blog`);

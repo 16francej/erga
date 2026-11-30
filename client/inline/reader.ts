@@ -22,7 +22,7 @@
 
 import { sourceDigest, type ReaderConfig } from "../../shared/page-html";
 import type { ToolAsk } from "../common/reader-api";
-import { linkTarget, placeOf } from "../common/link-target";
+import { editClick, linkTarget, placeOf } from "../common/link-target";
 import { BOTTOM_ROOM, TOP_ROOM, topRoom, type Seat } from "../common/top-room";
 import { readView, showView, viewOf, type View } from "../common/page-view";
 import { followMod, isAppShortcut, isMac } from "../common/app-keys";
@@ -611,8 +611,9 @@ export default function reader(C: ReaderConfig): void {
   // even when the link names it by its Erga address or says "_top". Out of the document: a new tab, unless the link
   // names its own target; "_self" takes the whole tab for an address of this Erga (another site: a new tab, always). A ⌘-, Ctrl- or Shift-click, or the middle button: a new tab, at
   // a page's public address (never the token's). The viewer opens new tabs and the whole tab, on the reader's click.
-  // Editing, a link in the text being edited isn't followed (but with a modifier, into a new tab), nor a place in the
-  // page (#id); another of the document's pages opens in the editor, as the viewer goes there (erga-open).
+  // Editing, a link in the text being edited isn't followed, nor a place in the page (#id), but with ⌘ (Ctrl): in this
+  // tab then, as a click in the viewer (with Shift too: a new tab). Another of the document's pages opens in the
+  // editor, as the viewer goes there (erga-open).
   function follow(e: MouseEvent) {
     if (e.defaultPrevented || e.altKey || e.button != (e.type == "auxclick" ? 1 : 0)) return;
     const target = e.target as Element | null;
@@ -629,31 +630,28 @@ export default function reader(C: ReaderConfig): void {
     const mod = followMod(e);
     const t = (a.getAttribute("target") || "").toLowerCase(),
       here = !t || t == "_self" || t == "_top" || t == "_parent";
+    // Editing: client/common/link-target.ts (editClick) says what each click does.
     if (editing()) {
-      const aux = e.type == "auxclick";
-      // In editable text, only ⌘-click (Mac), Ctrl-click (other), or middle-click follows a link: plain clicks
-      // (including on target="_blank" links) place the caret, and Shift-clicks extend selection.
-      if (a.isContentEditable) {
-        if (!mod && !aux) return;
-        e.preventDefault();
-        if (to.kind == "file" || (to.kind == "none" && /^mailto:/i.test(url.protocol))) {
-          window.open(url.href, "_blank", "noopener,noreferrer");
-          return;
-        }
-        if (to.kind == "none") return;
-        const out = to.kind == "page" ? to.public : to.url;
-        if (out) tell({ type: "erga-go", url: out, tab: "new" });
-        return;
-      }
-      if (to.kind == "none" || to.kind == "file") return;
-      const tab = aux || mod || e.shiftKey || t == "_blank";
-      if (!tab && (!here || a.getAttribute("href")!.charAt(0) == "#")) return;
+      const does = editClick(to, {
+        mod,
+        shift: e.shiftKey,
+        aux: e.type == "auxclick",
+        text: a.isContentEditable,
+        target: t,
+        own: a.getAttribute("href")!.charAt(0) == "#",
+        mailto: /^mailto:/i.test(url.protocol),
+      });
+      if (!does) return;
       e.preventDefault();
-      if (to.kind == "page" && !tab) tell({ type: "erga-open", path: to.path || "index.html" });
-      else {
-        const out = to.kind == "page" ? to.public : to.url;
-        if (out) tell({ type: "erga-go", url: out, tab: tab || !t ? "new" : undefined });
-      }
+      const out = to.kind == "page" ? to.public : to.kind == "erga" || to.kind == "out" ? to.url : null;
+      if (does == "file") window.open(url.href, "_blank", "noopener,noreferrer");
+      else if (does == "page" && to.kind == "page") {
+        // A place in this page: the frame goes there itself (the viewer's swap is for another page).
+        if (mod && url.hash && new URL(to.frame).pathname == location.pathname) {
+          if (location.hash == url.hash) document.getElementById(decodeURIComponent(url.hash.slice(1)))?.scrollIntoView();
+          else location.hash = url.hash;
+        } else tell({ type: "erga-open", path: to.path || "index.html" });
+      } else if (does != "stay" && out) tell({ type: "erga-go", url: out, tab: does == "tab" ? "new" : undefined });
       return;
     }
     if (to.kind == "none" || to.kind == "file") return;

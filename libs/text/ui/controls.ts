@@ -11,6 +11,8 @@
 // on-screen keyboard (the dock): above a selection there, the system's own menu and handles are in the way. It shows
 // while the text has the keys, for a caret too, and has what a phone's keyboard lacks: indent and outdent (Tab), undo
 // and redo, and a key that puts the keyboard away. The link bar still opens at the text.
+//
+// A mouse that rests on a link in the text gets the link's tooltip: its address, and the click that follows it.
 
 import type { InlineStyle } from "../api/source";
 import type { BlockType } from "../api/block-type";
@@ -20,6 +22,7 @@ import { linkTarget, type Place } from "../../../client/common/link-target";
 import { isMac } from "../../../client/common/app-keys";
 import { TOP_ROOM } from "../../../client/common/top-room";
 import { viewportVars } from "../../../client/common/viewport";
+import { ms } from "./timescale";
 
 /** What the controls ask of the editor on the page. */
 export interface ControlsPage {
@@ -98,6 +101,9 @@ svg.chev { width: 11px; height: 11px; color: var(--chrome); }
 @keyframes pane-in { from { opacity: 0; scale: 0.97; } }
 .fmt.appear { animation: appear 140ms ease both; }
 @keyframes appear { from { opacity: 0; } }
+.tip { max-width: 300px; padding: 6px 10px 7px; border-radius: 9px; font: 13px/1.3 var(--font); pointer-events: none; animation: appear 120ms ease both; }
+.tip span { display: block; white-space: nowrap; color: var(--link); }
+.tip span + span { margin-top: 2px; font-size: 11.5px; color: var(--soft); }
 .link { flex-direction: column; align-items: stretch; gap: 0; width: 300px; }
 .row { display: flex; align-items: center; gap: 2px; height: 32px; }
 .row + .row { border-top: 1px solid var(--rule); }
@@ -269,8 +275,15 @@ const HTML = `
     <button type="button" data-act="done" aria-label="Hide the keyboard">${svg(ICON.done)}</button>
   </div>
 </div>
+<div class="card tip" id="tip" role="tooltip" hidden><span></span><span>${isMac ? "⌘" : "Ctrl"}-click to open</span></div>
 <div class="card note" id="note" role="status" hidden></div>
 <button type="button" class="card pill" id="refresh-pill" hidden></button>`;
+
+/** How long a mouse rests on a link before its tooltip shows: a pointer that only crosses links shows none. */
+const LINK_TIP_MS = 600;
+/** A long address, cut in the middle: its site and its end stay. */
+const shortAddress = (url: string, max = 44) =>
+  url.length <= max ? url : `${url.slice(0, Math.ceil(max * 0.4))}…${url.slice(url.length - Math.floor(max * 0.6) + 1)}`;
 
 /** Events that stay in the controls: neither the page's own handlers nor the editor's see them. */
 export const KEPT = [
@@ -808,6 +821,58 @@ export function mountControls(
     applyFields();
   });
 
+  // ------------------------------------------------------------ the link's tooltip
+
+  // Under the link (the link bar is above the text), for a mouse only. The link that the caret is in has the link bar,
+  // which shows its address: no tooltip there. A key, a press or a scroll takes it away, until the pointer moves
+  // on a link again.
+  const tip = $("tip");
+  let tipLink: Element | null = null,
+    tipTimer = 0;
+  const tipOff = () => {
+    win.clearTimeout(tipTimer);
+    tip.hidden = true;
+  };
+  function showTip(a: HTMLAnchorElement, x: number, y: number) {
+    const go = a.isConnected && !pointerDown && !a.contains(win.getSelection()?.anchorNode ?? null) && openable(a.href);
+    if (!go) return;
+    // (A link over several lines: under the line that the pointer is on.)
+    const r = [...a.getClientRects()].find((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) ?? a.getBoundingClientRect();
+    const z = o.zoom();
+    unzoom();
+    tip.firstElementChild!.textContent = shortAddress(go.replace(/^https?:\/\//i, ""));
+    tip.hidden = false;
+    const w = tip.offsetWidth,
+      h = tip.offsetHeight,
+      under = r.bottom * z + 6;
+    tip.style.left = `${Math.max(8, Math.min(r.left * z, win.innerWidth * z - w - 8))}px`;
+    tip.style.top = `${under + h <= win.innerHeight * z - 8 ? under : r.top * z - h - 6}px`;
+  }
+  const tipMove = (e: Event) => {
+    const p = e as PointerEvent,
+      a = p.pointerType == "mouse" ? (p.target as Element).closest?.<HTMLAnchorElement>("a[href]") : null,
+      link = a?.isContentEditable ? a : null;
+    if (link == tipLink) return;
+    tipLink = link;
+    tipOff();
+    if (link) tipTimer = win.setTimeout(() => showTip(link, p.clientX, p.clientY), ms(LINK_TIP_MS));
+  };
+  const tipGone = () => {
+    tipLink = null;
+    tipOff();
+  };
+  const tipKey = (e: Event) => {
+    if (!["Meta", "Control", "Shift", "Alt"].includes((e as KeyboardEvent).key)) tipGone();
+  };
+  const tipWatched: [EventTarget, string, (e: Event) => void][] = [
+    [doc, "pointermove", tipMove],
+    [doc, "keydown", tipKey],
+    [doc, "scroll", tipGone],
+    [doc.documentElement, "pointerleave", tipGone],
+    [win, "blur", tipGone],
+  ];
+  for (const [t, type, f] of tipWatched) t.addEventListener(type, f, { capture: true, passive: true });
+
   // ------------------------------------------------------------ the refresh pill
 
   // A change the page can't show in place (a script, a stylesheet) waits while an agent works (frame.ts, refreshSoon):
@@ -864,6 +929,7 @@ export function mountControls(
       woke = true;
       pointerDown = true;
       linkDismissed = false;
+      tipOff();
       hide();
     },
     released() {
@@ -872,7 +938,9 @@ export function mountControls(
     },
     remove() {
       win.clearTimeout(noteTimer);
+      win.clearTimeout(tipTimer);
       for (const [t, type] of watched) t.removeEventListener(type, queue, true);
+      for (const [t, type, f] of tipWatched) t.removeEventListener(type, f, true);
       markLinked(false);
       host.remove();
     },

@@ -61,6 +61,34 @@ export function linkTarget(url: URL, p: Place): LinkTarget {
   return { kind: "erga", url: p.shell + url.pathname + tail };
 }
 
+/** A click on a link while editing: the keys held, the button, and the link (in the text being edited; its target; "#id" as written; mailto:). */
+export interface EditClick {
+  mod: boolean;
+  shift: boolean;
+  aux: boolean;
+  text: boolean;
+  target: string;
+  own: boolean;
+  mailto: boolean;
+}
+
+/**
+ * What a click on a link does while editing (client/inline/reader.ts). In the text, only a ⌘-click (Ctrl-click) or the
+ * middle button follows a link: a click puts the caret, a Shift-click selects. A ⌘-click follows it in this tab: another
+ * page of the document in the editor ("page"), an address on Erga in the whole tab ("here"). A new tab ("tab"): with
+ * Shift too, the middle button, and another site always. A file or mailto: opens as it is ("file"); "stay": the click is
+ * taken, and nothing opens; null: the click isn't the reader's.
+ */
+export function editClick(to: LinkTarget, c: EditClick): "page" | "here" | "tab" | "file" | "stay" | null {
+  if (c.text && !c.mod && !c.aux) return null;
+  if (to.kind == "file" || to.kind == "none") return c.text ? (to.kind == "file" || c.mailto ? "file" : "stay") : null;
+  const t = c.target,
+    tab = c.aux || (c.mod ? c.shift : c.shift || t == "_blank");
+  if (!tab && !c.mod && ((t && t != "_self" && t != "_top" && t != "_parent") || c.own)) return null;
+  if (to.kind == "page") return tab ? "tab" : "page";
+  return tab || to.kind == "out" || (!c.mod && !t) ? "tab" : "here";
+}
+
 function page(path: string, frame: string, p: Place, tail: string): LinkTarget {
   return { kind: "page", path, frame, public: p.address ? pageUrl(p.address, fileOf(path)) + publicTail(tail) : null };
 }
