@@ -12,6 +12,10 @@ import { expect, settle, until, type Server, type Tab } from "../helpers/fixture
 import { newToken } from "../helpers/new-token";
 import { answered, answers, paneOpen, say } from "./panel";
 
+/**
+ * With them, the panel's menu from its first state to its last: Connected agents with no agent, Connect an agent (which
+ * closes when the agent connects), an agent's Disconnect and a dropped agent's Remove, and a bridge that comes back.
+ */
 export async function runLocalBridgeChecks(tab: Tab, off: Server): Promise<void> {
   const ed = await openEditor(tab, off, "page");
   await ed.openAgent();
@@ -32,6 +36,41 @@ export async function runLocalBridgeChecks(tab: Tab, off: Server): Promise<void>
   expect(st.hidden).toBe(false);
   expect(st.hint).toBe(offHint);
   expect(await ed.eval<string>(`document.getElementById("agent-input").value`)).toBe("hello");
+
+  // The panel's menu, with no agent and no key: Connected agents, with Connect your agent… alone. It opens Connect an
+  // agent, in the middle of the page; the bridge's row has the installer's line and this document's address.
+  const page = tab.page;
+  /** The menu as it shows: its head's text, then each section's title and each row ("✓": in use; then its button's tooltip). */
+  const menu = () =>
+    ed.eval<string[]>(
+      `[document.getElementById("agent-model").textContent, ...[...document.querySelectorAll("#agent-menu:not([hidden]) > *")].map((x) => x.classList.contains("grp") ? "# " + x.textContent : (x.querySelector('[aria-checked="true"]') ? "✓ " : "") + x.querySelector(".name").textContent + (x.querySelector(".dc") ? " [" + (x.querySelector(".dc").dataset.tip ?? x.querySelector(".dc").textContent) + "]" : ""))]`
+    );
+  await page.click("#agent-model-btn");
+  expect(await menu()).toEqual(["off", "# Connected agents", "Connect your agent…"]);
+  await page.click("#agent-menu .row.add .pick");
+  const dialog = page.locator("erga-connect dialog");
+  await expect.poll(() => dialog.evaluate((d: HTMLDialogElement) => d.open)).toBe(true);
+  expect(await dialog.locator(".head b").allTextContents()).toEqual([
+    "Use the Erga Bridge (Recommended)",
+    "Connect via MCP",
+    "Connect via token",
+  ]);
+  expect(await dialog.locator(".detail:not([hidden])").count()).toBe(0);
+  const centre = await dialog.evaluate((d) => {
+    const r = d.getBoundingClientRect();
+    return [Math.round(r.left + r.width / 2 - innerWidth / 2), Math.round(r.top + r.height / 2 - innerHeight / 2)];
+  });
+  expect(centre.every((n) => Math.abs(n) <= 1)).toBe(true);
+  await dialog.locator('[data-way="bridge"] .head').click();
+  const address = await ed.eval<string>(`document.querySelector('meta[name="erga-address"]').content`);
+  expect(await dialog.locator('[data-way="bridge"] pre').textContent()).toBe(
+    `Connect to this Erga document with the Erga Bridge:\ncurl -fsSL ${off.root}/bridge/install.sh | sh\nerga-bridge connect ${off.root}${address}`
+  );
+  expect(await dialog.locator('[data-way="bridge"] .label').textContent()).toBe("Paste this into your agent");
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: off.root });
+  await dialog.locator('[data-way="bridge"] .copy').click();
+  await expect.poll(() => dialog.locator('[data-way="bridge"] .wait').isVisible()).toBe(true);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("erga-bridge connect");
 
   const docId = await ed.eval<string>(`document.querySelector('meta[name="erga-doc"]').content`);
   const { token, error } = await newToken(off.root, { label: "Erga Bridge" });
@@ -81,13 +120,28 @@ export async function runLocalBridgeChecks(tab: Tab, off: Server): Promise<void>
     await bridge.start();
     bridge.bind(docId, { label: "Antigravity (repo)", sessionId: "e2e-s1" });
 
+    // The agent connects: Connect an agent closes by itself, and the panel is on the agent.
     await until(
       () =>
         ed.eval<boolean>(
-          `document.querySelector('#agent-model-select optgroup[label="Connected agents"] option')?.textContent == "Antigravity (repo)" && document.getElementById("agent-hint").hidden && document.querySelector(".agent-head")?.classList.contains("is-local")`
+          `document.getElementById("agent-model").textContent == "Antigravity (repo)" && document.getElementById("agent-hint").hidden && document.querySelector(".agent-head")?.classList.contains("is-local")`
         ),
       5_000,
       "chat-native bridge enables panel"
+    );
+    await expect.poll(() => dialog.evaluate((d: HTMLDialogElement) => d.open)).toBe(false);
+    await page.click("#agent-model-btn");
+    expect(await menu()).toEqual(["Antigravity (repo)", "# Connected agents", "✓ Antigravity (repo) [Disconnect]", "Connect your agent…"]);
+    expect(await page.getAttribute("#agent-menu .dc", "aria-label")).toBe("Disconnect Antigravity (repo)");
+    // The arrow keys go from button to button, from the row in use; Escape closes the menu, not the panel.
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    expect(await ed.eval<string>(`document.activeElement.closest(".row").className + " " + document.activeElement.className`)).toBe(
+      "row add pick"
+    );
+    await page.keyboard.press("Escape");
+    expect(await ed.eval<boolean>(`document.getElementById("agent-menu").hidden && document.body.classList.contains("agent-open")`)).toBe(
+      true
     );
     await tab.page.fill("#agent-input", "");
     await say(tab.page, "Update the heading");
@@ -164,8 +218,7 @@ export async function runLocalBridgeChecks(tab: Tab, off: Server): Promise<void>
         ed.eval<boolean>(
           `(() => {
             const b = document.getElementById("agent-banner"), f = document.getElementById("agent-form");
-            const sel = document.getElementById("agent-model-select");
-            const opt = sel?.selectedOptions?.[0]?.textContent ?? "";
+            const opt = document.getElementById("agent-model").textContent;
             return !b.hidden && b.classList.contains("disconnected") && b.getBoundingClientRect().bottom <= f.getBoundingClientRect().top + 1
               && opt == "Antigravity (repo) (disconnected)"
               && document.querySelector(".agent-head")?.classList.contains("is-disconnected")
@@ -180,8 +233,18 @@ export async function runLocalBridgeChecks(tab: Tab, off: Server): Promise<void>
     expect(await answers(tab.page)).toEqual(["Fresh thread."]);
     expect(await ed.eval<string>(`document.getElementById("agent-banner").innerText`)).toContain("Disconnected from Antigravity (repo)");
     expect(await ed.eval<string>(`document.getElementById("agent-input").placeholder`)).toBe("Antigravity (repo) is disconnected");
+    // In the menu, the agent that dropped has Remove where a connected one has Disconnect.
+    await page.click("#agent-model-btn");
+    expect(await menu()).toEqual([
+      "Antigravity (repo) (disconnected)",
+      "# Connected agents",
+      "✓ Antigravity (repo) (disconnected) [Remove]",
+      "Connect your agent…",
+    ]);
+    await page.click("#agent-model-btn");
 
     // Reconnect: same bridge resumes seamlessly, shows green reconnected notice, and keeps the same thread.
+    const told: string[] = [];
     const bridge2 = new ErgaBridgeClient({
       origin: off.root,
       id: "e2e-antigravity",
@@ -190,7 +253,7 @@ export async function runLocalBridgeChecks(tab: Tab, off: Server): Promise<void>
       version: "dev",
       initialReconnect: true,
       token: async () => token,
-      onMessage() {},
+      onMessage: (msg) => void told.push(msg.type),
     });
     try {
       await bridge2.start();
@@ -209,6 +272,33 @@ export async function runLocalBridgeChecks(tab: Tab, off: Server): Promise<void>
         "reconnect notice and cleared disconnect chrome"
       );
       expect(await answers(tab.page)).toEqual(["Fresh thread."]);
+
+      // Disconnect, from the menu. The agent is at work: the first press asks ("Stop and disconnect"), the second one
+      // disconnects. Its bridge is told; the agent leaves the list; with no other agent and no key, the panel is off,
+      // with no notice of a dropped agent. The bridge comes back by itself: it is told again, and stays out.
+      bridge2.sendEvent(docId, { t: "busy", busy: true });
+      await page.click("#agent-model-btn");
+      await page.click("#agent-menu .dc");
+      expect(await menu()).toEqual([
+        "Antigravity (repo)",
+        "# Connected agents",
+        "✓ Antigravity (repo) [Stop and disconnect]",
+        "Connect your agent…",
+      ]);
+      expect(told).toEqual([]);
+      await page.click("#agent-menu .dc.sure");
+      await until(
+        () => told.filter((t) => t == "disconnect").length >= 2,
+        8_000,
+        "the bridge is told to disconnect, and again when it comes back"
+      );
+      await expect.poll(async () => (await state()).hint).toBe(offHint);
+      expect(await ed.eval<boolean>(`document.getElementById("agent-banner").hidden && document.getElementById("agent-menu").hidden`)).toBe(
+        true
+      );
+      await page.click("#agent-model-btn");
+      expect(await menu()).toEqual(["off", "# Connected agents", "Connect your agent…"]);
+      await page.click("#agent-model-btn");
     } finally {
       bridge2.stop();
     }

@@ -1,4 +1,4 @@
-// The editor's panels and bars over one page: the Share card and Share with an agent, the zoom of the page (the bars
+// The editor's panels and bars over one page: the Share card and Connect an agent, the zoom of the page (the bars
 // keep their size), the agent pane's colours on a dark page, a reload at a phone's width, and the bars on a phone. And
 // a canvas, which has the whole window under them.
 import { readFileSync, writeFileSync } from "node:fs";
@@ -41,7 +41,6 @@ journey("the panels and the bars over a page", () => {
     await pressOn(page, selector);
   };
   const cardOpen = () => ed.eval<boolean>(`!document.getElementById("sharing").hidden`);
-  const agentTip = () => ed.eval<string>(`document.getElementById("btn-agent-share").dataset.tip`);
   const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
   /** The page's scripts from Erga's origin: the library's address, and its build. */
   const library = () =>
@@ -115,7 +114,7 @@ journey("the panels and the bars over a page", () => {
       };
     })()`);
 
-  test("Share with an agent opens its menu; Install Erga's MCP copies one line, Erga's MCP server and then this document, and opens no card", async ({
+  test("Connect an agent opens its dialog; its MCP row copies one line, Erga's MCP server and then this document, and opens no card", async ({
     tab,
   }) => {
     ed = await openEditor(tab, s, "page");
@@ -131,14 +130,18 @@ journey("the panels and the bars over a page", () => {
     ).toEqual([]);
     await ed.clickEnd("h1");
     await ed.idle();
+    expect(await ed.eval<string>(`document.getElementById("btn-agent-share").dataset.tip`)).toBe("Connect an agent");
     await clickOn("#btn-agent-share");
-    await clickOn("#btn-agent-share-menu .am-mcp");
-    await soon(agentTip).toBe("Copied ✓");
+    const mcp = page.locator('erga-connect dialog[open] [data-way="mcp"]');
+    await mcp.locator(".head").click();
+    await mcp.locator(".copy").click();
+    await soon(() => mcp.locator(".copy").textContent()).toBe("Copied ✓");
     expect(await clipboard()).toBe(agentPrompt(new URL(ed.address).pathname, new URL(ed.address).origin));
-    // Its icon stays; the menu closed, and the Share card stays closed.
+    // Escape closes the dialog, and nothing else: the Share card stays closed, and the bars stay.
+    await page.keyboard.press("Escape");
     expect(
       await ed.eval<boolean>(
-        `!!document.querySelector("#btn-agent-share svg") && document.getElementById("sharing").hidden && document.getElementById("btn-agent-share-menu").hidden`
+        `!document.querySelector("erga-connect").shadowRoot.querySelector("dialog").open && document.getElementById("sharing").hidden && !document.body.classList.contains("chrome-hidden")`
       )
     ).toBe(true);
   });
@@ -363,11 +366,6 @@ journey("the panels and the bars over a page", () => {
     await ed.press("ControlOrMeta+Digit0");
     await soon(scale).toBe(1);
     await cdp.detach();
-  });
-
-  test("Share with an agent's tooltip has its name back after its moment", async () => {
-    // (1.6 s after the copy, which the steps since took.)
-    await soon(agentTip).toBe("Share with an agent");
   });
 
   test("the agent pane is glass of the page's colour, with dark text on a white page and light text on a dark one", async () => {

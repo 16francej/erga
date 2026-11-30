@@ -130,7 +130,7 @@ export const CODE = {
   bump: `document.getElementById("bump").click(); document.getElementById("bump").click(); return { count: document.getElementById("count").textContent, framed: window.top !== window, origin: location.origin };`,
   /**
    * In the editor's own window (editor: true, shell: true): the editor's controls, the room's hello on its socket (the
-   * body's erga-listening class), and the answer to a request for a token of the person's (as Share with an agent asks).
+   * body's erga-listening class), and the answer to a request for a token of the person's (as Connect an agent asks).
    */
   editor: `const r = await fetch("/tokens/new", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ label: "x", scope: "documents" }) }); const listening = await new Promise((done) => { const look = () => document.body.classList.contains("erga-listening") && done(true); new MutationObserver(look).observe(document.body, { attributes: true }); look(); }); return { editing: document.body.classList.contains("erga-editing"), controls: !!document.getElementById("erga-editor"), share: !!document.querySelector("#erga-editor [aria-label*='Share' i], #erga-editor [title*='Share' i]"), listening, status: r.status, body: await r.text(), token: r.headers.get("x-erga-token") };`,
 };

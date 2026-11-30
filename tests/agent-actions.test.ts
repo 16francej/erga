@@ -181,7 +181,7 @@ test("only a secret, or what isn't a person's action, goes without a tool", () =
 test("the known gaps are closed: publishing, keys and tokens", () => {
   for (const t of ["set_publishing", "publish_document", "clear_api_key", "whoami", "revoke", "sign_in", "set_sign_in"])
     expect(ADMIN).toContain(t);
-  // Share with agent makes agent tokens now (whoami lists them, revoke turns one off): no factory tokens, nor their tools.
+  // Connect an agent makes agent tokens now (whoami lists them, revoke turns one off): no factory tokens, nor their tools.
   for (const t of ["list_factory_tokens", "revoke_factory_token"]) expect(ADMIN).not.toContain(t);
   for (const t of ["list_documents", "create_document", "delete_document"]) expect(DOCUMENT).toContain(t);
   // Never a tool that sets a secret.

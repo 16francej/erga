@@ -148,6 +148,19 @@ export const ROUTES: readonly RouteRow<(a: Asked) => Route>[] = [
   },
   { method: "POST", path: "/api/agent/reset", run: control("reset"), action: "Start a new conversation with your agent", ...PANEL_ROW },
   { method: "POST", path: "/api/agent/model", run: control("model"), action: "Switch your agent's model", ...PANEL_ROW },
+  {
+    method: "POST",
+    path: "/api/agent/disconnect",
+    // { model }: a connected agent of the menu ("local:<id>"). Its bridge ends the session and forgets it; the answer is the panel's state after it.
+    run: (a) =>
+      Effect.gen(function* () {
+        const b = yield* body(a.request, ModelBody, {});
+        const r = yield* call(() => a.h.disconnectAgent(a.me.login, docOf(a.url), b.model ?? ""));
+        return json(r, r.ok ? 200 : 409);
+      }),
+    action: "Disconnect a connected agent",
+    ...PANEL_ROW,
+  },
   { method: "POST", path: "/api/agent/approve", run: control("approve"), action: "Approve a call your agent asks for", ...PANEL_ROW },
   { method: "POST", path: "/api/agent/deny", run: control("deny"), action: "Deny a call your agent asks for", ...PANEL_ROW },
   {

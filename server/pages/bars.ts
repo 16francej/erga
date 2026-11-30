@@ -14,11 +14,11 @@ import { ACCOUNT_SLOT } from "./account-menu.ts";
 import { NEW_DOC_STYLE, newDocButton, newDocMenu } from "./templates.ts";
 import { agentPanel } from "./agent.ts";
 
-/** Share with an agent's icon, as the editor's (client/editor.html, #btn-agent-share). */
+/** Connect an agent's icon, as the editor's (client/editor.html, #btn-agent-share). */
 export const AGENT_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(1.12) translate(-12 -11.5)" stroke-width="1.4"><rect x="3.5" y="9" width="10.5" height="8.5" rx="3"/><path d="M8.75 9V6.5"/><circle cx="8.75" cy="5.5" r="1"/><circle cx="6.75" cy="13.25" r=".9" fill="currentColor" stroke="none"/><circle cx="10.75" cy="13.25" r=".9" fill="currentColor" stroke="none"/><path d="M2 12.5v1.5M15.5 12.5v1.5"/><path d="M18.75 3.5v6M15.75 6.5h6"/></g></svg>`;
 
-/** Share with an agent, as the editor's (client/editor.html, #btn-agent-share): its menu (client/common/agent-menu.ts): the MCP prompt for anyone who can read the page, and a prompt with a token for someone signed in. */
-export const AGENT_SHARE_BUTTON = `<button type="button" class="erga-view-button erga-agent-share" aria-label="Share with an agent" data-tip="Share with an agent">${AGENT_ICON}</button>`;
+/** Connect an agent, as the editor's (client/editor.html, #btn-agent-share): its dialog (client/common/connect-dialog.ts), with the bridge's and the MCP prompt for anyone who can read the page, and a prompt with a token for someone signed in. */
+export const AGENT_SHARE_BUTTON = `<button type="button" class="erga-view-button erga-agent-share" aria-label="Connect an agent" data-tip="Connect an agent">${AGENT_ICON}</button>`;
 
 /** Documents, as the editor's (client/editor.html, #btn-documents), at `href`: for someone signed in who has documents. */
 export const documentsButton = (href: string) =>
@@ -119,7 +119,7 @@ export const FULL_BUTTON = `<button type="button" class="erga-view-button erga-f
  * pages): erga › each step of `trail` (the last is this page, in a `here` tag: the admin
  * pages' is their <h1>), and the quick actions: New document, the page's own (`actions`), Documents (`documents` puts
  * another button in its place: Documents itself has Home page there), then who you are. `save`: with the save mark left
- * of the buttons' bar, for a page whose settings save by themselves (the admin pages). Share with an agent is on every page, before
+ * of the buttons' bar, for a page whose settings save by themselves (the admin pages). Connect an agent is on every page, before
  * Documents (`share`: a page's own, as the admin pages' with its admin token). The account corner goes in `corner`, or where the
  * Worker puts it (ACCOUNT_SLOT: withAccount). Your agent comes with them (server/pages/agent.ts), except where
  * `agent` is false: a page where the person grants access (/oauth/authorize), which the agent must not see or act on.

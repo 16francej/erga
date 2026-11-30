@@ -18,7 +18,7 @@
 // shows the page again in place, with its message under the provider's card.
 //
 // Every page has the layout every admin page shares: the
-// breadcrumb, Share with agent, and the sidebar to each page.
+// breadcrumb, Connect an agent, and the sidebar to each page.
 //
 // Every other change on these pages (a setting, a user, a rule, a key cleared, a
 // provider switched) is an operation (server/operations/admin.ts): the pages'

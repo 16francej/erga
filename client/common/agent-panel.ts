@@ -16,7 +16,6 @@ export interface Drawn {
   doc: string | null;
   log: string;
   model: string;
-  choice?: string;
   thread?: string;
   top: number;
   bottom: boolean;
@@ -165,6 +164,44 @@ export function threadEventStep(
     return { thread: current, effect: { action: "resync" } };
   }
   return { thread: ev.thread ?? current, effect: { action: "apply" } };
+}
+
+/**
+ * The menu in the panel's head (client/agent/agent-picker.ts): open or closed, and the connected agent whose
+ * Disconnect waits for a second click, because the agent is at work and the click stops its turn too.
+ */
+export interface PickerState {
+  readonly open: boolean;
+  readonly sure: string | null;
+}
+export type PickerEvent =
+  | { readonly t: "toggle" }
+  | { readonly t: "close" }
+  | { readonly t: "pick"; readonly id: string; readonly current: string | null }
+  | { readonly t: "disconnect"; readonly id: string; readonly working: boolean }
+  | { readonly t: "connect" };
+export type PickerEffect =
+  | { readonly t: "pick"; readonly id: string }
+  | { readonly t: "disconnect"; readonly id: string }
+  | { readonly t: "connect" };
+
+export const CLOSED_PICKER: PickerState = { open: false, sure: null };
+
+/** The menu after one press: each choice closes it; only a Disconnect of an agent at work asks first. */
+export function pickerStep(s: PickerState, ev: PickerEvent): { readonly state: PickerState; readonly effect: PickerEffect | null } {
+  switch (ev.t) {
+    case "toggle":
+      return { state: { open: !s.open, sure: null }, effect: null };
+    case "close":
+      return { state: CLOSED_PICKER, effect: null };
+    case "pick":
+      return { state: CLOSED_PICKER, effect: ev.id == ev.current ? null : { t: "pick", id: ev.id } };
+    case "disconnect":
+      if (ev.working && s.sure != ev.id) return { state: { open: true, sure: ev.id }, effect: null };
+      return { state: CLOSED_PICKER, effect: { t: "disconnect", id: ev.id } };
+    case "connect":
+      return { state: CLOSED_PICKER, effect: { t: "connect" } };
+  }
 }
 
 /** Connection notice state for a local ACP agent in the panel (client/agent/person-agent.ts). */

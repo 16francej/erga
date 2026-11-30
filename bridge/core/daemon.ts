@@ -655,6 +655,8 @@ export class ErgaDaemon {
   private async handleBridgeMessage(connId: string, msg: ToBridge): Promise<void> {
     const conn = this.connections.get(connId);
     if (!conn) return;
+    // The person disconnected this agent from the page: its session ends, and it is not restored after a restart.
+    if (msg.type == "disconnect") return void (await this.disconnectAgent(connId));
 
     if (msg.type == "update") {
       this.event("update", conn, { version: msg.version });

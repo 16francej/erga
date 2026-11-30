@@ -16,11 +16,11 @@ export const isLocalChoice = (choice: string | null | undefined): choice is stri
   typeof choice == "string" && choice.startsWith(LOCAL_PREFIX) && choice.length > LOCAL_PREFIX.length;
 export const bridgeIdOf = (choice: string): string | null => (isLocalChoice(choice) ? choice.slice(LOCAL_PREFIX.length) : null);
 
-/** One option in the agent panel's dropdown: either a connected local agent or an embedded model. */
+/** One option in the agent panel's menu: either a connected local agent or an embedded model. */
 export interface PanelOption {
   id: string;
   label: string;
-  group?: "local" | "embedded";
+  group: "local" | "embedded";
   key?: "own" | "server";
   agent?: string;
   disconnected?: boolean;
@@ -88,6 +88,7 @@ export type FromBridge =
  * Messages PersonAgent sends to the local bridge daemon over /api/agent/bridge.
  * `prompt`: a user message from the browser chat panel (or @erga comment) for `doc`; it steers a turn that runs.
  * `reset`: start a fresh conversation on `doc`.
+ * `disconnect`: the person disconnected this agent from the page: the bridge ends its session and forgets it.
  * `answer`: the user's Approve/Deny answer to a pending permission/question card `id`.
  * `model`: optional model change inside the local agent.
  * `update`: tells the bridge daemon that this server has a newer version of it (at /bridge/bridge.js).
@@ -118,6 +119,7 @@ export type ToBridge =
       doc: string | null;
       model: string;
     }
+  | { type: "disconnect" }
   | {
       type: "update";
       version: string;

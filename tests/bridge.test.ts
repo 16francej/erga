@@ -133,7 +133,7 @@ test("bridgeStep isolates per-session and per-doc threads, handles embedded fall
   const embedded = [{ id: "sonnet", label: "Claude Sonnet", key: "server" as const }];
   let st = EMPTY_BRIDGES;
   expect(activeBridge(st, "doc1")).toBeNull();
-  expect(panelOptions(st, "doc1", embedded)).toEqual([{ id: "sonnet", label: "Claude Sonnet", key: "server" }]);
+  expect(panelOptions(st, "doc1", embedded)).toEqual([{ id: "sonnet", label: "Claude Sonnet", key: "server", group: "embedded" }]);
 
   const c1 = bridgeStep(st, {
     on: "connect",
@@ -251,6 +251,61 @@ test("bridge enforces document-scoped grant onlyDoc", () => {
   expect(badBind.ok).toBe(false);
 });
 
+test("a bridge that the person disconnects from the page leaves each thread, and is not let back in by itself", () => {
+  const bridge = (id: string, connectedAt: number) => ({
+    id,
+    agent: "claude-code",
+    label: id,
+    version: "v1",
+    grantId: "g1",
+    onlyDoc: null,
+    doc: "doc1",
+    sessionId: null,
+    cwd: null,
+    connectedAt,
+  });
+  let st = bridgeStep(EMPTY_BRIDGES, { on: "connect", fallbackThreadId: "t1", bridge: bridge("one", 1) }).state;
+  st = bridgeStep(st, { on: "connect", fallbackThreadId: "t2", bridge: bridge("two", 2) }).state;
+  expect(activeBridge(st, "doc1")?.id).toBe("two");
+
+  // Another agent than the one in view: it leaves the list, and the thread stays where it is.
+  let res = bridgeStep(st, { on: "dismiss", id: "one" });
+  expect([res.ok, res.notify]).toEqual([true, ["*"]]);
+  expect(panelOptions(res.state, "doc1", []).map((o) => o.id)).toEqual(["local:two"]);
+  expect(activeBridge(res.state, "doc1")?.id).toBe("two");
+
+  // The agent in view: the thread goes to the next connected agent; with none, to the built-in one, with no notice.
+  res = bridgeStep(st, { on: "dismiss", id: "two" });
+  expect(activeBridge(res.state, "doc1")?.id).toBe("one");
+  res = bridgeStep(res.state, { on: "dismiss", id: "one" });
+  expect([activeBridge(res.state, "doc1"), disconnectedBridge(res.state, "doc1"), selectedThreadKey(res.state, "doc1")]).toEqual([
+    null,
+    null,
+    "embedded",
+  ]);
+  expect(res.state.dismissed).toEqual(["two", "one"]);
+  expect(bridgeStep(res.state, { on: "dismiss", id: "one" }).ok).toBe(false);
+
+  // It comes back by itself (a restart): refused. The person connects it again: let in, and off the list.
+  expect(bridgeStep(res.state, { on: "connect", fallbackThreadId: "t3", reconnect: true, bridge: bridge("one", 3) })).toEqual({
+    state: res.state,
+    notify: null,
+    ok: false,
+  });
+  const again = bridgeStep(res.state, { on: "connect", fallbackThreadId: "t3", bridge: bridge("one", 3) });
+  expect([again.ok, again.state.dismissed, activeBridge(again.state, "doc1")?.id]).toEqual([true, ["two"], "one"]);
+
+  // One that dropped by itself, kept on its thread (amber): removed, the thread moves on, and it stays out.
+  st = bridgeStep(bridgeStep(EMPTY_BRIDGES, { on: "connect", fallbackThreadId: "t1", bridge: bridge("one", 1) }).state, {
+    on: "disconnect",
+    id: "one",
+    now: 5,
+  }).state;
+  expect(disconnectedBridge(st, "doc1")?.id).toBe("one");
+  res = bridgeStep(st, { on: "dismiss", id: "one" });
+  expect([res.ok, disconnectedBridge(res.state, "doc1"), res.state.picks, res.state.dismissed]).toEqual([true, null, {}, ["one"]]);
+});
+
 // ---------------------------------------------------------------- 2. PersonAgents chat-native streaming, thread isolation & update push
 
 test("PersonAgents streams native chat events, isolates local threads, relays permission answers, and pushes updates", async () => {
@@ -347,6 +402,78 @@ test("PersonAgents streams native chat events, isolates local threads, relays pe
   } finally {
     useAssets(null);
   }
+});
+
+test("PersonAgents disconnects an agent from the page: its bridge is told, the thread moves on, and a bridge that comes back is told again", async () => {
+  const fakePlatform = {
+    agentSettings: async () => ({ missing: "no API keys configured" }),
+    directory: { route: async (id: string) => ({ id, owner: "ada", test: false }), users: { isAdmin: async () => false } },
+  } as unknown as Platform;
+  const sql = sqliteChat();
+  const agents = new PersonAgents({ sql, platform: fakePlatform });
+  const at = "http://localhost:4400";
+  const info = { login: "ada", grantId: "g1", label: "Erga Bridge", onlyDoc: null, origin: at };
+  const join = (id: string, label: string, extra: object = {}) => {
+    const got: Record<string, unknown>[] = [];
+    const sock = { got, closed: false };
+    const b = agents.joinBridge(
+      info,
+      (text) => got.push(JSON.parse(text) as Record<string, unknown>),
+      () => (sock.closed = true)
+    );
+    b.message(JSON.stringify({ type: "hello", id, agent: "claude-code", label, doc: "doc1", ...extra }));
+    return { ...b, sock };
+  };
+  const options = async () => {
+    const st = await agents.agentState("ada", "doc1", at, "Ada");
+    return st.enabled
+      ? [
+          st.choice,
+          st.models
+            .map((o) => `${o.id}${o.disconnected ? " (disconnected)" : ""}`)
+            .sort()
+            .join(" "),
+        ]
+      : "off";
+  };
+
+  const one = join("one", "Claude Code");
+  const two = join("two", "Gemini CLI");
+  expect(await options()).toEqual(["local:two", "local:one local:two"]);
+  expect(await agents.agentPrompt("ada", at, "Working...", null, [], "doc1", "Ada", "m1")).toEqual({ ok: true });
+
+  // The agent in view, at work: its bridge is told and its socket closes; the panel goes to the other agent.
+  const gone = await agents.disconnectAgent("ada", "doc1", "local:two");
+  expect(gone.ok && gone.enabled && [gone.choice, gone.model, "disconnected" in gone]).toEqual(["local:one", "Claude Code", false]);
+  expect([two.sock.got.at(-1), two.sock.closed, one.sock.got.some((m) => m.type == "disconnect")]).toEqual([
+    { type: "disconnect" },
+    true,
+    false,
+  ]);
+  expect(await options()).toEqual(["local:one", "local:one"]);
+  expect((await agents.disconnectAgent("ada", "doc1", "local:two")).ok).toBe(false);
+  expect((await agents.disconnectAgent("ada", "doc1", "sonnet")).ok).toBe(false);
+
+  // One that dropped by itself (kept on the thread, amber) is removed: with no agent and no key, the agent is off.
+  one.close();
+  expect(await options()).toEqual(["local:one", "local:one (disconnected)"]);
+  expect((await agents.disconnectAgent("ada", "doc1", "local:one")).ok).toBe(true);
+  expect(await options()).toBe("off");
+
+  // Its bridge comes back by itself, also after this object restarted: told to stop, and not in the list.
+  const later = new PersonAgents({ sql, platform: fakePlatform, sockets: { panels: () => [], bridges: () => [] } });
+  const back: Record<string, unknown>[] = [];
+  let closed = false;
+  later
+    .joinBridge(
+      info,
+      (text) => back.push(JSON.parse(text) as Record<string, unknown>),
+      () => (closed = true)
+    )
+    .message(JSON.stringify({ type: "hello", id: "one", agent: "claude-code", label: "Claude Code", doc: "doc1", reconnect: true }));
+  expect([back, closed]).toEqual([[{ type: "disconnect" }], true]);
+  const st = await later.agentState("ada", "doc1", at, "Ada");
+  expect(st.enabled).toBe(false);
 });
 
 // ---------------------------------------------------------------- 3. Yjs room `via` attribution
@@ -675,8 +802,20 @@ test("ErgaDaemon connects ACP agents, defers updates during active turns, and re
       expect(daemon2.status().connections.length).toBe(1);
       expect(openedHandles[1].opts.resumeId).toBe("sess-1");
       await until(() => fromBridge.some((m) => m.type == "hello" && m.reconnect == true));
+
+      // The person disconnects the agent from the page: its session ends, the document's folder stays, and a restart restores no agent.
+      bridgeWs!.send(JSON.stringify({ type: "disconnect" }));
+      await until(() => daemon2.status().connections.length == 0);
+      expect([openedHandles[1].closed, daemon2.status().mounts.map((m) => m.docId)]).toEqual([true, ["doc1"]]);
     } finally {
       await daemon2.stop();
+    }
+    const daemon3 = new ErgaDaemon({ version: "v2", home, defaultOrigin: origin, driverFactory });
+    try {
+      await daemon3.start();
+      expect([daemon3.status().mounts.length, daemon3.status().connections.length, openedHandles.length]).toEqual([1, 0, 2]);
+    } finally {
+      await daemon3.stop();
     }
   } finally {
     await daemon.stop();

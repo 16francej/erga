@@ -28,6 +28,8 @@ journey("a reader opens a document with several pages", () => {
     return url;
   };
   const link = (name: string) => page.frameLocator("#frame").getByRole("link", { name, exact: true });
+  /** A row of Connect an agent, open: "bridge", "mcp" or "token". */
+  const way = (id: string) => page.locator(`erga-connect dialog[open] [data-way="${id}"]`);
   /** The details in the head of the blog's page, as the server lists them. */
   const head = async () =>
     ((await runTool(s.root, "ls", { document: doc.id })).result.entries as { path: string; head?: object }[]).find(
@@ -291,31 +293,38 @@ journey("a reader opens a document with several pages", () => {
     await cdp.detach();
   });
 
-  test("Share with an agent copies the one-line prompt, or a prompt with a token for the time and scope picked; the token works", async () => {
+  test("Connect an agent copies the MCP prompt, or a prompt with a token for this document and the time picked; the token works", async () => {
     const origin = s.root;
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
     const copied = () => page.evaluate(() => navigator.clipboard.readText());
+    expect(await page.getAttribute(".erga-agent-share", "data-tip")).toBe("Connect an agent");
     await clickOn(page, ".erga-agent-share");
-    await clickOn(page, ".erga-agent-menu:not([hidden]) .am-mcp");
-    await expect.poll(() => page.evaluate(() => document.querySelector<HTMLElement>(".erga-agent-share")!.dataset.tip)).toBe("Copied ✓");
+    await way("mcp").locator(".head").click();
+    await way("mcp").locator(".copy").click();
+    await expect.poll(() => way("mcp").locator(".copy").textContent()).toBe("Copied ✓");
     expect(await copied()).toBe(agentPrompt(new URL(doc.address).pathname, origin));
-    await clickOn(page, ".erga-agent-share");
-    // The dev server's person is an admin: Admin comes as a choice.
-    await expect
-      .poll(() => page.locator(".erga-agent-menu:not([hidden]) select[name=scope] option").allTextContents())
-      .toEqual(["My documents", "Admin"]);
-    await page.selectOption(".erga-agent-menu:not([hidden]) select[name=hours]", "24");
-    await clickOn(page, ".erga-agent-menu:not([hidden]) .am-copy");
-    // (The button says so once the prompt is copied; the card closes a moment later.)
-    await expect.poll(() => page.locator(".erga-agent-menu:not([hidden]) .am-copy").textContent()).toBe("Copied ✓");
+    // The token's row closes the MCP row. Its token is made at Copy, and the dialog never shows it.
+    await way("token").locator(".head").click();
+    expect(await way("mcp").locator(".detail").isHidden()).toBe(true);
+    await way("token").locator("select").selectOption("24");
+    expect(await way("token").locator("pre").textContent()).toContain("Bearer <a new token> (valid 1 day)");
+    await way("token").locator(".copy").click();
+    await expect.poll(() => way("token").locator(".copy").textContent()).toBe("Copied ✓");
     const prompt = await copied();
-    expect(prompt).toContain(`claude mcp add --transport http erga ${origin}/mcp --header "Authorization: Bearer a.`);
-    expect(prompt).toContain(`Then open ${doc.address}.`);
-    const token = prompt.match(/Token: (\S+)/)![1];
-    const mine = (await runTool(origin, "whoami", {}, { token })).result.token as { label: string; scope: string; expires: string };
-    expect([mine.label, mine.scope]).toEqual(["Share with an agent", "documents"]);
+    expect(prompt.split(" a.")[0]).toBe(`Use Erga's API to work on ${doc.address}.\nHeader: Authorization: Bearer`);
+    expect(prompt).toContain(`GET ${origin}/api/tools lists tools`);
+    const token = prompt.match(/Bearer (\S+)/)![1];
+    const mine = (await runTool(origin, "whoami", {}, { token })).result.token as {
+      label: string;
+      scope: string;
+      document?: string;
+      expires: string;
+    };
+    expect([mine.label, mine.scope, mine.document]).toEqual(["Connect an agent", "document", doc.id]);
     const left = Date.parse(mine.expires) - Date.now();
     expect(left > 23.9 * 3600_000 && left <= 24 * 3600_000).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => page.locator("erga-connect dialog").evaluate((d: HTMLDialogElement) => d.open)).toBe(false);
   });
 
   test("a link written as the page's Erga address opens that page in the frame; a ⌘-click or a middle click opens a page's address in a new tab", async () => {
@@ -502,16 +511,18 @@ journey("a reader opens a document with several pages", () => {
     await expect.poll(editorCrumb).toBe("Launch plan");
   });
 
-  test("every app page has Share with an agent in its bar: on Documents it copies the prompt for Documents", async () => {
+  test("every app page has Connect an agent in its bar: on Documents its MCP prompt opens Documents, and its token is for the person's documents", async () => {
     await page.goto(`${s.root}/documents`);
     await clickOn(page, ".erga-agent-share");
-    await clickOn(page, ".erga-agent-menu:not([hidden]) .am-mcp");
-    await expect.poll(() => page.evaluate(() => document.querySelector<HTMLElement>(".erga-agent-share")!.dataset.tip)).toBe("Copied ✓");
+    await way("mcp").locator(".head").click();
+    await way("mcp").locator(".copy").click();
+    await expect.poll(() => way("mcp").locator(".copy").textContent()).toBe("Copied ✓");
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(agentPrompt("/documents", s.root));
-    // On an admin page, Admin is picked for the token.
+    expect(await way("token").locator(".head span span").textContent()).toBe("Give your agent a temporary token for your documents.");
+    // On an admin page, the token is for admin access.
     await page.goto(`${s.root}/admin`);
     await clickOn(page, "#btn-share");
-    expect(await page.inputValue(".erga-agent-menu:not([hidden]) select[name=scope]")).toBe("admin");
+    expect(await way("token").locator(".head span span").textContent()).toBe("Give your agent a temporary admin token for Erga's API.");
   });
 
   test("a page two folders down shows whole at its own address on the document's origin: its stylesheet, image and font come from the folders above", async () => {

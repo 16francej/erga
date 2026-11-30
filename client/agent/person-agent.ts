@@ -11,6 +11,7 @@
 //   POST /api/agent/reset|model|approve|deny
 //   /api/agent/events            { type: "agent", ev } for this person's agent (a WebSocket)
 //   GET|DELETE /api/agent/conversation   the conversation, kept on the server (read on mount); a new one
+//   POST /api/agent/disconnect   { model }: a connected agent of the menu, disconnected from here
 //
 // The panel shows one thread: the document's own, on a page of a document (DOC), and one for the rest of Erga on
 // every other page. Each request names the document (?doc=), so a page hears and changes only its thread; a turn that
@@ -26,8 +27,7 @@ import { backoff, live, transient } from "../live/client";
 import { liveSocket } from "../live/socket";
 import { restoredFor } from "../live/restore";
 import { sleep } from "../../shared/time";
-import { agentPrompt } from "../common/agent-prompt";
-import { showCopied } from "../common/copied";
+import { AGENT_CONNECTED, CONNECT_AGENT } from "../common/agent-prompt";
 import { asUser } from "../common/tools";
 import {
   blockedStep,
@@ -45,6 +45,7 @@ import {
   type PanelPhase,
 } from "../common/agent-panel";
 import { watchViewport } from "../common/viewport";
+import { mountPicker, type PickerOption } from "./agent-picker";
 import { mountTurn, type TurnFacts } from "./turn-summary";
 import { mountVoice, type VoiceControl } from "./voice";
 
@@ -55,7 +56,7 @@ interface AgentState {
   choice?: string | null;
   thread?: string;
   disconnected?: boolean;
-  models?: { id: string; label: string; group?: "local" | "embedded"; key?: "own" | "server"; agent?: string; disconnected?: boolean }[];
+  models?: PickerOption[];
   log?: Log;
 }
 
@@ -328,7 +329,7 @@ function renderBusy() {
 /**
  * The agent is off for want of a key (none it can use, or one this server can't open): the panel says so, with two
  * links. "add an LLM provider key" opens Settings (client/agent/settings-dialog.ts), where the person pastes their own;
- * "connect your own agent" shows the one-line prompt for an outside agent (the same as Share with an agent), and copies it.
+ * "connect your own agent" opens Connect an agent (client/common/connect-dialog.ts), as the menu's last row does.
  */
 function noKeyLinks() {
   if (!off || !/API key/.test(off) || hint.querySelector(".agent-no-key")) return;
@@ -339,29 +340,7 @@ function noKeyLinks() {
   );
   hint.querySelector(".agent-connect-link")!.addEventListener("click", (e) => {
     e.preventDefault();
-    const link = e.currentTarget as HTMLElement;
-    let box = hint.querySelector<HTMLElement>(".agent-connect");
-    if (!box) {
-      box = document.createElement("div");
-      box.className = "agent-connect";
-      box.innerHTML = `<p>Paste this into your agent (Claude Code, Codex, any MCP app). It signs you in, then works in Erga as you.</p><pre></pre><button type="button">Copy prompt</button>`;
-      const prompt = agentPrompt(document.querySelector<HTMLMetaElement>('meta[name="erga-address"]')?.content ?? location.pathname);
-      box.querySelector("pre")!.textContent = prompt;
-      const copy = box.querySelector("button")!;
-      copy.addEventListener(
-        "click",
-        () =>
-          void navigator.clipboard.writeText(prompt).then(
-            () => showCopied(copy),
-            () => {}
-          )
-      );
-      hint.append(box);
-    }
-    void navigator.clipboard.writeText(box.querySelector("pre")!.textContent ?? "").then(
-      () => showCopied(link),
-      () => {}
-    );
+    window.dispatchEvent(new Event(CONNECT_AGENT));
   });
 }
 
@@ -580,65 +559,66 @@ function applyThreadState(
   }
 }
 
-// Which model or connected local agent the panel talks to: connected agents show in a section above built-in models.
-function renderModel(m: AgentState | null) {
-  const el = $("agent-model");
-  el.textContent = "";
-  hasEmbeddedModels = !!m?.models?.some((o) => o.group != "local");
-  if (!m || !m.enabled) { el.textContent = "off"; return; }
-  if (!m.models?.length || !m.choice) { el.textContent = m.model ?? ""; return; }
-  const sel = document.createElement("select");
-  sel.id = "agent-model-select";
-  sel.setAttribute("aria-label", "Model");
-  const optionFor = (o: NonNullable<AgentState["models"]>[number]) =>
-    new Option(
-      o.disconnected ? `${o.label} (disconnected)` : o.key == "own" ? `${o.label} (your key)` : o.label,
-      o.id,
-      false,
-      o.id == m.choice
+// Which agent the panel talks to: the menu in its head (agent-picker.ts), with the connected local agents and the
+// built-in models. A choice there, or a Disconnect, asks the server, and the panel shows what it answers.
+const picker = mountPicker({
+  slot: $("agent-model"),
+  card: $("agent").querySelector<HTMLElement>(".agent-card")!,
+  working: () => log.busy,
+  pick: (o) =>
+    void change("model", o, "Couldn't switch models.", () => (log.busy ? `${o.label}: from your next message` : `Switched to ${o.label}`)),
+  disconnect(o) {
+    const inView = o.id == choice;
+    void change(
+      "disconnect",
+      o,
+      `Couldn't disconnect ${o.label}.`,
+      (r) => `${o.disconnected ? "Removed" : "Disconnected"} ${o.label}.${inView && r.model ? ` Now using ${r.model}.` : ""}`
     );
-  const locals = m.models.filter((o) => o.group == "local");
-  const embedded = m.models.filter((o) => o.group != "local");
-  if (locals.length) {
-    const lg = document.createElement("optgroup");
-    lg.label = "Connected agents";
-    for (const o of locals) lg.append(optionFor(o));
-    sel.append(lg);
-    if (embedded.length) {
-      const eg = document.createElement("optgroup");
-      eg.label = "Built-in models";
-      for (const o of embedded) eg.append(optionFor(o));
-      sel.append(eg);
-    }
-  } else {
-    // A model the person's own key runs says so; the others run on the server's keys.
-    for (const o of embedded) sel.append(optionFor(o));
-  }
-  sel.title = "The agent or model this panel uses; connected agents keep their own conversation";
-  sel.addEventListener("pointerdown", () => sel.classList.add("by-pointer"));
-  sel.addEventListener("keydown", () => sel.classList.remove("by-pointer"));
-  sel.addEventListener("change", async () => {
-    const r = (await call("/api/agent/model", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: sel.value }),
-    })
-      .then((r) => r.json())
-      .catch(() => ({ ok: false }))) as AgentState & { ok: boolean };
-    if (!r.ok) {
-      sel.value = m.choice!;
-      showHint("Couldn't switch models.");
-      return;
-    }
-    const nextChoice = r.choice ?? sel.value;
-    const nextLabel = r.model ?? sel.selectedOptions[0]?.text ?? null;
-    renderModel({ ...r, enabled: true });
-    syncConnection({ t: "sync", choice: nextChoice, label: nextLabel, disconnected: !!r.disconnected });
-    applyThreadState(r.thread, r.log, nextChoice, nextLabel, !!r.disconnected);
-    renderBusy();
-    showHint(log.busy ? `${nextLabel}: from your next message` : `Switched to ${nextLabel}`);
+  },
+  connect: () => window.dispatchEvent(new Event(CONNECT_AGENT)),
+});
+/** The option in use, and the connected agents of the menu (null: not drawn yet): a new one connected just now. */
+let choice: string | null = null,
+  locals: string[] | null = null;
+function renderModel(m: AgentState | null) {
+  const options = m?.enabled ? (m.models ?? []) : [];
+  hasEmbeddedModels = options.some((o) => o.group != "local");
+  choice = m?.enabled ? (m.choice ?? null) : null;
+  picker.render({ label: m?.enabled ? (m.model ?? "") : "off", choice, options });
+  const now = options.filter((o) => o.group == "local" && !o.disconnected).map((o) => o.id);
+  // (Connect an agent, if it is open, closes: client/common/connect-dialog.ts.)
+  if (locals && now.some((id) => !locals!.includes(id))) window.dispatchEvent(new Event(AGENT_CONNECTED));
+  locals = now;
+}
+/** The panel as the server's state `m` has it: the menu, the notice of a dropped agent, the thread and its conversation. */
+function applyState(m: Partial<AgentState>) {
+  const on = m.enabled !== false;
+  off = on ? null : `The agent is off: ${m.reason ?? "the server did not start it"}.`;
+  renderModel(on ? { ...m, enabled: true } : null);
+  syncConnection({
+    t: "sync",
+    choice: on ? (m.choice ?? null) : null,
+    label: on ? (m.model ?? null) : null,
+    disconnected: on && !!m.disconnected,
   });
-  el.append(sel);
+  applyThreadState(on ? m.thread : "embedded", m.log, on ? m.choice : null, on ? m.model : null, on && !!m.disconnected);
+  window.dispatchEvent(new Event("erga:agent-state"));
+  renderBusy();
+}
+/** Asks the server to switch to `o` or to disconnect it, and shows the panel as it answers, with a line that says so. */
+async function change(what: "model" | "disconnect", o: PickerOption, failed: string, done: (r: AgentState) => string) {
+  const r = (await call(`/api/agent/${what}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model: o.id }),
+  })
+    .then((r) => r.json())
+    .catch(() => ({ ok: false }))) as AgentState & { ok: boolean };
+  if (!r.ok) return showHint(failed);
+  applyState(r);
+  // (Off, with its last agent gone: the panel's own line says how to turn it on.)
+  if (r.enabled !== false) showHint(done(r));
 }
 
 /** The conversation in the panel: as the tab's last page left it, until load() reads it. */
@@ -707,28 +687,7 @@ const events = liveSocket({
     // The model or connected local agent changed (a bridge connected/disconnected, or switched in another tab).
     if (m.type == "model") {
       heard++;
-      if (m.enabled === false) {
-        off = `The agent is off: ${m.reason ?? "the server did not start it"}.`;
-        renderModel(null);
-      } else {
-        off = null;
-        renderModel({ ...m, enabled: true });
-      }
-      syncConnection({
-        t: "sync",
-        choice: m.enabled === false ? null : (m.choice ?? null),
-        label: m.enabled === false ? null : (m.model ?? null),
-        disconnected: m.enabled !== false && !!m.disconnected,
-      });
-      applyThreadState(
-        m.enabled === false ? "embedded" : m.thread,
-        m.log,
-        m.enabled === false ? null : m.choice,
-        m.enabled === false ? null : m.model,
-        m.enabled !== false && !!m.disconnected
-      );
-      window.dispatchEvent(new Event("erga:agent-state"));
-      renderBusy();
+      applyState(m);
     }
     if (m.type == "log" && m.log) {
       heard++;
@@ -809,7 +768,6 @@ window.addEventListener("pagehide", () => {
       doc: DOC,
       log: talk.drawn(),
       model: model.innerHTML,
-      choice: model.querySelector("select")?.value,
       thread: activeThread ?? undefined,
       top: l.scrollTop,
       bottom: l.scrollHeight - l.scrollTop - l.clientHeight <= 8,

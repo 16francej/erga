@@ -184,6 +184,10 @@ export class PersonAgents {
       "CREATE TABLE IF NOT EXISTS bridge_sessions (sock_id TEXT PRIMARY KEY, login TEXT NOT NULL, bridge_id TEXT NOT NULL, origin TEXT NOT NULL, bridge TEXT NOT NULL)"
     );
     deps.sql.exec("CREATE TABLE IF NOT EXISTS bridge_state (login TEXT PRIMARY KEY, picks TEXT NOT NULL, disconnected TEXT NOT NULL)");
+    // The bridges a person disconnected from the page (bridge.ts, dismissed), in the order they did.
+    deps.sql.exec(
+      "CREATE TABLE IF NOT EXISTS bridge_dismissed (login TEXT NOT NULL, bridge_id TEXT NOT NULL, PRIMARY KEY (login, bridge_id))"
+    );
     this.settings = Effect.runSync(
       Cache.makeWith((login: string) => Effect.tryPromise({ try: () => deps.platform.agentSettings(login), catch: (e) => e }), {
         capacity: 64,
@@ -334,7 +338,12 @@ export class PersonAgents {
         /* ignore corrupt row */
       }
     }
-    const logins = new Set([...byLogin.keys(), ...droppedByLogin.keys(), ...savedByLogin.keys()]);
+    const dismissedByLogin = new Map<string, string[]>();
+    for (const r of this.deps.sql.exec<{ login: string; bridge_id: string }>(
+      "SELECT login, bridge_id FROM bridge_dismissed ORDER BY rowid"
+    ))
+      dismissedByLogin.set(r.login, [...(dismissedByLogin.get(r.login) ?? []), r.bridge_id]);
+    const logins = new Set([...byLogin.keys(), ...droppedByLogin.keys(), ...savedByLogin.keys(), ...dismissedByLogin.keys()]);
     const dirtyState: Array<[string, BridgeState]> = [];
     const now = Date.now();
     for (const login of logins) {
@@ -346,6 +355,7 @@ export class PersonAgents {
         bridges: [...liveBridges, ...dropped],
         picks: saved?.picks ?? {},
         disconnected: saved?.disconnected ?? {},
+        dismissed: dismissedByLogin.get(login) ?? [],
       };
       let changed = false;
       for (const b of dropped) {
@@ -383,6 +393,8 @@ export class PersonAgents {
     } else {
       this.deps.sql.exec("DELETE FROM bridge_state WHERE login = ?", login);
     }
+    this.deps.sql.exec("DELETE FROM bridge_dismissed WHERE login = ?", login);
+    for (const id of state.dismissed) this.deps.sql.exec("INSERT INTO bridge_dismissed (login, bridge_id) VALUES (?, ?)", login, id);
   }
 
   private saveBridges(login: string, state: BridgeState): void {
@@ -765,6 +777,37 @@ export class PersonAgents {
     return { ok: true, ...modelState(s.agent) };
   }
 
+  /**
+   * The person disconnects a connected agent (`choice`) from the page: its bridge ends the agent's session and forgets
+   * it (one that can't be reached now is told when it comes back), and each thread that was on it moves on: to the
+   * next connected agent, else to the built-in one. The answer is the panel's state after it.
+   */
+  async disconnectAgent(login: string, doc: string | null, choice: string) {
+    const id = bridgeIdOf(choice);
+    const prev = this.bridgesOf(login);
+    const res = id ? bridgeStep(prev, { on: "dismiss", id }) : null;
+    if (!id || !res?.ok) return { ok: false as const, reason: "that connected agent isn't there" };
+    const had = prev.bridges.find((b) => b.id == id);
+    if (had) {
+      for (const d of had.docs) this.clearLocalBusy(login, d, id, bridgeThreadId(had, d));
+      if (!had.docs.length) this.clearLocalBusy(login, null, id, had.threadId);
+    }
+    this.sendBridge(login, id, { type: "disconnect" });
+    const sock = this.bridgeSockets.get(bridgeKey(login, id));
+    this.bridgeSockets.delete(bridgeKey(login, id));
+    if (sock) {
+      this.sockToBridge.delete(sock.sockId);
+      try {
+        sock.close();
+      } catch {
+        /* already closed */
+      }
+    }
+    this.setBridgeState(login, res.state);
+    await this.notifyPanels(login, ["*"]);
+    return { ok: true as const, ...(await this.panelState(login, doc, this.originOf(login))) };
+  }
+
   // -- local agent bridge sockets (/api/agent/bridge)
 
   /** Attachment metadata for a hibernatable panel WebSocket (/api/agent/events). */
@@ -800,6 +843,16 @@ export class PersonAgents {
     if (msg.type == "hello") {
       const doc = msg.doc ?? null;
       if (info.onlyDoc && doc && doc != info.onlyDoc) return Promise.resolve();
+      // Disconnected from the page, and back by itself (a restart, a machine that was away): it is told to stop.
+      if (msg.reconnect && this.bridgesOf(info.login).dismissed.includes(msg.id)) {
+        try {
+          send(JSON.stringify({ type: "disconnect" } satisfies ToBridge));
+          close();
+        } catch {
+          /* already closed */
+        }
+        return Promise.resolve();
+      }
       const tasks: Promise<void>[] = [];
       if (bridgeId && bridgeId != msg.id) tasks.push(this.disconnectBridge(info.login, bridgeId, sockId));
       bridgeId = msg.id;
@@ -1022,7 +1075,7 @@ export class PersonAgents {
 
 export type PersonAgentObject = Pick<
   PersonAgents,
-  "agentState" | "agentPrompt" | "agentControl" | "conversation" | "clearConversation" | "fetch"
+  "agentState" | "agentPrompt" | "agentControl" | "disconnectAgent" | "conversation" | "clearConversation" | "fetch"
 >;
 
 declare module "../../server/platform.ts" {

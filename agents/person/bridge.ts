@@ -4,6 +4,8 @@
 // agents show above built-in models in the panel dropdown, become the default
 // when connected, keep their own per-session conversation scope apart from the
 // embedded agent's, and stay selected (never auto-switching) when disconnected.
+// The person can disconnect one from the page (`dismiss`): it leaves the list, and
+// its bridge, which is told to end the session and forget it, is not let back in.
 
 import { bridgeIdOf, EMBEDDED_THREAD, isLocalChoice, localChoice, localThreadKey, type PanelOption } from "../../shared/bridge-protocol.ts";
 
@@ -51,9 +53,17 @@ export interface BridgeState {
    * global bridge that went offline while active by default).
    */
   readonly disconnected: Readonly<Record<string, DisconnectedBridge>>;
+  /**
+   * The bridges that the person disconnected from the page, the newest last: one that comes back by itself (a
+   * restart, a machine that was unreachable) is told to stop, and shows nowhere. A connection that the person makes
+   * again takes its id off the list.
+   */
+  readonly dismissed: readonly string[];
 }
 
-export const EMPTY_BRIDGES: BridgeState = { bridges: [], picks: {}, disconnected: {} };
+export const EMPTY_BRIDGES: BridgeState = { bridges: [], picks: {}, disconnected: {}, dismissed: [] };
+/** The most dismissed bridges that are remembered: a bridge that got the message never comes back. */
+export const DISMISSED_MAX = 32;
 
 export const EMBEDDED_PICK = "embedded";
 
@@ -95,6 +105,7 @@ export type BridgeEvent =
   | { readonly on: "unbind"; readonly id: string; readonly doc: string; readonly now?: number }
   | { readonly on: "reset"; readonly id: string; readonly doc: string | null; readonly nextThreadId: string }
   | { readonly on: "disconnect"; readonly id: string; readonly now?: number }
+  | { readonly on: "dismiss"; readonly id: string }
   | { readonly on: "select"; readonly doc: string | null; readonly choice: string };
 
 /** Which threads need their open browser tabs updated after a transition ("*" means all). */
@@ -176,7 +187,7 @@ export function selectedThreadKey(state: BridgeState, doc: string | null): strin
   return EMBEDDED_THREAD;
 }
 
-/** Combined dropdown options for `doc`: connected (and selected disconnected) local agents above built-in models. */
+/** The menu's options for `doc`: connected (and selected disconnected) local agents, then the built-in models. */
 export function panelOptions(
   state: BridgeState,
   doc: string | null,
@@ -200,7 +211,6 @@ export function panelOptions(
       disconnected: true,
     });
   }
-  if (!locals.length) return embedded.map((m) => ({ ...m }));
   return [...locals, ...embedded.map((m): PanelOption => ({ ...m, group: "embedded" }))];
 }
 
@@ -209,6 +219,9 @@ export function bridgeStep(state: BridgeState, ev: BridgeEvent): BridgeStepResul
   switch (ev.on) {
     case "connect": {
       const { doc, threadId: incomingThreadId, ...rest } = ev.bridge;
+      // Disconnected from the page, and back by itself: not let in (the owner tells it to stop).
+      if (ev.reconnect && state.dismissed.includes(rest.id)) return { state, notify: null, ok: false };
+      const dismissed = state.dismissed.filter((id) => id != rest.id);
       const prev = state.bridges.find((b) => b.id == rest.id);
       const prevDiscFor = (k: string) => (state.disconnected[k]?.id == rest.id ? state.disconnected[k] : undefined);
       const prevGlobalDisc = prevDiscFor("*") ?? prevDiscFor("");
@@ -244,7 +257,7 @@ export function bridgeStep(state: BridgeState, ev: BridgeEvent): BridgeStepResul
             delete disconnected[k];
           }
         }
-        return { state: { bridges, picks, disconnected }, notify: docs, ok: true };
+        return { state: { bridges, picks, disconnected, dismissed }, notify: docs, ok: true };
       }
       for (const [k, d] of Object.entries(disconnected)) {
         if (d.id == bridge.id || !ev.reconnect) delete disconnected[k];
@@ -255,7 +268,7 @@ export function bridgeStep(state: BridgeState, ev: BridgeEvent): BridgeStepResul
         }
         picks[""] = localChoice(bridge.id);
       }
-      return { state: { bridges, picks, disconnected }, notify: ["*"], ok: true };
+      return { state: { bridges, picks, disconnected, dismissed }, notify: ["*"], ok: true };
     }
     case "bind": {
       const target = state.bridges.find((b) => b.id == ev.id);
@@ -282,7 +295,7 @@ export function bridgeStep(state: BridgeState, ev: BridgeEvent): BridgeStepResul
       const picks = ev.reconnect ? state.picks : { ...state.picks, [key]: localChoice(ev.id) };
       const disconnected = { ...state.disconnected };
       if (!ev.reconnect || disconnected[key]?.id == ev.id) delete disconnected[key];
-      return { state: { bridges, picks, disconnected }, notify: [ev.doc], ok: true };
+      return { state: { ...state, bridges, picks, disconnected }, notify: [ev.doc], ok: true };
     }
     case "unbind": {
       const target = state.bridges.find((b) => b.id == ev.id);
@@ -309,7 +322,7 @@ export function bridgeStep(state: BridgeState, ev: BridgeEvent): BridgeStepResul
       } else if (picks[key] == localChoice(ev.id)) {
         delete picks[key];
       }
-      return { state: { bridges, picks, disconnected }, notify: [ev.doc], ok: true };
+      return { state: { ...state, bridges, picks, disconnected }, notify: [ev.doc], ok: true };
     }
     case "reset": {
       const target = state.bridges.find((b) => b.id == ev.id);
@@ -358,7 +371,24 @@ export function bridgeStep(state: BridgeState, ev: BridgeEvent): BridgeStepResul
           };
         }
       }
-      return { state: { bridges, picks, disconnected }, notify: had.docs.length ? had.docs : ["*"], ok: true };
+      return { state: { ...state, bridges, picks, disconnected }, notify: had.docs.length ? had.docs : ["*"], ok: true };
+    }
+    case "dismiss": {
+      // The person disconnects it from the page: connected, or kept on a thread after it dropped. Each thread that
+      // was on it goes where it would be without it (the next connected agent, else the built-in one).
+      const choice = localChoice(ev.id);
+      const known = state.bridges.some((b) => b.id == ev.id) || Object.values(state.disconnected).some((d) => d.id == ev.id);
+      if (!known) return { state, notify: null, ok: false };
+      return {
+        state: {
+          bridges: state.bridges.filter((b) => b.id != ev.id),
+          picks: Object.fromEntries(Object.entries(state.picks).filter(([, v]) => v != choice)),
+          disconnected: Object.fromEntries(Object.entries(state.disconnected).filter(([, d]) => d.id != ev.id)),
+          dismissed: [...state.dismissed.filter((id) => id != ev.id), ev.id].slice(-DISMISSED_MAX),
+        },
+        notify: ["*"],
+        ok: true,
+      };
     }
     case "select": {
       const key = threadKey(ev.doc);

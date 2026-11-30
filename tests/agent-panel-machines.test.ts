@@ -1,11 +1,13 @@
 // The agent panel's explicit states, with no browser: each message sent (client/agent/sends.ts), the one "can send
-// now" gate (client/agent/send-gate.ts), and the panel kept from page to page (client/common/agent-panel.ts).
+// now" gate (client/agent/send-gate.ts), the panel kept from page to page and its menu (client/common/agent-panel.ts),
+// and Connect an agent (client/common/connect-dialog.ts).
 
 import { expect, test } from "bun:test";
 import { sendStep, type SendEvent, type SendState } from "../client/agent/sends";
 import { canSend, type SendFacts } from "../client/agent/send-gate";
 import {
   blockedStep,
+  CLOSED_PICKER,
   connectionStep,
   IDLE_BLOCKED,
   IDLE_CONNECTION,
@@ -13,11 +15,13 @@ import {
   panelOpen,
   panelStep,
   panelVisit,
+  pickerStep,
   savePanel,
   shouldAutoFocusAgent,
   threadEventStep,
   type Drawn,
 } from "../client/common/agent-panel";
+import { bridgePrompt, CONNECT_CLOSED, connectStep, tokenPrompt } from "../client/common/connect-dialog";
 
 const run = (events: SendEvent[], from: SendState = "pending") =>
   events.reduce<{ state: SendState; effects: string[] }>(
@@ -192,4 +196,64 @@ test("connectionStep tracks connect -> disconnect -> dismiss/remind -> reconnect
   // canSend blocks both box and editor paths when disconnected.
   expect(canSend("box", facts({ disconnected: "Antigravity is disconnected" }))).toBe("Antigravity is disconnected");
   expect(canSend("editor", facts({ disconnected: "Antigravity is disconnected" }))).toBe("Antigravity is disconnected");
+});
+
+test("the panel's menu: each choice closes it; Disconnect asks a second time only for an agent at work", () => {
+  let r = pickerStep(CLOSED_PICKER, { t: "toggle" });
+  expect(r).toEqual({ state: { open: true, sure: null }, effect: null });
+
+  // An idle agent: one press. The one in use, or another: the same.
+  expect(pickerStep(r.state, { t: "disconnect", id: "local:one", working: false })).toEqual({
+    state: CLOSED_PICKER,
+    effect: { t: "disconnect", id: "local:one" },
+  });
+  // An agent at work: the first press asks (the menu stays), the second one does it.
+  r = pickerStep(r.state, { t: "disconnect", id: "local:one", working: true });
+  expect(r).toEqual({ state: { open: true, sure: "local:one" }, effect: null });
+  expect(pickerStep(r.state, { t: "disconnect", id: "local:one", working: true })).toEqual({
+    state: CLOSED_PICKER,
+    effect: { t: "disconnect", id: "local:one" },
+  });
+  // Closed and opened again, it asks again.
+  expect(pickerStep(pickerStep(r.state, { t: "close" }).state, { t: "toggle" }).state).toEqual({ open: true, sure: null });
+
+  // A row: the one in use changes nothing; another switches to it. Connect your agent… opens the dialog.
+  expect(pickerStep(r.state, { t: "pick", id: "sonnet", current: "sonnet" })).toEqual({ state: CLOSED_PICKER, effect: null });
+  expect(pickerStep(r.state, { t: "pick", id: "sonnet", current: "local:one" })).toEqual({
+    state: CLOSED_PICKER,
+    effect: { t: "pick", id: "sonnet" },
+  });
+  expect(pickerStep(r.state, { t: "connect" })).toEqual({ state: CLOSED_PICKER, effect: { t: "connect" } });
+});
+
+test("Connect an agent: one row is open at a time, the bridge's copy waits for its agent, and each prompt names this server", () => {
+  let s = connectStep(CONNECT_CLOSED, { t: "way", way: "bridge" });
+  expect(s).toEqual({ open: "bridge", hours: 12, waiting: false });
+  s = connectStep(s, { t: "copied", way: "bridge" });
+  expect(s.waiting).toBe(true);
+  // Another row: the first one closes, and nothing waits. A second press closes the row.
+  s = connectStep(s, { t: "way", way: "token" });
+  expect(s).toEqual({ open: "token", hours: 12, waiting: false });
+  s = connectStep(connectStep(s, { t: "hours", hours: 24 }), { t: "copied", way: "token" });
+  expect(s).toEqual({ open: "token", hours: 24, waiting: false });
+  expect(connectStep(s, { t: "way", way: "token" }).open).toBeNull();
+  // Closed: the rows are closed the next time; the time picked stays.
+  expect(connectStep(s, { t: "closed" })).toEqual({ open: null, hours: 24, waiting: false });
+
+  const at = "https://erga.example.com";
+  expect(bridgePrompt(at, "/ada/trip/day-2")).toBe(
+    `Connect to this Erga document with the Erga Bridge:\ncurl -fsSL ${at}/bridge/install.sh | sh\nerga-bridge connect ${at}/ada/trip`
+  );
+  expect(bridgePrompt(at, null)).toBe(
+    `Connect to Erga with the Erga Bridge:\ncurl -fsSL ${at}/bridge/install.sh | sh\nerga-bridge connect --server ${at}`
+  );
+  expect(tokenPrompt({ origin: at, address: "/ada/trip/day-2", token: "a.b.c", scope: "document", hours: 24 })).toBe(
+    `Use Erga's API to work on ${at}/ada/trip.\nHeader: Authorization: Bearer a.b.c (valid 1 day)\nGET ${at}/api/tools lists tools; POST ${at}/api/tools/<name> runs one.`
+  );
+  expect(tokenPrompt({ origin: at, address: "/documents", token: "a.b.c", scope: "documents", hours: 1 })).toStartWith(
+    `Use Erga's API to work on my documents at ${at}.\nHeader: Authorization: Bearer a.b.c (valid 1 hour)`
+  );
+  expect(tokenPrompt({ origin: at, address: "/admin", token: "a.b.c", scope: "admin", hours: 168 })).toStartWith(
+    `Use Erga's API at ${at}, with my admin access.\nHeader: Authorization: Bearer a.b.c (valid 7 days)`
+  );
 });

@@ -1,4 +1,4 @@
-// Share: the document with people (its owner only), and with an external agent (a prompt to copy).
+// Share: the document with people (its owner only). (An agent: Connect an agent, the bar's own dialog: client/common/bars.ts.)
 
 import { colorFor } from "../../shared/author";
 import { showCopied } from "../common/copied";
@@ -6,11 +6,6 @@ import { shareList } from "../common/share-list";
 import { BASE, $, type Shell } from "./shell";
 
 export function mountSharing(shell: Shell) {
-
-  // Share with an agent (#btn-agent-share): the bar's own menu (client/common/bars.ts), viewing and editing. When it
-  // opens, the editor's other cards close.
-  const agentMenu = window.ergaAgentMenu;
-  $("btn-agent-share").addEventListener("erga:agent-menu", () => shell.chrome.cardOpened("agent"));
 
   const shareBtn = $("btn-share");
   // Share (#btn-share, the Share card): who may view or edit the document, and anyone with the link. Only its
@@ -96,7 +91,7 @@ export function mountSharing(shell: Shell) {
     if (sharing.hidden || !shareAt) return;
     void list.read();
   }
-  return { toggleSharing, accessChanged, toggleAgentMenu: (force?: boolean) => agentMenu?.toggle(force) };
+  return { toggleSharing, accessChanged };
 }
 
 export type Sharing = ReturnType<typeof mountSharing>;

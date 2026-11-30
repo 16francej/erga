@@ -17,6 +17,7 @@ import type { Route } from "playwright-core";
 import { agentClosed, expect, journey, servers, test, until, type Page } from "../helpers/fixtures";
 import { hold } from "../helpers/hold";
 import { agentPrompt } from "../../client/common/agent-prompt";
+import { bridgePrompt } from "../../client/common/connect-dialog";
 import { getter, mint, signIn, soon, tool, unique, upload } from "./access";
 import { markOf } from "../helpers/save-mark";
 import { watchCalls } from "../agent/panel";
@@ -337,12 +338,15 @@ journey("a person approves an agent, and keeps their keys and tokens in Settings
     await soon(async () => (await menu(page))?.options).toEqual(
       ["Gemini 3.8 Flash", "Gemini 4 Argon", "Gemini 4 Hydrogen", "Gemini 4 Neon", "Gemini 4 Carbon"].map((m) => `${m} (your key)`)
     );
+    // The menu's two sections: the connected agents (none: only Connect your agent…), then the built-in models.
+    expect((await menu(page)).sections).toEqual(["Connected agents", "Erga agent"]);
   });
 
   test("a switch of the model keeps the conversation; Remove takes the key's models out of the menu", async () => {
     const replies = () => page.evaluate(() => document.getElementById("agent-log")!.innerText);
     const ask = async (model: string, steps = '[{"model": true}]') => {
-      await page.selectOption("#agent-model-select", model);
+      await page.click("#agent-model-btn");
+      await page.click(`#agent-menu .row[data-id="${model}"] .pick`);
       await page.fill("#agent-input", `@script ${steps}`);
       await page.press("#agent-input", "Enter");
     };
@@ -441,12 +445,13 @@ journey("a person approves an agent, and keeps their keys and tokens in Settings
   });
 });
 
-/** The agent's model menu: its options, as the person reads them, and the one chosen. */
+/** The menu of the agent's panel: its options, as the person reads them, and the one chosen. */
 const menu = (page: Page) =>
-  page.evaluate(() => {
-    const s = document.getElementById("agent-model-select") as HTMLSelectElement | null;
-    return s ? { options: [...s.options].map((o) => o.text), chosen: s.selectedOptions[0]?.text ?? "" } : null;
-  });
+  page.evaluate(() => ({
+    sections: [...document.querySelectorAll("#agent-menu .grp")].map((o) => o.textContent),
+    options: [...document.querySelectorAll("#agent-menu .row[data-id] .name")].map((o) => o.textContent),
+    chosen: document.getElementById("agent-model")!.textContent ?? "",
+  }));
 
 journey("on a server with no agent key: a token's reach, the agent's panel, and the server's keys", () => {
   let page: Page;
@@ -508,7 +513,7 @@ journey("on a server with no agent key: a token's reach, the agent's panel, and 
     expect((await tool(root, share, "set_user", { action: "role", login: "tester", role: "write" })).status).toBe(403);
   });
 
-  test("no key: the panel's link opens Settings, the person pastes their own key, and the agent turns on; the other link shows the prompt", async ({
+  test("no key: the panel's link opens Settings, the person pastes their own key, and the agent turns on; the other link opens Connect an agent", async ({
     tab,
   }) => {
     page = tab.page;
@@ -518,10 +523,18 @@ journey("on a server with no agent key: a token's reach, the agent's panel, and 
     if (!(await page.evaluate(() => document.body.classList.contains("agent-open")))) await page.click("#agent-fab");
     const panel = () => page.evaluate(() => document.getElementById("agent-hint")?.innerText ?? "");
     await soon(panel, 10_000).toBe("To enable the agent, add an LLM provider key. Or connect your own agent.");
+    // Connect an agent, on a page that is no document: the bridge connects to this server, MCP opens this page, and the
+    // token is for the person's documents.
     await page.click("#agent-hint >> text=connect your own agent");
-    await soon(() => page.evaluate(() => document.querySelector("#agent-hint .agent-connect pre")?.textContent ?? "")).toBe(
-      agentPrompt("/documents", root)
-    );
+    const way = (id: string) => page.locator(`erga-connect dialog[open] [data-way="${id}"]`);
+    await way("bridge").locator(".head").click();
+    expect(await way("bridge").locator("pre").textContent()).toBe(bridgePrompt(root!, null));
+    await way("mcp").locator(".head").click();
+    expect(await way("mcp").locator("pre").textContent()).toBe(agentPrompt("/documents", root));
+    expect(await way("bridge").locator(".detail").isHidden()).toBe(true);
+    expect(await way("token").locator(".head span span").textContent()).toBe("Give your agent a temporary token for your documents.");
+    await page.keyboard.press("Escape");
+    await soon(() => page.locator("erga-connect dialog").evaluate((d: HTMLDialogElement) => d.open)).toBe(false);
 
     await page.click("#agent-hint >> text=add an LLM provider key");
     await page.waitForSelector("#erga-settings[open] li[data-name=anthropic]");

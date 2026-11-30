@@ -27,7 +27,6 @@ function drawAsLeft(kept: Drawn | null, doc: string | null) {
     if (kept.thread) agent.dataset.thread = kept.thread;
     log.innerHTML = kept.log;
     model.innerHTML = kept.model;
-    if (kept.choice) model.querySelector("select")!.value = kept.choice;
     log.scrollTop = kept.bottom ? log.scrollHeight : kept.top;
   } catch {
     /* a copy from an older page */

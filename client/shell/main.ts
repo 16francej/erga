@@ -429,8 +429,9 @@ const TITLE_NOT_SAVED = {
     if (e.key == "Escape" && document.querySelector("dialog:modal")) return false;
     if (e.key == "Escape" && (shell.save.close() || shell.alerts.close())) return true;
     if (e.key == "Escape") {
-      // Naming something in the pages tree, a question in it or one of its menus, or the comment box: Escape is theirs to cancel.
-      if (document.activeElement?.closest(".et-input, .et-row.confirm, .et-menu, erga-comment-box")) return false;
+      // Naming something in the pages tree, a question in it or one of its menus, the comment box, or the menu of the agent's
+      // panel: Escape is theirs to cancel.
+      if (document.activeElement?.closest(".et-input, .et-row.confirm, .et-menu, erga-comment-box, .agent-menu")) return false;
       if (shell.docSettings?.escape()) {
         /* its menu, or itself, closed */
       } else if (!$("account").hidden) {
@@ -449,11 +450,13 @@ const TITLE_NOT_SAVED = {
     }
     return false;
   }
-  // (Not the quick search's keys: they're its own, client/common/quick-search.ts.)
+  // (Not the quick search's keys: they're its own, client/common/quick-search.ts. Nor the Escape of a dialog in a shadow
+  // root of its own, which `dialog:modal` above can't see: Connect an agent, client/common/connect-dialog.ts.)
   window.addEventListener(
     "keydown",
     (e) => {
-      if (!(e.target as Element).closest?.(".erga-qs") && appShortcut(e)) {
+      const closes = e.key == "Escape" && e.composedPath().some((n) => n instanceof HTMLDialogElement && n.open);
+      if (!closes && !(e.target as Element).closest?.(".erga-qs") && appShortcut(e)) {
         e.preventDefault();
         e.stopPropagation();
       }

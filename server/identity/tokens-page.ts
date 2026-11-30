@@ -1,5 +1,5 @@
 // A person makes a token to paste into an agent or a script, for the Settings dialog (client/agent/settings-dialog.ts)
-// and the Share menu (client/common/agent-menu.ts). Erga makes the grant (grants.ts) and asks the gate for its token
+// and Connect an agent (client/common/connect-dialog.ts). Erga makes the grant (grants.ts) and asks the gate for its token
 // (caller.ts: only the gate signs one): the token comes back in the answer's header x-erga-token, one time. The list
 // and Revoke are the operations whoami and revoke. And a token's expiry as given.
 

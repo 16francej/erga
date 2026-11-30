@@ -87,6 +87,7 @@ const ToBridgeSchema = Schema.fromJsonString(
       doc: Schema.NullOr(Schema.String),
       model: Schema.String,
     }),
+    Schema.Struct({ type: Schema.Literal("disconnect") }),
     Schema.Struct({
       type: Schema.Literal("update"),
       version: Schema.String,

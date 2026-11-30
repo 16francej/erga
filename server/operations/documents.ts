@@ -81,7 +81,7 @@ export async function guideFor({ dir, who, name, origin }: Caller): Promise<stri
     ".",
     who.onlyDoc != null ? ` This token reaches one document only (id ${who.onlyDoc}).` : "",
     admin == "locked"
-      ? " They're an admin, but this token has no admin power: they sign in again and keep Admin power, or use Share with agent on an admin page."
+      ? " They're an admin, but this token has no admin power: they sign in again and keep Admin power, or use Connect an agent on an admin page."
       : "",
     ' Name a document with "document": its address (/<owner>/<slug>), URL or id. Paths are relative to its folder; each .html file is a page, at its path without .html.',
     ' Each tool takes "op", the operation it does (its first, when left out).',

@@ -81,9 +81,9 @@ Publishing and tokens:
   the domain serves the last published version until then. It answers once the version
   is live, with each file's live address.
 - documents op whoami lists ${owner}'s own agent tokens, newest first (moreTokens: how many
-  more; offset lists them), and op revoke turns one off by its id: the ones Share with agent
+  more; offset lists them), and op revoke turns one off by its id: the ones Connect an agent
   and MCP sign-ins made for outside agents too. A token is
-  made, or an agent's request approved, only on the page (/settings, or Share with agent).
+  made, or an agent's request approved, only on the page (/settings, or Connect an agent).
 - Publish, change a document's domain or revoke a token only when ${owner} asks for it in
   this conversation. Say what you did, and what happens next.
 - settings op feedback lists the feedback people sent that is unresolved, newest first,

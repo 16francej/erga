@@ -601,7 +601,7 @@ journey("the Erga domain", () => {
     expect(iso.inter).toBe(1);
     expect(iso.fonts).toContain(pageFont);
     expect(iso).toMatchObject({ hostShown: "block", hostPosition: "fixed" });
-    // Where the viewer has them, signed out: Share with an agent (no Documents), then Sign in.
+    // Where the viewer has them, signed out: Connect an agent (no Documents), then Sign in.
     expect(iso).toMatchObject({ agent: [1108, 12, 34, 34], account: [1154, 14, 30, 30] });
     expect(iso.probePosition).toBe("static");
     expect(iso.h1).toBe("rgb(1, 2, 3)");

@@ -23,9 +23,7 @@ export interface ViewerConfig {
 }
 
 function mountViewerBars(): void {
-  const { agentMenu } = mountBars(document, document.body);
-  // The bar's menu is the editor's too (client/shell/sharing.ts).
-  window.ergaAgentMenu = agentMenu;
+  mountBars(document, document.body);
   // Print (⌘P; Ctrl+P off a Mac): the page in the frame prints itself, whole and without Erga's bars (reader.ts).
   addEventListener("keydown", (e) => {
     if (!(isMac ? e.metaKey : e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() != "p") return;

@@ -1,0 +1,174 @@
+// The menu in the head of the agent's panel (person-agent.ts): which agent the panel talks to. Two sections:
+// - "Connected agents": each local agent that a bridge connected, and one that dropped while the panel was on it. The
+//   section is always there; its last row, "Connect your agent…", opens Connect an agent (client/common/connect-dialog.ts).
+// - "Erga agent": the built-in models, when the server has one for the person.
+// A connected agent's row ends in its Disconnect button, a pulled plug: one press disconnects it; while it is at work,
+// the first press turns the button red ("Stop and disconnect") and the second one does it. For an agent that dropped,
+// the button removes it from the list. The menu is Erga's own, not a <select>: a row holds a button. Its state is
+// pickerStep's (client/common/agent-panel.ts); its look, client/styles/agent.css (.agent-menu).
+
+import { CLOSED_PICKER, pickerStep, type PickerEvent } from "../common/agent-panel";
+import { esc } from "../../shared/html";
+
+export interface PickerOption {
+  id: string;
+  label: string;
+  group: "local" | "embedded";
+  key?: "own" | "server";
+  disconnected?: boolean;
+}
+/** What the menu shows: the options, the one in use (`choice`), and the head's text when no option is in use ("off"). */
+export interface PickerView {
+  label: string;
+  choice: string | null;
+  options: readonly PickerOption[];
+}
+export interface PickerHost {
+  /** The head's place for it (#agent-model): its text is the name of the agent in use. */
+  slot: HTMLElement;
+  /** The panel's card: the menu opens over it. */
+  card: HTMLElement;
+  /** Whether the agent in use is at work now. */
+  working(): boolean;
+  pick(option: PickerOption): void;
+  disconnect(option: PickerOption): void;
+  connect(): void;
+}
+
+const TICK = `<svg class="tick" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5"/></svg>`;
+const PLUS = `<svg class="plus" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 2.5v9M2.5 7h9"/></svg>`;
+/** A plug pulled out of its socket. */
+const UNPLUG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m19 5 3-3"/><path d="m2 22 3-3"/><path d="M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z"/><path d="M7.5 13.5 10 11"/><path d="M10.5 16.5 13 14"/><path d="m12 6 6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z"/></svg>`;
+
+/** An option's name as its row has it: a model that the person's own key runs says so. */
+const named = (o: PickerOption) => (o.key == "own" ? `${o.label} (your key)` : o.label);
+
+export function mountPicker(h: PickerHost) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "model-btn";
+  button.id = "agent-model-btn";
+  button.title = "The agent or model this panel uses; connected agents keep their own conversation";
+  button.setAttribute("aria-haspopup", "menu");
+  button.setAttribute("aria-controls", "agent-menu");
+  const menu = document.createElement("div");
+  menu.className = "agent-menu";
+  menu.id = "agent-menu";
+  menu.hidden = true;
+  menu.setAttribute("role", "menu");
+  menu.setAttribute("aria-label", "The agent this panel uses");
+  h.card.append(menu);
+
+  let view: PickerView = { label: "", choice: null, options: [] };
+  let state = CLOSED_PICKER;
+
+  function row(o: PickerOption) {
+    const on = o.id == view.choice,
+      agent = o.group == "local",
+      sure = state.sure == o.id,
+      verb = o.disconnected ? "Remove" : "Disconnect";
+    const act = !agent
+      ? ""
+      : sure
+        ? `<button type="button" class="dc sure" aria-label="${esc(`Stop and disconnect ${o.label}`)}">${UNPLUG}<span>Stop and disconnect</span></button>`
+        : `<button type="button" class="dc" aria-label="${esc(`${verb} ${o.label}`)}" data-tip="${verb}">${UNPLUG}</button>`;
+    return (
+      `<div class="row${o.disconnected ? " dropped" : ""}" data-id="${esc(o.id)}"><button type="button" class="pick" role="menuitemradio" aria-checked="${on}">` +
+      `${on ? TICK : `<span class="tick"></span>`}${agent ? `<span class="dot"></span>` : ""}<span class="name">${esc(named(o))}${o.disconnected ? " <i>(disconnected)</i>" : ""}</span></button>${act}</div>`
+    );
+  }
+  function draw() {
+    const current = view.options.find((o) => o.id == view.choice);
+    button.textContent = current ? `${named(current)}${current.disconnected ? " (disconnected)" : ""}` : view.label;
+    button.setAttribute("aria-expanded", String(state.open));
+    if (button.parentElement != h.slot) h.slot.replaceChildren(button);
+    menu.hidden = !state.open;
+    // (Its focus is kept: the menu is drawn again when an agent connects, or when Disconnect asks.)
+    const had = menu.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
+    const at = had && { id: had.closest<HTMLElement>(".row")?.dataset.id, dc: had.classList.contains("dc") };
+    const agents = view.options.filter((o) => o.group == "local"),
+      models = view.options.filter((o) => o.group != "local");
+    menu.innerHTML =
+      `<p class="grp">Connected agents</p>${agents.map(row).join("")}` +
+      `<div class="row add"><button type="button" class="pick" role="menuitem" aria-haspopup="dialog"><span class="tick"></span>${PLUS}<span class="name">Connect your agent…</span></button></div>` +
+      (models.length ? `<p class="grp">Erga agent</p>${models.map(row).join("")}` : "");
+    if (at) {
+      const rows = [...menu.querySelectorAll<HTMLElement>(".row")];
+      const again = at.id ? rows.find((r) => r.dataset.id == at.id) : rows.find((r) => r.classList.contains("add"));
+      (again?.querySelector<HTMLElement>(at.dc ? ".dc" : ".pick") ?? menu.querySelector<HTMLElement>(".pick"))?.focus();
+    }
+  }
+  function apply(ev: PickerEvent) {
+    const inside = menu.contains(document.activeElement);
+    const res = pickerStep(state, ev);
+    state = res.state;
+    draw();
+    // Closed from inside: the focus goes back to its button.
+    if (!state.open && inside) button.focus();
+    const e = res.effect;
+    if (!e) return;
+    if (e.t == "connect") return h.connect();
+    const option = view.options.find((o) => o.id == e.id);
+    if (option) (e.t == "pick" ? h.pick : h.disconnect)(option);
+  }
+  /** Opens the menu with the focus on the row in use (the first, if none is). */
+  function open() {
+    if (!state.open) apply({ t: "toggle" });
+    (menu.querySelector<HTMLElement>('.pick[aria-checked="true"]') ?? menu.querySelector<HTMLElement>(".pick"))?.focus();
+  }
+
+  button.addEventListener("click", () => (state.open ? apply({ t: "close" }) : open()));
+  button.addEventListener("keydown", (e) => {
+    if (e.key != "ArrowDown" && e.key != "ArrowUp") return;
+    e.preventDefault();
+    open();
+  });
+  menu.addEventListener("click", (e) => {
+    const on = (sel: string) => (e.target as Element).closest<HTMLElement>(sel);
+    const id = on(".row")?.dataset.id;
+    if (on(".dc") && id) apply({ t: "disconnect", id, working: id == view.choice && h.working() });
+    else if (on(".row.add")) apply({ t: "connect" });
+    else if (on(".pick") && id) apply({ t: "pick", id, current: view.choice });
+  });
+  menu.addEventListener("keydown", (e) => {
+    if (e.key == "Escape") {
+      // The menu closes, not the panel.
+      e.preventDefault();
+      e.stopPropagation();
+      return apply({ t: "close" });
+    }
+    if (e.key == "Tab") return apply({ t: "close" });
+    const all = [...menu.querySelectorAll<HTMLElement>("button")];
+    const i = all.indexOf(document.activeElement as HTMLElement);
+    const next =
+      e.key == "ArrowDown"
+        ? all[(i + 1) % all.length]
+        : e.key == "ArrowUp"
+          ? all[(i - 1 + all.length) % all.length]
+          : e.key == "Home"
+            ? all[0]
+            : e.key == "End"
+              ? all.at(-1)
+              : null;
+    if (!next) return;
+    e.preventDefault();
+    next.focus();
+  });
+  // A press anywhere else closes it.
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      const path = e.composedPath();
+      if (state.open && !path.includes(menu) && !path.includes(button)) apply({ t: "close" });
+    },
+    true
+  );
+
+  return {
+    render(next: PickerView) {
+      view = next;
+      if (state.sure && !next.options.some((o) => o.id == state.sure)) state = { ...state, sure: null };
+      draw();
+    },
+  };
+}

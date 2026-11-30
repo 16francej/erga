@@ -75,7 +75,7 @@ test("live standalone ACP bridge connects to Erga native chat pane and syncs Yjs
     await until(
       () =>
         ed.eval<boolean>(
-          `document.querySelector(".agent-head")?.classList.contains("is-local") && !!document.querySelector('#agent-model-select optgroup[label="Connected agents"] option')`
+          `document.querySelector(".agent-head")?.classList.contains("is-local") && !!document.querySelector("#agent-menu .row[data-id] .dot")`
         ),
       30_000,
       "chat-native ACP bridge connected in browser panel",

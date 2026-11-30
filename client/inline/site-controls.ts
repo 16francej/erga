@@ -84,7 +84,7 @@ export default function siteControls(): void {
   }
   // New document's picker.
   newDocPicker(root);
-  // The bars' buttons: the quick actions on a phone, and Share with an agent.
+  // The bars' buttons: the quick actions on a phone, and Connect an agent.
   mountBars(root, host);
   // Tooltips follow the pointer while it's on a control.
   root.addEventListener(
