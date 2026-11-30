@@ -9,7 +9,7 @@
 
 import type { EditMode } from "../../libs/text/ui/mode";
 import type { Word } from "./editor-state";
-import type { Keys } from "../common/app-keys";
+import { followMod, type Keys } from "../common/app-keys";
 import type { Pressed } from "../../shared/feedback-context";
 import type { RawProblem } from "./problems";
 import { readMessage, type AlertAct, type Event as AlertEvent } from "../common/alerts";
@@ -127,6 +127,19 @@ export function mountPageFrame(c: PageFrameConfig) {
     // (An editor that started before the viewer was ready asked in vain: frame.ts.)
     if (active()) c.onUploadsAsk();
   }
+
+  // The key that follows a link (⌘, or Ctrl), held or let go with the focus out of the page: the page's editor hears
+  // only its own keys, so the viewer tells it (libs/text/ui/input.ts shows the links as ones to click). A window that
+  // loses the focus, or a hidden tab, never hears the key go up: let go, then.
+  let mod = false;
+  const setMod = (on: boolean) => {
+    if (on != mod && (active() || !on)) post({ type: "erga-mod", on: (mod = on) });
+  };
+  const modKey = (e: KeyboardEvent) => setMod(followMod(e));
+  window.addEventListener("keydown", modKey, true);
+  window.addEventListener("keyup", modKey, true);
+  window.addEventListener("blur", () => setMod(false));
+  document.addEventListener("visibilitychange", () => setMod(false));
 
   const num = (n: unknown): n is number => typeof n == "number" && Number.isFinite(n);
   window.addEventListener("message", (e) => {

@@ -108,6 +108,14 @@ journey("a reader opens a document with several pages", () => {
     await expect.poll(cursor).toBe("pointer");
     await page.keyboard.up(modKey);
     await expect.poll(cursor).toBe("text");
+    // The same key with the focus in the viewer's own controls, the pointer still on the link: the page hears it too.
+    const held = () => inDoc<boolean>(page, `document.documentElement.hasAttribute("data-erga-mod")`);
+    await link("about us").hover();
+    await page.locator("#doc-title").focus();
+    await page.keyboard.down(modKey);
+    await expect.poll(held).toBe(true);
+    await page.keyboard.up(modKey);
+    await expect.poll(held).toBe(false);
     await link("about us").click({ modifiers: ["Shift"] });
     expect(page.context().pages()).toHaveLength(1);
     // The pointer rests on the link: its tooltip, with the page's public address and the click that follows it.

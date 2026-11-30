@@ -45,7 +45,8 @@ body[contenteditable] { outline: none; }
 [data-erga-text] [contenteditable="false"] { cursor: default; }
 [data-erga-text] a[href] { cursor: text; }
 html[data-erga-mod] [data-erga-text] a[href] { cursor: pointer; }
-html[data-erga-mod] [data-erga-text] a[href]:hover { text-decoration: underline; }
+/* (The tint too: a browser may keep the old cursor until the mouse moves, and a link may have its underline already.) */
+html[data-erga-mod] [data-erga-text] a[href]:hover { text-decoration: underline; background: color-mix(in srgb, currentColor 14%, transparent); border-radius: 2px; }
 /* An agent's new text that hasn't played yet (marks.ts, playTyping): there, unseen, until its typing gets to it. */
 ::highlight(erga-unshown) { color: transparent; text-decoration-color: transparent; }
 /* The text the link bar is for, while the keys are in the bar (controls.ts). */

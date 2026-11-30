@@ -134,6 +134,9 @@ window.addEventListener("message", (e: MessageEvent) => {
   if (e.data?.type == "erga-mode") setMode(e.data as EditMode);
   else if (e.data?.type == "erga-zoomed") setZoom(e.data as Zoomed);
   else if (e.data?.type == "erga-leave") leave();
+  // The key that follows a link, held with the focus in the viewer (input.ts hears the page's own keys).
+  else if (e.data?.type == "erga-mod")
+    document.documentElement.toggleAttribute("data-erga-mod", e.data.on === true && editing()?.mode == "edit");
   else if (e.data?.type == "erga-out") {
     signedOut = true;
     collab?.signedOut();
