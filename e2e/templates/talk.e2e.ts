@@ -5,7 +5,7 @@
 import { expect, journey, servers, test, type Page } from "../helpers/fixtures";
 import { pointerOnPage } from "../helpers/press";
 import { idOf, runTool } from "../helpers/tools";
-import { atStep, bar, clickOn, editorReady, frameAt, inPage, newDoc, openTab, rawKey, servedAsItIs } from "./templates";
+import { atStep, bar, clickOn, editorReady, ergaScripts, frameAt, inPage, newDoc, openTab, rawKey, servedAsItIs } from "./templates";
 
 const s = await servers.main();
 
@@ -72,6 +72,8 @@ journey("the Canvas Slides template: a talk of four stops", () => {
     id = await idOf(made.address);
     await openTab(tab, `${made.address}?edit`, { width: 1200, height: 800 }); // the journey's one page load
     await editorReady(page);
+    // The page has an editor of its own and asks for Erga's text editor too (ergaEditor.register({ text: true })).
+    expect(await ergaScripts(page)).toEqual({ room: true, text: true, inline: 1 });
     await atStep(page, 0, 4);
     await expect.poll(async () => (await talk())?.chips).toEqual(["Your big idea*", "First point", "A closer look", "Where it leads"]);
     await expect.poll(() => rests(0)).toBe(true);

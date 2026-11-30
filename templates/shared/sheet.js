@@ -7,7 +7,7 @@
 //   <link rel="stylesheet" href="/erga/sheet.css">
 //   <meta name="erga-api" content="api.js">
 //   <div id="sheets" data-erga-noedit=""></div>
-//   <table class="sheet" data-name="Sheet1" data-erga-noedit=""><tr><td>2</td><td>=A1*2</td></tr></table>
+//   <table class="sheet" data-name="Sheet1"><tr><td>2</td><td>=A1*2</td></tr></table>
 //   <script type="module">
 //     import { sheets } from "/erga/sheet.js";
 //     sheets({ functions: "functions.js" });
@@ -176,6 +176,8 @@ function signature(name, f) {
  */
 export function sheets(options = {}) {
   const doc = document;
+  // The grid is the page's editor, and its only one: Erga's text editor stays away (it is never loaded).
+  window.ergaEditor?.register();
   const root =
     doc.getElementById("sheets") ?? doc.body.insertBefore(Object.assign(doc.createElement("div"), { id: "sheets" }), doc.body.firstChild);
   root.innerHTML = SKELETON;

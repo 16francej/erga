@@ -5,7 +5,7 @@
 //   <link rel="stylesheet" href="/erga/erga.css">
 //   <script type="module" src="/erga/typst/engine.js"></script>
 //   <script type="module" src="/erga/typeset.js"></script>
-//   <main data-typeset="main.typ" data-erga-noedit></main>
+//   <main data-typeset="main.typ"></main>
 //
 // Every Erga server gives these files out at those addresses. A plain server does too, if it holds this folder as
 // "erga".
@@ -19,6 +19,7 @@
 //
 // Who edits: in Erga, whoever has Erga's pencil on (ergaEditor.editing): each key is then an edit of the file itself.
 // On any other server the page has a pencil of its own, and keeps the edits in the browser. Both: typeset/store.js.
+// The page's editor is this one alone: it tells Erga so (ergaEditor.register), and Erga's text editor stays away.
 //
 // The engine is a plug. Its script puts it in the list window.ergaEngines and sends the event erga-engine on the
 // window (typst/engine.js is one, and says what each part does):
@@ -41,6 +42,9 @@ import { boxKeys } from "./typeset/keys.js";
 import { partsOf, place } from "./typeset/layout.js";
 import { download, openFile } from "./typeset/store.js";
 import { PAIRS, blockAt, classesOf, diff, esc, indentAt, lineStart, paint, paragraphs, versions } from "./typeset/text.js";
+
+// (In Erga, for someone who may edit. Before the pencil: Erga then loads no text editor for this page.)
+window.ergaEditor?.register();
 
 /** Erga says what its bars cover (and again when that changes): the page draws itself for it. */
 let insetHeard = null;

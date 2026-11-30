@@ -8,6 +8,7 @@ import { history, historyField, isolateHistory, redo, undo } from "../libs/text/
 import { watchMoves } from "../libs/text/ui/moves";
 import { Mirror } from "../libs/text/ui/mirror";
 import { PageEditor } from "../libs/text/ui/editor";
+import { Page } from "../libs/text/ui/page";
 import { carrySrc, elOf, markUnit, src as coreSrc } from "../libs/text/ui/core";
 import { applyChanges } from "../libs/text/ui/render";
 import type { PageUpdate } from "../libs/text/ui/types";
@@ -638,11 +639,11 @@ describe("Mirror.wasOurs and canReconcile", () => {
 });
 
 describe("PageEditor reconcileEach & make()", () => {
-  function mountFake(html: string, fakeDoc: FakeDocument) {
+  function mountFake(html: string, fakeDoc: FakeDocument, Editor: typeof Page = PageEditor) {
     const updates: PageUpdate[] = [];
     let reloads = 0;
     const state = EditorState.create({ doc: html, selection: EditorSelection.cursor(html.indexOf("<p>") + 3), extensions: [history()] });
-    const ed = new PageEditor({
+    const ed = new Editor({
       win: { document: fakeDoc, scrollY: 0, innerHeight: 800, focus() {}, scrollBy() {}, dispatchEvent() {} } as unknown as Window,
       source: "",
       state,
@@ -756,5 +757,30 @@ describe("PageEditor reconcileEach & make()", () => {
     expect(ed.state.doc.toString()).toBe("<html><body><p>First</p><p>Added</p></body></html>");
     expect(ed.state.sliceDoc(ed.state.selection.main.from, ed.state.selection.main.to)).toBe("Added");
     expect(ed.lastUndoRedo).toBe(true);
+  });
+
+  test("a page with an editor of its own (the page alone, no text editor) has no text blocks: its own edit changes the source and the page in place, in one undo step", () => {
+    const src = '<html><body><div class="canvas"><p id="a">One</p></div></body></html>';
+    const doc = new FakeDocument(src);
+    const { ed, updates } = mountFake(src, doc, Page);
+    // Nothing in it is the text editor's: no text block, no selection in its text.
+    expect(ed.core.text).toBeNull();
+    expect(ed.core.units).toEqual([]);
+    const at = src.indexOf("</div>");
+    ed.make([{ from: at, to: at, insert: '<p id="b">Two</p>' }], "input.page");
+    expect(updates.length).toBe(1);
+    expect(updates[0]).toMatchObject({ docChanged: true, selectionSet: false, remote: false });
+    expect(ed.state.doc.toString()).toBe('<html><body><div class="canvas"><p id="a">One</p><p id="b">Two</p></div></body></html>');
+    // The page shows it in place, through the binding, and the page did not load again.
+    expect(ed.upToDate).toBe(true);
+    expect(doc.body.firstElementChild!.children.map((c) => c.textContent)).toEqual(["One", "Two"]);
+    expect(ed.core.units).toEqual([]);
+    // One step of the page's own history; an edit from elsewhere stays out of it.
+    (doc as unknown as { hasFocus(): boolean }).hasFocus = () => false;
+    ed.applyExternal(ChangeSet.of([{ from: src.indexOf("One"), to: src.indexOf("One") + 3, insert: "Uno" }], ed.state.doc.length));
+    expect(doc.body.firstElementChild!.children.map((c) => c.textContent)).toEqual(["Uno", "Two"]);
+    expect(ed.undo()).toBe(true);
+    expect(ed.state.doc.toString()).toBe('<html><body><div class="canvas"><p id="a">Uno</p></div></body></html>');
+    expect(ed.undo()).toBe(false);
   });
 });

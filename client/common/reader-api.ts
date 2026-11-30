@@ -1,4 +1,4 @@
-// What the page's first script (client/inline/reader.ts) offers the scripts it loads into the page: the editor
+// What the page's first script (client/inline/reader.ts) offers the scripts it loads into the page: room sync
 // (libs/text/ui/frame.ts) and Erga's page tools (client/page-tools/tools.ts). Types only.
 
 import type { ReaderConfig } from "../../shared/page-html";

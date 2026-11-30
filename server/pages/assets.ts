@@ -11,7 +11,7 @@
 import * as Effect from "effect/Effect";
 import { HttpServerResponse } from "effect/http";
 import { call, ctx, fromWeb } from "../http.ts";
-import { ASSET_PREFIX, type AssetManifest, sharedBuildOf } from "../../shared/assets.ts";
+import { ASSET_PREFIX, type AssetManifest, LIBRARIES, SHARED_PREFIX, sharedBuildOf } from "../../shared/assets.ts";
 import { blobPointer, serveBlob } from "../../document/store/blobs.ts";
 import type { Platform } from "../platform.ts";
 import type { ReaderConfig } from "../../shared/page-html.ts";
@@ -65,26 +65,24 @@ export const editorShell = () => manifest?.shell ?? { style: "", body: "" };
 /** The app's stylesheet. */
 export const styleTag = () => `<link rel="stylesheet" href="${asset("style.css")}">`;
 
-/**
- * Erga's editing libraries (libs/<name>/ui), each at one address, /erga/<name>/editor.js, which is always its newest
- * build: a page loads the library from there (Erga adds erga/text to a page that names none: pages/reader.ts). By the
- * library's name, its build's script.
- */
-const LIBRARIES: Record<string, string> = { text: "frame.js", steps: "steps.js" };
-
-/** The library a path names (/erga/<name>/editor.js), if Erga has one by that name. */
+/** The library a path names (/erga/room.js, /erga/text.js, /erga/steps.js: shared/assets.ts, LIBRARIES), or null. */
 export const libraryOf = (path: string) => {
-  const name = /^\/erga\/([a-z]+)\/editor\.js$/.exec(path)?.[1];
-  return name && LIBRARIES[name] ? name : null;
+  const name = path.startsWith(SHARED_PREFIX) ? path.slice(SHARED_PREFIX.length) : "";
+  return Object.hasOwn(LIBRARIES, name) ? name : null;
 };
+
+/** /erga/text.js: the page asks for the text editor. It loads nothing: room sync imports the build as the page is edited. */
+const ASKS_FOR_TEXT = "window.ergaEditor?.register({ text: true });\n";
 
 /**
  * A library's address: one line that imports its newest build (its chunks are named by their content's hash, kept for
  * a year). Asked for again each time (no-cache): a page always loads the newest. Loadable from any document's origin.
+ * The text editor's is one line that asks for it (ergaEditor.register: client/inline/page-editing-api.ts): a reader's
+ * page that names it loads no editor.
  */
 export const serveLibrary = (name: string) => {
   const file = manifest?.files[LIBRARIES[name]] ?? `${ASSET_PREFIX}${LIBRARIES[name]}`;
-  const body = `import ${JSON.stringify(file)};\n`;
+  const body = name == "text.js" ? ASKS_FOR_TEXT : `import ${JSON.stringify(file)};\n`;
   return HttpServerResponse.text(body, {
     contentType: "text/javascript; charset=utf-8",
     headers: {
@@ -99,7 +97,8 @@ export const serveLibrary = (name: string) => {
 
 /**
  * The editor's half for a document's own page (pages/reader.ts), on the page's own origin (a document's page calls
- * only its own origin: every pages origin serves these files, server/app.ts): its address, its chunks,
+ * only its own origin: every pages origin serves these files, server/app.ts): room sync's address and its chunks, the
+ * text editor's build and chunks (room sync imports it where the page takes typing: preloaded there),
  * Erga's page tools (tools.js) and theirs, the typeface of its controls (inter.css), and the integrity of every script they may load, which an editor's page gives the browser (an import map), so a script
  * that isn't this build's doesn't run there.
  */
@@ -110,12 +109,15 @@ export function frameScripts(): NonNullable<ReaderConfig["editor"]> {
     const src = m?.files[name] ?? `${ASSET_PREFIX}${name}`;
     return { src: at(src), integrity: m?.integrity[src] ?? "", preload: (m?.deps[name] ?? []).map(at) };
   };
-  // erga/text, at its one address (serveLibrary); its build and chunks, preloaded with it and pinned by the map.
-  const text = script("frame.js");
+  // Room sync, at its one address (serveLibrary); its build and chunks, preloaded with it and pinned by the map.
+  const room = script("frame.js"),
+    text = script("text.js");
+  const preload = [room.src, ...room.preload];
   return {
-    src: at("/erga/text/editor.js"),
+    src: at(`${SHARED_PREFIX}room.js`),
     integrity: "",
-    preload: [text.src, ...text.preload],
+    preload,
+    text: [text.src, ...text.preload].filter((u) => !preload.includes(u)),
     map: Object.fromEntries((m?.frame ?? []).filter((u) => m?.integrity[u]).map((u) => [at(u), m!.integrity[u]])),
     tools: script("tools.js"),
     fonts: at(asset("inter.css")),

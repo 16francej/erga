@@ -11,7 +11,8 @@ import * as M from "../../../shared/manuscript";
 import { blocksIn, setBlockType as apiSetBlockType, typeOf, type BlockType } from "../api/block-type";
 import type { Change } from "../api/lists";
 import { domAtPos, type EditorCore } from "./core";
-import { currentSelection, dispatch, page } from "./edit";
+import { currentSelection, dispatch } from "./change";
+import { page } from "./edit";
 
 /** A style shortcut: always handled, so the browser never applies its own; if it can't apply, say why. */
 export function styleKey(ed: EditorCore, style: InlineStyle): boolean {

@@ -630,3 +630,24 @@ export function stepTypedSpan(span: TypedSpan, event: TypedSpanEvent): TypedSpan
   }
   return { from: minFromB, to: maxToB };
 }
+
+/** The undo step of any edit to the HTML: one that changes tags, and isn't typing or someone else's, is its own. */
+export function undoOf(src: string, changes: ChangeSet, userEvent: string): "type" | "own" {
+  let tags = false;
+  changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+    if (/[<>]/.test(src.slice(fromA, toA)) || /[<>]/.test(inserted.toString())) tags = true;
+  });
+  // (Typing stays typing, though its first key in an empty block takes the block's <br> out.)
+  return tags && userEvent != "external" && !userEvent.startsWith("input.type") ? "own" : "type";
+}
+
+/**
+ * Where the caret goes when a change left it outside every text block (undo's history maps it through the change:
+ * the redo of "- " puts it after the new list's </ul>): the end of the block before it, else the start of the next,
+ * as a person expects to type on where the change was. Null if it is in a block, or the page has none.
+ */
+export function caretNear(units: M.Unit[], pos: number): number | null {
+  if (!units.length || M.unitAt(units, pos)) return null;
+  const before = [...units].reverse().find((u) => u.contentTo <= pos);
+  return before ? M.textEnd(before) : M.textStart(units.find((u) => u.contentFrom >= pos) ?? units[0]);
+}

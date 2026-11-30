@@ -1,7 +1,7 @@
 // The deck (index.html): each <section class="slide"> in <body> is a 16:9 slide, shown one at a time, the slide in the
 // address (#3). This script shows the slide, gives Erga its steps (window.ergaSteps: erga/steps draws back, forward
 // and the list), presents (the slide alone on black: a click, a swipe or a key steps), and says where a dropped
-// image lands (window.ergaDrop). The editor is not here: it loads from /erga/deck/ when the pencil goes on.
+// image lands (window.ergaDrop). The deck's editor is not here: it loads from /erga/deck/ when the pencil goes on.
 //
 // Who turns the pencil on: in Erga, Erga does (window.ergaEditor.editing), and full screen is Erga's own button. On a
 // plain server the page has a pencil of its own (top right); what a person changes there stays in that browser
@@ -18,6 +18,8 @@ const button = (o) => make(o).html;
 const reader = window.__ergaReader;
 const inErga = !!reader;
 const shell = reader?.config?.shell;
+// The deck has an editor of its own (the boxes, the slides), and Erga's text editor types in the boxes.
+window.ergaEditor?.register({ text: true });
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const slides = () => [...document.querySelectorAll("body > section")];

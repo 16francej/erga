@@ -47,6 +47,21 @@ export const editorReady = (page: Page) =>
     "the editor is ready"
   );
 
+/**
+ * What Erga put in the page: whether the page fetched room sync's build and the text editor's build (the text editor:
+ * where people type in the page's text, never on a page with an editor of its own, which says so with
+ * ergaEditor.register), and how many inline scripts of Erga's the page has (one).
+ */
+export const ergaScripts = (page: Page) =>
+  inPage<{ room: boolean; text: boolean; inline: number }>(
+    page,
+    `(() => {
+  const got = performance.getEntriesByType("resource").map((e) => new URL(e.name).pathname);
+  const has = (start) => got.some((p) => p.startsWith(start) && p.endsWith(".js"));
+  return { room: has("/_erga/frame-"), text: has("/_erga/text-"), inline: document.querySelectorAll("script[data-erga]:not([src]):not([type])").length };
+})()`
+  );
+
 /** The viewer shows the page alone: the editor's controls are gone, and its half is off the page. */
 export const viewerBack = (page: Page) =>
   until(

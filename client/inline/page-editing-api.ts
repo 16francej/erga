@@ -6,6 +6,12 @@
 // and `file(path)` for a text file of the document beside the page (main.typ): its live text, to edit key by key
 // (libs/text/ui/file-handle.ts: { text, replace(from, to, insert), subscribe(listener) }). It answers null while the
 // editor is not on the page, or for a file that the document has not as text: ask again at the event erga-editing.
+//
+// `register(options)`: a page with an editor of its own says so, as its script first runs. Erga then keeps the text
+// editor off the page (it is never loaded), and the page has room sync alone: this API. A page that wants both (a deck:
+// its own boxes, and Erga's text editor in them) says `register({ text: true })`. A page that registers nothing has
+// the text editor: a document, a project's page, plain HTML. window.__ergaText answers which, for the scripts that
+// load the editor (client/inline/reader.ts, libs/text/ui/frame.ts).
 
 type CallWindow = Window & {
   __ergaCallQueue?: [unknown, unknown, (r: unknown) => void][];
@@ -15,14 +21,20 @@ type CallWindow = Window & {
     call(edit: string, input?: unknown): Promise<unknown>;
     cleanClone<T extends Element>(el: T): T;
     file(path: string): Promise<unknown>;
+    register(options?: { text?: boolean }): void;
   };
   __ergaFile?: (path: string) => unknown;
+  __ergaText?: () => boolean;
 };
 
 export default function pageEditingApi(): void {
   const w = window as CallWindow;
   const q: [unknown, unknown, (r: unknown) => void][] = [];
   w.__ergaCallQueue = q;
+  /** An editor of the page's own registered; and one of them asked for the text editor too. */
+  let own = false,
+    text = false;
+  w.__ergaText = () => !own || text;
   w.ergaEditor = Object.freeze({
     get editing() {
       return document.documentElement.hasAttribute("data-erga-editing");
@@ -33,6 +45,10 @@ export default function pageEditingApi(): void {
         else q.push([edit, input ?? {}, done]);
       }),
     file: (path: string) => Promise.resolve(w.__ergaFile?.(path) ?? null),
+    register: (options?: { text?: boolean }) => {
+      own = true;
+      if (options?.text === true) text = true;
+    },
     cleanClone: <T extends Element>(el: T): T => {
       const copy = el.cloneNode(true) as T;
       for (const e of [copy, ...copy.querySelectorAll("*")]) {

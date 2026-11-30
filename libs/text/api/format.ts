@@ -6,7 +6,7 @@
 import * as M from "../../../shared/manuscript";
 import { escapeAttr, escapeHtmlText } from "../../../shared/html";
 import { ChangeSet, Text } from "@codemirror/state";
-import { editableAt, inlineAt, placeholderDrops, undoOf, type Page, type Step } from "./rules";
+import { editableAt, inlineAt, placeholderDrops, type Page, type Step } from "./rules";
 import type { Change } from "./lists";
 import {
   anchorEnd,
@@ -22,6 +22,7 @@ import {
   textIn,
   unitsIn,
   type InlineStyle,
+  undoOf,
 } from "./source";
 
 export type Segment = { u: M.Unit; from: number; to: number };

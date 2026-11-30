@@ -124,3 +124,44 @@ describe("ergaEditor.cleanClone", () => {
     }
   });
 });
+
+describe("ergaEditor.register", () => {
+  /** The page's editing API on a window of its own, and whether the page takes Erga's text editor. */
+  const api = () => {
+    const g = globalThis as Record<string, unknown>;
+    const prev = g.window;
+    const win: Record<string, unknown> = {};
+    g.window = win;
+    try {
+      pageEditingApi();
+    } finally {
+      g.window = prev;
+    }
+    return {
+      register: (win.ergaEditor as { register(options?: { text?: boolean }): void }).register,
+      text: win.__ergaText as () => boolean,
+    };
+  };
+
+  test("a page that registers nothing takes the text editor; one with an editor of its own does not, unless an editor asks for it", () => {
+    // A document, a project's page, plain HTML.
+    expect(api().text()).toBe(true);
+    // A canvas, a grid, a paper: an editor of its own, and room sync alone.
+    const own = api();
+    own.register();
+    expect(own.text()).toBe(false);
+    // A deck: its own editor, and Erga's text editor in its boxes.
+    const deck = api();
+    deck.register({ text: true });
+    expect(deck.text()).toBe(true);
+    // Two editors on one page: the text editor is there if either asks for it, in any order.
+    const two = api();
+    two.register({ text: true });
+    two.register();
+    expect(two.text()).toBe(true);
+    // Only `true` asks for it.
+    const odd = api();
+    odd.register({ text: "yes" as unknown as boolean });
+    expect(odd.text()).toBe(false);
+  });
+});

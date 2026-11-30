@@ -53,7 +53,7 @@ test("the names find what they are for, and skip comments and the HMAC label", (
   expect(found("a.ts", '// on erga.dev\nx(); /* koomen/erga */ const u = "https://example.com"; // erga-staging')).toEqual([]);
   expect(found("a.sql", "-- on erga.dev\nSELECT 'erga.dev';")).toEqual(["erga.dev"]);
   expect(found("a.ts", "html.replace(/https:\\/\\/erga\\.dev\\/erga\\//, shell)")).toEqual(["erga\\.dev"]);
-  expect(found("a.html", '<script type="module" src="https://erga.dev/erga/steps/editor.js"></script>')).toEqual(["erga.dev"]);
+  expect(found("a.html", '<script type="module" src="https://erga.dev/erga/steps.js"></script>')).toEqual(["erga.dev"]);
   expect(found("a.ts", 'encode(`erga-pages:${s}`); meta("erga-pages"); "meta[name=\\"erga-pages\\"]"')).toEqual([]);
 });
 

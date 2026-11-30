@@ -1,11 +1,18 @@
-// The page editor, in the document's own page: the viewer's page holds the page in its frame, on the document's own
-// origin (<id>-<owner>.<pages domain>), and the page's first script (client/inline/reader.ts) loads this one into it
-// when the viewer says "edit" (its one word, erga-mode: mode.ts). From then on the editor is the page's own: it opens
-// the document's socket itself, from this origin, with the edit key (server/documents/edit-key.ts), holds its own
-// replica of the room (collab.ts), sends every edit there and applies everyone else's, shows where the others' carets
-// are and shows its own to them. It does everything that needs the page's DOM: typing, selections, marks and carets,
-// its own controls (controls.ts: the style bar, the link bar), the comments (comments.ts), files dropped on the page
-// (uploads.ts: the viewer sends their bytes, and each shows as on its way meanwhile, pending.ts), on the page as it is, which the pages origin served from the text (shared/page-html.ts). It asks the
+// Room sync (the build's room.js, at /erga/room.js), in the document's own page: the viewer's page holds the page in its
+// frame, on the document's own origin (<id>-<owner>.<pages domain>), and the page's first script
+// (client/inline/reader.ts) loads this one into it when the viewer says "edit" (its one word, erga-mode: mode.ts). From
+// then on the page is in the document's room itself: it opens the document's socket, from this origin, with the edit
+// key (server/documents/edit-key.ts), holds its own replica of the room (collab.ts), sends every edit there and
+// applies everyone else's. It keeps the page's source with its undo history (page.ts), makes the page's own edits
+// (ergaEditor.call) and gives the page's script its files (ergaEditor.file), shows the others' carets in the page's
+// text, the comments (comments.ts) and the files dropped on the page (uploads.ts: the viewer sends their bytes, and
+// each shows as on its way meanwhile, pending.ts), on the page as it is, which the pages origin served from the text
+// (shared/page-html.ts).
+//
+// The text editor is the other half (text.ts, the build's text.js): the keys, the caret, the style bar and the link
+// bar (controls.ts), the "/" menu. It loads only on a page whose text people type in:
+// a page with an editor of its own says so (ergaEditor.register: client/inline/page-editing-api.ts), and has room sync
+// alone, unless it asks for the text editor too (register({ text: true }): a deck). It asks the
 // viewer for one thing: the page loaded again (erga-reload), for a change it can't show in place; and it tells the
 // viewer its alerts (alerts.ts). When the viewer says "standby", it stops, and the page carries on as it is: its
 // replica stays in the room, with no presence there, so the next "edit" waits for nothing (the first "standby" brings
@@ -16,18 +23,20 @@
 
 import { EditorState, Transaction, type Extension } from "@codemirror/state";
 import { history, historyField } from "./history";
-import { PageEditor, type HeldInput, type TypingAgent } from "./editor";
+import { Page } from "./page";
+import type { PageEditor } from "./editor";
+import type { HeldInput, PageEditorConfig, TypingAgent } from "./types";
 import { LOADING_AGAIN, signsDark } from "./drop";
 import { pageAlerts } from "./alerts";
-import { drawCaret } from "./caret";
 import { watchMoves } from "./moves";
 import { listenAsEditor } from "./text-guard";
 import { clampZoom, type Shows, type Zoomed } from "../../../client/common/zoom";
 import { elementOf } from "../../../client/common/uploads";
 import { Collab } from "./collab";
-import { mountControls, noteOnPage, type Controls } from "./controls";
+import type { Controls } from "./controls";
+import { noteOnPage } from "./look";
 import { mountComments, type Comments } from "./comments";
-import { mountSlash, pickImages, type Slash } from "./slash";
+import type { Slash } from "./slash";
 import { watchUnsaved } from "./unsaved";
 import { imageSize, pathFor } from "./uploads";
 import { mountPending } from "./pending";
@@ -49,6 +58,8 @@ import { keepOffline } from "../../../client/common/offline";
 import { keepPage } from "./offline-page";
 import { agentLabel } from "../../../shared/attribution";
 import { afterPause } from "./pause";
+import { carried, carry, type Carry } from "./carry";
+import { pageTone } from "./tone";
 import { fileHandle, filePathOf, type FileHandle } from "./file-handle";
 // (window.__ergaReader: the page's first script, which loads this one.)
 import type {} from "../../../client/common/reader-api";
@@ -58,6 +69,8 @@ declare global {
     ergaFrame?: unknown;
     __ergaFile?: (path: string) => FileHandle | null;
     __ergaTimescale?: number;
+    /** Whether the page takes the text editor (client/inline/page-editing-api.ts): no editor of its own, or one that asks for it. */
+    __ergaText?: () => boolean;
   }
 }
 
@@ -66,7 +79,7 @@ performance.mark("erga:frame-js");
 const docExtensions: Extension[] = [history()];
 
 // (Only in a document's page on Erga: its first script is there, and says where the viewer is.)
-if (!window.__ergaReader) throw new Error("erga/text runs in a document's page on Erga");
+if (!window.__ergaReader) throw new Error("Erga's room sync runs in a document's page on Erga");
 const reader = window.__ergaReader.config;
 /** The shell's origin (the app's): the only one this frame takes its word from. */
 const SHELL = reader.shell;
@@ -81,7 +94,11 @@ let state: State = { phase: "idle", run: 0 };
 /** The viewer's last word, if it is edit or standby. */
 const editing = (): Editing | null => ("mode" in state ? state.mode : null);
 let collab: Collab | null = null;
-let page: PageEditor | null = null;
+/** The text editor's half (text.ts), once a page that takes typing has started its editor. */
+let textHalf: typeof import("./text") | null = null;
+/** The page with its source, while it is edited; `editor`: the same page, where the text editor is on it. */
+let page: Page | null = null;
+let editor: PageEditor | null = null;
 let controls: Controls | null = null;
 let comments: Comments | null = null;
 /** Tells the viewer's save mark of the edits that are not on the server yet (unsaved.ts). */
@@ -251,34 +268,6 @@ const stateFrom = (json: unknown) => EditorState.fromJSON(json, { extensions: do
 /** A state as it's kept: text, selection and undo history. */
 const stateJSON = (state: EditorState) => state.toJSON({ history: historyField });
 
-/** What the editor keeps of itself in this tab, for the page that loads in its place (a reload: its own, or the viewer's). */
-interface Carry {
-  path: string;
-  state: unknown;
-  view: { pos: number; top: number } | null;
-  held?: HeldInput[];
-  focus?: boolean;
-  /** Everything its replica held of the room (Collab.held), merged in case an edit hadn't reached it. */
-  room?: { epoch: string; update: string } | null;
-}
-const CARRY = `erga:carry:${location.pathname}`;
-const carried = (): Carry | null => {
-  try {
-    const c = JSON.parse(sessionStorage.getItem(CARRY) ?? "null") as Carry | null;
-    sessionStorage.removeItem(CARRY);
-    return c && c.path == editing()?.path ? c : null;
-  } catch {
-    return null;
-  }
-};
-const carry = (c: Carry) => {
-  try {
-    sessionStorage.setItem(CARRY, JSON.stringify(c));
-  } catch {
-    /* private mode: the page starts afresh */
-  }
-};
-
 // The page loaded again with the focus (its editor kept that: Carry.focus): the keys typed before its editor is up
 // (it joins the room first) are held, and the editor applies them first, in order. The page's first script holds
 // them (client/inline/reader.ts): it is up before this one, when the viewer gives the page the keys.
@@ -301,6 +290,14 @@ let signedOut = false;
  */
 let roomStart: Promise<ArrayBuffer | null> = Promise.resolve(null);
 
+/** The page's own scripts have run: its modules run before DOMContentLoaded (which may be over when this script runs). */
+const scriptsRan = () =>
+  new Promise<void>((done) => {
+    const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+    if (document.readyState == "complete" || (nav?.domContentLoadedEventStart ?? 0) > 0) done();
+    else document.addEventListener("DOMContentLoaded", () => done(), { once: true });
+  });
+
 /** Into the editor: once the page has loaded (its scripts have built what they build on load). */
 async function start(run: number) {
   performance.mark("erga:init");
@@ -314,8 +311,24 @@ async function start(run: number) {
   // Erga's worker on this origin, for a reload offline (only an origin of this document's own has it: never a shared
   // host; and not where the server says a worker can't work: server/documents/pages-origin.ts, workerFor).
   const offline = reader.worker ? keepOffline(null) : Promise.resolve(false);
+  // The text editor's half, beside the page's load: once the page's scripts have run, one with an editor of its own
+  // has said so (ergaEditor.register). Any other page takes the text editor.
+  const half = scriptsRan().then(async () => {
+    if (!textHalf && window.__ergaText?.() !== false) textHalf = await import("./text");
+  });
   if (document.readyState != "complete") await new Promise((r) => addEventListener("load", r, { once: true }));
   own = await offline;
+  try {
+    await half;
+  } catch {
+    return alerts.raise({
+      key: "text-editor",
+      kind: "error",
+      source: "editor",
+      title: "The text editor didn't load",
+      detail: "Check the connection, and load the page again.",
+    });
+  }
   send({ type: "loaded", run });
 }
 
@@ -417,7 +430,7 @@ function enter() {
   roomNote?.();
   roomNote = null;
   const c = collab!;
-  const back = carried();
+  const back = carried(editing()?.path);
   if (back?.room) c.merge(back.room);
   // In the room for the others from now on, with this tab's mark (the viewer knows its own page's caret by it).
   c.present({ tab: editing()!.tab });
@@ -431,7 +444,7 @@ let pageCopy: ReturnType<typeof keepPage> | null = null;
 /** After an edit, once the typing pauses: the page goes into the copy, and the controls take the page's tone again. */
 const whenPaused = afterPause(() => {
   void pageCopy?.changed();
-  queueDark();
+  tone.queue();
 });
 
 /** The editor on the page, from the room's text (`c`'s replica) and what it kept of itself, if it did. */
@@ -470,7 +483,9 @@ function edit(c: Collab, m: Editing, back: Carry | null) {
   let focus = !!back?.focus;
   void pageCopy?.changed();
   letGo();
-  page = new PageEditor({
+  // (A page that registered its own editor since has the text editor no more.)
+  const T = window.__ergaText?.() !== false ? textHalf : null;
+  const config: PageEditorConfig = {
     win: window,
     source: reader.src,
     state: begin,
@@ -519,9 +534,10 @@ function edit(c: Collab, m: Editing, back: Carry | null) {
             unwatch.push(() => l.remove());
           }
           // A commenter has the comments alone: no caret, no style bar, and a "Comment" button at the selection.
-          if (!m.comment) {
-            unwatch.push(drawCaret(window as Window & typeof globalThis, () => zoom));
-            const made = mountControls(window, page, {
+          // (So has a page with an editor of its own: the caret and the bars are the text editor's.)
+          if (!m.comment && T && editor) {
+            unwatch.push(T.drawCaret(window as Window & typeof globalThis, () => zoom));
+            const made = T.mountControls(window, editor, {
               place: () => placeOf(window, reader),
               zoom: () => zoom,
               comment: () => comments?.compose(),
@@ -534,14 +550,14 @@ function edit(c: Collab, m: Editing, back: Carry | null) {
               made.remove();
               if (controls == made) controls = null;
             });
-            const menu = mountSlash(window, { zoom: () => zoom, choose: slashChosen });
+            const menu = T.mountSlash(window, { zoom: () => zoom, choose: slashChosen });
             slash = menu;
             unwatch.push(() => {
               menu.remove();
               if (slash == menu) slash = null;
             });
           }
-          const drawn = mountComments(window, m.comment ? commenterPage(page) : page, {
+          const drawn = mountComments(window, m.comment || !editor ? commenterPage(page) : editor, {
             text: () => (collab ? (files(collab.doc).get(m.path) ?? null) : null),
             person,
             me: m.me.user,
@@ -559,7 +575,7 @@ function edit(c: Collab, m: Editing, back: Carry | null) {
             if (comments == drawn) comments = null;
           });
           watchPage();
-          watchDark();
+          tone.watch();
           queuePeers();
           performance.mark("erga:rendered");
           // Made afresh: the line the reader was on, where it was (the page's first script had it near there: erga-keep).
@@ -573,13 +589,13 @@ function edit(c: Collab, m: Editing, back: Carry | null) {
           // (Not after full screen: the text is left, as after Escape, until a click on it. On touch devices, wait for
           // a tap on the text instead of popping the software keyboard and jumping scroll.)
           const coarse = matchMedia("(pointer: coarse)").matches;
-          if (wasFull) page.leaveText();
-          else if (!m.comment && (focus || (!coarse && document.hasFocus()))) {
-            page.focus();
+          if (wasFull) editor?.leaveText();
+          else if (editor && !m.comment && (focus || (!coarse && document.hasFocus()))) {
+            editor.focus();
             // A page that loads again is out of sight until it has its view (client/inline/reader.ts), and the browser
             // gives no focus to what is out of sight: the text takes it as the page shows. Without it, text that comes
             // with no key (an input method, dictation) goes into the page past the editor.
-            const shown = () => document.hasFocus() && page?.focus();
+            const shown = () => document.hasFocus() && editor?.focus();
             addEventListener("ergaplaced", shown, { once: true });
             unwatch.push(() => removeEventListener("ergaplaced", shown));
           }
@@ -587,13 +603,13 @@ function edit(c: Collab, m: Editing, back: Carry | null) {
           // (The viewer stops its own reloads of the page: this shows each change in place. client/viewer/live.ts.)
           if (m.comment) window.parent.postMessage({ type: "erga-commenting" }, SHELL);
           // (The keys held meanwhile go in now, whether or not it has the focus yet.)
-          page.handOver();
+          editor?.handOver();
           focus = false;
         });
       }
       controls?.queue();
       comments?.queue();
-      if (u.docChanged || u.selectionSet) slash?.update(page?.slashText() ?? null);
+      if (u.docChanged || u.selectionSet) slash?.update(editor?.slashText() ?? null);
     },
     onKey: (e) => {
       // The "/" menu's keys, while it is open.
@@ -613,7 +629,7 @@ function edit(c: Collab, m: Editing, back: Carry | null) {
         // (The link bar for the caret's link closes first: the caret stays in the link. Then an open comment.)
         if (controls?.menu) controls.closeMenu();
         else if (controls?.linking) controls.closeLink();
-        else if (!comments?.cancel()) page?.leaveText();
+        else if (!comments?.cancel()) editor?.leaveText();
         return true;
       }
       // The viewer's own shortcuts: the page's first script passes them on (client/common/app-keys.ts).
@@ -623,7 +639,7 @@ function edit(c: Collab, m: Editing, back: Carry | null) {
     // wrong in a few words, then the rest. Any other says why, here.
     onNotice: (message, fix) => {
       if (m.comment) return;
-      if (!fix) return controls?.explain(message);
+      if (!fix) return controls ? controls.explain(message) : sayOnPage(message);
       const [, title, detail] = /^(.*?)(?:: |\. )(.+)$/s.exec(message) ?? [null, message.replace(/\.$/, ""), undefined];
       alerts.raise({ key: `notice:${message}`, kind: "error", source: "editor", title: title!, detail, fix });
     },
@@ -639,7 +655,9 @@ function edit(c: Collab, m: Editing, back: Carry | null) {
     },
     onDropFiles: (list, to) => void dropFiles(list, to),
     onDropRefused: notDropped,
-  });
+  };
+  page = editor = T ? new T.PageEditor(config) : null;
+  page ??= new Page(config);
   // The page's own API, imported before the person's first edit asks for it.
   warm(apiCode(m.path, text, (p) => files(c.doc).get(p)?.toString()));
   window.ergaFrame = frameHandle;
@@ -677,7 +695,7 @@ async function dropFiles(list: File[], to: { at: number } | { point: { x: number
     ...sizes[i],
   }));
   if (place) {
-    if (!page.insertFiles(place.at, items)) return notDropped("The text where the file was dropped changed meanwhile. Drop it again.");
+    if (!editor?.insertFiles(place.at, items)) return notDropped("The text where the file was dropped changed meanwhile. Drop it again.");
   } else {
     // The page's own place for them, now that their names and sizes are known; each goes in by the page's own edit.
     const point = "point" in to ? to.point : null;
@@ -715,15 +733,18 @@ async function dropFiles(list: File[], to: { at: number } | { point: { x: number
 
 /** The "/" menu's choice: the editor makes the block; for an image, the person picks files, which go in as dropped ones do. */
 function slashChosen(kind: Parameters<PageEditor["slashBlock"]>[0]) {
-  const at = page?.slashBlock(kind);
-  if (kind != "image" || at == null || at === false) return;
-  void pickImages(document).then((list) => {
+  const at = editor?.slashBlock(kind);
+  if (kind != "image" || at == null || at === false || !textHalf) return;
+  void textHalf.pickImages(document).then((list) => {
     if (list.length) void dropFiles(list, { at });
   });
 }
 
-/** The page as a commenter's comments see it: the browser's own selection (the page has no caret), and no focus to give back. */
-const commenterPage = (p: PageEditor) => ({
+/**
+ * The page as a commenter's comments see it, and those of a page with an editor of its own: the browser's own
+ * selection (the page has no caret of the text editor's), and no focus to give back.
+ */
+const commenterPage = (p: Page) => ({
   selectionNow() {
     const s = p.readSelection()?.main;
     return s ? { from: s.from, to: s.to } : { from: 0, to: 0 };
@@ -819,7 +840,7 @@ addEventListener("pagehide", () => {
 function leave() {
   if (state.phase != "reloading") return false;
   // (One time: the page that comes takes what this one kept as its editor starts, and nothing after that.)
-  if (leaving && page) carry({ ...leaving, held: [...(leaving.held ?? []), ...page.takeHeld()] });
+  if (leaving && editor) carry({ ...leaving, held: [...(leaving.held ?? []), ...editor.takeHeld()] });
   leaving = null;
   return true;
 }
@@ -853,7 +874,17 @@ function flush(run: number) {
 
 function reloadNow() {
   const path = editing()!.path;
-  if (page) carry((leaving = { path, state: stateJSON(page.state), view: reloadView, held: page.takeHeld(), focus: document.hasFocus() }));
+  // (The focus, and the keys held for the page that comes, are the text's: a page with an editor of its own keeps its keys.)
+  if (page)
+    carry(
+      (leaving = {
+        path,
+        state: stateJSON(page.state),
+        view: reloadView,
+        held: editor?.takeHeld() ?? [],
+        focus: !!editor && document.hasFocus(),
+      })
+    );
   // The viewer loads the page again, with its view kept (client/inline/viewer-frames.ts): this page shows until the
   // new one has the same view.
   window.parent.postMessage({ type: "erga-reload" }, SHELL);
@@ -895,8 +926,8 @@ function stopEditor() {
   for (const f of unwatch.splice(0)) f();
   unsaved?.stop();
   unsaved = null;
-  darkObserver?.disconnect();
-  page = null;
+  tone.stop();
+  page = editor = null;
 }
 
 const CONTEXT_MS = 150;
@@ -1000,49 +1031,11 @@ function watchPage() {
   on(win, "resize", () => (controls?.queue(), comments?.queue()));
 }
 
-// The page's background, for the controls' look (dark on a dark page): its root's, or its body's when the root has
-// none, as the browser would. Read after every change applied to the page, after a render, when a stylesheet loads,
-// and when the page's own script switches themes (a class or style on <html> or <body>), at most once a task.
-let darkObserver: MutationObserver | null = null,
-  darkQueued = false;
-function syncDark() {
-  if (!page) return;
-  const transparent = (cs: CSSStyleDeclaration) =>
-    cs.backgroundImage == "none" && /^(transparent|rgba\([^)]*,\s*0\))$/.test(cs.backgroundColor);
-  let cs = getComputedStyle(document.documentElement);
-  if (transparent(cs) && document.body) cs = getComputedStyle(document.body);
-  const rgb = cs.backgroundColor.match(/[\d.]+/g)?.map(Number);
-  const clear = !rgb || rgb.length < 3 || rgb[3] === 0;
-  const dark = !clear && (0.2126 * rgb![0] + 0.7152 * rgb![1] + 0.0722 * rgb![2]) / 255 < 0.45;
+/** The page's tone (tone.ts): the editor's parts on the page take their dark look on a dark page. */
+const tone = pageTone(window, (dark) => {
   controls?.dark(dark);
   pending.dark(dark);
   signsDark(dark);
   slash?.dark(dark);
   comments?.dark(dark);
-}
-function queueDark() {
-  if (darkQueued) return;
-  darkQueued = true;
-  queueMicrotask(() => {
-    darkQueued = false;
-    syncDark();
-  });
-}
-function watchDark() {
-  const d = document as Document & { ergaDark?: boolean };
-  darkObserver ??= new MutationObserver(() => queueDark());
-  darkObserver.disconnect();
-  darkObserver.observe(d.documentElement, { attributes: true, attributeFilter: ["class", "style", "data-theme"] });
-  if (d.body) darkObserver.observe(d.body, { attributes: true, attributeFilter: ["class", "style", "data-theme"] });
-  syncDark();
-  if (d.ergaDark) return;
-  d.ergaDark = true;
-  // (A stylesheet's load event doesn't bubble: heard on its way down.)
-  d.addEventListener(
-    "load",
-    (e) => {
-      if ((e.target as Element).localName == "link") queueDark();
-    },
-    true
-  );
-}
+});

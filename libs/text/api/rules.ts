@@ -4,8 +4,8 @@
 // by what the HTML says, and by whether a block can be edited (the editor locks a block whose text the page's script
 // changed). tests/editing-rules.test.ts and tests/lists.test.ts run it with no browser.
 //
-// It owns the three answers the keys share: where a range stops at a block's edge (blockRange), how two blocks join
-// (joinBlocks), and where the caret goes when a change leaves it outside the text (caretNear). The rules of each kind
+// It owns the two answers the keys share: where a range stops at a block's edge (blockRange), and how two blocks join
+// (joinBlocks). The rules of each kind
 // of block are in blocks.ts (paragraphs, headings, quotes, code, summaries) and lists.ts (list items); this module
 // picks the one a key needs.
 
@@ -33,6 +33,7 @@ import {
   TODO_BOX,
   todoBox,
   WHOLE_BLOCKS,
+  undoOf,
 } from "./source";
 import { backspaceBlock, enterBlock, indentBlocks } from "./blocks";
 import {
@@ -109,17 +110,7 @@ export function rules(page: Page, sel: Sel, intent: Intent): Step | "stay" | nul
   }
 }
 
-/** The undo step of any edit to the HTML: one that changes tags, and isn't typing or someone else's, is its own. */
-export function undoOf(src: string, changes: ChangeSet, userEvent: string): Step["undo"] {
-  let tags = false;
-  changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
-    if (/[<>]/.test(src.slice(fromA, toA)) || /[<>]/.test(inserted.toString())) tags = true;
-  });
-  // (Typing stays typing, though its first key in an empty block takes the block's <br> out.)
-  return tags && userEvent != "external" && !userEvent.startsWith("input.type") ? "own" : "type";
-}
-
-// ------------------------------------------------------------------ the three shared answers
+// ------------------------------------------------------------------ the two shared answers
 
 /**
  * Where a range stops at a block's edge. A selection that ends at the start of a block's text (a triple-click's)
@@ -134,17 +125,6 @@ export function blockRange(units: M.Unit[], from: number, to: number, caret?: nu
   const b = from < to ? M.unitAt(units, to) : null;
   if (b && b.id > 0 && from < M.textStart(b) && to <= M.textStart(b)) to = Math.max(from, M.textEnd(units[b.id - 1]));
   return { from, to };
-}
-
-/**
- * Where the caret goes when a change left it outside every text block (undo's history maps it through the change:
- * the redo of "- " puts it after the new list's </ul>): the end of the block before it, else the start of the next,
- * as a person expects to type on where the change was. Null if it is in a block, or the page has none.
- */
-export function caretNear(units: M.Unit[], pos: number): number | null {
-  if (!units.length || M.unitAt(units, pos)) return null;
-  const before = [...units].reverse().find((u) => u.contentTo <= pos);
-  return before ? M.textEnd(before) : M.textStart(units.find((u) => u.contentFrom >= pos) ?? units[0]);
 }
 
 /**

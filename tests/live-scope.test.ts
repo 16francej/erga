@@ -85,7 +85,7 @@ test("extractDocPath resolves relative, versioned, and encoded URLs inside the d
   expect(extractDocPath("images/my%20pic.png", origin, "/t/tok123/", `${origin}/t/tok123/index.html`)).toBe("images/my pic.png");
   // External origin or different token prefix is ignored.
   expect(extractDocPath("https://other.example/style.css", origin, "/t/tok123/", baseEdit)).toBeNull();
-  expect(extractDocPath("/erga/text/editor.js", origin, "/t/tok123/", baseEdit)).toBeNull();
+  expect(extractDocPath("/erga/room.js", origin, "/t/tok123/", baseEdit)).toBeNull();
 });
 
 test("parseSrcset extracts candidate URLs cleanly", () => {

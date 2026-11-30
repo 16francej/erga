@@ -536,21 +536,28 @@ export default function reader(C: ReaderConfig): void {
     dirty();
     return "patched";
   }
-  // The editor's half, into this page: at once when the viewer opened the page in the editor (?erga-edit), else when it
-  // asks. (Its chunks' integrity is the import map's, before this script: readerPage puts it there.)
+  // Room sync, into this page: at once when the viewer opened the page in the editor (?erga-edit), else when it asks.
+  // (Its chunks' integrity is the import map's, before this script: readerPage puts it there.) It imports the text
+  // editor itself, where the page takes typing (libs/text/ui/frame.ts): the text editor's chunks are fetched beside it
+  // here, so that they are there by then. A page with an editor of its own takes none, and says so as its script runs
+  // (ergaEditor.register: page-editing-api.ts): once the page is parsed, its scripts have run.
   let loading = false;
+  const takesText = () => (window as Window & { __ergaText?: () => boolean }).__ergaText?.() !== false;
   function load() {
     const editor = C.editor;
-    // (A page that brings its own editor: it's there already, and hears the viewer's word itself.)
-    if (loading || !editor || !editor.src) return;
+    if (loading || !editor) return;
     loading = true;
     addScript(editor);
+    const text = () => takesText() && preload(editor.text);
+    // (`parsed`: above, at DOMContentLoaded.)
+    if (parsed) text();
+    else document.addEventListener("DOMContentLoaded", text, { once: true });
   }
-  /** One of Erga's scripts into this page, with its chunks (their integrity is the import map's, before this script). */
-  function addScript(script: { src: string; integrity: string; preload: string[] }) {
+  /** Erga's chunks, fetched ahead of the script that imports them (their integrity is the import map's, before this script). */
+  function preload(hrefs: string[]) {
     const head = document.head || root,
       map = C.editor ? C.editor.map : {};
-    script.preload.forEach((href) => {
+    hrefs.forEach((href) => {
       const l = document.createElement("link");
       l.rel = "modulepreload";
       l.href = href;
@@ -559,6 +566,11 @@ export default function reader(C: ReaderConfig): void {
       if (map[href]) l.integrity = map[href];
       head.append(l);
     });
+  }
+  /** One of Erga's scripts into this page, with its chunks. */
+  function addScript(script: { src: string; integrity: string; preload: string[] }) {
+    const head = document.head || root;
+    preload(script.preload);
     const s = document.createElement("script");
     s.type = "module";
     s.crossOrigin = "anonymous";
@@ -995,7 +1007,7 @@ export default function reader(C: ReaderConfig): void {
     // The viewer starts its editor (the pointer came to the pencil, or a press): the editor's half loads now, beside it.
     else if (type == "erga-warm") load();
     else if (type == "erga-prefetch" && editor && !loading) {
-      [editor.src].concat(editor.preload).forEach((href) => {
+      [editor.src].concat(editor.preload, takesText() ? editor.text : []).forEach((href) => {
         const l = document.createElement("link");
         l.rel = "prefetch";
         l.href = href;

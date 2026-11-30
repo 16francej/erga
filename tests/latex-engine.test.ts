@@ -274,7 +274,7 @@ test("the LaTeX template is a page, a source file and what the picker shows; it 
   const html = readFileSync(new URL("index.html", dir), "utf8");
   const links = [...html.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1]);
   expect(links).toEqual(["/erga/erga.css", "/erga/latex/engine.js", "/erga/typeset.js"]);
-  expect(html).toContain('<main data-typeset="main.tex" data-erga-noedit></main>');
+  expect(html).toContain('<main data-typeset="main.tex"></main>');
   // Each engine file that engine.js asks for is in the folder, and no file is too large for a static file.
   const shared = new URL("../templates/shared/latex/", import.meta.url);
   const list = JSON.parse(readFileSync(new URL("latex.json", shared), "utf8")) as {

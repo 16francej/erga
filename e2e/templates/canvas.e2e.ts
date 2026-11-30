@@ -5,7 +5,20 @@ import { dragTo, onDisk } from "../helpers/drops";
 import { expect, journey, servers, test, type Page } from "../helpers/fixtures";
 import { pointerOnPage } from "../helpers/press";
 import { idOf, runTool } from "../helpers/tools";
-import { clickAway, editorReady, expected, frameAt, inPage, near, newDoc, openTab, pictures, servedAsItIs, sign } from "./templates";
+import {
+  clickAway,
+  editorReady,
+  ergaScripts,
+  expected,
+  frameAt,
+  inPage,
+  near,
+  newDoc,
+  openTab,
+  pictures,
+  servedAsItIs,
+  sign,
+} from "./templates";
 
 const s = await servers.main();
 
@@ -75,6 +88,8 @@ journey("the Canvas template: a diagram by hand, a dropped image, an agent's edi
     expect(await things()).toEqual([]);
     await openTab(tab, `${address}?edit`, { width: 1200, height: 800 }); // the journey's one page load
     await editorReady(page);
+    // The page has an editor of its own, and says so (ergaEditor.register): Erga loads room sync, never its text editor.
+    expect(await ergaScripts(page)).toEqual({ room: true, text: false, inline: 1 });
     await expect.poll(() => inPage<number>(page, `${UI}?.querySelectorAll(".ed:not([hidden]) .tools button").length`)).toBe(7);
     // Erga's pencil is the canvas's: it draws none of its own.
     expect(await inPage<boolean>(page, `!${UI}.querySelector(".own")`)).toBe(true);

@@ -7,6 +7,8 @@
 //
 // Each script here goes in as a <script data-erga>: the editor's additions, which the editor's patch (libs/text/ui/mirror.ts) leaves be.
 
+import { LIBRARIES, SHARED_PREFIX } from "./assets";
+
 /** What the script needs: the viewer's origin, where the document's files are (with the token), and its text's digest. */
 export interface ReaderConfig {
   /** The viewer's origin (the token names it): the only one it talks to. */
@@ -20,8 +22,8 @@ export interface ReaderConfig {
   /** The document's public address (https://<host>/<owner>/<slug>): the viewer says it once the page is up (erga-address). */
   address?: string;
   /**
-   * For whoever may edit: the editor (erga/text at its address, /erga/text/editor.js; "" when the page brings its own),
-   * its build and chunks to preload, the integrity of every script of Erga's the page may load, and Erga's page tools
+   * For whoever may edit: room sync (at its address, /erga/room.js) with its build and chunks to preload, the text
+   * editor's build and chunks (`text`: preloaded on a page that takes typing), the integrity of every script of Erga's the page may load, and Erga's page tools
    * (tools.js: the agent's view_page and the live page's tools). `fonts`: the stylesheet of the typeface of Erga's
    * controls (Erga Inter), which the editor links as it starts.
    */
@@ -29,6 +31,7 @@ export interface ReaderConfig {
     src: string;
     integrity: string;
     preload: string[];
+    text: string[];
     map: Record<string, string>;
     tools: { src: string; integrity: string; preload: string[] };
     fonts: string;
@@ -81,14 +84,17 @@ export const GUARD_END = ["mouseup", "touchend", "touchcancel"];
 
 
 /**
- * A page imports Erga's libraries by their path alone (<script type="module" src="/erga/<name>/editor.js">): its text
- * names no server, so a copy of the document works on any. Each server serves its own (serveLibrary), the build its
- * editor runs, on the app's origin and on every document's pages origin: there the path is right as written. A
- * published site on a custom domain has nothing of Erga's: its page as served names them at the app's origin, `shell`.
- * The text the editor reads stays as written.
+ * A page imports Erga's libraries by their path alone (<script type="module" src="/erga/steps.js">: shared/assets.ts,
+ * LIBRARIES): its text names no server, so a copy of the document works on any. Each server serves its own
+ * (serveLibrary), the build its editor runs, on the app's origin and on every document's pages origin: there the path
+ * is right as written. A published site on a custom domain has nothing of Erga's: its page as served names them at
+ * the app's origin, `shell`. The text the editor reads stays as written.
  */
-export const localLibraries = (html: string, shell: string) =>
-  html.replace(/(<script\b[^>]*\bsrc\s*=\s*["']?)(\/erga\/[a-z]+\/editor\.js)/gi, `$1${shell}$2`);
+export const localLibraries = (html: string, shell: string) => html.replace(LIBRARY_SRC, `$1${shell}$2`);
+const LIBRARY_SRC = new RegExp(
+  `(<script\\b[^>]*\\bsrc\\s*=\\s*["']?)(${SHARED_PREFIX}(?:${Object.keys(LIBRARIES).join("|").replace(/\./g, "\\.")}))(?=["'\\s>])`,
+  "gi"
+);
 
 /** A document's page as its pages origin serves it: its text, with Erga's `head` first in its <head> (server/pages/reader.ts). */
 export const pageOf = (text: string, head: string) => insertHead(text, head);
@@ -129,11 +135,3 @@ export function pageAgain(head: string, text: string): string | null {
   return replaced ? pageOf(text, next) : null;
 }
 
-/** Whether a page brings its editor: it imports erga/text itself (<script src=".../erga/text/editor.js">), or has its own. */
-export function bringsEditor(html: string): boolean {
-  const clean = html.replace(/<!--[\s\S]*?(?:-->|$)/g, "");
-  return (
-    /<script\b[^>]*\bsrc\s*=\s*["']?[^"'\s>]*\/erga\/text\/editor\.js\b/i.test(clean) ||
-    /<meta\b(?=[^>]*\bname\s*=\s*["']?erga-editor\b)(?=[^>]*\bcontent\s*=\s*["']?own\b)[^>]*>/i.test(clean)
-  );
-}

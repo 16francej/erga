@@ -17,6 +17,7 @@ import { placeholderBr, same, textIn, type TypedSpan } from "../api/source";
 import type { StoredStyles } from "../api/format";
 import type { Mirror } from "./mirror";
 import type { Ownership } from "./check";
+import type { ImageSpot } from "./drop";
 
 export const noHistory = () => Transaction.addToHistory.of(false);
 
@@ -46,9 +47,25 @@ export function pointIn(r: Range, node: Node, offset: number): number | null {
   }
 }
 
-/** Shared mutable state owned by one PageEditor and operated on by the flat UI modules. */
+/**
+ * The text editor's half of a page (editor.ts, with input.ts: its keys, its caret, its clipboard), on a page whose text
+ * people type in. A page with an editor of its own has none (it said so: ergaEditor.register): it keeps its source,
+ * its history and its own edits (page.ts), and nothing of it is text to type in.
+ */
+export interface TextHalf {
+  /** The page's keys, input, pointer and clipboard, from now on (input.ts). */
+  bind(ed: EditorCore): void;
+  /** The page takes input again after a render: what it held meanwhile goes in (input.ts). */
+  release(ed: EditorCore): void;
+  /** Where files dragged to the pointer go into the text (input.ts): the source position, and the sign for it. Null: not in the text. */
+  dropAt(ed: EditorCore, e: DragEvent, images: boolean): { pos: number; sign: { spot: ImageSpot } | { range: Range } } | null;
+}
+
+/** Shared mutable state owned by one page (page.ts) and operated on by the flat UI modules. */
 export interface EditorCore {
   readonly config: PageEditorConfig;
+  /** The text editor's half, on a page that has it. */
+  readonly text: TextHalf | null;
   readonly win: Window | null;
   readonly headless: boolean;
   state: EditorState;
@@ -135,13 +152,14 @@ function makeDecoder(win: Window | null, headless: boolean): M.EntityDecoder {
   };
 }
 
-/** Creates the initial EditorCore state from `config`. */
-export function createCore(config: PageEditorConfig): EditorCore {
+/** Creates the initial EditorCore state from `config`, with the text editor's half if the page has it. */
+export function createCore(config: PageEditorConfig, text: TextHalf | null): EditorCore {
   const win = config.win ?? null;
   const headless = !!config.headless;
   const held = [...(config.held ?? [])];
   return {
     config,
+    text,
     win,
     headless,
     state: config.state,
@@ -209,8 +227,9 @@ export function carrySrc(ed: EditorCore, changes: ChangeSet, from: Source, to: S
   ed.srcOf = { doc: to, src: out + old.slice(pos) };
 }
 
+/** The page's parse, and its text blocks: none on a page with an editor of its own, where no text is the text editor's. */
 export function analyze(ed: EditorCore, html: string): M.Analysis {
-  return M.analyzeHtml(html, ed.decoder);
+  return ed.text ? M.analyzeHtml(html, ed.decoder) : { units: [], tree: M.parseHtml(html) };
 }
 
 /** A unit's element on the page, through the binding; undefined if the page doesn't show it. */
@@ -231,6 +250,8 @@ export function markUnit(ed: EditorCore, u: M.Unit, el: Element): void {
 
 /** Makes the page's <body> the one editing host, with the parts that aren't text as islands. */
 export function makeHost(ed: EditorCore): void {
+  // (A page with an editor of its own stays as it is: nothing in it is the text editor's.)
+  if (!ed.text) return;
   const body = ed.doc!.body;
   ed.host = body;
   if (!body) return;
@@ -264,6 +285,7 @@ export function islands(ed: EditorCore, root: Element): void {
 
 /** One element for islands: an island, or text, whose children are looked at in turn. */
 export function markIsland(ed: EditorCore, c: Element, inUnit: boolean): void {
+  if (!ed.text) return;
   if (c.localName.startsWith("erga-") || c.hasAttribute("data-erga") || pageOwnBox(c)) return;
   if (ed.unitByEl.has(c) || c.querySelector(`[${TEXT_ATTR}]`)) islands(ed, c);
   else if (!(inUnit && (M.INLINE.has(c.localName) || M.ATOMIC.has(c.localName) || c.localName == "br"))) {

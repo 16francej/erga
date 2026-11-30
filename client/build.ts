@@ -11,8 +11,10 @@
 //     clipboard-<h>.js   clipboard.js: a reader's copy out of a document's page (client/reader/clipboard.ts), on each document's own origin
 //     tools-<h>.js       tools.js: Erga's page tools (client/page-tools/tools.ts: the live page's tools: page_log,
 //                        page_input), on each document's own origin too, built with frame.js
-//     frame-<h>.js       frame.js: the editor itself (frame.ts), which runs on each document's own origin, loaded
-//                        from here (one address for every document, so one copy in the browser's cache)
+//     frame-<h>.js       frame.js: room sync (libs/text/ui/frame.ts, at /erga/room.js), which runs in each document's
+//                        page on its own origin while it is edited: the room, the page's source, its own edits
+//     text-<h>.js        text.js: the text editor (libs/text/ui/text.ts), which room sync imports only where the page
+//                        takes typing (a page with an editor of its own never loads it), built with frame.js
 //     steps-<h>.js       steps.js: erga/steps (libs/steps/ui/library.ts), a presentation's bar and list of steps, which the
 //                        page imports itself; it works outside the viewer too
 //     settings-<h>.js    document settings (settings.ts), imported when the gear is reached for
@@ -48,7 +50,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
-import { ASSET_PREFIX, namedBy, SHARED_PREFIX, type AssetManifest } from "../shared/assets";
+import { ASSET_PREFIX, LIBRARIES, namedBy, SHARED_PREFIX, type AssetManifest } from "../shared/assets";
 import { indexJson, LIBRARY_PATHS, sharedParts } from "./build-shared";
 
 const ROOT = resolve(import.meta.dir, "..");
@@ -60,6 +62,7 @@ export const ENTRIES: Record<string, string> = {
   "page.js": "client/shell/main.ts",
   "viewer.js": "client/viewer/viewer.ts",
   "frame.js": "libs/text/ui/frame.ts",
+  "text.js": "libs/text/ui/text.ts",
   "steps.js": "libs/steps/ui/library.ts",
   "tools.js": "client/page-tools/tools.ts",
   "clipboard.js": "client/reader/clipboard.ts",
@@ -221,7 +224,7 @@ async function build(): Promise<void> {
       if (name) files[name] = url;
     }
   };
-  const PAGE_SCRIPTS = ["frame.js", "steps.js", "tools.js", "clipboard.js"];
+  const PAGE_SCRIPTS = ["frame.js", "text.js", "steps.js", "tools.js", "clipboard.js"];
   await scripts(PAGE_SCRIPTS);
   await scripts(Object.keys(ENTRIES).filter((n) => !PAGE_SCRIPTS.includes(n)));
   for (const name of Object.keys(ENTRIES)) if (!files[name]) throw new Error(`the build made no ${name}`);
@@ -314,15 +317,15 @@ async function build(): Promise<void> {
   const bridgeFile = put(`bridge-${bridgeSrcHash}.js`, bridgeBytes);
 
   // The shared parts (templates/shared/, at /erga/<path>: build-shared.ts): the text as written, under erga/; any
-  // other file by its content's sha-256, among the hashed files; the two libraries; and the list of them all.
+  // other file by its content's sha-256, among the hashed files; the libraries a page imports; and the list of them all.
   const shared = sharedParts(join(ROOT, "templates/shared"));
   for (const [name, bytes] of shared.builds) put(name, bytes);
-  for (const [path, lib] of Object.entries(LIBRARY_PATHS))
+  for (const [path, about] of Object.entries(LIBRARY_PATHS))
     shared.parts[path] = {
-      size: [files[lib.script], ...deps[lib.script]].reduce((n, u) => n + made.get(u)!.length, 0),
+      size: [files[LIBRARIES[path]], ...deps[LIBRARIES[path]]].reduce((n, u) => n + made.get(u)!.length, 0),
       type: "text/javascript; charset=utf-8",
-      about: lib.about,
-      library: lib.script,
+      about,
+      library: LIBRARIES[path],
     };
   const index = enc(indexJson(shared.parts));
   shared.parts["index.json"] = {
@@ -378,8 +381,12 @@ async function build(): Promise<void> {
   for (const old of ["page.js", "frame.js", "settings.js", "pages-tree.js", "admin-agent.js", "admin-share.js", "admin-nav.js", "live.js", "style.css", "editor.html", "build.json", "fonts"]) rmSync(join(OUT, old), { recursive: true, force: true });
 
   const size = (url: string) => made.get(url)!.length;
-  const first = [...new Set([files["page.js"], ...deps["page.js"], files["frame.js"], ...deps["frame.js"]])];
-  console.log(`built ${made.size} files: page.js ${size(files["page.js"])} bytes (+${deps["page.js"].length} chunks), frame.js ${size(files["frame.js"])} bytes (+${deps["frame.js"].length} chunks); the editor's scripts before it takes input: ${first.reduce((n, u) => n + size(u), 0)} bytes`);
+  const first = [
+    ...new Set([files["page.js"], ...deps["page.js"], files["frame.js"], ...deps["frame.js"], files["text.js"], ...deps["text.js"]]),
+  ];
+  console.log(
+    `built ${made.size} files: page.js ${size(files["page.js"])} bytes (+${deps["page.js"].length} chunks), frame.js ${size(files["frame.js"])} bytes (+${deps["frame.js"].length} chunks), text.js ${size(files["text.js"])} bytes; the editor's scripts before it takes typing: ${first.reduce((n, u) => n + size(u), 0)} bytes`
+  );
   if (process.argv.includes("--sizes")) sizes(manifest, made);
 }
 
@@ -402,7 +409,11 @@ export function editorShell(editor: string): { style: string; body: string } {
   return { style: css, body: controls };
 }
 
-/** What the editor loads before it takes input (the shell's and the frame's scripts, its page and stylesheet), raw, gzip and brotli. */
+/**
+ * What the editor loads before it takes input (the shell's and the page's scripts, its page and stylesheet), raw, gzip
+ * and brotli. The page's scripts: room sync (frame.js) on every page, and the text editor (text.js) where the page
+ * takes typing.
+ */
 function sizes(m: AssetManifest, made: Map<string, Uint8Array>) {
   const row = (label: string, urls: string[]) => {
     let raw = 0, gz = 0, br = 0;
@@ -413,10 +424,15 @@ function sizes(m: AssetManifest, made: Map<string, Uint8Array>) {
     }
     console.log(`${label.padEnd(34)}${String(raw).padStart(9)}${String(gz).padStart(9)}${String(br).padStart(9)}  (${urls.length} files)`);
   };
-  const shell = [m.files["page.js"], ...m.deps["page.js"]], frame = [m.files["frame.js"], ...m.deps["frame.js"]];
+  const shell = [m.files["page.js"], ...m.deps["page.js"]],
+    room = [m.files["frame.js"], ...m.deps["frame.js"]];
+  const text = [m.files["text.js"], ...m.deps["text.js"]].filter((u) => !room.includes(u)),
+    frame = [...room, ...text];
   console.log(`${"".padEnd(34)}${"raw".padStart(9)}${"gzip".padStart(9)}${"brotli".padStart(9)}`);
   row("page.js and its chunks", shell);
-  row("frame.js and its chunks", frame);
+  row("frame.js and its chunks (room)", room);
+  row("text.js and its chunks, more", text);
+  row("room and text", frame);
   row("editor.html", [m.files["editor.html"]]);
   row("style.css", [m.files["style.css"]]);
   row("all of it, once", [...new Set([...shell, ...frame, m.files["editor.html"], m.files["style.css"]])]);

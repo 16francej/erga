@@ -10,7 +10,7 @@
 //                                               browsers keep for a year (assets.ts, serveAsset). From a document's
 //                                               origin: the app's, one address for every document, so a browser
 //                                               fetches an engine one time, not one time for each document
-//   a library (text/editor.js, steps/editor.js) one line that imports its newest build (assets.ts, serveLibrary)
+//   a library (room.js, text.js, steps.js)      one line that imports its newest build (assets.ts, serveLibrary)
 //
 // Agents read the same files as the document /erga/shared (server/operations/shared.ts).
 //

@@ -147,6 +147,9 @@ journey("a restart, a kill, and a kill that loses the history", () => {
   });
 
   test("the server is killed, with edits that are not yet stored", async () => {
+    // (Ada's page is in the room again: its socket tries again on a timer of its own, up to 2.5 s after the start. Her
+    // typing must reach the room at once: later, the other edit is stored before the check below.)
+    await until(() => a.frame<boolean>("ergaFrame.collab.connected"), 5000, "Ada's page is in the room again");
     await a.type(", twice");
     cy.insertAfter("<h1>", "UNSAVED ");
     await until(

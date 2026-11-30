@@ -5,7 +5,7 @@
 //   <link rel="stylesheet" href="/erga/erga.css">
 //   <meta name="erga-api" content="api.js">
 //   <script type="module" src="/erga/canvas/canvas.js"></script>
-//   <div class="canvas" data-erga-noedit></div>
+//   <div class="canvas"></div>
 //
 // Every Erga server gives this file out at that address. A plain server does too, if it holds this folder as "erga".
 // The address always gives the newest version. A page that needs to change the canvas's scripts, or to keep one
@@ -40,6 +40,8 @@ const center = (r) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
 
 /** Erga shows the page (its viewer, its editor, a published site): then Erga says who edits, and saves. */
 const hosted = !!(window.ergaEditor || window.ergaLLM || document.querySelector("script[data-erga], erga-controls"));
+// The canvas has an editor of its own, and no other: Erga's text editor stays away (it is never loaded).
+window.ergaEditor?.register();
 
 // --- An arrow's line ------------------------------------------------------------------------------------------------
 /** Where the line from r's middle towards q leaves r. */

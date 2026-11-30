@@ -8,6 +8,7 @@ import { SETTLED_ZOOM } from "../editor/caret-helpers";
 import { DISK_MS, editor, F, openEditor, type Editor } from "../helpers/editor";
 import { agentClosed, expect, journey, servers, test } from "../helpers/fixtures";
 import { pointerOnPage, pressOn } from "../helpers/press";
+import { ergaScripts } from "../templates/templates";
 import { agentPrompt } from "../../client/common/agent-prompt";
 import { atRest, soon } from "./shell";
 
@@ -120,7 +121,10 @@ journey("the panels and the bars over a page", () => {
     ed = await openEditor(tab, s, "page");
     page = tab.page;
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(ed.address).origin });
-    expect(await library(), "Erga adds erga/text by its one address, on the page's own origin").toEqual(["own origin/erga/text/editor.js"]);
+    expect(await library(), "Erga adds room sync by its one address, on the page's own origin").toEqual(["own origin/erga/room.js"]);
+    // The page has no editor of its own: it takes Erga's text editor, whose build room sync imports, one time. Erga's
+    // inline scripts in it are one.
+    expect(await ergaScripts(page)).toEqual({ room: true, text: true, inline: 1 });
     // A document's page calls only its own origin: its scripts, its start, its fonts (the gate checks one cookie there).
     expect(
       await ed.frame<string[]>(
@@ -390,12 +394,12 @@ journey("the panels and the bars over a page", () => {
     await ed.loaded();
   });
 
-  test("a reload at a phone's width keeps the zoom; the agent starts closed; a page that imports erga/text itself gets it once", async () => {
+  test("a reload at a phone's width keeps the zoom; the agent starts closed; a page that names erga/text itself gets it once", async () => {
     await ed.press("ControlOrMeta+Equal");
     await soon(scale).toBeCloseTo(1.1, 2);
-    // The page imports the library itself: Erga adds nothing, and the page's own import runs the editor.
-    ed.write(ed.disk().replace("</head>", `<script type="module" src="/erga/text/editor.js"></script>\n</head>`));
-    await soon(() => ed.source(), DISK_MS).toContain("/erga/text/editor.js");
+    // The page names the text editor itself: its address only asks for it, and room sync imports the build, one time.
+    ed.write(ed.disk().replace("</head>", `<script type="module" src="/erga/text.js"></script>\n</head>`));
+    await soon(() => ed.source(), DISK_MS).toContain("/erga/text.js");
     expect(await ed.eval<boolean>(`document.body.classList.contains("agent-open")`), "on a desktop the agent is open").toBe(true);
     // (A page of text stays beside the agent's pane, where nothing covers it: only a canvas goes under it, below.)
     // (Its place: zoomed, the frame is drawn wider than its place, and shows only there.)
@@ -419,7 +423,9 @@ journey("the panels and the bars over a page", () => {
     await ed.press("ControlOrMeta+Digit0");
     await soon(scale).toBe(1);
     await soon(() => ed.frame<number>("innerWidth")).toBe(390);
-    expect(await library()).toEqual(["own origin/erga/text/editor.js"]);
+    expect(await library()).toEqual(["own origin/erga/room.js", "own origin/erga/text.js"]);
+    expect(await ergaScripts(page)).toEqual({ room: true, text: true, inline: 1 });
+    expect(await ed.frame<number>(`${F}.querySelectorAll("erga-controls").length`), "the text editor is on the page one time").toBe(1);
     await ed.clickEnd("h2");
     await ed.type(" today");
     await soon(() => ed.disk(), DISK_MS).toContain("<h2>What changed today</h2>");

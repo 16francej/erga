@@ -3,7 +3,7 @@
 // may be (server/documents/pages-origin.ts, workerHere).
 
 import { afterAll, afterEach, expect, test } from "bun:test";
-import { bringsEditor, headIn, pageAgain, sourceDigest } from "../shared/page-html.ts";
+import { headIn, pageAgain, sourceDigest } from "../shared/page-html.ts";
 import { keptAddress, pencilAddress } from "../shared/offline.ts";
 import type { AssetManifest } from "../shared/assets.ts";
 import { useAssets } from "../server/pages/index.ts";
@@ -64,7 +64,8 @@ test("headIn and pageAgain keep all four editor scripts, and no typeface", () =>
     if (editor) {
       expect(head!).toContain(`<script type="importmap" data-erga>`);
       for (const name of ["page-problems", "page-live-watch", "page-text-guard", "page-editing-api"] as const)
-        expect(head!, name).toContain(`<script data-erga>${inlineCall(name)}</script>`);
+        expect(head!, name).toContain(`try{${inlineCall(name)}}catch(e){setTimeout(()=>{throw e})}`);
+      expect(head!.match(/<script data-erga>/g)?.length, "Erga's inline scripts are one").toBe(1);
     }
     expect(pageAgain(head!, after)).toBe(
       readerPage(after, { shell: SHELL, prefix: PREFIX, src: sourceDigest(after), editor, worker: true })
@@ -79,21 +80,13 @@ test("pageAgain updates only the reader config's src, never an importmap, style 
   expect(pageAgain(`<style data-erga>/* "prefix":"/t/x/","src":"fake" */</style>`, after)).toBeNull();
   const fakeHead =
     `<script type="importmap" data-erga>{"imports":{"src":"keep-map","prefix":"/t/x/"}}</script>` +
-    `<script data-erga>r({"shell":"${SHELL}","prefix":"/t/a\\"b/","src":"old","worker":true,"editor":{"src":"/erga/text/editor.js"}});</script>` +
+    `<script data-erga>r({"shell":"${SHELL}","prefix":"/t/a\\"b/","src":"old","worker":true,"editor":{"src":"/erga/room.js"}});</script>` +
     `<style data-erga>/* "src":"keep-css" */</style>`;
   const rebuilt = pageAgain(fakeHead, after)!;
   expect(rebuilt).toContain(`"src":"keep-map"`);
   expect(rebuilt).toContain(`"src":"keep-css"`);
-  expect(rebuilt).toContain(`"editor":{"src":"/erga/text/editor.js"}`);
+  expect(rebuilt).toContain(`"editor":{"src":"/erga/room.js"}`);
   expect(rebuilt).toContain(`"prefix":"/t/a\\"b/","src":"${digest}"`);
-});
-
-test("bringsEditor ignores HTML comments", () => {
-  expect(bringsEditor(`<!-- <script type="module" src="/erga/text/editor.js"></script> --><p>Hi</p>`)).toBe(false);
-  expect(bringsEditor(`<!--\n<meta name="erga-editor" content="own">\n--><p>Hi</p>`)).toBe(false);
-  expect(bringsEditor(`<!-- <meta name="erga-editor" content="own">`)).toBe(false);
-  expect(bringsEditor(`<!-- note --><meta name="erga-editor" content="own">`)).toBe(true);
-  expect(bringsEditor(`<!-- note --><script type="module" src="/erga/text/editor.js"></script>`)).toBe(true);
 });
 
 test("a page is kept under its address without the editor's marks or its hash, apart from the file as a script fetches it", () => {

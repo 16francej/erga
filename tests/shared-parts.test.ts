@@ -28,7 +28,7 @@ async function shared() {
       "controls.js": { size: JS.length, type: "text/javascript; charset=utf-8", about: "Small controls in Erga's look.", sha256: js },
       "erga.css": { size: CSS.length, type: "text/css; charset=utf-8", about: "The minimal Erga look.", sha256: css },
       "fonts/inter.woff2": { size: FONT.length, type: "font/woff2", about: "", sha256: font, at: `/_erga/shared/${font}/inter.woff2` },
-      "text/editor.js": { size: 1000, type: "text/javascript; charset=utf-8", about: "Erga's text editor.", library: "frame.js" },
+      "steps.js": { size: 1000, type: "text/javascript; charset=utf-8", about: "A presentation's steps.", library: "steps.js" },
       "typst/compiler.wasm": {
         size: ENGINE.length,
         type: "application/wasm",
@@ -120,7 +120,9 @@ test("/erga/<path>: text as written and checked on each visit; any other file se
   expect(new Uint8Array(await exact.arrayBuffer())).toEqual(FONT);
   expect(exact.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
   // A library keeps its address and its one line; a person who opens the agents' address gets the list.
-  expect(await (await get("/erga/text/editor.js")).text()).toBe('import "/_erga/frame-bbbb2222.js";\n');
+  expect(await (await get("/erga/room.js")).text()).toBe('import "/_erga/frame-bbbb2222.js";\n');
+  expect(await (await get("/erga/text.js")).text()).toBe("window.ergaEditor?.register({ text: true });\n");
+  expect((await get("/erga/text/editor.js")).status).toBe(404);
   expect((await get("/erga/shared")).headers.get("location")).toBe("/erga/index.json");
   const none = await get("/erga/nothing.css");
   expect([none.status, none.headers.get("cache-control")]).toEqual([404, "no-store"]);
@@ -182,7 +184,7 @@ test("agents read the shared parts as the document /erga/shared: ls, read and gr
     ["controls.js", "text", JS.length],
     ["erga.css", "text", CSS.length],
     ["fonts/inter.woff2", "file", 8],
-    ["text/editor.js", "library", 1000],
+    ["steps.js", "library", 1000],
     ["typst/compiler.wasm", "file", ENGINE.length],
   ]);
   expect(ls.result.entries[1]).toMatchObject({ address: "/erga/erga.css", about: "The minimal Erga look." });
@@ -196,7 +198,7 @@ test("agents read the shared parts as the document /erga/shared: ls, read and gr
   expect(text(await p.tool("read", { document: "/erga/shared", path: "fonts/inter.woff2" }))).toContain(
     "Link it at /erga/fonts/inter.woff2"
   );
-  expect(text(await p.tool("read", { document: "/erga/shared", path: "text/editor.js" }))).toContain('src="/erga/text/editor.js"');
+  expect(text(await p.tool("read", { document: "/erga/shared", path: "steps.js" }))).toContain('src="/erga/steps.js"');
   expect(text(await p.tool("grep", { document: "/erga/shared", pattern: "keyRow|--ink" }))).toBe(
     "controls.js:3:export const keyRow = () => null;\nerga.css:2::root { --ink: #111; }"
   );

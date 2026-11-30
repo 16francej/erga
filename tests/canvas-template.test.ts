@@ -28,7 +28,7 @@ function canvas() {
 
 describe("the canvas template's edits", () => {
   test("the starter is an empty canvas that links Erga's shared parts by /erga/, and nothing from another host", () => {
-    expect(START).toContain('<div class="canvas" data-erga-noedit></div>');
+    expect(START).toContain('<div class="canvas"></div>');
     expect(START).toContain('<link rel="stylesheet" href="/erga/erga.css">');
     expect(START).toContain('<script type="module" src="/erga/canvas/canvas.js"></script>');
     expect(START).not.toMatch(/https?:\/\//);
@@ -46,7 +46,7 @@ describe("the canvas template's edits", () => {
         ],
       })
     ).toContain(
-      `<div class="canvas" data-erga-noedit>\n  <div class="box" id="b1" style="left: 40px; top: 40px; width: 150px; height: 64px"><p>API</p></div>\n  <div class="box" id="b2" style="left: 280px; top: 40px; width: 150px; height: 64px"><p>Worker</p></div>\n  <p class="arrow" id="a1" data-from="b1" data-to="b2">jobs</p>\n</div>`
+      `<div class="canvas">\n  <div class="box" id="b1" style="left: 40px; top: 40px; width: 150px; height: 64px"><p>API</p></div>\n  <div class="box" id="b2" style="left: 280px; top: 40px; width: 150px; height: 64px"><p>Worker</p></div>\n  <p class="arrow" id="a1" data-from="b1" data-to="b2">jobs</p>\n</div>`
     );
     expect(
       c.run("add", {
@@ -68,7 +68,7 @@ describe("the canvas template's edits", () => {
       })
     ).toMatch(/<div class="box" id="b3" style="left: 600px[^\n]*\n {2}<p class="arrow" id="a2" data-from="b2" data-to="b3"><\/p>/);
     expect(c.run("add", { things: [{ html: '<p class="text" id="t9" style="left: 1px; top: 2px">under</p>', before: "b1" }] })).toContain(
-      `noedit>\n  <p class="text" id="t9" style="left: 1px; top: 2px">under</p>\n  <div class="box" id="b1"`
+      `class="canvas">\n  <p class="text" id="t9" style="left: 1px; top: 2px">under</p>\n  <div class="box" id="b1"`
     );
   });
 
@@ -111,7 +111,7 @@ describe("the canvas template's edits", () => {
     const out = c.run("delete", { ids: ["b2"] });
     expect(out).toContain('id="b1"');
     expect(out).not.toMatch(/id="b2"|data-to="b2"/);
-    expect(c.run("delete", { ids: ["b1"] })).toMatch(/<div class="canvas" data-erga-noedit>\s*<\/div>/);
+    expect(c.run("delete", { ids: ["b1"] })).toMatch(/<div class="canvas">\s*<\/div>/);
   });
 
   test("add_image: a dropped image at a point, or around a middle at its own size; several step down and right", () => {

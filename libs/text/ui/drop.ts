@@ -1,4 +1,4 @@
-// Files dragged over the page (input.ts takes them): a sign shows where they will go and what they will be, the
+// Files dragged over the page (bindDrops takes them): a sign shows where they will go and what they will be, the
 // editor's own element on the page's <html> (like its caret: caret.ts), outside the text. The editor asks the page
 // first: a page that places files itself (a canvas, a deck) has `window.ergaDrop`, which answers where a drop at a
 // point lands and which of the page's own edits puts it there (askPage). The editor draws its answer: a box, the outline
@@ -8,7 +8,12 @@
 //
 // The page draws nothing of this, so the sign looks the same on each page.
 
-import { KEPT, LOOK } from "./controls";
+import { droppedFiles } from "../../../client/common/dropped";
+import { dispatch } from "./change";
+import { src, type EditorCore } from "./core";
+import { KEPT, LOOK } from "./look";
+import { isStale, requestReload } from "./render";
+import { listenAsEditor } from "./text-guard";
 
 /** The look of the editor's signs on the page: where a drop lands (here), and a file on its way (pending.ts). */
 export const PARTS = `
@@ -222,4 +227,81 @@ export function showDropSign(doc: Document, sign: DropSign | null): void {
     label.style.left = px(Math.max(8, at.x) + win.scrollX);
     label.style.top = px(Math.max(8, at.y) + win.scrollY);
   }
+}
+
+/**
+ * Takes the files dragged from the computer onto the page: they go in where they are dropped (dropped), and never does
+ * the browser open one. On a page with any editor: the page's own place for them (window.ergaDrop) comes first, then
+ * the text's, where the text editor is on the page (TextHalf.dropAt).
+ */
+export function bindDrops(ed: EditorCore): void {
+  const doc = ed.doc!;
+  const on = (type: "dragover" | "dragleave" | "drop", f: (e: DragEvent) => void) =>
+    ed.cleanup.push(listenAsEditor(doc, type, f as EventListener));
+  on("dragover", (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer!.dropEffect = ed.readOnly ? "none" : "copy";
+    const files = [...(e.dataTransfer?.items ?? [])]
+      .filter((i) => i.kind == "file")
+      .map((i): DropFile => ({ kind: i.type.startsWith("image/") ? "image" : "file", type: i.type }));
+    showDropSign(doc, ed.readOnly ? null : signAt(ed, e, files));
+  });
+  on("dragleave", (e) => {
+    if (!hasFiles(e) || e.relatedTarget) return;
+    showDropSign(doc, null);
+  });
+  on("drop", (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    showDropSign(doc, null);
+    if (!ed.readOnly) dropped(ed, e);
+  });
+}
+
+/** The sign for files dragged to the pointer's place: what a drop there does. */
+function signAt(ed: EditorCore, e: DragEvent, files: DropFile[]): DropSign {
+  const count = files.length || draggedFiles(e),
+    images = draggedImages(e);
+  const place = placeAt(ed, e.clientX, e.clientY, files, false);
+  if (place) return { place, images: images > 0, count };
+  const at = ed.text?.dropAt(ed, e, images > 0);
+  return at ? { ...at.sign, count } : { none: { x: e.clientX, y: e.clientY }, count };
+}
+
+/** Where the page itself puts files dropped at a point of its window (its `window.ergaDrop`: askPage), if it does. */
+export function placeAt(ed: EditorCore, x: number, y: number, files: DropFile[], final: boolean): PagePlace | null {
+  return ed.win && !ed.rendering ? askPage(ed.win, { x, y, files, final }) : null;
+}
+
+/**
+ * One of the page's own edits for a dropped file (the page named it: placeAt), made as the person's own, in one undo
+ * step; the caret stays where it is. Answers why not, if the page's API refuses it.
+ */
+export async function dropEdit(ed: EditorCore, edit: string, input: unknown): Promise<string | null> {
+  if (!ed.config.pageEdit) return "this editor can't make the page's own edits";
+  const html = src(ed);
+  const r = await ed.config.pageEdit(html, edit, input);
+  if ("error" in r) return r.error;
+  if (src(ed) != html) return "the page changed while its edit was made";
+  if (r.changes.length) dispatch(ed, { changes: ed.state.changes(r.changes), userEvent: "input.drop" });
+  if (isStale(ed) || ed.unshown) requestReload(ed);
+  return null;
+}
+
+/**
+ * Files dropped on the page (a folder's files with it): to the caller, which puts them in the document (onDropFiles),
+ * with the place in the text they go to, or the point of the drop where the page places them itself or has no place.
+ */
+function dropped(ed: EditorCore, e: DragEvent): void {
+  const { plain, all } = droppedFiles(e.dataTransfer);
+  if (!plain.length) return;
+  if (ed.rendering) return ed.config.onDropRefused?.(LOADING_AGAIN);
+  const point = { x: e.clientX, y: e.clientY };
+  const kinds = plain.map((f): DropFile => ({ kind: f.type.startsWith("image/") ? "image" : "file", type: f.type }));
+  const images = plain.every((f) => f.type.startsWith("image/"));
+  const at = placeAt(ed, point.x, point.y, kinds, false) ? null : ed.text?.dropAt(ed, e, images);
+  const to = at ? { at: at.pos } : { point };
+  if (!all) return ed.config.onDropFiles?.(plain, to);
+  void all.then((files) => ed.config.onDropFiles?.(files, to));
 }

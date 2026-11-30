@@ -57,7 +57,7 @@ test("the page's start and comment ops answer on the document's own origin only;
   expect(list.status).toBe(404);
 
   // The editor's files and its library: on the page's origin, as on the app's.
-  const library = await s.fetch(`${own}/erga/text/editor.js`);
+  const library = await s.fetch(`${own}/erga/room.js`);
   expect(library.status).toBe(200);
   const build = /import "([^"]+)"/.exec(await library.text())![1];
   expect(build.startsWith("/_erga/")).toBe(true);

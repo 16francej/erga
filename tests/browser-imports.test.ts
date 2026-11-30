@@ -18,12 +18,15 @@ const ENTRIES = Object.values(BUILT);
 /** Outside client/, libs/ and shared/, the files the browser may have: the document's model, and Erga's logo (data). */
 const ALLOWED = new Set(["document/model/content.ts", "document/model/pages.ts", "document/model/merge.ts", "assets/logo/logo.ts"]);
 
-/** The specifiers of a file's value imports (`import type` and `export type` left out), and of its import()s; with `bare`, the packages' too. */
-function valueImports(source: string, bare = false): string[] {
+/**
+ * The specifiers of a file's value imports (`import type` and `export type` left out), and of its import()s (not with
+ * `later` false: only what it loads before it runs); with `bare`, the packages' too.
+ */
+function valueImports(source: string, bare = false, later = true): string[] {
   const out: string[] = [];
   const re = /^\s*(import|export)\s+(type\s+)?([^;]*?)\s+from\s+["']([^"']+)["']|^\s*import\s+["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']\s*\)/gm;
   for (const m of source.matchAll(re)) {
-    const spec = m[4] ?? m[5] ?? m[6];
+    const spec = m[4] ?? m[5] ?? (later ? m[6] : undefined);
     if (!spec || (!bare && !spec.startsWith("."))) continue;
     if (m[2]) continue;
     out.push(spec);
@@ -74,4 +77,29 @@ test("the browser's bundles never import effect", () => {
       .map((s) => `${relative(ROOT, f)}: ${s}`)
   );
   expect(wrong).toEqual([]);
+});
+
+test("room sync loads the text editor only later (import()): what it loads first has none of the text editor's files", () => {
+  // Room sync is on every page that is edited; the text editor only where people type in the page's text. The build
+  // puts a file that both load first into the chunks of both (client/build.ts), so one import here would send the text
+  // editor to every page with an editor of its own (libs/text/ui/editor.ts, Trap).
+  const room = resolve(ROOT, BUILT["frame.js"]);
+  const first = new Set<string>(),
+    queue = [room];
+  while (queue.length) {
+    const file = queue.shift()!;
+    if (first.has(file)) continue;
+    first.add(file);
+    for (const spec of valueImports(readFileSync(file, "utf8"), false, false)) {
+      const target = resolveImport(file, spec);
+      if (target?.endsWith(".ts")) queue.push(target);
+    }
+  }
+  const ui = ["text", "editor", "input", "edit", "format", "markdown", "clipboard", "clipboard-read", "controls", "slash", "caret"];
+  const api = ["rules", "lists", "blocks", "block-type", "format", "markdown", "clipboard"];
+  const text = [...ui.map((n) => `libs/text/ui/${n}.ts`), ...api.map((n) => `libs/text/api/${n}.ts`)];
+  expect(text.filter((f) => !existsSync(resolve(ROOT, f)))).toEqual([]);
+  expect(text.filter((f) => first.has(resolve(ROOT, f)))).toEqual([]);
+  expect(BUILT["text.js"]).toBe("libs/text/ui/text.ts");
+  expect(valueImports(readFileSync(room, "utf8"))).toContain("./text");
 });

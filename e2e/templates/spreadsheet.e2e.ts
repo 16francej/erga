@@ -5,7 +5,7 @@
 import { expect, journey, servers, test, type Page } from "../helpers/fixtures";
 import { clickInPage, pressOn } from "../helpers/press";
 import { idOf, runTool } from "../helpers/tools";
-import { editorReady, inPage, newDoc, openTab, servedAsItIs } from "./templates";
+import { editorReady, ergaScripts, inPage, newDoc, openTab, servedAsItIs } from "./templates";
 
 const s = await servers.main();
 
@@ -55,6 +55,8 @@ journey("the Spreadsheet template: a grid with formulas", () => {
     id = await idOf(address);
     await openTab(tab, `${address}?edit`, { width: 1200, height: 800 });
     await editorReady(page);
+    // The page has an editor of its own, and says so (ergaEditor.register): Erga loads room sync, never its text editor.
+    expect(await ergaScripts(page)).toEqual({ room: true, text: false, inline: 1 });
     await expect.poll(() => inPage<string>(page, `document.querySelector(".sg")?.dataset.view`)).toBe("desk");
     // Real keys: Enter goes down, and a formula's result shows in its cell.
     await goTo("A1");

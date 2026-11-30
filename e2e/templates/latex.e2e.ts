@@ -8,7 +8,7 @@ import { ROOT } from "../helpers/env";
 import { expect, journey, servers, test, type Page } from "../helpers/fixtures";
 import { clickInPage } from "../helpers/press";
 import { idOf, runTool } from "../helpers/tools";
-import { editorReady, inPage, newDoc, openTab, servedAsItIs } from "./templates";
+import { editorReady, ergaScripts, inPage, newDoc, openTab, servedAsItIs } from "./templates";
 
 const s = await servers.main();
 
@@ -37,6 +37,8 @@ journey("the LaTeX template: a paper that pdfTeX typesets in the browser", () =>
     expect(await file()).toBe(readFileSync(join(ROOT, "templates/latex/main.tex"), "utf8"));
     await openTab(tab, `${address}?edit`, { width: 1100, height: 800 });
     await editorReady(page);
+    // The page has an editor of its own, and says so (ergaEditor.register): Erga loads room sync, never its text editor.
+    expect(await ergaScripts(page)).toEqual({ room: true, text: false, inline: 1 });
     await expect.poll(() => paper<boolean>(DRAWN(".blk")), { timeout: 20_000 }).toBe(true);
     await expect.poll(() => paper<string>(`r.querySelector(".bar").textContent`)).toBe("Line by lineSourceSide by sidePDF");
     // The lines that set the paper up have no place on the page. A click on a block of the text opens its source

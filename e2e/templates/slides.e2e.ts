@@ -10,6 +10,7 @@ import {
   clickOn,
   clickTextEnd,
   editorReady,
+  ergaScripts,
   escape,
   expected,
   fills,
@@ -125,6 +126,8 @@ journey("the Slides template: a new deck", () => {
   test("editing: a click in the title types there; the bar's Slide adds a slide with the caret in its heading; Present shows the slide alone over all of the window, and Escape comes back; forward, back and → outside the text step; the list shows both, and an edit shows there with a new picture", async () => {
     await page.locator(".erga-edit-button").click();
     await editorReady(page);
+    // The page has an editor of its own and asks for Erga's text editor too (ergaEditor.register({ text: true })).
+    expect(await ergaScripts(page)).toEqual({ room: true, text: true, inline: 1 });
     await expect
       .poll(() => inPage<boolean>(page, `!!document.querySelector("deck-editor")?.shadowRoot?.querySelector(".ed:not([hidden])")`))
       .toBe(true);

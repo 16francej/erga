@@ -149,7 +149,7 @@ A presentation is a page with steps: it defines `window.ergaSteps` and
 imports erga/steps, Erga's one presentation library. erga/steps draws the
 steps in the page itself (back and forward buttons, the arrow keys, the list
 of steps with each one drawn small) and answers `view_page`'s `step`. Its
-address is a path with no host (`/erga/steps/editor.js`): each Erga server
+address is a path with no host (`/erga/steps.js`): each Erga server
 serves its own. The page's own code shows each step. A page without
 `window.ergaSteps` and erga/steps has no steps.
 
@@ -164,7 +164,7 @@ To make another page a presentation, import erga/steps in its `<head>` and
 define the steps in its own script:
 
 ```html
-<script type="module" src="/erga/steps/editor.js"></script>
+<script type="module" src="/erga/steps.js"></script>
 <script type="module">
   const parts = [...document.querySelectorAll("section.part")];
   let at = 0;
@@ -223,7 +223,7 @@ stops (a child of the stage with `data-depth="0.3"`).
 
 For a block diagram or a board of images, start from the `canvas` template:
 a white canvas with no edges, and no presentation. It holds one
-`<div class="canvas" data-erga-noedit>`, and on it one element for each
+`<div class="canvas">`, and on it one element for each
 thing, placed by its `left` and `top` in px, each with an id:
 
 ```html
@@ -350,6 +350,15 @@ the page shows as it always does, controls left out.
 `{ ok: false, error }`. A page may call it at any time. When Erga refuses
 an edit, it says why to the user and offers to ask the agent to fix the
 page. Erga selects the new text, so people type over its placeholder.
+
+A page with an editor of its own for all of it (a canvas, a grid, a
+paper's source) says so as its script first runs:
+`window.ergaEditor?.register()`. Erga then never loads its text editor on
+that page, and no text there is typed in by Erga: the page's script makes
+each change with the page's own edits and files. A page that has its own
+editor and also wants Erga's text editor in its text (a deck's boxes) says
+`register({ text: true })`. A page that registers nothing has the text
+editor. For a part of a page, use `data-erga-noedit` (rule 4).
 
 A page whose source is a text file beside it (a Typst or LaTeX paper's
 `main.typ`, a table's `data.csv`) edits that file key by key:

@@ -23,6 +23,7 @@ import { isMac } from "../../../client/common/app-keys";
 import { TOP_ROOM } from "../../../client/common/top-room";
 import { viewportVars } from "../../../client/common/viewport";
 import { ms } from "./timescale";
+import { APPEAR, CARD, KEPT, LOOK, NOTE } from "./look";
 
 /** What the controls ask of the editor on the page. */
 export interface ControlsPage {
@@ -55,19 +56,11 @@ export interface ControlsPage {
   leaveText(): void;
 }
 
-/** The controls' colours and font, light and dark (the comments' cards take them too: comments.ts). */
-export const LOOK = `.c { --bg: #ffffff; --fg: #1c1c1f; --soft: #6b6b73; --chrome: #a1a1a9; --chrome-hover: #3f3f46; --rule: #e6e6ea;
-  --caret: #3b7cf0; --link: #2563c9; --panel-border: #e6e6ea; --shadow: 0 8px 30px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
-  --font: "Erga Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; --ease: cubic-bezier(0.65, 0, 0.35, 1); --morph-ms: 240ms;
-  font: 13px/1 var(--font); color: var(--fg); color-scheme: light; }
-.c.dark { --bg: #18181b; --fg: #cacad2; --soft: #8f8f99; --chrome: #6c6c75; --chrome-hover: #d4d4da; --rule: #2c2c31;
-  --caret: #6aa1ff; --link: #7aa9ff; --panel-border: #2f2f35; --shadow: 0 10px 34px rgba(0, 0, 0, 0.45); color-scheme: dark; }`;
-
 /** The controls' look. */
 const STYLE = `
 :host { all: initial; }
 ${LOOK}
-.card { position: fixed; z-index: 2147483646; background: var(--bg); border: 1px solid var(--panel-border); box-shadow: var(--shadow); }
+${CARD}
 .fmt { padding: 4px; border-radius: 10px; transform: translate(-50%, calc(-100% - 8px)); }
 .fmt.below { transform: translate(-50%, 8px); }
 [hidden] { display: none !important; }
@@ -100,7 +93,7 @@ svg.chev { width: 11px; height: 11px; color: var(--chrome); }
 .fmt.morphing .pane.in { animation: pane-in var(--morph-ms) var(--ease) both; animation-delay: calc(var(--morph-ms) * 0.25); }
 @keyframes pane-in { from { opacity: 0; scale: 0.97; } }
 .fmt.appear { animation: appear 140ms ease both; }
-@keyframes appear { from { opacity: 0; } }
+${APPEAR}
 .tip { max-width: 300px; padding: 6px 10px 7px; border-radius: 9px; font: 13px/1.3 var(--font); pointer-events: none; animation: appear 120ms ease both; }
 .tip span { display: block; white-space: nowrap; color: var(--link); }
 .tip span + span { margin-top: 2px; font-size: 11.5px; color: var(--soft); }
@@ -123,8 +116,7 @@ button.tab { width: 100%; height: 28px; display: flex; align-items: center; just
 .pill { left: 50%; bottom: calc(20px + var(--lift, 0px) + var(--dock-h, 0px)); transform: translateX(-50%); width: auto; height: auto; padding: 8px 14px; border-radius: 999px;
   font: 13px/1.3 var(--font); color: var(--fg); white-space: nowrap; }
 .pill b { color: var(--caret); font-weight: 600; }
-.note { pointer-events: none; left: 50%; bottom: calc(20px + var(--lift, 0px) + var(--dock-h, 0px)); transform: translateX(-50%); max-width: min(480px, calc(100vw - 32px)); padding: 10px 14px;
-  border-radius: 10px; font: 13px/1.45 var(--font); animation: appear 140ms ease both; }
+${NOTE}
 .dock { left: 0; right: 0; bottom: 0; border-width: 1px 0 0; border-radius: 0; box-shadow: none;
   background: color-mix(in srgb, var(--bg) 86%, transparent); -webkit-backdrop-filter: blur(14px) saturate(1.8); backdrop-filter: blur(14px) saturate(1.8);
   padding-bottom: var(--dock-safe, 0px); touch-action: manipulation; -webkit-user-select: none; user-select: none; }
@@ -284,27 +276,6 @@ const LINK_TIP_MS = 600;
 /** A long address, cut in the middle: its site and its end stay. */
 const shortAddress = (url: string, max = 44) =>
   url.length <= max ? url : `${url.slice(0, Math.ceil(max * 0.4))}…${url.slice(url.length - Math.floor(max * 0.6) + 1)}`;
-
-/** Events that stay in the controls: neither the page's own handlers nor the editor's see them. */
-export const KEPT = [
-  "pointerdown",
-  "pointerup",
-  "mousedown",
-  "mouseup",
-  "click",
-  "dblclick",
-  "auxclick",
-  "contextmenu",
-  "keydown",
-  "keyup",
-  "keypress",
-  "beforeinput",
-  "input",
-  "paste",
-  "copy",
-  "cut",
-  "wheel",
-];
 
 /**
  * The controls, on the page in `win`: `place` says where links on it go (client/common/link-target.ts), `zoom` the
@@ -948,18 +919,3 @@ export function mountControls(
 }
 
 export type Controls = ReturnType<typeof mountControls>;
-
-/**
- * A note that stays on the page until taken off (the lock for source edits: frame.ts), in the controls' look, below the
- * viewer's bars. Returns what takes it off.
- */
-export function noteOnPage(win: Window, text: string): () => void {
-  const doc = win.document;
-  const host = doc.createElement("erga-note");
-  const root = host.attachShadow({ mode: "open" });
-  root.innerHTML = `<style>${STYLE}
-.note.lasting { top: ${TOP_ROOM + 8}px; bottom: auto; animation: none; }</style><div class="c"><div class="card note lasting" role="status"></div></div>`;
-  root.querySelector(".note")!.textContent = text;
-  doc.documentElement.append(host);
-  return () => host.remove();
-}

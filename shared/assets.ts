@@ -11,11 +11,11 @@ export const ASSET_PREFIX = "/_erga/";
 
 /** What the build made: the server's only source for the files' addresses. */
 export interface AssetManifest {
-  /** Each file by its name ("page.js", "viewer.js", "frame.js", "clipboard.js", "style.css", "editor.html", "inter.css"): its address ("/_erga/main-1a2b3c4d.js"). */
+  /** Each file by its name ("page.js", "viewer.js", "frame.js", "text.js", "clipboard.js", "style.css", "editor.html", "inter.css"): its address ("/_erga/main-1a2b3c4d.js"). */
   files: Record<string, string>;
   /** A script's static imports, all of them (the chunks it needs before it runs), by the script's name: what to preload. */
   deps: Record<string, string[]>;
-  /** Every script a document's page may load (frame.js, steps.js, tools.js and clipboard.js), at once or later: the integrity map an editor's page gives the browser. */
+  /** Every script a document's page may load (frame.js, text.js, steps.js, tools.js and clipboard.js), at once or later: the integrity map an editor's page gives the browser. */
   frame: string[];
   /** Each script's Subresource Integrity hash ("sha384-..."), by its address. */
   integrity: Record<string, string>;
@@ -43,6 +43,19 @@ export interface AssetManifest {
 /** Where the shared parts are, on every origin Erga serves: /erga/<path>, as templates/shared/<path> in the repo. */
 export const SHARED_PREFIX = "/erga/";
 
+/**
+ * Erga's libraries for a document's page: each has one address, /erga/<path>, which always gives its newest build
+ * (server/pages/assets.ts, serveLibrary). By its path, the build's script:
+ *
+ *   room.js    room sync (libs/text/ui/frame.ts): the page in the document's room, with its undo history and its own
+ *              edits (ergaEditor). Erga adds it to a page as it is edited; no page imports it.
+ *   text.js    the text editor (libs/text/ui/text.ts): typing, the caret, the style bar. Room sync loads its build
+ *              where the page takes typing. The address itself is one line that asks for it: a page with an editor of
+ *              its own imports it to have the text editor too.
+ *   steps.js   a presentation's steps (libs/steps/ui/library.ts), which a presentation's page imports itself.
+ */
+export const LIBRARIES: Record<string, string> = { "room.js": "frame.js", "text.js": "text.js", "steps.js": "steps.js" };
+
 /** Where the exact builds of the shared files that aren't text are: /_erga/shared/<sha-256>/<name>. */
 export const SHARED_BUILDS = `${ASSET_PREFIX}shared/`;
 
@@ -58,7 +71,7 @@ export interface SharedPart {
   sha256?: string;
   /** A file that isn't text: the address of its exact build (/_erga/shared/<sha-256>/<name>), kept for a year. */
   at?: string;
-  /** A built library (libs/<name>/ui): the build's script, by its name ("frame.js"). */
+  /** A built library (LIBRARIES): the build's script, by its name ("steps.js"). */
   library?: string;
 }
 

@@ -33,7 +33,7 @@ import {
   type Effect,
   type Thread,
 } from "./comments-state";
-import { KEPT, LOOK } from "./controls";
+import { KEPT, LOOK } from "./look";
 import type { Shows } from "../../../client/common/zoom";
 import { ms } from "./timescale";
 

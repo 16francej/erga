@@ -446,7 +446,8 @@ function reconcile(ed: EditorCore, changes: ChangeSet, oldUnits: M.Unit[], oldSr
     for (let a: M.ElementNode | null = n; a; a = a.parent) if (a == region) return true;
     return false;
   };
-  const fresh = M.unitsIn(html, region, ed.decoder);
+  // (A page with an editor of its own has no text blocks: core.ts, analyze.)
+  const fresh = ed.text ? M.unitsIn(html, region, ed.decoder) : [];
   const before: M.Unit[] = [],
     after: M.Unit[] = [];
   for (const u of oldUnits) {

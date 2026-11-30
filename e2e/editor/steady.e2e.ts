@@ -292,7 +292,7 @@ journey("a deck that changes on disk and by an agent while the person types", ()
   // page had the keys, and nothing in it held them ("abcefg", with no "d").
   test("keys pressed while the page that loads again waits for its editor's script: every key is in the text", async ({ tab }) => {
     // The next page's editor's script comes slowly, as on a real network: the page is up before it.
-    const script = await holdLoads(tab.page, /\/erga\/text\/editor\.js/);
+    const script = await holdLoads(tab.page, /\/erga\/room\.js/);
     await ed.frame(`ergaFrame.page.render()`);
     await until(() => script.asked() > 0, 5000, "the new page asks for its editor's script");
     // (The new page is up: the viewer gave it the keys.)

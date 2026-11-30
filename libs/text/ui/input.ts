@@ -1,7 +1,6 @@
 // The page editor's events: the keys, input, composition, the pointer and the selection, turned into edits; and the
 // keys held while the editor can't take them.
 
-import { droppedFiles } from "../../../client/common/dropped";
 import * as M from "../../../shared/manuscript";
 import { escapeAttr, escapeHtmlText } from "../../../shared/html";
 import { listenAsEditor } from "./text-guard";
@@ -19,18 +18,7 @@ import {
   textIn,
 } from "../api/source";
 import * as MD from "../api/markdown";
-import {
-  askPage,
-  draggedFiles,
-  draggedImages,
-  type DropFile,
-  type DropSign,
-  hasFiles,
-  type ImageSpot,
-  LOADING_AGAIN,
-  type PagePlace,
-  showDropSign,
-} from "./drop";
+import { hasFiles, type ImageSpot } from "./drop";
 import {
   coordsAtPos,
   domAtPos,
@@ -51,22 +39,11 @@ import {
   textNodes,
   unitOf,
   type EditorCore,
+  type TextHalf,
 } from "./core";
-import { isStale, redraw, requestReload, showChecks, verify } from "./render";
-import {
-  currentSelection,
-  deleteChar,
-  dispatch,
-  enter,
-  indentItem,
-  insertText,
-  page,
-  redo,
-  replaceRange,
-  selectAll,
-  take,
-  undo,
-} from "./edit";
+import { redraw, showChecks, verify } from "./render";
+import { currentSelection, dispatch, redo, undo } from "./change";
+import { deleteChar, enter, indentItem, insertText, page, replaceRange, selectAll, take } from "./edit";
 import { clearStyles, styleKey } from "./format";
 import { tableRow } from "./markdown";
 import { copy, cut, paste } from "./clipboard";
@@ -160,26 +137,9 @@ export function bind(ed: EditorCore): void {
   on("dragstart", (e) => {
     if (ours(ed, e)) e.preventDefault();
   });
-  // Files dragged from the computer go in where they're dropped (dropFiles); never does the browser open a file.
-  on("dragover", (e) => {
-    if (!hasFiles(e)) return;
-    e.preventDefault();
-    e.dataTransfer!.dropEffect = ed.readOnly ? "none" : "copy";
-    const files = [...(e.dataTransfer?.items ?? [])]
-      .filter((i) => i.kind == "file")
-      .map((i): DropFile => ({ kind: i.type.startsWith("image/") ? "image" : "file", type: i.type }));
-    showDropSign(doc, ed.readOnly ? null : dropSignAt(ed, e, files));
-  });
-  on("dragleave", (e) => {
-    if (!hasFiles(e) || e.relatedTarget) return;
-    showDropSign(doc, null);
-  });
+  // (Files dragged from the computer: drop.ts, bindDrops. Nothing else is dropped into the text.)
   on("drop", (e) => {
-    if (hasFiles(e)) {
-      e.preventDefault();
-      showDropSign(doc, null);
-      if (!ed.readOnly) dropFiles(ed, e);
-    } else if (ours(ed, e)) e.preventDefault();
+    if (!hasFiles(e) && ours(ed, e)) e.preventDefault();
   });
   on("mousedown", (e) => mousedown(ed, e));
   on("dblclick", (e) => {
@@ -202,11 +162,6 @@ export function bind(ed: EditorCore): void {
   // A caret the browser put outside the text goes into it before the next paint (see snapCaret).
   on("mouseup", () => win.requestAnimationFrame(() => snapCaret(ed, true)));
   on("keydown", () => win.requestAnimationFrame(() => snapCaret(ed, false)));
-}
-
-export function unbind(ed: EditorCore): void {
-  for (const f of ed.cleanup) f();
-  ed.cleanup = [];
 }
 
 /** Where files dragged over the page would go in: a source position in editable text, and the DOM's caret there. */
@@ -235,57 +190,16 @@ function imageDropAt(ed: EditorCore, e: DragEvent): { pos: number; spot: ImageSp
   return { pos: side == "before" ? u.contentFrom : u.contentTo, spot: { el, side } };
 }
 
-/** The sign for files dragged to the pointer's place: what a drop there does. */
-function dropSignAt(ed: EditorCore, e: DragEvent, files: DropFile[]): DropSign {
-  const count = files.length || draggedFiles(e),
-    images = draggedImages(e);
-  const place = placeAt(ed, e.clientX, e.clientY, files, false);
-  if (place) return { place, images: images > 0, count };
+/** Where files dragged to the pointer go into the text (drop.ts asks: TextHalf.dropAt): images between two blocks, others in the line. */
+export function textDrop(ed: EditorCore, e: DragEvent, images: boolean): ReturnType<TextHalf["dropAt"]> {
   const spot = images ? imageDropAt(ed, e) : null;
-  if (spot) return { spot: spot.spot, count };
+  if (spot) return { pos: spot.pos, sign: { spot: spot.spot } };
   const at = dropAt(ed, e);
-  return at ? { range: at.range, count } : { none: { x: e.clientX, y: e.clientY }, count };
-}
-
-/** Where the page itself puts files dropped at a point of its window (its `window.ergaDrop`: drop.ts), if it does. */
-export function placeAt(ed: EditorCore, x: number, y: number, files: DropFile[], final: boolean): PagePlace | null {
-  return ed.win && !ed.rendering ? askPage(ed.win, { x, y, files, final }) : null;
+  return at && { pos: at.pos, sign: { range: at.range } };
 }
 
 /**
- * One of the page's own edits for a dropped file (the page named it: placeAt), made as the person's own, in one undo
- * step; the caret stays where it is. Answers why not, if the page's API refuses it.
- */
-export async function dropEdit(ed: EditorCore, edit: string, input: unknown): Promise<string | null> {
-  if (!ed.config.pageEdit) return "this editor can't make the page's own edits";
-  const html = src(ed);
-  const r = await ed.config.pageEdit(html, edit, input);
-  if ("error" in r) return r.error;
-  if (src(ed) != html) return "the page changed while its edit was made";
-  if (r.changes.length) dispatch(ed, { changes: ed.state.changes(r.changes), userEvent: "input.drop" });
-  if (isStale(ed) || ed.unshown) requestReload(ed);
-  return null;
-}
-
-/**
- * Files dropped on the page (a folder's files with it): to the caller, which puts them in the document (onDropFiles),
- * with the place in the text they go to, or the point of the drop where the page places them itself or has no place.
- */
-function dropFiles(ed: EditorCore, e: DragEvent): void {
-  const { plain, all } = droppedFiles(e.dataTransfer);
-  if (!plain.length) return;
-  if (ed.rendering) return ed.config.onDropRefused?.(LOADING_AGAIN);
-  const point = { x: e.clientX, y: e.clientY };
-  const kinds = plain.map((f): DropFile => ({ kind: f.type.startsWith("image/") ? "image" : "file", type: f.type }));
-  const images = plain.every((f) => f.type.startsWith("image/"));
-  const at = placeAt(ed, point.x, point.y, kinds, false) ? null : ((images ? imageDropAt(ed, e) : null) ?? dropAt(ed, e));
-  const to = at ? { at: at.pos } : { point };
-  if (!all) return ed.config.onDropFiles?.(plain, to);
-  void all.then((files) => ed.config.onDropFiles?.(files, to));
-}
-
-/**
- * Puts the files dropped or pasted at `at` (dropFiles, pasteFiles) there, in order: an image as an `<img>` (with its
+ * Puts the files dropped or pasted at `at` (drop.ts, pasteFiles) there, in order: an image as an `<img>` (with its
  * size, if known: the page keeps its place while the bytes come), another file as a link to it with its name as the
  * text. Images at the start or end of a paragraph or heading go in as paragraphs of their own, before or after it;
  * in the middle of the text, or into an empty line, as they are. No image is wider than the text. The caret stays

@@ -9,7 +9,7 @@
 // The state is comment-box-state.ts; this draws it and does what its steps say. Everything from the page is checked:
 // the page itself could have sent it.
 
-import { LOOK } from "../../libs/text/ui/controls";
+import { LOOK } from "../../libs/text/ui/look";
 import { initial, step, type Ask, type BoxEvent, type Effect } from "./comment-box-state";
 import { runTool } from "./tools";
 

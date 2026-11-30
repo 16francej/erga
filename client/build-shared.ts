@@ -8,14 +8,14 @@
 //                                                                      build, kept for a year; /erga/<path> sends there
 //   index.json                                                         the list of them all, for agents and scripts
 //
-// The two built libraries (libs/text, libs/steps) are parts too, at the addresses they always had; the build adds them
-// to the list.
+// The built libraries that a page imports (the text editor, the steps) are parts too, at their addresses (LIBRARIES);
+// the build adds them to the list.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { mimeOf } from "../document/api/view";
 import { isTextPath } from "../document/model/content";
-import { SHARED_BUILDS, SHARED_PREFIX, type SharedPart } from "../shared/assets";
+import { LIBRARIES, SHARED_BUILDS, SHARED_PREFIX, type SharedPart } from "../shared/assets";
 
 /**
  * What a file says it is: the first line of the comment that it starts with (a block comment, lines of //, or an
@@ -49,17 +49,14 @@ function filesUnder(dir: string, under = ""): string[] {
   return out.sort();
 }
 
-/** The library addresses, which no file of the folder may take. */
-export const LIBRARY_PATHS: Record<string, { script: string; about: string }> = {
-  "text/editor.js": {
-    script: "frame.js",
-    about:
-      "Erga's text editor (erga/text): a page that imports it brings its own editor. Erga adds it to every other page, for editors only.",
-  },
-  "steps/editor.js": {
-    script: "steps.js",
-    about: "A presentation's steps (erga/steps): the bar and the list of steps, for a page that defines window.ergaSteps.",
-  },
+/**
+ * The libraries that a page imports, by their addresses (LIBRARIES), each with what it is. (Room sync is Erga's to add:
+ * no page imports it, and it is not in the list.) No file of the folder may take a library's address.
+ */
+export const LIBRARY_PATHS: Record<string, string> = {
+  "text.js":
+    "Erga's text editor (erga/text). Erga adds it by itself to a page that has no editor of its own. A page whose script calls ergaEditor.register() for its own editor imports this to have the text editor too.",
+  "steps.js": "A presentation's steps (erga/steps): the bar and the list of steps, for a page that defines window.ergaSteps.",
 };
 
 /**
@@ -75,7 +72,7 @@ export function sharedParts(dir: string): {
   const text = new Map<string, Uint8Array>(),
     builds = new Map<string, Uint8Array>();
   for (const path of filesUnder(dir)) {
-    if (path == "index.json" || path in LIBRARY_PATHS) throw new Error(`templates/shared/${path}: the build makes that address itself`);
+    if (path == "index.json" || path in LIBRARIES) throw new Error(`templates/shared/${path}: the build makes that address itself`);
     if (!/^[\w.-]+(?:\/[\w.-]+)*$/.test(path))
       throw new Error(`templates/shared/${path}: a shared part's path has only letters, digits, ., - and _`);
     const bytes = new Uint8Array(readFileSync(join(dir, path)));

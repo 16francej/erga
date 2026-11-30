@@ -27,7 +27,6 @@ import { PAGE_OPERATIONS } from "./page-operations";
 import { readLines, type TextEdit } from "../../shared/text-edits";
 import { findInSource } from "../../shared/source-select";
 import { textApi, type DocumentApi } from "../../libs/text/api/edits";
-import { bringsEditor } from "../../shared/page-html";
 import { inputProblem } from "./edit-input";
 import { applyPageEdit, describePageApi, type PageEdits, type Sandbox } from "./page-api";
 import { apiPathOf } from "../../shared/page-ops";
@@ -118,13 +117,10 @@ const text = (s: string): ToolContent[] => [{ type: "text", text: s }];
 const run = <T>(op: Effect.Effect<T, WorkspaceError>): T => Effect.runSync(Effect.mapError(op, (e) => new Error(e.message)));
 
 /**
- * A page's APIs: its own (its module, <meta name="erga-api">, described in the sandbox) and erga/text's, unless it has an
- * editor of its own. Throws when it has neither.
+ * A page's own API (its module, <meta name="erga-api">, described in the sandbox), if it has one. Every page has
+ * erga/text's too (textApi): its edits are edits of the page's source.
  */
-async function apisOf(
-  c: Reach,
-  path: string
-): Promise<{ html: string; own: PageEdits | null; code: string | null; library: DocumentApi | null }> {
+async function apisOf(c: Reach, path: string): Promise<{ html: string; own: PageEdits | null; code: string | null }> {
   if (!/\.html?$/i.test(path)) throw new Error(`${path} isn't a page: its edits are the source's (edit, write).`);
   const html = run(c.ws.read(path));
   const module = apiPathOf(path, html);
@@ -132,10 +128,7 @@ async function apisOf(
   if (module && code == null)
     throw new Error(`${path} names ${module} as its API (<meta name="erga-api">), but the document has no such file.`);
   const own = code == null ? null : await describePageApi(c.sandbox, code);
-  const library = bringsEditor(html) ? null : textApi;
-  if (!own && !library)
-    throw new Error(`${path} has its own editor and names no API of its own (<meta name="erga-api">): edit its source (edit, write).`);
-  return { html, own, code, library };
+  return { html, own, code };
 }
 /** An edit based on text the file no longer has: which restores changed it since the agent saw it, and the current version. */
 async function changedSince(c: Reach, message: string, path: string): Promise<string> {
@@ -304,10 +297,10 @@ const FILE_OPERATIONS: DocumentOperation[] = [
       ),
     }),
     run: async (c, p: { path?: string }) => {
-      const { own, library } = await apisOf(c, run(modelPath(p.path ?? "index.html")));
+      const { own } = await apisOf(c, run(modelPath(p.path ?? "index.html")));
       const apis = [
         own && { api: own.name, description: own.description, edits: own.edits },
-        library && { api: library.name, description: library.description, edits: library.edits },
+        { api: textApi.name, description: textApi.description, edits: textApi.edits },
       ];
       return text(JSON.stringify({ apis: apis.filter(Boolean) }));
     },
@@ -326,8 +319,8 @@ const FILE_OPERATIONS: DocumentOperation[] = [
     }),
     run: async (c, p: { path?: string; edit: string; input: Record<string, unknown> }) => {
       const path = run(modelPath(p.path ?? "index.html"));
-      const { html, own, code, library } = await apisOf(c, path);
-      const schema = (own?.edits.find((e) => e.name == p.edit) ?? library?.edits.find((e) => e.name == p.edit))?.input;
+      const { html, own, code } = await apisOf(c, path);
+      const schema = (own?.edits.find((e) => e.name == p.edit) ?? textApi.edits.find((e) => e.name == p.edit))?.input;
       const problem = schema && inputProblem(p.edit, schema, p.input);
       if (problem) throw new Error(problem);
       if (own?.edits.some((e) => e.name == p.edit)) {
@@ -337,14 +330,12 @@ const FILE_OPERATIONS: DocumentOperation[] = [
         c.edited(done.path, done.at);
         return text(`Made ${own.name}'s ${p.edit}. ${done.summary}`);
       }
-      if (!library)
-        throw new Error(`${path}'s API${own ? `, ${own.name},` : ""} has no edit named "${p.edit}": document_api lists its edits.`);
       // (A page with edits of its own: a wrong name gets those, not only erga/text's.)
-      if (own && !library.edits.some((e) => e.name == p.edit))
+      if (own && !textApi.edits.some((e) => e.name == p.edit))
         throw new Error(
           `${path} has no edit named "${p.edit}". ${own.name}'s edits: ${own.edits.map((e) => e.name).join(", ")}. document_api lists them, and erga/text's.`
         );
-      const r = library.apply(html, path, p.edit, p.input);
+      const r = textApi.apply(html, path, p.edit, p.input);
       if ("refused" in r) throw new Error(r.refused);
       if (!r.changes.length) return text(r.done);
       const done = run(c.ws.change(path, html, r.changes));

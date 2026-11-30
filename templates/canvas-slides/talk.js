@@ -25,6 +25,8 @@ const TEXT = "h1, h2, h3, h4, h5, h6, p, li, blockquote, pre, td, th, figcaption
 
 /** Erga's word to the page's script (none on a plain server), and this page's own editor there ("?edit"). */
 const erga = window.ergaEditor ?? null;
+// The talk has an editor of its own (the stops, the strip), and Erga's text editor types in the stops.
+erga?.register({ text: true });
 let own = false;
 const editing = () => (erga ? !!erga.editing : own);
 

@@ -11,7 +11,8 @@ import { LOADING_AGAIN } from "./drop";
 import { pageUrl } from "../../../document/model/pages";
 import { elOf, src, type EditorCore } from "./core";
 import { verify } from "./render";
-import { currentSelection, insertText, pasteBlocks, replaceRange } from "./edit";
+import { currentSelection } from "./change";
+import { insertText, pasteBlocks, replaceRange } from "./edit";
 import { setLink } from "./format";
 
 /**

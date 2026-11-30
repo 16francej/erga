@@ -41,7 +41,7 @@
 //   /_erga/...                 the editor's own files, each named by its content's hash (static assets, client/build.ts:
 //                              on Cloudflare served without the Worker, kept for a year); /logo.png, Erga's logo
 //   /erga/<path>               a shared part (templates/shared/<path>: the look, the controls, the engines; pages/shared.ts),
-//                              and an editing library at /erga/<name>/editor.js (erga/text), its newest build, which a
+//                              and a library at its address (/erga/room.js, /erga/text.js, /erga/steps.js), its newest build, which a
 //                              page links or imports (all, and the page's keyed calls, on every document's pages origin
 //                              too: a document's page calls only its own origin)
 //   /erga-sw.js                Erga's service worker (pages/worker.ts), here and on a document's own pages origin: the

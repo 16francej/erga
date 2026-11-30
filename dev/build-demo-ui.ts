@@ -36,6 +36,7 @@ export const UI_SOURCE_FILES: readonly string[] = [
   "client/agent/agent-picker.ts",
   "client/agent/voice.ts",
   "libs/text/ui/controls.ts",
+  "libs/text/ui/look.ts",
   "server/pages/bars.ts",
   "server/pages/agent.ts",
   "server/pages/account-menu.ts",
@@ -196,14 +197,13 @@ export function buildAdaptedViewportCss(root = ROOT): string {
   return `${adapted}\n${vpBase}`;
 }
 
-/** Extracts verbatim shadow-DOM CSS for controls.ts (style bar) and connect-dialog.ts. */
+/**
+ * Extracts verbatim shadow-DOM CSS for controls.ts (style bar) and connect-dialog.ts. The style bar's CSS names the
+ * parts of the look that the editor's other parts share (libs/text/ui/look.ts: LOOK, CARD, NOTE, APPEAR).
+ */
 export function extractComponentStyles(root = ROOT): { styleBarCss: string; connectDialogCss: string } {
-  const controlsSrc = readFileSync(join(root, "libs/text/ui/controls.ts"), "utf8");
-  const lookM = /export const LOOK = `([\s\S]*?)`;/.exec(controlsSrc);
-  const styleM = /const STYLE = `([\s\S]*?)`;/.exec(controlsSrc);
-  if (!lookM || !styleM) throw new Error("Could not extract LOOK/STYLE from libs/text/ui/controls.ts");
-  const styleBarCss = styleM[1]
-    .replace("${LOOK}", lookM[1])
+  const styleBarCss = extractTemplateConst("libs/text/ui/controls.ts", "STYLE", root)
+    .replace(/\$\{(LOOK|CARD|NOTE|APPEAR)\}/g, (_, name: string) => extractTemplateConst("libs/text/ui/look.ts", name, root))
     .replace(/\b(\d+(?:\.\d+)?)vw\b/g, "$1cqw")
     .trim();
   const connectDialogCss = extractTemplateConst("client/common/connect-dialog.ts", "CSS", root)

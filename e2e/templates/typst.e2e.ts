@@ -7,7 +7,7 @@ import { ROOT } from "../helpers/env";
 import { expect, journey, servers, test, type Page } from "../helpers/fixtures";
 import { clickInPage } from "../helpers/press";
 import { idOf, runTool } from "../helpers/tools";
-import { editorReady, inPage, newDoc, openTab, servedAsItIs } from "./templates";
+import { editorReady, ergaScripts, inPage, newDoc, openTab, servedAsItIs } from "./templates";
 
 const s = await servers.main();
 
@@ -37,6 +37,8 @@ journey("the Typst template: a paper that Typst typesets in the browser", () => 
     expect(await file()).toBe(readFileSync(join(ROOT, "templates/typst/main.typ"), "utf8"));
     await openTab(tab, `${address}?edit`, { width: 1100, height: 800 });
     await editorReady(page);
+    // The page has an editor of its own, and says so (ergaEditor.register): Erga loads room sync, never its text editor.
+    expect(await ergaScripts(page)).toEqual({ room: true, text: false, inline: 1 });
     await typeset();
     // Erga's pencil is the paper's: its bar has the three modes and the PDF, and no pencil of its own.
     await expect.poll(bar).toBe("Line by lineSourceSide by sidePDF");

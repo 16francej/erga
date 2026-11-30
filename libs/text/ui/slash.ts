@@ -5,7 +5,7 @@
 // and makes the block (slashBlock); this draws the menu, in a shadow root of its own on the page, in the controls' look.
 // Each item shows its Markdown at the right, for the next time.
 
-import { KEPT, LOOK } from "./controls";
+import { KEPT, LOOK } from "./look";
 import { TOP_ROOM } from "../../../client/common/top-room";
 
 export type SlashKind = "heading" | "list" | "todo" | "quote" | "code" | "table" | "image" | "divider";
