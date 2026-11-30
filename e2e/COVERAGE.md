@@ -110,7 +110,7 @@ The rules:
 | A3 | `e2e/access/tokens.e2e.ts` | A token gives more than its scope; an agent cannot sign in; a key shows in a page. The feedback watch reads with no admin power, or keeps a sign-in that its person revoked. | 9 |
 | A4 | `e2e/access/admin.e2e.ts` | An admin page does not save a setting, or shows old values; a setting is not on the page of what it governs; the Deploy page does not ask the deployer, or does not show its job, or says two things of a deployer with no token, or does not say the deployer's state, its code and its last update of it. A feedback from the agent lacks the page, the keys or the HTML at the caret. | 9 |
 | C1 | `e2e/comments/comments.e2e.ts` | A comment is lost, lands on the wrong text, or a commenter changes the text. A card covers its text, or leaves the screen at a zoom or on a phone. | 9 |
-| R1 | `e2e/versions/versions.e2e.ts` | A version is not cut; Restore gives the wrong text; a document publishes by itself. | 11 |
+| R1 | `e2e/versions/versions.e2e.ts` | A version is not cut; Restore gives the wrong text; a document publishes by itself. A document that lost its files shows no way to its versions. | 11 |
 | H1 | `e2e/publishing/publishing.e2e.ts` | A domain shows the wrong document, or a site that was unpublished; a publish breaks the site; a new server has no homepage; someone who is not an admin publishes. | 7 |
 | P1 | `e2e/page-model/page-model.e2e.ts` | A page spends the owner's model budget for a visitor who may not, or past the limit. | 4 |
 | X1 | `e2e/security/boundaries.e2e.ts` | A page's script reaches the editor, the cookies or a token; another site frames Erga; a hostile page takes the tab. | 5.5 |

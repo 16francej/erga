@@ -11,6 +11,8 @@ import type { Page } from "playwright-core";
 import { editor } from "../helpers/editor";
 import { agentClosed, settle, until, type Server } from "../helpers/fixtures";
 import { pressOn } from "../helpers/press";
+import { joinRoom } from "../helpers/room";
+import { files } from "../../document/model/content";
 import { runTool } from "../helpers/tools";
 
 export interface V {
@@ -60,6 +62,19 @@ export async function draftDoc(server: Server, title: string) {
   });
   if (!made.ok) throw new Error(`create_document: ${made.error}`);
   return made.result!;
+}
+
+/**
+ * Takes every file out of the document, in the room itself, as an agent's sync of an emptied folder does (the tools
+ * refuse to delete a document's own page): once the server has none.
+ */
+export async function emptied(server: Server, doc: { id: string; address: string }) {
+  const r = await joinRoom(`${server.root}${doc.address}`, "tester");
+  r.ydoc.transact(() => {
+    for (const path of [...files(r.ydoc).keys()]) files(r.ydoc).delete(path);
+  }, r.local);
+  await until(async () => (await fetch(`${server.root}/d/${doc.id}/doc/index.html`)).status == 404, 5_000, "the document has no page");
+  r.leave();
 }
 
 /** A document's versions, as the settings list them (DEV_LOGIN reads them, or `user`). */

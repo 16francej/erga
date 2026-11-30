@@ -10,6 +10,7 @@ import { watchViewport } from "../common/viewport";
 import { mountBand } from "./band";
 import { mountComment, type Commenter } from "./comment";
 import { mountEditBoot } from "./edit-boot";
+import { mountEmpty, type Empty } from "./empty";
 import { mountFull } from "./full";
 import { viewerLive } from "./live";
 import { mountNav } from "./nav";
@@ -19,6 +20,8 @@ import { mountZoom } from "./zoom";
 export interface ViewerConfig {
   edit?: { scripts: string[]; built: Record<string, string> };
   commenter?: Commenter;
+  /** The document has no page of its own: the ways to get one, in its place. */
+  empty?: Empty;
   tree?: { script: string; address: string; query: string };
 }
 
@@ -88,6 +91,8 @@ mountZoom();
 if (config.edit) mountEditBoot(config.edit.scripts, config.edit.built);
 if (config.commenter) mountComment(`/d/${docId}`, config.commenter);
 if (config.tree) mountTree(config.tree.script, docId, config.tree.address, config.tree.query);
-if (document.querySelector('meta[name="erga-ver"]')) viewerLive(`/d/${docId}`);
+// (With no page to show, the ways to get one follow the document's changes themselves.)
+if (config.empty) mountEmpty(docId, config.empty);
+else if (document.querySelector('meta[name="erga-ver"]')) viewerLive(`/d/${docId}`);
 // If the page in the frame was up before this module loaded, ask it to send its band, canvas, seat, head and zoom state again.
 ergaFrames.send({ type: "erga-sync" });

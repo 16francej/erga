@@ -1,7 +1,14 @@
 // A document's versions as the settings popover shows them: the contract's
 // shapes, and a version's time of day (how long ago is shared/time.ts's timeAgo).
 
-export interface Version { id: string; n: number; at: string; authors: string[]; description: string | null }
+export interface Version {
+  id: string;
+  n: number;
+  at: string;
+  authors: string[];
+  description: string | null;
+  page: boolean;
+}
 /** versions's answer. `pending`: edits since the current version, not cut into one yet. */
 export interface Versions { current: Version; versions: Version[]; total: number; canEdit: boolean; pending?: boolean }
 

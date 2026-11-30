@@ -88,7 +88,8 @@ export function mountRoom(shell: Shell) {
    * socket was down): if it moved, to where it went (the host remembers the latest moves); if it's gone, to the first page.
    */
   function stillHere(t: Hello["tree"]) {
-    if (t.entries.some((e) => e.path == shell.pagePath)) return;
+    // (With no page to be on, the document's address says so, with the ways to get one: client/viewer/empty.ts.)
+    if (document.getElementById("erga-empty") || t.entries.some((e) => e.path == shell.pagePath)) return;
     let at = shell.pagePath;
     for (const m of t.moved ?? []) if (at == m.from || at.startsWith(`${m.from}/`)) at = m.to + at.slice(m.from.length);
     shell.goTo(shell.addressOf(t.entries.some((e) => e.path == at) ? at : null), true);

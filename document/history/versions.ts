@@ -41,6 +41,8 @@ export interface Version {
   authors: string[];
   /** Five words on what changed, from the model (null until it answers), or the fallback. */
   description: string | null;
+  /** Whether it has the document's own page (false: a restore of it leaves the document's address with no page). */
+  page: boolean;
 }
 
 /** What versions answers (without from or to), but canEdit (the operation adds it); `pending`: edits since the current version. */
@@ -50,7 +52,11 @@ export interface VersionsState { current: Version; versions: Version[]; total: n
 export type RestoreResult = { ok: true; current: Version; from: string; files: string[] } | { ok: false; status: number; error: string };
 
 /** A version as stored: also its files (path -> digest), the document's page then, and its folders made as such (empty ones too). */
-export interface StoredVersion extends Version { files: Record<string, string>; index: string; folders?: string[] }
+export interface StoredVersion extends Omit<Version, "page"> {
+  files: Record<string, string>;
+  index: string;
+  folders?: string[];
+}
 
 const HEAD = "versions/head", VERSION = "versions/", BLOB = "blobs/";
 /** Durable Object storage takes at most 128 keys in one get or put. */
@@ -66,7 +72,14 @@ export function versionNumber(ref: unknown): number | null {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
-export const publicVersion = (v: StoredVersion): Version => ({ id: v.id, n: v.n, at: v.at, authors: v.authors, description: v.description });
+export const publicVersion = (v: StoredVersion): Version => ({
+  id: v.id,
+  n: v.n,
+  at: v.at,
+  authors: v.authors,
+  description: v.description,
+  page: v.index in v.files,
+});
 
 export class Versions {
   /** Versions already read, by number: they never change, except their description. */

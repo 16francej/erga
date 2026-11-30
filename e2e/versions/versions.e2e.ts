@@ -11,6 +11,7 @@ import { hold, type Hold } from "../helpers/hold";
 import { runTool } from "../helpers/tools";
 import {
   draftDoc,
+  emptied,
   front,
   publishingOf,
   openDocEditor,
@@ -405,5 +406,36 @@ journey("versions in the editor's settings", () => {
     await expect.poll(() => st.text("#ds-status")).toMatch(new RegExp(`^Published .*· version ${at}$`));
     await expect.poll(async () => (await st.rows())[0]).toContain("Published");
     expect((await st.rows()).some((x) => x.startsWith("…"))).toBe(false);
+  });
+
+  // Before, the document's address showed only "Not found", with a link to the same address: no way to its versions.
+  test("a document that lost every file opens with its shell and says so; Version history opens the versions in the editor, the title its file list; Restore brings the page back", async ({
+    tab,
+  }) => {
+    const lost = await draftDoc(s, unique("Lost notes "));
+    await emptied(s, lost);
+    tab.strict = true;
+    // Someone who may edit, at the document's address: the viewer, with the ways to get a page in the page's place.
+    await tab.page.goto(`${s.root}${lost.address}`);
+    expect(await st.text("#erga-empty h1")).toBe("This document has no pages");
+    await until(async () => (await st.text("#ee-restore")) == "Restore version 1", 5_000, "Restore names the last version with pages");
+    expect(await st.text("#ee-note")).toMatch(/^Version 1 is the last one with pages: First version, .+, by tester\.$/);
+    expect(await st.eval<boolean>(`!!document.querySelector("#erga-empty a")`)).toBe(false);
+    expect(await st.rect("#agent-fab")).not.toBeNull();
+    // Version history: into the editor, where the settings open with the versions.
+    await st.clickOn("#ee-history");
+    await until(() => st.isOpen(), 10_000, "the settings open");
+    await until(async () => /^v2 ?Removed index\.html/.test((await st.rows())[0] ?? ""), 5_000, "the versions list the loss", st.rows);
+    expect(new URL(tab.page.url()).search).toBe("?edit");
+    await st.close();
+    // The file list, from the title.
+    await st.clickOn("#doc-title");
+    await until(async () => (await st.text("#pages")).includes("No other pages yet."), 5_000, "the file list opens");
+    await tab.page.keyboard.press("Escape");
+    // Restore: one press, and the page is back, in the editor.
+    await st.clickOn("#ee-restore");
+    await until(async () => (await st.draft().catch(() => "")) == "Draft A", 10_000, "the page is back");
+    expect(await st.rect("#erga-empty")).toBeNull();
+    expect((await versionsOf(s, lost.id)).current.description).toBe("Restored version 1");
   });
 });

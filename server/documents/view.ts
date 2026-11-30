@@ -21,12 +21,17 @@
 //
 // The page is rendered whole here, with the account corner and live.js (what server/app.ts
 // adds to the site's other pages, reading them back).
+//
+// A document with no page at its own address (its files went) still opens for whoever may
+// edit: the same page, with the ways to get a page in the page's place (pages/viewer.ts,
+// emptyState), so its agent, its files and its versions are in reach. A reader gets a plain
+// page that says so. A link to "its first page" goes only to a page that the document has.
 
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Effect from "effect/Effect";
 import { HttpServerResponse } from "effect/http";
 import { call, ctx, html, redirect } from "../http.ts";
-import { pageAddress } from "../../document/model/pages.ts";
+import { pageAddress, pageUrl } from "../../document/model/pages.ts";
 import type { ViewAnswer } from "../../document/api/view.ts";
 import type { PageHead } from "../../shared/page-head.ts";
 import { type DocRow, ID, OWNER, roleMay } from "../directory/index.ts";
@@ -78,6 +83,11 @@ interface Decision {
   head?: PageHead;
   /** A scratch document: when it goes (null: never). */
   scratch?: { expires: number | null };
+  /**
+   * The document has no page of its own (`file` is ""), for someone who may edit: the editor opens with the ways to
+   * get one in the page's place (client/viewer/empty.ts). `index`: that page's file; `first`: a page that it has.
+   */
+  empty?: { index: string; first: string | null };
 }
 
 /** Decisions in this isolate: key -> when, and what. */
@@ -139,8 +149,17 @@ const samePath = (a: string, b: string) => {
 
 const nothing = () => page("Not found", "There's no document here. <a href=\"/\">Back to the start</a>.", 404);
 
-/** A document that's there, at a page that isn't. */
-const noPage = (address: string) => page("Not found", `This document has no page here. <a href="${esc(address)}">Go to its first page</a>.`, 404);
+/** A document that's there, at a page that isn't: `first`, the address of a page that it has. */
+const noPage = (first: string) =>
+  page("Not found", `This document has no page here. <a href="${esc(first)}">Go to its first page</a>.`, 404);
+
+/** A document with no pages, for someone who may not edit it. */
+const noPages = (owner: string) =>
+  page(
+    "No pages",
+    `This document has no pages. <b>${esc(owner)}</b>, or someone else who can edit it, can restore an earlier version.`,
+    404
+  );
 
 /**
  * A document that isn't shared with the person signed in: who owns it, and three ways out. "Ask <owner> for access"
@@ -227,22 +246,36 @@ async function address(
         "Referrer-Policy": "no-referrer",
       });
     }
-    if (answer.file == null || answer.ver == null) return noPage(addressOf(name));
+    // No page at the address. The document's own address, for someone who may edit: the editor all the same, with the
+    // ways to get a page in its place. Any other: a page that the document has, or the word that it has none.
+    let empty: Decision["empty"];
+    if (answer.file == null || answer.ver == null) {
+      const { index = "index.html", first = null } = answer.missing ?? {};
+      const mine = !wanted && answer.ver != null && !session.agent && roleMay(answer.role, "edit");
+      if (!mine) {
+        if (first == null)
+          return wanted ? redirect(addressOf(name) + url.search, 302, { "Cache-Control": "no-store" }) : noPages(name.owner);
+        return noPage(link(pageUrl(addressOf(name), first), session));
+      }
+      empty = { index, first };
+    }
     d = {
       id,
       owner: name.owner,
       slug: name.slug,
       title: name.title,
       role: answer.role,
-      ver: answer.ver,
-      file: answer.file,
+      ver: answer.ver!,
+      file: answer.file ?? "",
       canonical: answer.canonical ?? "",
       shares: answer.shares,
       pages: row?.pages ?? null,
       head: answer.head,
       ...(row?.scratch ? { scratch: { expires: row.expires } } : {}),
+      ...(empty ? { empty } : {}),
     };
-    if (answer.quiet) keepDecision(platform, key, d);
+    // (Not kept without a page: the next request, after a restore, asks again.)
+    if (answer.quiet && !empty) keepDecision(platform, key, d);
   }
   const canonical = `${addressOf(d)}${suffix(d.canonical)}`;
   if (!samePath(url.pathname, canonical) && !samePath(url.pathname, `${canonical}/`))
@@ -373,6 +406,7 @@ async function render(
     editable: canEdit,
     agent,
     editing,
+    ...(d.empty ? { empty: { ...d.empty, first: d.empty.first == null ? null : link(pageUrl(address, d.empty.first), session) } } : {}),
     clone,
     edit,
     corner: accountHtml(accountOf(session, admin, feedback), url.pathname + url.search),

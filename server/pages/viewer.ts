@@ -109,6 +109,11 @@ export function viewerPage(o: {
   /** The person's agent: everyone signed in who may open the document has theirs (documents/view.ts). */
   agent: boolean;
   editing: boolean;
+  /**
+   * The document has no page of its own (documents/view.ts, for someone who may edit): what says so in the page's
+   * place, with the ways to get one (emptyState). `index`: that page's file; `first`: the address of a page that it has.
+   */
+  empty?: { index: string; first: string | null };
   /** Your own copy's address: the New menu's last item. */
   clone: string;
   /** The pencil, for whoever may edit (editButton), else nothing. */
@@ -149,7 +154,8 @@ export function viewerPage(o: {
   // The band above the document (and, editing, the room the agent opens) takes the page's background: remembered from this
   // document's last visit, before anything has loaded, then as the frame tells it (client/viewer/band.ts). With none remembered, the
   // page waits for its own (BAND_WAIT).
-  const backdrop = `<script>${BAND_HEAD}ergaBand(${JSON.stringify(o.docId)});${BAND_WAIT}</script>`;
+  // (With no page, no colour of one.)
+  const backdrop = `<script>${BAND_HEAD}${o.empty ? "" : `ergaBand(${JSON.stringify(o.docId)});${BAND_WAIT}`}</script>`;
   const viewerPreloads = assetScripts("viewer.js")
     .map((href) => `<link rel="modulepreload" href="${href}">`)
     .join("");
@@ -163,7 +169,7 @@ ${headTags(o.head, o.title, o.file, o.files)}
 <meta name="erga-doc" content="${esc(o.docId)}">
 ${o.meta}<script>${framesScript(o.pages)}</script><script>${REFUSED_SCRIPT}</script>${backdrop}${crumbsFont(session, true)}${style}<style>${BAND_STYLE}</style>${editing ? opening : ""}
 <body>${o.agent ? `<script>${AGENT_LAYOUT}</script>` : ""}${editing ? editingBody : ""}
-<div class="erga-canvas" aria-hidden="true"><div></div></div>${frame}<script>${frameSrc(editing)}</script>`;
+<div class="erga-canvas" aria-hidden="true"><div></div></div>${frame}${o.empty ? emptyState(o.empty) : `<script>${frameSrc(editing)}</script>`}`;
   const bars = barsHtml({
     session,
     title: o.title,
@@ -178,6 +184,7 @@ ${o.meta}<script>${framesScript(o.pages)}</script><script>${REFUSED_SCRIPT}</scr
       ? { edit: { scripts: assetScripts("page.js"), built: { "editor.html": asset("editor.html"), "frame.js": asset("frame.js") } } }
       : {}),
     ...(o.commenter ? { commenter: o.commenter } : {}),
+    ...(o.empty ? { empty: { index: o.empty.index, pages: o.empty.first != null } } : {}),
     ...(o.tree && session
       ? {
           tree: {
@@ -196,6 +203,22 @@ ${editing ? "" : opening + editingBody}${VIEW_STYLE}${NEW_DOC_STYLE}${BARS_STYLE
 `;
   return { before, after };
 }
+
+/**
+ * In the place of a page that the document does not have, for someone who may edit: what is wrong, and the ways to
+ * repair it there (client/viewer/empty.ts runs them): the last version that had the page, restored in one click (the
+ * button shows once that version is found), the versions, and a new page. `first`: the address of a page that the
+ * document has (null: it has no pages).
+ */
+const emptyState = (o: { index: string; first: string | null }) =>
+  `<main class="erga-empty" id="erga-empty"><h1>${o.first == null ? "This document has no pages" : "This document has no first page"}</h1>` +
+  `<p>${
+    o.first == null
+      ? "Restore an earlier version to get its pages back, or make a new page."
+      : `Its first page, ${esc(o.index)}, is gone. Restore it from an earlier version, make a new one, or <a href="${esc(o.first)}">go to a page that it has</a>.`
+  }</p>` +
+  `<p class="ee-ways"><button type="button" id="ee-restore" hidden></button><button type="button" id="ee-history">Version history</button><button type="button" id="ee-new">New page</button></p>` +
+  `<p class="ee-note" id="ee-note" role="status"></p></main>`;
 
 /**
  * The viewer's own head, from the page's: the tab's title (the page's <title>, else the document's), its icon (Erga's,

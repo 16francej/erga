@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import type * as Y from "yjs";
 import type { DocName } from "../model/names.ts";
 import { assets, files as texts, isTextPath as isTextFile } from "../model/content.ts";
-import { resolvePage } from "../model/pages.ts";
+import { isPage, resolvePage } from "../model/pages.ts";
 import { headOf, type PageHead } from "../../shared/page-head.ts";
 import { digest } from "../room/room.ts";
 import { io, NoSuchDocument, type StoreError } from "../store/storage.ts";
@@ -48,6 +48,8 @@ export interface ViewAnswer {
   file?: string | null;
   /** The page's own address under the document's (resolvePage's canonical). */
   canonical?: string | null;
+  /** With no page at the address: the document's own page's file, and the first page that it has (null: it has no pages). */
+  missing?: { index: string; first: string | null };
   /** The page's head's details: its title, description, icon and link picture, as its <head> says. */
   head?: PageHead;
   /** The document's share counter (access.ts), for the pass to its files. */
@@ -264,6 +266,9 @@ export class DocumentView {
       ver: state.ver,
       file: found?.file ?? null,
       canonical: found?.canonical ?? null,
+      ...(found
+        ? {}
+        : { missing: { index: state.index, first: paths.has(state.index) ? state.index : (state.paths.find(isPage) ?? null) } }),
       quiet,
       ...(head ? { head } : {}),
     };

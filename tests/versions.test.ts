@@ -4,7 +4,15 @@
 
 import { afterEach, expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
-import { cleanDescription, describeChange, fallbackDescription, unifiedDiff, versionNumber, Versions } from "../document/history/versions";
+import {
+  cleanDescription,
+  describeChange,
+  fallbackDescription,
+  publicVersion,
+  unifiedDiff,
+  versionNumber,
+  Versions,
+} from "../document/history/versions";
 import type { KV } from "../document/store/storage";
 
 /** Versions on `kv`, each call run to its answer. */
@@ -48,6 +56,9 @@ test("a version holds every file; one that changes nothing isn't cut", async () 
   const withFolder = await v.cut(files({ "index.html": "<h1>Hi</h1>", "style.css": "h1{}" }), "index.html", ["ada"], null, ["drafts"]);
   expect(withFolder?.version).toMatchObject({ n: 2, folders: ["drafts"] });
   expect(await v.cut(files({ "index.html": "<h1>Hi</h1>", "style.css": "h1{}" }), "index.html", [], null, ["drafts"])).toBeNull();
+  // A version says whether it has the document's own page: the one to restore, for a document that lost it.
+  const lost = await v.cut(files({ "about.html": "<h1>About</h1>" }), "index.html", ["ada"]);
+  expect([publicVersion(withFolder!.version).page, publicVersion(lost!.version).page]).toEqual([true, false]);
 });
 
 test("unchanged files are stored once, shared by every version", async () => {

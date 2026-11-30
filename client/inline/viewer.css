@@ -27,6 +27,23 @@ html.page-dark .erga-edit-failed { background: #1f1f23; color: #ececf1; }
 .erga-refused button:focus-visible { outline: 2px solid #3b7cf0; outline-offset: 2px; }
 html.page-dark .erga-refused { background: #1f1f23; color: #ececf1; }
 html.page-dark .erga-refused button { background: #ececf1; color: #1c1c1f; }
+/* The document has no page of its own (server/pages/viewer.ts, emptyState): said in the page's place, below the bars and
+   beside your agent, with the ways to get one. */
+.erga-empty { position: fixed; top: var(--band-h, 56px); bottom: 0; left: var(--frame-l, 0px); right: var(--frame-r, 0px); box-sizing: border-box; overflow: auto;
+  display: grid; grid-template-columns: minmax(0, 520px); place-content: center; padding: 24px 24px 12vh; font: 15px/1.5 system-ui, sans-serif; background: #fff; color: #1c1c1f; }
+.erga-empty h1 { margin: 0 0 8px; font-size: 24px; line-height: 1.25; letter-spacing: -0.01em; }
+.erga-empty p { margin: 0 0 16px; }
+.erga-empty a { color: inherit; }
+.erga-empty .ee-ways { display: flex; flex-wrap: wrap; gap: 8px; }
+.erga-empty button { font: inherit; font-weight: 500; height: 36px; padding: 0 14px; border: 1px solid #d4d4d8; border-radius: 8px; background: #fff; color: #1c1c1f; cursor: pointer; }
+.erga-empty button[hidden] { display: none; }
+.erga-empty button:hover { background: #f4f4f5; }
+.erga-empty button:disabled { opacity: 0.55; cursor: default; }
+.erga-empty #ee-restore { border-color: #1c1c1f; background: #1c1c1f; color: #fff; }
+.erga-empty #ee-restore:hover { opacity: 0.86; }
+.erga-empty :is(button, a):focus-visible { outline: 2px solid #3b7cf0; outline-offset: 2px; }
+.erga-empty .ee-note { min-height: 1.5em; font-size: 13.5px; color: #6b6b73; }
+.erga-empty .ee-note.error { color: #b42318; }
 /* Full screen (client/viewer/full.ts), viewing and editing: only where the page's frame can go full screen (not an iPhone). */
 html:not(.erga-can-full) .erga-full-button { display: none !important; }
 /* In full screen the page's frame fills it, over everything else of Erga's (a presentation draws its own controls: libs/steps),
