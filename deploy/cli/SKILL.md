@@ -1,9 +1,9 @@
-# How to work in Erga's repository
+# `bun erga` CLI reference
 
 Pete (`koomen`) owns Erga. `origin` is GitHub (`koomen/erga`). Every change
 goes through a feature branch. `bun erga` is the only way onto `main`.
-There are no pull requests. There is no `staging` branch: `main` is what
-the staging instance runs, and a release of `main` is what production runs.
+There are no pull requests. Each registered instance tracks the repository,
+branch, and auto-deploy mode configured via `bun erga track`.
 
 ## The workflow
 
@@ -46,35 +46,7 @@ the staging instance runs, and a release of `main` is what production runs.
    and the run fails over 60 seconds. A test that you write to reproduce
    a bug is a tool of the task: it stays only as a step of a journey or
    as a unit test, inside the budget. Else delete it before the push.
-3. A push deploys nothing. Make the branch's proof page, so that Pete sees
-   the change before the merge:
-
-       bun erga proof "<what changed, one sentence>" --look "--path /documents"
-
-   Each `--look` has the arguments of `bun run look` (`--path <path>`: a
-   page of the server; `--view --doc <fixture>`: a document as a reader
-   sees it; `--doc <fixture> <keys>`: the editor after those keys). It
-   takes each picture before the change and after it, at desktop width
-   and at phone width. A change with nothing to show names its tests:
-   `--no-picture "<the tests that prove it>"`. Look at the page yourself.
-   The command prints its address on the ops page: give it to Pete.
-4. Your branch must be green before Pete merges it. The ops page runs
-   the tests (`bun run test`, about a minute) on the commit that the merge
-   of your branch would make: your branch as one commit on main's
-   head. The runs go one at a time, in a queue. Watch your branch's row:
-
-       bun erga status
-
-   It says, for each branch: the tests wait in the queue, they run, they
-   passed, or they failed, with each failed test's name, the end of the
-   step that failed and the log's path. No retry makes the row green.
-   Repair each failure on your branch and push again. A new commit on
-   your branch, or on main, makes the old result stale: the branch
-   goes back in the queue. When the row says that the tests passed,
-   tell Pete the branch name, what it changes, and the proof's address.
-   Then stop: you do not merge.
-5. When Pete asks, merge the branch into main, or many branches in
-   one run:
+3. Merge a branch into main, or many branches in one run:
 
        bun erga merge <branch> [-m "message"]
        bun erga merge a -m "message of a" b c
@@ -96,30 +68,26 @@ the staging instance runs, and a release of `main` is what production runs.
    one by one, each with its own gate, and a branch that fails stays out.
    It names each branch that stays out, and then ends with exit code 1.
    It stops when no branch merges: main stays where it was.
-6. An instance tracks one branch of one repository (its entry in
+4. An instance tracks one branch of one repository (its entry in
    `.erga/config.json`: `repo` and `branch`), with an auto-deploy mode
-   (`bun erga track`, below). Erga's own instances track `main`. The staging
-   instance takes every commit: its deployer deploys a merge's commit by
-   itself, some minutes after the merge (GitHub builds the commit's
-   release first). Production takes only the releases (step 7). `merge`
-   names each instance that tracks `main`. Watch `bun erga status`: it
-   says what each instance runs, and how far it is behind `main`. Check
-   your change on the staging instance before you say that it works.
-   For an instance with auto-deploy off, a merge that Pete asked for
-   includes the deploy of its commit:
+   (`bun erga track`, below). `merge` names each instance that tracks
+   `main`. Watch `bun erga status` to see what each instance runs and how
+   far it is behind `main`. For an instance with auto-deploy off, deploy
+   explicitly:
 
        bun erga deploy <host>
 
    With no commit, an instance gets the head of the branch that it tracks.
    `main` is the branch on GitHub, never this clone's own branch of that
    name.
-7. Only when Pete says that staging is stable:
+5. Optional tagged release:
    `bun erga release [vX.Y.Z|major|minor|patch]` tags `main` and makes a
    GitHub release with notes from the commits. It refuses when the tests
    did not pass on `origin/main`, or when an instance that deploys every
-   commit of `main` (the staging instance) does not run `main`'s head,
-   healthy. `--dry-run` makes the same checks, and shows the version and
-   the notes. Production's deployer then deploys the release by itself.
+   commit of `main` does not run `main`'s head, healthy. `--dry-run`
+   makes the same checks, and shows the version and the notes. Any
+   instance in `releases` auto-deploy mode then deploys the release by
+   itself.
 
 ## The other commands
 
@@ -141,8 +109,8 @@ the staging instance runs, and a release of `main` is what production runs.
 - `bun erga clean [--yes]`: lists the work folders and the local branches
   whose project is merged into main (the merge records in `.erga/jobs/`),
   and removes them after a yes. One with a later commit, or
-  with a change that no commit has, stays. It does not ask the staging
-  instance: run it after the project's agent is retired. It also removes
+  with a change that no commit has, stays. It does not check live
+  instances: run it after the project's agent is retired. It also removes
   a scratch folder that a crashed merge left.
 - `bun erga status`: each instance in `.erga/config.json` with the
   repository and branch that it tracks, its upstream with how far its
@@ -306,8 +274,6 @@ the staging instance runs, and a release of `main` is what production runs.
 - Never push to `main` or `verify` with git. The pre-push hook stops it
   (`bun install` turns the hook on, in a clone).
 - Never open a pull request. Pull requests are off on GitHub.
-- `merge`, `deploy`, `track`, `release` and `rollback` run only
-  when Pete asks.
 - Report what you observed (a version, a health check, a run's result),
   never what you assumed.
 - When a deploy fails, read its output, or its job on the ops page (Logs,

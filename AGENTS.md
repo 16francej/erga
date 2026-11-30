@@ -3,38 +3,6 @@
 Read the code. This file holds only what the code, a test or a script
 cannot tell you. Pete (`koomen`) owns Erga.
 
-## How to work
-
-Run `bun erga skill` before you start, and do what it says. In short: one
-feature branch for each project, in a work folder of its own
-(`bun erga start <branch>`); `bun erga push` formats, tests and pushes it;
-only `bun erga` moves `main`, when Pete asks. There are no pull
-requests.
-
-Pete works with [herdr-core](https://github.com/herdrdev/herdr-core):
-
-1. Pete talks to one manager agent. The manager does not write code.
-2. For each project, the manager makes a work folder
-   (`bun erga start <project>`) and starts a new agent in it, in its own
-   terminal: `hc run --bg --name <project> --cwd worktrees/<project> claude
-   "<brief>"`. Never a subagent of the manager's own session: Pete must see
-   each agent and talk to it. A project is one whole feature, never split:
-   one branch, one folder, one agent, and one commit on main.
-3. The project's agent pushes its branch and makes its proof
-   (`bun erga proof`). The ops page tests the branch's merge: the agent
-   watches (`bun erga status`) and repairs each failure. It does not merge.
-4. When Pete says to merge, the manager starts one agent for the merges. It
-   merges the green branches in one run (`bun erga merge a b`), in the
-   order with the fewest conflicts, and fixes each conflict.
-5. Each merge is one squashed commit on main, which the staging instance
-   deploys by itself. Every commit message is one line of ten words at
-   most, with no body: what the whole project does.
-6. When staging runs a project's commit (`bun erga status`), the manager
-   retires its agent, and `bun erga clean` removes its folder. Until then
-   the agent stays: it knows its project.
-7. When Pete calls staging stable, an agent releases main to production
-   (`bun erga release`).
-
 ## Testing as the user
 
 Agents and tests use the code as its user does: the editor with real keys
@@ -53,7 +21,7 @@ with requests.
 4. A journey drives the page with real keys and checks what the page
    shows. Logic without a page is a unit test. A bug that stays keeps the
    mark `knownBug`.
-5. A passing local test is not proof that a fix works on staging. Run the real flow there, end to end. If you need
+5. A passing local test is not proof that a fix works live on `erga.dev`. Run the real flow there, end to end. If you need
    an admin credential you don't have, say so.
 
 Tests run with no model in the loop. A new check replaces a weaker one.
@@ -115,42 +83,3 @@ A trap does not go in this file: it stays under 1,300 words
 2. If no script can, write it in the comment at the top of the file that
    it is about, with the word "Trap:". Read that comment before you change
    a file.
-
-## Summaries
-
-Every summary of finished work (your final reply) is written in
-**ASD-STE100**, Simplified Technical English. The user reads it cold, and
-must understand it on one read:
-
-- Short sentences: at most 20 words in an instruction, 25 in a description.
-  One idea in each sentence.
-- Active voice, and simple tenses only: present, past, future.
-- No -ing forms as nouns or adjectives ("the loading spinner" becomes
-  "the spinner that shows during load").
-- Keep the articles. Use common words, and one word for one meaning.
-- Technical names (file names, commands, settings, keys) stay as they are.
-- No implementation trivia, strings of internal names or arrow chains.
-
-The shape, with only the parts that apply:
-
-1. One sentence: what the task changes for the user.
-2. Results, with numbers (before and after) where there are any.
-3. Changes: a numbered list, one change in each item.
-4. Limits: what does not work, or what is different, and the risk.
-5. Tests: what you tested and the result.
-6. What the user must do: where to look, and anything before the merge.
-
-For example:
-
-    This task makes documents open faster for readers.
-
-    Results (desktop, first visit):
-    - Time until the document shows: 517 ms before, 193 ms after.
-
-    Changes:
-    1. The server reads the database one time for each page. Before, it
-       read the database four times.
-
-    Tests: All tests pass. A new test measures the time to open a document.
-
-    To see it: open http://localhost:4712/demo and reload the page.
