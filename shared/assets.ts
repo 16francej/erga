@@ -20,12 +20,7 @@ export interface AssetManifest {
   /** Each script's Subresource Integrity hash ("sha384-..."), by its address. */
   integrity: Record<string, string>;
   /** The app's typeface: its @font-face rules (the font files' addresses root-relative), to put in a page's own <style>. */
-  fonts: {
-    css: string;
-    preload: string;
-    /** The templates' typefaces (Instrument Sans, Literata), for a document's page: their @font-face rules, the files' addresses root-relative. */
-    page: string;
-  };
+  fonts: { css: string; preload: string };
   /**
    * The editor's shell (client/editor.html), which the server puts into a document's page: its styles, and its controls'
    * HTML.
@@ -84,6 +79,6 @@ export function namedBy(m: AssetManifest): string[] {
     ...(m.bridge ? [m.bridge.file] : []),
     ...Object.values(m.shared ?? {}).flatMap((p) => (p.at ? [p.at] : [])),
   ]);
-  for (const u of `${m.fonts.css}${m.fonts.page ?? ""}`.matchAll(/url\(([^)]+)\)/g)) out.add(u[1]);
+  for (const u of m.fonts.css.matchAll(/url\(([^)]+)\)/g)) out.add(u[1]);
   return [...out];
 }

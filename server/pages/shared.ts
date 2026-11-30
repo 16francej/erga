@@ -44,7 +44,7 @@ export const sharedParts = (): Record<string, SharedPart> => assetManifest()?.sh
 /**
  * Where the exact builds are, for a request to `url`: this origin, or, from a document's own origin, the app's (one
  * address for every document). Not behind a gate in front: a request from another origin carries no cookie, and the
- * gate refuses it (as the templates' typefaces: identity/caller.ts, fontsAt).
+ * gate refuses it.
  */
 export const buildsAt = (platform: Pick<Platform, "deploy" | "signIn">, url: URL) =>
   platform.deploy?.app && platform.deploy.app != url.hostname && platform.signIn?.mode != "gate" ? `https://${platform.deploy.app}` : "";

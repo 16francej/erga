@@ -508,6 +508,13 @@ function edit(c: Collab, m: Editing, back: Carry | null) {
         sendContext(u.state);
         queueMicrotask(() => {
           if (!page) return;
+          // The typeface of Erga's controls (Erga Inter), while the editor runs: no reader's page has it.
+          if (reader.editor?.fonts) {
+            const l = Object.assign(document.createElement("link"), { rel: "stylesheet", href: location.origin + reader.editor.fonts });
+            l.setAttribute("data-erga", "");
+            (document.head || document.documentElement).append(l);
+            unwatch.push(() => l.remove());
+          }
           // A commenter has the comments alone: no caret, no style bar, and a "Comment" button at the selection.
           if (!m.comment) {
             unwatch.push(drawCaret(window as Window & typeof globalThis, () => zoom));

@@ -22,7 +22,8 @@ export interface ReaderConfig {
   /**
    * For whoever may edit: the editor (erga/text at its address, /erga/text/editor.js; "" when the page brings its own),
    * its build and chunks to preload, the integrity of every script of Erga's the page may load, and Erga's page tools
-   * (tools.js: the agent's view_page and the live page's tools).
+   * (tools.js: the agent's view_page and the live page's tools). `fonts`: the stylesheet of the typeface of Erga's
+   * controls (Erga Inter), which the editor links as it starts.
    */
   editor?: {
     src: string;
@@ -30,6 +31,7 @@ export interface ReaderConfig {
     preload: string[];
     map: Record<string, string>;
     tools: { src: string; integrity: string; preload: string[] };
+    fonts: string;
   };
 }
 

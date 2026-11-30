@@ -340,9 +340,16 @@ journey("a reader opens a document with several pages", () => {
   test("from the reader, the pencil to the first edit: typing edits the page's own file", async () => {
     await page.evaluate(() => history.back());
     await expect.poll(async () => `${await where(page)} ${(await styled(page))?.h1}`).toBe(`${doc.path}/blog The blog`);
+    // A plain page, which links none of Erga's styles: read, it has no typeface of Erga's. The editor brings the one of
+    // its controls (Erga Inter) as it starts, and it loads.
+    const inter = `[...${F}.fonts].filter((f) => f.family.replace(/["']/g, "") == "Erga Inter")`;
+    expect(await ed.frame<number>(`${inter}.length`)).toBe(0);
     await clickOn(page, ".erga-edit-button");
     await ed.loaded();
     await ed.settle();
+    await expect
+      .poll(() => ed.frame<boolean>(`${F}.fonts.load('500 13px "Erga Inter"').then(() => ${inter}.some((f) => f.status == "loaded"))`))
+      .toBe(true);
     await ed.clickEnd("p");
     await ed.press("End");
     await ed.type(" Edited here.");

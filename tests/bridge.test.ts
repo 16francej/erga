@@ -314,7 +314,7 @@ test("PersonAgents streams native chat events, isolates local threads, relays pe
     deps: {},
     frame: [],
     integrity: {},
-    fonts: { css: "", preload: "", page: "" },
+    fonts: { css: "", preload: "" },
     bridge: { file: "/_erga/bridge-new999.js", version: "new999", sha256: "deadbeef", size: 1234 },
   });
 

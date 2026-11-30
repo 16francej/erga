@@ -27,7 +27,6 @@ const MANIFEST: AssetManifest = {
   fonts: {
     css: "@font-face{font-family:'Erga Inter';font-display:swap;src:url(/_erga/fonts/inter-iiii9999.woff2) format('woff2')}",
     preload: "/_erga/fonts/inter-iiii9999.woff2",
-    page: '@font-face{font-family:"Literata";src:url(/_erga/fonts/literata-llll0000.woff2) format("woff2")}',
   },
 };
 
@@ -42,33 +41,33 @@ test("the page made again from another text is the page the pages origin makes f
     html = `<html><body><p>Milk</p></body></html>`;
   for (const editor of [false, true])
     for (const from of [before, bare, doctype, html]) {
-      const served = readerPage(from, { shell: SHELL, fonts: "", prefix: PREFIX, src: sourceDigest(from), editor, worker: true });
+      const served = readerPage(from, { shell: SHELL, prefix: PREFIX, src: sourceDigest(from), editor, worker: true });
       const head = headIn(served);
       expect(head).not.toBeNull();
       expect(pageAgain(head!, after)).toBe(
-        readerPage(after, { shell: SHELL, fonts: "", prefix: PREFIX, src: sourceDigest(after), editor, worker: true })
+        readerPage(after, { shell: SHELL, prefix: PREFIX, src: sourceDigest(after), editor, worker: true })
       );
     }
   expect(headIn(before), "a page Erga didn't make").toBeNull();
   expect(pageAgain("<script data-erga>x</script>", after), "a head that names no text").toBeNull();
 });
 
-test("headIn and pageAgain keep <style data-erga> fonts and all four editor scripts after them", () => {
+test("headIn and pageAgain keep all four editor scripts, and no typeface", () => {
   useAssets(MANIFEST);
   const before = `<!doctype html><html><head><title>A</title></head><body><p>Milk</p></body></html>`;
   const after = `<!doctype html><html><head><title>A</title></head><body><p>Milk, <b>eggs</b></p></body></html>`;
   for (const editor of [false, true]) {
-    const served = readerPage(before, { shell: SHELL, fonts: SHELL, prefix: PREFIX, src: sourceDigest(before), editor, worker: true });
+    const served = readerPage(before, { shell: SHELL, prefix: PREFIX, src: sourceDigest(before), editor, worker: true });
     const head = headIn(served);
     expect(head).not.toBeNull();
-    expect(head!).toContain(`<style data-erga>@font-face{font-family:"Literata"`);
+    expect(head!).not.toContain("@font-face");
     if (editor) {
       expect(head!).toContain(`<script type="importmap" data-erga>`);
       for (const name of ["page-problems", "page-live-watch", "page-text-guard", "page-editing-api"] as const)
         expect(head!, name).toContain(`<script data-erga>${inlineCall(name)}</script>`);
     }
     expect(pageAgain(head!, after)).toBe(
-      readerPage(after, { shell: SHELL, fonts: SHELL, prefix: PREFIX, src: sourceDigest(after), editor, worker: true })
+      readerPage(after, { shell: SHELL, prefix: PREFIX, src: sourceDigest(after), editor, worker: true })
     );
   }
 });

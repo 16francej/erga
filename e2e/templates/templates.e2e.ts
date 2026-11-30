@@ -135,19 +135,19 @@ journey("a new document from the picker", () => {
     expect(askedGoogle).toEqual([]);
     // Erga's controls on the page have Erga's typeface there, under its own name: never the page's Inter.
     expect(await inPage<boolean>(page, `[...document.fonts].some((f) => f.family.replace(/["']/g, "") == "Erga Inter")`)).toBe(true);
-    // Their files are at the app's origin, kept for good and open to every origin: one address for every document.
-    const fontFiles = () =>
-      inPage<string[]>(
+    // The page links them itself (/erga/erga.css): Erga puts no typeface in a page, and every file is from the page's own origin.
+    expect(
+      await inPage<number>(
         page,
-        `performance.getEntriesByType("resource").map((e) => e.name).filter((n) => /(instrument-sans|literata)-\\w+\\.woff2$/.test(n)).sort()`
-      );
-    const fonts = (await fontFiles()) ?? [];
-    expect(fonts.map((u) => u.replace(/[^/]+$/, ""))).toEqual([`${s.root}/_erga/fonts/`, `${s.root}/_erga/fonts/`]);
-    const file = await fetch(fonts[0]);
-    expect([file.headers.get("cache-control"), file.headers.get("access-control-allow-origin")]).toEqual([
-      "public, max-age=31536000, immutable",
-      "*",
-    ]);
+        `[...document.querySelectorAll("style[data-erga]")].filter((e) => e.textContent.includes("@font-face")).length`
+      )
+    ).toBe(0);
+    expect(
+      await inPage<string[]>(
+        page,
+        `performance.getEntriesByType("resource").map((e) => e.name).filter((n) => /\\.woff2$/.test(n) && !n.startsWith(location.origin + "/"))`
+      )
+    ).toEqual([]);
     await page.locator("#btn-edit").click();
     await viewerBack(page);
     // A page without steps has no step controls.

@@ -192,7 +192,7 @@ test("the server's installer installs the bridge: the program, its launcher, the
       deps: {},
       frame: [],
       integrity: {},
-      fonts: { css: "", preload: "", page: "" },
+      fonts: { css: "", preload: "" },
       bridge: b,
     });
   const routes = {

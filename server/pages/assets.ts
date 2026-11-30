@@ -59,14 +59,6 @@ export function fontTags(preload = false): string {
   return `${preload ? `<link rel="preload" as="font" type="font/woff2" crossorigin href="${manifest.fonts.preload}">` : ""}<style id="erga-fonts">${manifest.fonts.css}</style>`;
 }
 
-/**
- * The typefaces for a document's page, on its own origin: the templates', by name, and the app's (Erga Inter, a name
- * that no page's font has) for Erga's controls there. Their @font-face rules, with the files at the origin `at` (a font
- * is fetched only by a page that uses it). The app's origin: one address for every document, so the browser fetches
- * each file one time, not one time for each document. "": the page's own origin.
- */
-export const pageFonts = (at: string) => `${manifest?.fonts.page ?? ""}${manifest?.fonts.css ?? ""}`.replace(/url\(\//g, `url(${at}/`);
-
 /** The editor's shell (client/editor.html, as the build split it): its styles and its controls, for a document's page. */
 export const editorShell = () => manifest?.shell ?? { style: "", body: "" };
 
@@ -108,7 +100,7 @@ export const serveLibrary = (name: string) => {
 /**
  * The editor's half for a document's own page (pages/reader.ts), on the page's own origin (a document's page calls
  * only its own origin: every pages origin serves these files, server/app.ts): its address, its chunks,
- * Erga's page tools (tools.js) and theirs, and the integrity of every script they may load, which an editor's page gives the browser (an import map), so a script
+ * Erga's page tools (tools.js) and theirs, the typeface of its controls (inter.css), and the integrity of every script they may load, which an editor's page gives the browser (an import map), so a script
  * that isn't this build's doesn't run there.
  */
 export function frameScripts(): NonNullable<ReaderConfig["editor"]> {
@@ -126,6 +118,7 @@ export function frameScripts(): NonNullable<ReaderConfig["editor"]> {
     preload: [text.src, ...text.preload],
     map: Object.fromEntries((m?.frame ?? []).filter((u) => m?.integrity[u]).map((u) => [at(u), m!.integrity[u]])),
     tools: script("tools.js"),
+    fonts: at(asset("inter.css")),
   };
 }
 

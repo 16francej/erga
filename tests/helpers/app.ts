@@ -80,7 +80,6 @@ export const MANIFEST: AssetManifest = {
   fonts: {
     css: "@font-face{font-family:'Erga Inter';src:url(/_erga/fonts/inter-iiii9999.woff2) format('woff2')}",
     preload: "/_erga/fonts/inter-iiii9999.woff2",
-    page: "",
   },
 };
 
