@@ -339,7 +339,7 @@ journey("a person approves an agent, and keeps their keys and tokens in Settings
       ["Gemini 3.8 Flash", "Gemini 4 Argon", "Gemini 4 Hydrogen", "Gemini 4 Neon", "Gemini 4 Carbon"].map((m) => `${m} (your key)`)
     );
     // The menu's two sections: the connected agents (none: only Connect your agent…), then the built-in models.
-    expect((await menu(page)).sections).toEqual(["Connected agents", "Erga agent"]);
+    expect((await menu(page)).sections).toEqual(["Connected agents", "Erga Agent"]);
   });
 
   test("a switch of the model keeps the conversation; Remove takes the key's models out of the menu", async () => {

@@ -528,7 +528,7 @@ export class ErgaDaemon {
     });
 
     const id = req.id || `${driver.id}-${hostSlug()}-${crypto.randomUUID().slice(0, 6)}`;
-    const label = req.label || (mount && req.cwd ? `${driver.label} (${basename(cwd)})` : driver.label);
+    const label = req.label || (mount && req.cwd ? `${driver.label} ("${basename(cwd)}")` : driver.label);
     const threadId = req.threadId || handle.sessionId || crypto.randomUUID();
     const docId = mount?.docId ?? null;
 

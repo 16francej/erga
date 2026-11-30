@@ -110,7 +110,9 @@ export const agentOn = (page: Page) =>
   until(
     () =>
       page.evaluate(
-        () => document.body.classList.contains("agent-open") && document.getElementById("agent-model")!.textContent == "script (test model)"
+        () =>
+          document.body.classList.contains("agent-open") &&
+          document.getElementById("agent-model")!.textContent == "Erga Agent (script (test model))"
       ),
     10_000,
     "the agent is on"

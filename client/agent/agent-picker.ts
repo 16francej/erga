@@ -1,7 +1,8 @@
-// The menu in the head of the agent's panel (person-agent.ts): which agent the panel talks to. Two sections:
+// The menu in the head of the agent's panel (person-agent.ts): which agent the panel talks to. Its button is the head's
+// title: the name of the agent in use (headHtml). Two sections:
 // - "Connected agents": each local agent that a bridge connected, and one that dropped while the panel was on it. The
 //   section is always there; its last row, "Connect your agent…", opens Connect an agent (client/common/connect-dialog.ts).
-// - "Erga agent": the built-in models, when the server has one for the person.
+// - "Erga Agent": the built-in models, when the server has one for the person.
 // A connected agent's row ends in its Disconnect button, a pulled plug: one press disconnects it; while it is at work,
 // the first press turns the button red ("Stop and disconnect") and the second one does it. For an agent that dropped,
 // the button removes it from the list. The menu is Erga's own, not a <select>: a row holds a button. Its state is
@@ -24,7 +25,7 @@ export interface PickerView {
   options: readonly PickerOption[];
 }
 export interface PickerHost {
-  /** The head's place for it (#agent-model): its text is the name of the agent in use. */
+  /** The head's place for it (#agent-model): its button names the agent in use. */
   slot: HTMLElement;
   /** The panel's card: the menu opens over it. */
   card: HTMLElement;
@@ -42,6 +43,21 @@ const UNPLUG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m19 5 3-3"/
 
 /** An option's name as its row has it: a model that the person's own key runs says so. */
 const named = (o: PickerOption) => (o.key == "own" ? `${o.label} (your key)` : o.label);
+
+/**
+ * The button's HTML, the head's title. A connected agent: its dot (green; amber when it dropped), its name in bold,
+ * then the rest of its label (its folder), as `Antigravity ("erga")`. A built-in model: `Erga Agent (Opus 5.5)`.
+ */
+export function headHtml(view: PickerView): string {
+  const o = view.options.find((o) => o.id == view.choice);
+  if (o?.group != "local") {
+    const model = o ? `${o.label}${o.key == "own" ? ", your key" : ""}` : view.label;
+    return `<b>Erga Agent</b>${model ? ` (${esc(model)})` : ""}`;
+  }
+  const at = o.label.indexOf(" ("),
+    name = at < 0 ? o.label : o.label.slice(0, at);
+  return `<span class="dot"></span><b>${esc(name)}</b>${esc(o.label.slice(name.length))}${o.disconnected ? " <i>(disconnected)</i>" : ""}`;
+}
 
 export function mountPicker(h: PickerHost) {
   const button = document.createElement("button");
@@ -78,8 +94,7 @@ export function mountPicker(h: PickerHost) {
     );
   }
   function draw() {
-    const current = view.options.find((o) => o.id == view.choice);
-    button.textContent = current ? `${named(current)}${current.disconnected ? " (disconnected)" : ""}` : view.label;
+    button.innerHTML = headHtml(view);
     button.setAttribute("aria-expanded", String(state.open));
     if (button.parentElement != h.slot) h.slot.replaceChildren(button);
     menu.hidden = !state.open;
@@ -91,7 +106,7 @@ export function mountPicker(h: PickerHost) {
     menu.innerHTML =
       `<p class="grp">Connected agents</p>${agents.map(row).join("")}` +
       `<div class="row add"><button type="button" class="pick" role="menuitem" aria-haspopup="dialog"><span class="tick"></span>${PLUS}<span class="name">Connect your agent…</span></button></div>` +
-      (models.length ? `<p class="grp">Erga agent</p>${models.map(row).join("")}` : "");
+      (models.length ? `<p class="grp">Erga Agent</p>${models.map(row).join("")}` : "");
     if (at) {
       const rows = [...menu.querySelectorAll<HTMLElement>(".row")];
       const again = at.id ? rows.find((r) => r.dataset.id == at.id) : rows.find((r) => r.classList.contains("add"));

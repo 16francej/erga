@@ -2,6 +2,7 @@
 // now" gate (client/agent/send-gate.ts), the panel kept from page to page and its menu (client/common/agent-panel.ts),
 // and Connect an agent (client/common/connect-dialog.ts).
 
+import { headHtml, type PickerOption } from "../client/agent/agent-picker";
 import { expect, test } from "bun:test";
 import { sendStep, type SendEvent, type SendState } from "../client/agent/sends";
 import { canSend, type SendFacts } from "../client/agent/send-gate";
@@ -256,4 +257,18 @@ test("Connect an agent: one row is open at a time, the bridge's copy waits for i
   expect(tokenPrompt({ origin: at, address: "/admin", token: "a.b.c", scope: "admin", hours: 168 })).toStartWith(
     `Use Erga's API at ${at}, with my admin access.\nHeader: Authorization: Bearer a.b.c (valid 7 days)`
   );
+});
+
+test("the head's title names the agent in use: a connected agent with its dot, a built-in model as Erga Agent", () => {
+  const local = (label: string, disconnected = false): PickerOption => ({ id: "local:a", label, group: "local", disconnected });
+  const view = (choice: string | null, options: PickerOption[], label = "") => headHtml({ label, choice, options });
+  const DOT = `<span class="dot"></span>`;
+  expect(view("local:a", [local('Antigravity ("erga")')])).toBe(`${DOT}<b>Antigravity</b> (&quot;erga&quot;)`);
+  expect(view("local:a", [local("Antigravity")])).toBe(`${DOT}<b>Antigravity</b>`);
+  expect(view("local:a", [local('Antigravity ("erga")', true)])).toBe(`${DOT}<b>Antigravity</b> (&quot;erga&quot;) <i>(disconnected)</i>`);
+  expect(view("opus", [{ id: "opus", label: "Opus 5.5", group: "embedded" }])).toBe("<b>Erga Agent</b> (Opus 5.5)");
+  expect(view("opus", [{ id: "opus", label: "Opus 5.5", group: "embedded", key: "own" }])).toBe("<b>Erga Agent</b> (Opus 5.5, your key)");
+  // No option in use: the server's own word ("off"), or none.
+  expect(view(null, [], "off")).toBe("<b>Erga Agent</b> (off)");
+  expect(view(null, [])).toBe("<b>Erga Agent</b>");
 });

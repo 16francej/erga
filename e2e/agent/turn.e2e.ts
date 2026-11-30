@@ -577,7 +577,7 @@ journey("the agent on the documents' list", () => {
     );
     await page.goto(docs());
     await until(
-      () => page.evaluate(() => document.getElementById("agent-model")!.textContent == "script (test model)"),
+      () => page.evaluate(() => document.getElementById("agent-model")!.textContent == "Erga Agent (script (test model))"),
       10_000,
       "the agent is on"
     );
@@ -808,7 +808,7 @@ journey("the agent on the documents' list", () => {
       ).toEqual({
         n: before.n,
         top: before.top,
-        model: "script (test model)",
+        model: "Erga Agent (script (test model))",
       });
       // The page's agent loads the conversation (and its socket reads it again): nothing changes that a person sees.
       await until(() => reads >= 2, 5000, "the page and its socket read the conversation");
