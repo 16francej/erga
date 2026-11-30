@@ -337,7 +337,7 @@ export function lifecycleStep(
 // ---------------------------------------------------------------- verification ledger schema
 
 export const VerificationIssueSchema = Schema.Struct({
-  layer: Schema.Literals(["L1", "L2", "L3", "L4", "L5"]),
+  layer: Schema.Literals(["L1", "L2", "L3", "L4", "L5", "L6"]),
   code: Schema.String,
   where: Schema.String,
   message: Schema.String,
@@ -354,6 +354,7 @@ export const VerificationLedgerSchema = Schema.Struct({
   machineChecks: Schema.Number,
   frameChecks: Schema.Number,
   tracesChecked: Schema.Number,
+  uiChecks: Schema.Number,
   plannedCount: Schema.Number,
   elidedCount: Schema.Number,
   resolvedConstants: Schema.Record(Schema.String, Schema.Unknown),

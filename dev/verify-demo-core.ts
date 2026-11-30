@@ -600,6 +600,7 @@ export async function verifyDemoSpec(spec: DemoSpec, opts: { trace?: boolean } =
     machineChecks,
     frameChecks,
     tracesChecked,
+    uiChecks: 0,
     plannedCount: uniquePlanned.length,
     elidedCount,
     resolvedConstants,
