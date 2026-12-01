@@ -41,7 +41,7 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import type * as Fiber from "effect/Fiber";
 import * as Y from "yjs";
-import { byLine, type Act } from "../../shared/attribution.ts";
+import { byLine } from "../../shared/attribution.ts";
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, type AwarenessChange } from "../../shared/yjs-protocol.ts";
 import { PING, PONG } from "../../shared/room-socket.ts";
 import { later, stop } from "../life/later.ts";

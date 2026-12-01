@@ -62,8 +62,7 @@ yes. Then the build writes the templates again, makes AWS's change sets, shows t
 - **Or the gate in front, with the organization's sign-in** (`--sign-in sso --issuer <issuer's URL> --client <client
   ID>`). The gate (`gate/core.ts`) runs on CloudFront, in front of the same private machine
   (`gate/mounts/cloudfront.ts`; `gate.ts` builds it for the instance). Only a request with a proof goes on to Erga.
-  **`bun erga setup` still refuses `--sign-in sso`**: no deploy of this stack passed on a real account yet. The verify
-  suite deploys it with this code (`bun erga verify 5`).
+  `bun erga setup --where aws --sign-in sso` builds and deploys this stack; the verify suite tests it (`bun erga verify 5`).
   - Four CloudFront Functions, on both distributions: the gate's own paths (`/_edge/*`), the agents' open addresses
     (`/.well-known/oauth-*`, `/oauth/token`), every other request, and every response. Their settings (the hosts, the
     issuer) are in their code. No cache keeps one of the gate's own answers.

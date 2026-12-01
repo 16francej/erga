@@ -10,7 +10,6 @@ import { editableAt, inlineAt, placeholderDrops, type Page, type Step } from "./
 import type { Change } from "./lists";
 import {
   anchorEnd,
-  attrOf,
   dropped,
   encodeInsert,
   exitAnchorEnd,

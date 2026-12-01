@@ -39,15 +39,11 @@ export interface Setting<T = unknown> {
   description?: string;
   /** For an agent only: the values it takes, and what a special one does. A person sees these in the page's control. */
   values?: string;
-  /** A value's form, shown in the page's text input while it is empty. */
-  placeholder?: string;
   /** Its value until it's set. */
   default: T;
   /** A value as given (parsed JSON), checked: throws a ConfigError saying what's wrong. */
   parse(value: unknown): T;
-  /** What the value names, when it isn't just a number or text: "users" (a list of logins). */
-  kind?: "users";
-  /** The values the admin page offers, as a select (as a switch when they're "off" and "on"). The parser may take others too. */
+  /** The values the admin page offers. The parser may take others too. */
   choices?: string[];
 }
 
@@ -68,23 +64,6 @@ export const integer =
       throw new ConfigError({ message: `must be a whole number from ${min} to ${max}` });
     return v;
   };
-/** A string of at most `max` characters (trimmed). */
-export const text =
-  (max: number) =>
-  (v: unknown): string => {
-    if (typeof v != "string") throw new ConfigError({ message: "must be a string" });
-    if (v.trim().length > max) throw new ConfigError({ message: `must be at most ${max} characters` });
-  return v.trim();
-};
-/** A list of GitHub logins (lowercased, no "@", each once); a string of them, split by commas or spaces, too. */
-export const logins = (v: unknown): string[] => {
-  const list = typeof v == "string" ? v.split(/[\s,]+/) : v;
-  if (!Array.isArray(list) || list.some((l) => typeof l != "string")) throw new ConfigError({ message: "must be a list of GitHub logins" });
-  const out = [...new Set((list as string[]).map((l) => l.trim().replace(/^@/, "").toLowerCase()).filter(Boolean))];
-  const bad = out.find((l) => !/^[a-z0-9][a-z0-9-]{0,38}$/.test(l));
-  if (bad) throw new ConfigError({ message: `has "${bad}", which isn't a GitHub login` });
-  return out;
-};
 export const boolean = (v: unknown): boolean => {
   if (typeof v != "boolean") throw new ConfigError({ message: "must be true or false" });
   return v;
@@ -262,8 +241,6 @@ export interface ConfigEntry {
   description?: string;
   /** For an agent only (Setting.values). */
   values?: string;
-  /** A text input's placeholder (Setting.placeholder). */
-  placeholder?: string;
   /** What it is now: the locked value, else the one set, else the default. */
   value: unknown;
   default: unknown;
@@ -271,8 +248,6 @@ export interface ConfigEntry {
   source: "default" | "set" | "locked";
   /** Fixed by the deploy: nobody can set or reset it here (show it read-only). */
   locked: boolean;
-  /** What the value names, if it isn't plain (Setting.kind). */
-  kind?: "users";
   /** Its name on the admin page, where it isn't the key (Setting.label). */
   label?: string;
   /** The values the admin page offers (Setting.choices). */
@@ -423,9 +398,7 @@ export class ServerConfig<S extends Settings = typeof SETTINGS> {
       key,
       ...(s.description ? { description: s.description } : {}),
       ...(s.values ? { values: s.values } : {}),
-      ...(s.placeholder ? { placeholder: s.placeholder } : {}),
       default: s.default,
-      ...(s.kind ? { kind: s.kind } : {}),
       ...(s.label ? { label: s.label } : {}),
       ...(s.choices ? { choices: s.choices } : {}),
     };
@@ -539,11 +512,6 @@ export class ServerConfig<S extends Settings = typeof SETTINGS> {
   private change(key: string, before: string | null, after: string | null): SettingChange | null {
     const from = this.applied(key, before), to = this.applied(key, after);
     return JSON.stringify(from) === JSON.stringify(to) ? null : { key, from, to };
-  }
-
-  /** The statement that records a version of the settings with this change (none for no change). */
-  private version(at: number, by: string, change: SettingChange | null): Statement[] {
-    return change ? [["INSERT INTO server_config_versions (at, by, changes) VALUES (?1, ?2, ?3)", at, by, JSON.stringify([change])]] : [];
   }
 
   /**

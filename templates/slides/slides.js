@@ -342,7 +342,6 @@ function drawPres() {
 /** Starts or stops presenting. `by`: who asks ("page": a button here; "shell": Erga's full screen came or went). */
 function present(on, by = "page") {
   if (!!presenting == on) return;
-  const was = presenting;
   presenting = on ? by : null;
   pres.hidden = !on;
   if (on) {

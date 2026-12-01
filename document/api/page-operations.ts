@@ -9,13 +9,10 @@ import type { TextEdit } from "../../shared/text-edits";
 import { EDITS } from "../room/workspace";
 import { stepSpec } from "../../libs/steps/api/steps";
 import {
-  EVAL_TIMEOUT,
   FRAMES,
-  VIEW_DEFAULT,
   type ColorScheme,
   type Shot,
   type StepShown,
-  type ViewRequest,
   type ViewResult,
 } from "../../shared/view-page";
 import {
@@ -27,7 +24,6 @@ import {
   describeTab,
   parseSince,
   type ConsoleLevel,
-  type LiveAnswer,
   type LiveRequest,
   type LiveResult,
 } from "../../shared/live-page";

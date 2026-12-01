@@ -13,11 +13,6 @@ import { eventsOf, joinRoom, type Joined } from "./room";
 import { CODE, deckPress, PLAYER, PNG, probe, SITE, tone, viewButton, type LiveFacts } from "./samples";
 
 const s = await servers.main();
-/**
- * A bare server, with no homepage project yet: the first / there adopts an admin's old homepage. turn.e2e.ts uses the
- * same one (it has no agent key): a worker that runs both files starts it one time.
- */
-const bare = await servers.of("agent-bare");
 
 /** Logins of this file's own. */
 const ADA = "ToolsAda",

@@ -10,7 +10,23 @@ import { join, resolve } from "node:path";
 import { expect, test } from "bun:test";
 
 const ROOT = resolve(import.meta.dir, "..");
-const FOLDERS = ["agents", "server", "cloudflare", "deploy", "control", "client", "shared", "document", "dev", "tests", "e2e", "docs"];
+const FOLDERS = [
+  "agents",
+  "bridge",
+  "client",
+  "cloudflare",
+  "demos",
+  "deploy",
+  "dev",
+  "document",
+  "e2e",
+  "gate",
+  "libs",
+  "server",
+  "shared",
+  "templates",
+  "tests",
+];
 const PATH = new RegExp(`(?<![\\w./@:-])(?:${FOLDERS.join("|")})/[A-Za-z0-9_./-]*`, "g");
 
 /** The repo's tracked text files that can name a path. */

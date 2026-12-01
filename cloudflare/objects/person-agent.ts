@@ -101,11 +101,11 @@ export class PersonAgent extends DurableObject<Env> implements PersonAgentObject
   clearConversation(login: string, doc: string | null) {
     return this.agents.clearConversation(login, doc);
   }
-  /** The panel's events: a hibernatable WebSocket (Upgrade: websocket), else server-sent events; or a local agent bridge socket. */
+  /** The panel's events or a local agent bridge socket (both hibernatable WebSockets). */
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    if (request.headers.get("Upgrade")?.toLowerCase() != "websocket") return new Response("Upgrade required", { status: 426 });
     if (url.pathname == "/api/agent/bridge") {
-      if (request.headers.get("Upgrade")?.toLowerCase() != "websocket") return new Response("Upgrade required", { status: 426 });
       const { 0: client, 1: server } = new WebSocketPair();
       this.ctx.acceptWebSocket(server);
       const info: BridgeInfo = {
@@ -118,7 +118,6 @@ export class PersonAgent extends DurableObject<Env> implements PersonAgentObject
       server.serializeAttachment({ kind: "bridge", sockId: crypto.randomUUID(), info } satisfies AgentSocketAttachment);
       return new Response(null, { status: 101, webSocket: client });
     }
-    if (request.headers.get("Upgrade")?.toLowerCase() != "websocket") return this.agents.fetch(request);
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment(this.agents.panelAttachment(request) satisfies AgentSocketAttachment);

@@ -5,7 +5,7 @@
 // Trap: a browser that signed in as someone (`/auth/dev`, `/auth/github?as=`) keeps that person's cookie. A later
 // page of the admin's names the admin (`?user=tester`).
 
-import { expect, settle, until, type Page, type Server } from "../helpers/fixtures";
+import { expect, until, type Page, type Server } from "../helpers/fixtures";
 import { newToken } from "../helpers/new-token";
 import type { Replica } from "../helpers/room";
 import { runTool, textOf } from "../helpers/tools";

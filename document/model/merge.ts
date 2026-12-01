@@ -3,7 +3,7 @@
 // (the page patches only the units it touches, the caret stays put, and undo
 // works), and merged with edits the editor hasn't saved yet.
 
-import { ChangeSet, MapMode, type ChangeSpec } from "@codemirror/state";
+import { ChangeSet, MapMode } from "@codemirror/state";
 import { diffWords } from "../../shared/diff.ts";
 
 /** The changes that turn `a` into `b`, word by word. */

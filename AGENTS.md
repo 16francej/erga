@@ -48,7 +48,7 @@ Tests run with no model in the loop. A new check replaces a weaker one.
    page to fix an error.
 5. **No compatibility shims.** A breaking change is fine when it makes the
    code better. Keep no old names, re-exports, optional fields or fallbacks
-   "for safety": Pete is the only user.
+   "for safety": Pete is the only user until the launch.
 6. **State that changes over time is an explicit state machine**: one
    state value, a union of named states; a union of events; one pure
    function (`step`) that takes both and gives the new state and the

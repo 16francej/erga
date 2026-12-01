@@ -6,7 +6,6 @@
 import { Database } from "bun:sqlite";
 import { beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import type { AwsApi } from "../deploy/deployer/aws";
@@ -19,7 +18,7 @@ import { due, look, type LookPorts } from "../deploy/deployer/look";
 import { rollback } from "../deploy/deployer/rollback";
 import type { Spec } from "../deploy/deployer/spec";
 import { FLEET_ACCOUNT, mockCloudflare } from "../dev/mock-cloudflare";
-import { bindingsOf, bootstrap, prepareRelease, ROOT, SHA1, SHA2, SHA3, testClock } from "./helpers/deploys.ts";
+import { bindingsOf, bootstrap, prepareRelease, SHA1, SHA2, SHA3, testClock } from "./helpers/deploys.ts";
 import { builtBundle, bundleOf, github, pkt } from "./helpers/github.ts";
 
 beforeAll(prepareRelease, 120_000);

@@ -24,14 +24,18 @@ const RULES = [
   "browser-imports",
   "e2e-servers",
   "file-size",
+  "gate-one-place",
   "imports",
   "inline-code",
+  "load-events",
   "migrations",
   "no-names",
   "paths",
   "password-managers",
+  "room-door",
   "test-habits",
   "typecheck",
+  "worker-start",
 ].map((n) => `tests/${n}.test.ts`);
 
 const t0 = performance.now();

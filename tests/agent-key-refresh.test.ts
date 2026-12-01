@@ -4,17 +4,10 @@
 // fake fetch answers for Anthropic and records the key each request sent.
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Layer from "effect/Layer";
-import * as Scope from "effect/Scope";
 import * as Redacted from "effect/Redacted";
 import { startAgent } from "../agents/person/agent.ts";
 import { Directory, type Param } from "../server/directory/index.ts";
-import { makeHttp } from "../document/api/http.ts";
-import { Room } from "../document/room/room.ts";
-import { FileStore, StateStore } from "../document/store/storage.ts";
-import { agentSettingsFrom, UNREADABLE_KEY, type AgentSettings } from "../agents/models";
+import { agentSettingsFrom, UNREADABLE_KEY } from "../agents/models";
 import { memory } from "./helpers/memory-sql";
 import { until } from "./helpers/until";
 

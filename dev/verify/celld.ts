@@ -128,7 +128,7 @@ async function check(browsers: string[]) {
 
   await machineChecks(report, run);
 
-  // Seed and journey, as deploy/aws/check.ts does them, with ada's sign-in cookie (see the top).
+  // Seed and journey, with ada's sign-in cookie (see the top).
   const cookie = await adaCookie(run.session, url.host);
   const made = await fetch(`${root}/new`, { redirect: "manual", headers: { cookie: `${cookie.name}=${cookie.value}` } });
   const at = made.headers.get("location");

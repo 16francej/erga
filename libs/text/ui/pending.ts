@@ -303,5 +303,3 @@ export function mountPending(win: Window, o: PendingOptions) {
     },
   };
 }
-
-export type PendingFiles = ReturnType<typeof mountPending>;

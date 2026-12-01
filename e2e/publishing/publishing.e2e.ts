@@ -1,15 +1,4 @@
-// Publishing: a document's version on a domain.
-//
-// Two servers, because a server has custom domains or it has not:
-//   own    a server of this file's, new as the file starts, with two custom domains (site.localhost, blog.localhost).
-//          Its journey goes from the new server on: nothing at /, the default homepage that the deploy's step makes and
-//          publishes, a document published to a custom domain from its settings, the Document LLM API and its sign-in there,
-//          a domain that another document has, "Not published", and an editor who is not an admin.
-//   main   the suite's server, with the Erga domain alone, where the default homepage is published. A document takes
-//          the domain, publishes and fails, what wins at an address, who may publish, the header bar, and the default
-//          homepage's own address.
-// The main journey changes which document the Erga domain has; the default homepage gets it back at the end.
-import type { Page } from "playwright-core";
+
 import { agentClosed, expect, journey, servers, test, until } from "../helpers/fixtures";
 import { pressOn } from "../helpers/press";
 import { deployHome } from "../helpers/server";
@@ -32,7 +21,6 @@ import {
   openSettings,
   originOf,
   publish,
-  publishedSite,
   publishingOf,
   rests,
   section,

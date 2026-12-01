@@ -1,9 +1,9 @@
 // The commenter role: share_document gives it to a login and to "*"; the access rules rank it between viewer and
-// editor; a commenter reads like a viewer, never edits, and comments (mayComment); only editors resolve any thread.
+// editor; a commenter reads like a viewer and never edits.
 
 import { expect, test } from "bun:test";
 import { allTools, runTool } from "../agents/tools";
-import { accessOf, mayComment, mayResolveAny, type Role } from "../document/model/access.ts";
+import { accessOf, type Role } from "../document/model/access.ts";
 import { Directory } from "../server/directory/index.ts";
 import type { Caller } from "../server/operations/index.ts";
 import { memory } from "./helpers/memory-sql";
@@ -49,18 +49,13 @@ test("someone who may only read (the access rules) is a viewer where they were m
   expect(await again.access({ login: "bo" }, doc)).toBe("viewer");
 });
 
-test("a role decides what its person does with the page and its comments", () => {
-  const rows = (["owner", "editor", "commenter", "viewer", null] as (Role | null)[]).map((r) => [
-    r,
-    accessOf(r),
-    mayComment(r),
-    mayResolveAny(r),
-  ]);
+test("a role decides what its person does with the page", () => {
+  const rows = (["owner", "editor", "commenter", "viewer", null] as (Role | null)[]).map((r) => [r, accessOf(r)]);
   expect(rows).toEqual([
-    ["owner", "edit", true, true],
-    ["editor", "edit", true, true],
-    ["commenter", "view", true, false],
-    ["viewer", "view", false, false],
-    [null, null, false, false],
+    ["owner", "edit"],
+    ["editor", "edit"],
+    ["commenter", "view"],
+    ["viewer", "view"],
+    [null, null],
   ]);
 });

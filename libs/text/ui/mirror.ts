@@ -1,7 +1,11 @@
 // The binding between a parse of the page's HTML (shared/manuscript.ts, parseHtml) and the live page the browser made
 // from it: each element and text node of the HTML's body that the page shows is tied to its live node, by object. A
 // change to the HTML (a CodeMirror ChangeSet) then becomes the exact change to the page: the smallest element that holds
-// the change is brought to its new content, and only it (reconcile). See docs/design/view.md.
+// the change is brought to its new content, and only it (reconcile).
+//
+// Invariants: identity is by WeakMap binding (never renumbered data-erga-id); structural edits change tags only so
+// character-by-character Yjs merges keep concurrent typing; a region is parsed wrapped in its own tags (expanding to its
+// parent if no longer one element); and foreign nodes (extensions, page scripts, editor layers) are skipped, never failed.
 //
 // A node is the same node after a change when its start is untouched and maps to the new node's start: an element by
 // its open tag (its content can change), a text node by its first character. A node the same in all of its range is

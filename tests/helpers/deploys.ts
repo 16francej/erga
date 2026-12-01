@@ -2,7 +2,6 @@
 // deploy, the targets and their settings, and a look at the mock Cloudflare's
 // state.
 
-import { expect } from "bun:test";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

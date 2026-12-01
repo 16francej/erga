@@ -44,9 +44,6 @@ export function testOf(b: { name: string; tree: string | null }, runs: TestRun[]
   return { at: "waiting", before: (old?.state as "passed" | "failed" | undefined) ?? null };
 }
 
-/** The suite's target: a run over it shows its time in the warning colour (ops-view.ts). */
-export const TARGET_S = 60;
-
 /** A run's wall time in seconds, from its record: to its end, or to now while it runs. */
 export const secondsOf = (r: TestRun, now: number) =>
   Math.max(0, Math.round(((r.ended ? Date.parse(r.ended) : now) - Date.parse(r.started)) / 1000));

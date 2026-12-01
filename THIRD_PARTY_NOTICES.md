@@ -22,7 +22,7 @@ The direct dependencies (`package.json`), and their licenses:
 
 | Package | License | Shipped |
 | --- | --- | --- |
-| `@codemirror/commands`, `@codemirror/state` | MIT | yes |
+| `@codemirror/state` | MIT | yes |
 | `effect`, `@effect/ai-anthropic` | MIT | yes |
 | `@earendil-works/pi-ai` (with `openai` and `@google/genai`, Apache 2.0, which it bundles) | MIT | yes |
 | `yjs` | MIT | yes |
@@ -60,8 +60,7 @@ most that the build can bundle:
 
 Notes:
 
-- No copyleft code is in the production set. `@img/sharp-libvips` (LGPL) and
-  `lightningcss` (MPL) are build tools of Vite and Wrangler. Erga does not ship them.
+- No copyleft code is in the production set (`@img/sharp-libvips` [LGPL] and `lightningcss` [MPL] are build tools of Vite and Wrangler; Erga does not ship them).
 - `ai-docs` has no license field. It is not a dependency: it is a folder of
   examples inside the `effect` package (`node_modules/effect/ai-docs`), under
   Effect's MIT license. Erga does not import it, and the build does not bundle it.

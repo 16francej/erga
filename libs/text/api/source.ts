@@ -38,8 +38,6 @@ export function findDiff(a: string, b: string, preferredPos: number): { from: nu
   }
   return { from, toA, toB };
 }
-/** Inline content the caret stops before and after, as at a character. */
-export const STOPS = /<(img|svg|video|audio|canvas|input|iframe|object|embed|picture|math|button|select|textarea)\b/i;
 export const BLOCK_SPLIT = new Set(["p", "li", "div", "h1", "h2", "h3", "h4", "h5", "h6", "dd", "dt", "blockquote", "figcaption", "section", "article", "aside", "header", "footer", "nav", "main", "address", "summary", "span", "label", "legend"]);
 export const HEADING = /^h[1-6]$/;
 /** Units a paste of several paragraphs splits (pasteBlocks); into others, they go as lines. */
@@ -75,9 +73,6 @@ export function balanceWhitespace(text: string): string {
   }
   return out;
 }
-
-/** A unit's positions and text as they are now (patching moves the live ones: see M.editRuns). */
-export const copyUnit = (u: M.Unit): M.Unit => ({ ...u, runs: u.runs.map((r) => ({ ...r })) });
 
 /** The units that overlap [from, to] (content, ends included), in order. */
 export function unitsIn(units: M.Unit[], from: number, to: number): M.Unit[] {

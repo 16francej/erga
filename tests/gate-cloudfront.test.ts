@@ -10,7 +10,7 @@ import { buildFunction, buildLambda, FUNCTION_MAX, type Part, PARTS } from "../g
 import { ASK, CALLER, type Caller, type Config, open, PATTERNS, seal, TOKEN } from "../gate/core.ts";
 import { refused } from "../gate/lower.ts";
 import { webPort as port } from "../gate/port.ts";
-import { browser, hopOf } from "./helpers/gate.ts";
+import { hopOf } from "./helpers/gate.ts";
 import { CONTENT, IDP, issuer, KEY, PAGE, SHELL } from "./helpers/gate-mounts.ts";
 
 describe("on CloudFront: the four functions as built, and the Lambda", () => {

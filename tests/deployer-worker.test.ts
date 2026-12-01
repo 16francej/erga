@@ -141,7 +141,7 @@ describe("a run of the deployer", () => {
   }, 30_000);
 
   test("a release with a shared file too large for the static files deploys only when the instance serves the file already; else nothing changes, and the job says what to do", async () => {
-    const { hub, sql, state, once, runs } = await instance();
+    const { hub, sql, once, runs } = await instance();
     const sha256 = "a".repeat(64);
     const path = `/_erga/shared/${sha256}/compiler.wasm`;
     const bundle = JSON.parse(new TextDecoder().decode(builtBundle(SHA2)));

@@ -4,8 +4,8 @@
 //
 //   her list of documents   Erga runs the gate's hand-off early there, in a hidden frame (server/identity/caller.ts,
 //                           handOff), where the documents are on another site
-//   her three documents     each opens in the real editor (driven with the suite's own helpers, e2e/helpers/editor.ts,
-//                           as deploy/aws/check.ts does), takes text typed with real keys, and the server has the text
+//   her three documents     each opens in the real editor (driven with the suite's own helpers, e2e/helpers/editor.ts),
+//                           takes text typed with real keys, and the server has the text
 //   bob                     in a second browser context: the document shared with him opens, another of ada's does not
 //   a ticket again          the hand-off's ticket, in another context and in this one: refused
 //   sign-out                by the account menu; then a document's frame does not open, and the shell asks for sign-in

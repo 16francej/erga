@@ -166,7 +166,7 @@ export const ROUTES: readonly RouteRow<(a: Asked) => Route>[] = [
   {
     method: "GET",
     path: "/api/agent/events",
-    // A WebSocket (Upgrade: websocket, as the panel asks) or server-sent events, to that person's pages on this thread only: { type: "agent", ev }
+    // A WebSocket (Upgrade: websocket) to that person's pages on this thread only: { type: "agent", ev }
     run: (a) => {
       const headers = new Headers(a.request.headers);
       headers.set("x-erga-login", a.me.login);

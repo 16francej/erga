@@ -15,7 +15,7 @@ import { byLine } from "../../shared/attribution.ts";
 import { adminPage } from "./layout.ts";
 import { setAt } from "./parts.ts";
 import { pageLlmSection, pageLlmUsage } from "./page-llm.ts";
-import { chip, PAGE_SETTINGS, settingLiveRows, settingsSection } from "./settings.ts";
+import { PAGE_SETTINGS, settingLiveRows, settingsSection } from "./settings.ts";
 import { MODELS, type ModelChoice } from "../../shared/models.ts";
 
 /** The providers' models, by provider. */
@@ -136,7 +136,7 @@ ${llmModelsRow(credentials, off, llmOff)}
     </ol>
     </div>
   </section>${pageLlmSection(use, session)}
-<script>${TIMES_SCRIPT}${inlineCall("admin-agents")}${inlineCall("admin-settings", { chip: chip("LOGIN", false) })}</script>`,
+<script>${TIMES_SCRIPT}${inlineCall("admin-agents")}${inlineCall("admin-settings")}</script>`,
   });
 }
 

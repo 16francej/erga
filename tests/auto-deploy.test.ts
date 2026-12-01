@@ -152,7 +152,7 @@ test("auto-deploy: each instance behind its branch's head deploys it, one job at
 });
 
 test("releases mode: the repository's newest tag deploys, whatever the instance runs and whatever branch has its commit; only the last deploy says that it was tried", async () => {
-  const { dir, c1, c2, c3, side } = world();
+  const { dir, c2, c3, side } = world();
   const hosts = ["back", "apart", "tried"].map((n) => `${n}.example.net`);
   // (A repository for each one: a repository's tags are those of each instance that tracks it.)
   writeFileSync(

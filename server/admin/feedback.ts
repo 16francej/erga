@@ -11,7 +11,7 @@ import { type LiveRows, type Platform, type Session, whoOf } from "../platform.t
 import type { FeedbackRow } from "../directory/index.ts";
 import { adminPage } from "./layout.ts";
 import { avatarHtml } from "./parts.ts";
-import { chip, PAGE_SETTINGS, settingLiveRows, settingsSection } from "./settings.ts";
+import { PAGE_SETTINGS, settingLiveRows, settingsSection } from "./settings.ts";
 
 /** Who sent a feedback: their picture, their name and their login (and how, when through an agent); none for one sent before the admins saw names. */
 function fromHtml(f: FeedbackRow): string {
@@ -80,7 +80,7 @@ ${resolved.map(feedbackRow).join("\n")}
   </ol>
   </details>
   </section>
-<script>${TIMES_SCRIPT}${inlineCall("admin-settings", { chip: chip("LOGIN", false) })}${inlineCall("admin-feedback")}</script>`,
+<script>${TIMES_SCRIPT}${inlineCall("admin-settings")}${inlineCall("admin-feedback")}</script>`,
   });
 }
 

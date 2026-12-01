@@ -13,7 +13,6 @@
 // disk, and the tests keep it in memory.
 
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -202,64 +201,6 @@ export class TimeIndex {
 
 /** A text file's time is written at most this often (ms). */
 export const TIME_STEP = 60_000;
-
-/** A Storage in memory, for the tests: `wake` runs when the alarm comes due. */
-export class MemoryStorage implements Storage {
-  readonly data = new Map<string, unknown>();
-  private alarm: number | null = null;
-  private timer: Fiber.Fiber<void> | null = null;
-  constructor(private wake: () => void | Promise<void> = () => {}) {}
-
-  get<T = unknown>(key: string): Promise<T | undefined>;
-  get<T = unknown>(keys: string[]): Promise<Map<string, T>>;
-  async get<T>(key: string | string[]): Promise<unknown> {
-    if (Array.isArray(key)) { const out = new Map<string, T>(); for (const k of key) if (this.data.has(k)) out.set(k, this.data.get(k) as T); return out; }
-    return this.data.get(key) as T | undefined;
-  }
-  put<T>(key: string, value: T): Promise<void>;
-  put<T>(entries: Record<string, T>): Promise<void>;
-  async put(key: string | Record<string, unknown>, value?: unknown): Promise<void> {
-    if (typeof key == "string") this.data.set(key, value);
-    else for (const [k, v] of Object.entries(key)) this.data.set(k, v);
-  }
-  delete(key: string): Promise<boolean>;
-  delete(keys: string[]): Promise<number>;
-  async delete(key: string | string[]): Promise<boolean | number> {
-    if (Array.isArray(key)) return key.reduce((n, k) => n + (this.data.delete(k) ? 1 : 0), 0);
-    return this.data.delete(key);
-  }
-  async list<T = unknown>(options: { prefix?: string; startAfter?: string; limit?: number } = {}): Promise<Map<string, T>> {
-    const out = new Map<string, T>();
-    for (const k of [...this.data.keys()].sort()) {
-      if (options.prefix != null && !k.startsWith(options.prefix)) continue;
-      if (options.startAfter != null && k <= options.startAfter) continue;
-      if (options.limit != null && out.size >= options.limit) break;
-      out.set(k, this.data.get(k) as T);
-    }
-    return out;
-  }
-  async deleteAll(): Promise<void> { this.data.clear(); }
-  async getAlarm(): Promise<number | null> { return this.alarm; }
-  async setAlarm(at: number): Promise<void> {
-    await this.deleteAlarm();
-    this.alarm = at;
-    const due = Effect.sleep(Math.max(0, at - Date.now())).pipe(
-      Effect.andThen(
-        Effect.sync(() => {
-          this.alarm = null;
-          this.timer = null;
-        })
-      ),
-      Effect.andThen(Effect.promise(async () => this.wake()))
-    );
-    this.timer = Effect.runFork(due);
-  }
-  async deleteAlarm(): Promise<void> {
-    if (this.timer) Effect.runFork(Fiber.interrupt(this.timer));
-    this.timer = null;
-    this.alarm = null;
-  }
-}
 
 /**
  * The room's files in a Storage, as the FileStore it reads and writes:

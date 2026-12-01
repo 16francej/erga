@@ -16,10 +16,10 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import { mockGithubId } from "../../dev/github-mock";
-import { BLOB_HEADER, MemoryBlobs, serveBlob } from "../../document/store/blobs";
+import { BLOB_HEADER, serveBlob } from "../../document/store/blobs";
+import { MemoryBlobs, MemoryStorage } from "./memory-store";
 import { type DocumentDeps } from "../../document/life/document";
 import { DocumentHost } from "../../document/api/host";
-import { MemoryStorage } from "../../document/store/storage";
 import { app } from "../../server/app.ts";
 import { Directory, type Route } from "../../server/directory/index.ts";
 import { forgetDecisions } from "../../server/documents/index.ts";
@@ -36,7 +36,6 @@ import { memorySite, type MemorySite } from "./sites";
 import { promised, type Promised } from "./promised";
 import { testSandbox } from "./sandbox";
 
-const ASSETS = new URL("../../assets/", import.meta.url).pathname;
 const TEMPLATES_DIR = new URL("../../templates/", import.meta.url).pathname;
 
 /** Every text file under `dir`, by its path there. */
@@ -216,8 +215,6 @@ export function server(o: ServerOptions = {}) {
       snapshot: (doc) => hold(doc, (d) => d.snapshot()),
       versions: (doc, opts) => hold(doc, (d) => d.versionsState(opts)),
       restore: (doc, ref, by, path) => hold(doc, (d) => d.restore(ref, by, path)),
-      version: (doc, ref) => hold(doc, (d) => d.version(ref)),
-      versionFile: (doc, ref, path) => hold(doc, (d) => d.versionFile(ref, path)),
       tree: (doc) => hold(doc, (d) => d.call((c) => c.tree())),
       treeOp: async (doc, op, by) =>
         (await hold(doc, (d) => d.call((c) => c.treeOp(op, by)))) ?? { ok: false, status: 404, error: "There's no such document." },

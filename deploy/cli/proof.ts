@@ -9,7 +9,7 @@
 // serves it at /proof/<branch>/ (ops-page.ts), and `bun erga proof` prints that address. It is not an
 // Erga document: the CLI has no token that makes documents, and an agent never makes one.
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { esc } from "../../shared/html";

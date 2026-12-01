@@ -182,13 +182,6 @@ export class DocumentObject extends DurableObject<Env> {
   currentFiles() {
     return run(this.document.hold(this.document.currentFiles()));
   }
-  /** One version, with its files' paths (read with version); null if there's none. */
-  version(ref: string | number) {
-    return run(this.document.hold(this.document.version(ref)));
-  }
-  versionFile(ref: string | number, path: string): Promise<Uint8Array | null> {
-    return run(this.document.hold(this.document.versionFile(ref, path)));
-  }
   // The operations on what's inside a document (server/operations/editor.ts): the caller checked what the person may do.
   tree(): Promise<TreeState | null> {
     return run(this.document.hold(this.document.call((c) => c.tree())));

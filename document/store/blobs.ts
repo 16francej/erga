@@ -73,29 +73,6 @@ export const storeBlob = (blobs: BlobStore, bytes: Uint8Array, at = Date.now()):
     return ref;
   });
 
-/** Blobs in memory, for the tests and local tools. */
-export class MemoryBlobs implements BlobStore {
-  readonly data = new Map<string, Uint8Array>();
-  async head(hash: string) {
-    const b = this.data.get(hash);
-    return b ? { size: b.length } : null;
-  }
-  async get(hash: string, range?: { start: number; end: number }): Promise<BlobBody | null> {
-    const b = this.data.get(hash);
-    if (!b) return null;
-    return range ? { body: b.subarray(range.start, range.end + 1), size: b.length, range } : { body: b, size: b.length };
-  }
-  async bytes(hash: string) {
-    return this.data.get(hash) ?? null;
-  }
-  async put(hash: string, data: Uint8Array | ReadableStream<Uint8Array>, size: number) {
-    const bytes = data instanceof Uint8Array ? data : new Uint8Array(await new Response(data).arrayBuffer());
-    if (bytes.length != size) throw new BlobMismatch({ message: `the blob is ${bytes.length} bytes, not ${size}` });
-    if ((await sha256Hex(bytes)) != hash) throw new BlobMismatch({ message: "the bytes aren't the blob's: their sha256 differs" });
-    this.data.set(hash, bytes.slice());
-  }
-}
-
 // ---------------------------------------------------------------- serving
 
 /**

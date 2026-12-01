@@ -7,7 +7,7 @@ import { esc } from "../../shared/html.ts";
 import { type LiveRow, type LiveRows, type Platform, type Session } from "../platform.ts";
 import { adminPage } from "./layout.ts";
 import { setAt } from "./parts.ts";
-import { chip, PAGE_SETTINGS, settingLiveRows, settingsSection } from "./settings.ts";
+import { PAGE_SETTINGS, settingLiveRows, settingsSection } from "./settings.ts";
 import { addressOf } from "../../document/model/names.ts";
 import { domainName, ERGA, ergaName, sitesOf } from "../sites/index.ts";
 
@@ -68,7 +68,7 @@ export async function documentsPage(platform: Platform, session: Session, origin
 ${sites}
     </ol>
   </section>
-<script>${TIMES_SCRIPT}${inlineCall("admin-settings", { chip: chip("LOGIN", false) })}</script>`,
+<script>${TIMES_SCRIPT}${inlineCall("admin-settings")}</script>`,
   });
 }
 

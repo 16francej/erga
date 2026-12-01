@@ -31,10 +31,7 @@ import {
 } from "./panel";
 
 const s = await servers.main();
-/**
- * A bare server, with no agent key and no scripted model: there the agent is off. tools.e2e.ts uses the same one (it
- * has no homepage yet): a worker that runs both files starts it one time.
- */
+/** A bare server, with no agent key and no scripted model: there the agent is off. */
 const off = await servers.of("agent-bare");
 
 /** Logins of this file's own: each has their own agent and conversation. */

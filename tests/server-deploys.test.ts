@@ -282,7 +282,7 @@ test("what an ask refuses, a rollback, an ask in the place of one that waits, an
 });
 
 test("the deployer's token: the Deploy page says whether the deployer holds one, and hands it a pasted one; with none, the row waits for a token and each control is off; only an admin, and only where there is a deployer", async () => {
-  const { s, page } = await world();
+  const { s } = await world();
   const TOKEN = "t".repeat(40);
   const held = { yes: false, silent: false, asked: [] as string[] };
   const says = () =>

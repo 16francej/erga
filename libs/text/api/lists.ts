@@ -1,4 +1,4 @@
-// The page editor's lists (see docs/design/lists.md). A list item is an <li> in a <ul> or <ol>: its text, and the lists
+// The page editor's lists. A list item is an <li> in a <ul> or <ol>: its text, and the lists
 // nested in it. The text is the <li>'s own, beside its nested lists (`<li>text<ul>…</ul></li>`: the text is a unit of its
 // own, manuscript.ts, headOf), or, in a page that has it so, a <p> first in it (`<li><p>text</p><ul>…</ul></li>`).
 // Tab and Shift+Tab change only tags, and the spaces that indent the lines. Every edit that changes a
@@ -7,6 +7,10 @@
 // gives the changes that make it, in one transaction (one undo step), and changes only the items it moves, so another
 // person typing in other items keeps what they type. The author's HTML stays as written: attributes, classes, and how
 // the list is laid out on its lines.
+//
+// Rules: Tab moves an item with its nested items; Enter in an empty item leaves the list; Backspace at the start of a
+// to-do removes the checkbox first; `tidy` runs in the same transaction to drop empty lists, join adjacent same-kind
+// lists, and unwrap a lone `<p>` once its last nested list is gone.
 
 import * as M from "../../../shared/manuscript";
 import { ChangeSet, EditorSelection, type SelectionRange } from "@codemirror/state";
@@ -305,7 +309,7 @@ export function indentItems(
     if (!prev || prev.tag != "li" || !isClosed(prev) || src.slice(prev.to, first.from).trim()) return "stay";
   } else if (list.parent?.tag != "li" || !isClosed(list.parent)) return "stay";
   // Only tags, and the spaces that indent the lines, change: the items' text stays where it is, so a caret in it, a key
-  // typed in it in another tab, and undo's history keep their place (docs/design/view.md, rule 6).
+  // typed in it in another tab, and undo's history keep their place (structural edits never rewrite item text).
   const changes: Change[] = [];
   /** The lines in [from, to) after the first, `by` spaces more (or fewer) indented. */
   const indent = (from: number, to: number, by: number) => {

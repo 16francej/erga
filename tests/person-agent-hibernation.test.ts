@@ -304,24 +304,3 @@ test("replacement bridge socket across hibernation closes the old socket without
   expect(await inst2.agentPrompt("ada", "https://erga.example", "Still connected", null, [], "doc1", "Ada")).toEqual({ ok: true });
   expect(newBr.json().some((m) => m.type == "prompt" && m.text == "Still connected")).toBe(true);
 });
-
-test("SSE fallback stream still connects and delivers events without WebSocket upgrade", async () => {
-  const sql = objectSql();
-  const platform = makePlatform({ enabled: true });
-  const agents = new PersonAgents({ sql, platform });
-  const res = await agents.fetch(new Request("https://erga.example/api/agent/events?doc=doc1", { headers: { "x-erga-login": "ada" } }));
-  expect(res.headers.get("Content-Type")).toContain("text/event-stream");
-  const reader = res.body!.getReader();
-  const dec = new TextDecoder();
-  const first = await reader.read();
-  expect(dec.decode(first.value)).toContain(": connected");
-
-  await agents.agentPrompt("ada", "https://erga.example", `@script [{"text":"SSE works"}]`, null, [], "doc1", "Ada");
-  let chunk = "";
-  await until(async () => {
-    const next = await reader.read();
-    if (next.value) chunk += dec.decode(next.value);
-    return chunk.includes("SSE works");
-  });
-  await reader.cancel();
-});

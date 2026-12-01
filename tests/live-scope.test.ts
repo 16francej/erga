@@ -13,7 +13,7 @@ import {
 } from "../client/common/live-scope";
 import { DocumentView } from "../document/api/view";
 import { files as texts } from "../document/model/content";
-import { MemoryStorage } from "../document/store/storage";
+import { MemoryStorage } from "./helpers/memory-store";
 
 test("isPageDoc, isStaticResourceInitiator, and normalizePagePath classify files and initiators", () => {
   expect(isPageDoc("index.html")).toBe(true);

@@ -54,7 +54,7 @@ import { pagesOrigin, pagesRoutes, pagesHost } from "./pages-origin.ts";
 import { editKey, type KeyPerson, keyWho, readEditKey } from "./edit-key.ts";
 import { locating, viewAddress, viewPublic } from "./view.ts";
 import { documentsPage, notFound, OWN_ACCOUNT, page, signInFirst } from "../pages/index.ts";
-import { call, ctx, fromWeb, html, json, plainJson, text, type Route as HttpRoute } from "../http.ts";
+import { call, ctx, fromWeb, html, plainJson, text, type Route as HttpRoute } from "../http.ts";
 import { routeAt, routeFor, SECRET, type RouteRow } from "../../shared/routes.ts";
 
 /** The app's answer to a request, for any path (a page saying so when there's nothing there). */
@@ -373,7 +373,7 @@ export async function documentRoute(platform: Pick<Platform, "directory">, first
 // them, can't act as the person viewing it. It runs on an origin of its own,
 // <id>-<owner>.<pages domain> (or <id>-<owner>.localhost:<port> on this
 // machine), for readers and editors alike, in the viewer's one frame
-// (view.ts), and the page editor reaches into it there (see libs/text/ui/bridge.ts).
+// (view.ts), and the page editor reaches into it there (see libs/text/ui/frame.ts).
 // That origin has no cookies. It serves the document's files under a token,
 // signed here, that opens this one document for a week; the viewer's page
 // hands it out to whoever may open the document.

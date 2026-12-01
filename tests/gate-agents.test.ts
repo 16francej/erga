@@ -2,15 +2,12 @@
 // sides of every check, with forged, expired and swapped values. (The rest: tests/gate-core.test.ts.)
 
 import { describe, expect, test } from "bun:test";
-import { type Config, open, type Req, seal, TOKEN } from "../gate/core.ts";
+import { type Config, open, seal, TOKEN } from "../gate/core.ts";
 import {
-  access,
-  ADA,
   after,
   forged,
   forwarded,
   gate,
-  IDP,
   KEY,
   memberCookie,
   near,

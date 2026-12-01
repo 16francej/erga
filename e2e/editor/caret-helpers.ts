@@ -4,8 +4,8 @@
 // Trap: the arrows are the browser's own (libs/text/ui/input.ts, arrow): the selection has moved when DevTools answers
 // the key, but the editor's model hears of it later (selectionchange). `stop` asks the editor for the selection now
 // (selectionNow: the one an edit would apply to), so a walk needs no wait between its keys.
-import { editor, F, type Editor } from "../helpers/editor";
-import { agentClosed, expect, type Server, settle, type Tab } from "../helpers/fixtures";
+import { F, type Editor } from "../helpers/editor";
+import { expect } from "../helpers/fixtures";
 
 /** The drawn caret: whether it shows, its size, how far it is from the selection's own place, and where that is. */
 export const CARET = `(() => {

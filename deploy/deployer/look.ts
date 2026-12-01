@@ -29,7 +29,7 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { DeployError, type Fetch } from "./cloudflare-api";
-import { type Ask, type Commit, readControl, startOf, takeAsk, writeLook } from "./control";
+import { type Commit, readControl, startOf, takeAsk, writeLook } from "./control";
 import { deploy, type Ports } from "./deploy";
 import { commitsAtGitHub, refsAtGitHub } from "./github";
 import { holds, type Job, type JobLog, type NoTable, openJob, readJobs, readSpec, type Sql, type Start } from "./instance";

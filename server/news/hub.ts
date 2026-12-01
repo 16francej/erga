@@ -1,4 +1,4 @@
-// The news hub: which rows changed, for the open pages that show them (docs/design: live pages). A change is a key
+// The news hub: which rows changed, for the open pages that show them (live pages). A change is a key
 // ("doc:<id>") and who may see it; the hub gives it a version, keeps the last version of each key for each person
 // ("admins" for every admin's), and tells that person's open pages. A message holds keys and versions, never data:
 // the page then asks for those rows as its person (routes.ts), so who may see what is decided there, as for the page.

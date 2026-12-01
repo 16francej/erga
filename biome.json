@@ -43,9 +43,9 @@
       "correctness": {
         "noEmptyCharacterClassInRegex": "off",
         "noUnusedFunctionParameters": "off",
-        "noUnusedImports": "off",
-        "noUnusedPrivateClassMembers": "off",
-        "noUnusedVariables": "off",
+        "noUnusedImports": "error",
+        "noUnusedPrivateClassMembers": "error",
+        "noUnusedVariables": "error",
         "noVoidTypeReturn": "off",
         "useParseIntRadix": "off"
       },

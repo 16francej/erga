@@ -8,7 +8,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import type { AwsApi } from "../deploy/deployer/aws";
-import { Cloudflare, DeployError, type Fetch } from "../deploy/deployer/cloudflare-api";
+import { Cloudflare, DeployError } from "../deploy/deployer/cloudflare-api";
 import { deploy, type Ports } from "../deploy/deployer/deploy";
 import { TryLater } from "../deploy/deployer/github";
 import type { Release } from "../deploy/deployer/release-format";

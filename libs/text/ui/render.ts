@@ -333,7 +333,7 @@ export function verify(ed: EditorCore, unit: M.Unit): boolean {
   if (!el || el.classList.contains("erga-locked")) return false;
   let ok = shows(ed, unit, el);
   // Others took our text nodes out and put theirs in (the same text): the unit is drawn again from its HTML, and
-  // their nodes go with it (docs/design/view.md, "Ownership"). An element of theirs around our node is no matter.
+  // their nodes go with it (ownership: we only preserve nodes we drew). An element of theirs around our node is no matter.
   if (
     !ok &&
     unit.contentTo == unit.node.closeFrom &&

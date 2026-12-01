@@ -152,7 +152,7 @@ body.chrome-hidden .chrome-top:has(.save-state[data-at="error"]) { opacity: 1; }
 }
 .icon-btn[hidden] { display: none; }
 .icon-btn:hover { color: var(--chrome-hover); background: color-mix(in srgb, var(--chrome) 12%, transparent); }
-.icon-btn:focus-visible, .stat:focus-visible { outline: 2px solid var(--caret); outline-offset: 1px; }
+.icon-btn:focus-visible { outline: 2px solid var(--caret); outline-offset: 1px; }
 /* Each page action's icon is drawn 15 units tall of its 24, centred: a group in it scales it there, and sets the stroke's
    width back by the same amount. So every icon in a header has the same height. */
 .icon-btn svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
@@ -176,14 +176,6 @@ body.chrome-hidden .chrome-top:has(.save-state[data-at="error"]) { opacity: 1; }
 .icon-btn[aria-expanded="true"][data-tip]::after, .avatar[aria-expanded="true"][data-tip]::before { display: none; }
 /* A control that's on (paused, editing, its card open) is blue, and keeps the same hover as the others: in the editor and on the admin pages. */
 .chrome-top :is(.icon-btn[aria-pressed="true"], .icon-btn[aria-expanded="true"]) { color: var(--caret); }
-
-.stat {
-  border: 0; background: none; padding: 6px 0; margin: 0;
-  color: var(--chrome); cursor: pointer; font-size: 13px;
-  font-feature-settings: "tnum";
-  transition: color 150ms ease;
-}
-.stat:hover { color: var(--chrome-hover); }
 
 .status { opacity: 0; transition: opacity 400ms ease; }
 .status.show { opacity: 1; }
@@ -230,8 +222,6 @@ body.chrome-hidden .chrome-top:has(.save-state[data-at="error"]) { opacity: 1; }
 .icon-btn.copied[data-tip]::after { opacity: 1; color: #16a34a; }
 button.copied { animation: copied-pop 260ms ease-out; }
 @keyframes copied-pop { 0% { transform: scale(0.94); } 55% { transform: scale(1.05); } 100% { transform: scale(1); } }
-.help.share .share-note { margin: 10px 0 0; font-size: 12px; }
-.help.share .share-note a { color: inherit; }
 /* Share (#sharing): Share with people. Every row (the box to add someone, each person, the link) is one line on one grid:
    face, who, the role menu, and a last column (Add, ×, Copy link), so the menus line up and the row ends share one right edge. */
 .help.sharing { width: min(380px, calc(100vw - 32px)); padding: 0; }

@@ -12,7 +12,7 @@ import { readControl, writeAuto } from "../deployer/control";
 import { type JobLog, NoTable, openJob, readSpec, type Sql, type Start, writeSpec } from "../deployer/instance";
 import { decodeSpec, type Spec } from "../deployer/spec";
 import type { AutoMode } from "../deployer/tags";
-import { type AwsEntry, type CloudflareEntry, type Entry, isAws } from "./config";
+import { type AwsEntry, type Entry, isAws } from "./config";
 
 /** How this machine reaches the platforms: Cloudflare's API with its credential, and the AWS CLI (default: the machine's own). */
 export interface Reach {

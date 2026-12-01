@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, watch, type FSWatcher } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, join, sep } from "node:path";
 import * as Y from "yjs";
 import { applyChanges, assets, files, folders, isTextPath, roomInfo } from "../../document/model/content.ts";
 import { rebase, rebaseOnce } from "../../document/model/merge.ts";
@@ -643,10 +643,4 @@ export function managedDocDir(home: string, origin: string, owner: string, slug:
   const safeOwner = owner.replace(/[^a-zA-Z0-9._-]+/g, "_") || "doc";
   const safeSlug = slug.replace(/[^a-zA-Z0-9._-]+/g, "_") || "untitled";
   return join(home, "docs", host, safeOwner, safeSlug);
-}
-
-/** Ensures `abs` is inside `root` and returns the clean relative path, or null. */
-export function relInside(root: string, abs: string): string | null {
-  const r = relative(root, abs).split(sep).join("/");
-  return r && !r.startsWith("..") ? cleanRel(r) : null;
 }

@@ -17,7 +17,7 @@ import { barsHtml, BARS_STYLE } from "./bars.ts";
 import { agentPanel } from "./agent.ts";
 import { esc } from "../../shared/html.ts";
 import { EDITOR_ALLOW, PAGE_ALLOW, PAGE_SANDBOX } from "./reader.ts";
-import { NEW_DOC_STYLE, newDocButton, newDocMenu } from "./templates.ts";
+import { NEW_DOC_STYLE, newDocMenu } from "./templates.ts";
 import { scratchSave } from "./scratch.ts";
 
 

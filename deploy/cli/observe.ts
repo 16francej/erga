@@ -18,7 +18,7 @@ import {
 import type { Ask } from "./running";
 import { releaseState } from "../deployer/registry";
 import { parseRefs, type ReleaseTag } from "../deployer/tags";
-import { git, ROOT, sh } from "../root";
+import { ROOT, sh } from "../root";
 
 /** The GitHub repository of `origin` (owner/name), or null. */
 export const repoOf = (cwd = ROOT): string | null => {

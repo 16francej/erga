@@ -50,28 +50,24 @@ import {
 import { type DocName } from "../model/names";
 import type { Naming } from "../model/names";
 import { digest, type Participant, type Room } from "../room/room";
-import { StoreError, type FileStore } from "../store/storage";
+import { type FileStore } from "../store/storage";
 import {
   TreeError,
-  checkNewName,
   cleanRel,
-  cleanTreePath,
   isPage,
   pageCount,
   pageAddress,
-  parentsOf,
   resolvePage,
   titleOf,
   treeEntries,
   type TreeOp,
 } from "../model/pages";
-import { isTextPath as isTextFile } from "../model/content";
 import type { ViewRequest, ViewResult } from "../../shared/view-page";
 import { liveWait, type LiveAnswer, type LiveRequest } from "../../shared/live-page";
 import { aimEdits, applySpans } from "../../shared/text-edits";
 import type { RenderJob } from "../life/document";
 import { encodeStart } from "../../shared/room-socket";
-import { blobPointer, byteRange } from "../store/blobs";
+import { blobPointer } from "../store/blobs";
 import * as Y from "yjs";
 
 export interface HostOptions {

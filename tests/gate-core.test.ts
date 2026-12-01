@@ -6,7 +6,6 @@ import { type Config, edge, GATE_COOKIES, HEALTH, open, type Req, seal, signedIn
 import {
   access,
   ADA,
-  after,
   forged,
   forwarded,
   gate,

@@ -10,15 +10,8 @@ import { saveMark } from "../common/admin-save";
 import { autosave } from "../common/autosave";
 import { changed as changedRow, liveList, refresh } from "../common/live-rows";
 import times from "./times";
-import { esc } from "../../shared/html";
 
-export interface SettingsConfig {
-  /** A users setting's chip, for the login LOGIN (server/admin/settings.ts, chip). */
-  chip: string;
-}
-
-export default function adminSettings(c: SettingsConfig): void {
-  const chipHtml = c.chip;
+export default function adminSettings(): void {
   const mark = saveMark();
   /** A setting that is a radio (data-control="radio"): the option chosen saves at once. */
   function wireRadio(li: HTMLElement) {
@@ -56,21 +49,14 @@ export default function adminSettings(c: SettingsConfig): void {
     // (The row as the server has it now: what an older row of this key was saving, or failed to save, counts no more.)
     mark.set(live, "saved");
     if (input.disabled) return;
-    const instant = li.dataset.control == "switch" || li.dataset.control == "choice";
+    const instant = li.dataset.control == "switch";
     const state = () => (mode ? mode.value + ":" : "") + (input.type == "checkbox" ? input.checked : input.value);
     const asJson = () => {
       const kind = input.dataset.kind,
         v = input.value.trim();
       if (mode && mode.value == "never") return "null";
       if (kind == "switch") return String(input.checked);
-      if (kind == "switch-text") return JSON.stringify(input.checked ? "on" : "off");
-      return kind == "number" || kind == "number-or-never"
-        ? v == ""
-          ? ""
-          : String(Number(v))
-        : kind == "string"
-          ? JSON.stringify(input.value)
-          : v;
+      return v == "" ? "" : String(Number(v));
     };
     /** The row's hint: this one's, or the one of the row that took its place meanwhile (live-rows: a change heard). */
     const hintNow = () => (li.isConnected ? hint : (document.querySelector(`[data-live="${CSS.escape(live)}"] .hint`) ?? hint));
@@ -111,48 +97,9 @@ export default function adminSettings(c: SettingsConfig): void {
       auto.changed(instant);
     };
     input.addEventListener("input", dirty);
-    // (The focus left the field, or Enter in it; a users setting's chips changed: at once.)
+    // (The focus left the field, or Enter in it: at once.)
     input.addEventListener("change", () => auto.changed(true));
     input.addEventListener("blur", () => auto.changed(true));
-    // A users setting: a chip for each user; picking one from the box adds it, × takes it out.
-    const pick = li.querySelector<HTMLInputElement>("input.pick");
-    if (pick) {
-      const chips = li.querySelector(".chips")!;
-      const logins = () => [...chips.querySelectorAll<HTMLElement>(".chip")].map((c) => c.dataset.login!);
-      const changed = () => {
-        input.value = JSON.stringify(logins());
-        input.dispatchEvent(new Event("change"));
-      };
-      const add = () => {
-        const login = pick.value.trim().replace(/^@/, "").toLowerCase();
-        if (!login) return false;
-        if (!logins().includes(login)) {
-          chips.insertAdjacentHTML("beforeend", chipHtml.replaceAll("LOGIN", esc(login)));
-          changed();
-        }
-        pick.value = "";
-        return true;
-      };
-      // A login picked from the list is added at once; a typed one on Enter.
-      pick.addEventListener("input", (e) => {
-        const t = (e as InputEvent).inputType;
-        if (t == "insertReplacementText" || !t) add();
-      });
-      pick.addEventListener("keydown", (e) => {
-        if (e.key == "Enter") {
-          e.preventDefault();
-          add();
-        }
-      });
-      chips.addEventListener("click", (e) => {
-        const x = (e.target as Element).closest(".unpick");
-        if (x) {
-          x.closest(".chip")!.remove();
-          changed();
-        }
-      });
-      form.addEventListener("submit", () => add(), { capture: true });
-    }
     // "Never" hides the number; "After" shows it again, ready to type.
     mode?.addEventListener("change", () => {
       const amount = li.querySelector<HTMLElement>(".amount")!;

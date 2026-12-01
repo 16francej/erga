@@ -6,8 +6,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { dirname, join } from "node:path";
-import { FIX_REPORTED } from "../../shared/page-report";
-import { openEditor } from "../helpers/editor";
 import { expect, servers, test, until } from "../helpers/fixtures";
 import { converged, crowd, random, roomOf, SEED, type Room } from "./room";
 

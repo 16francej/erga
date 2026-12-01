@@ -8,7 +8,7 @@ import type { AuthStorage, Grant, Grants, SignIn } from "./identity/index.ts";
 import type { SiteObject } from "./sites/index.ts";
 import { type Directory, type ListView, type Route, type Who } from "./directory/index.ts";
 import type { Role } from "../document/model/access.ts";
-import type { RestoreResult, Version, VersionsState } from "../document/history/versions.ts";
+import type { RestoreResult, VersionsState } from "../document/history/versions.ts";
 import type { FileList, NameAnswer, TreeAnswer, TreeState } from "../document/api/http.ts";
 import type { FileData } from "../document/life/document.ts";
 import type { BlobStore } from "../document/store/blobs.ts";
@@ -203,10 +203,6 @@ export interface Platform {
     versions(doc: Route, opts: { before?: string | null; limit?: number }): Promise<VersionsState | null>;
     /** Brings a version back as a new current version, by `by`. The caller checks the person may edit. */
     restore(doc: Route, ref: string, by: Act, path?: string | null): Promise<RestoreResult>;
-    /** One version (by id or number) with its files' paths; null if there's none. */
-    version(doc: Route, ref: string): Promise<(Version & { files: string[]; index: string }) | null>;
-    /** One file of a version; null if there's no such version or file. */
-    versionFile(doc: Route, ref: string, path: string): Promise<Uint8Array | null>;
     /** Its file tree (pages with titles, files, folders) and its latest moves; null if it has no host. */
     tree(doc: Route): Promise<TreeState | null>;
     /** A tree operation, as `by`: the tree after it, or why not. The caller checks the person may edit. */

@@ -33,7 +33,7 @@ function line([min, max]: [number, number]) {
   return (f: () => void) => {
     last = Math.max(last, Date.now() + min + Math.random() * (max - min));
     queue.push({ at: last, f });
-    timer ??= setTimeout(run, last - Date.now());
+    if (!timer) timer = setTimeout(run, last - Date.now());
   };
 }
 

@@ -11,7 +11,7 @@
 
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import { Base64, Base64Url, Hex } from "effect/encoding";
+import { Base64, Base64Url } from "effect/encoding";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
@@ -68,7 +68,6 @@ export async function restorePoint(
   target: Pick<CloudflareTarget, "account" | "worker">,
   o: { database: Database; existing: boolean; at: number }
 ): Promise<{ point: RestorePoint; why: string }> {
-  const acc = `/accounts/${target.account}`;
   const point: RestorePoint = { versionId: null, version: null, bookmark: null, at: o.at };
   const why: string[] = [];
   if (o.existing) {

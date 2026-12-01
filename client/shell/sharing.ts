@@ -3,7 +3,7 @@
 import { colorFor } from "../../shared/author";
 import { showCopied } from "../common/copied";
 import { shareList } from "../common/share-list";
-import { BASE, $, type Shell } from "./shell";
+import { $, type Shell } from "./shell";
 
 export function mountSharing(shell: Shell) {
 

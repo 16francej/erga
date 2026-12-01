@@ -19,7 +19,7 @@
 import type { Sql, Statement } from "./model.ts";
 import { RESERVED } from "./model.ts";
 import { providerLabel } from "../../shared/sign-in.ts";
-import { type Actor, NotAllowed, type Users } from "./users.ts";
+import { NotAllowed, type Users } from "./users.ts";
 
 /** A provider's id: an OAuth provider's ("github", "google"), or "sso" (shared/sign-in.ts, SIGN_IN_PROVIDERS). */
 export type SignInProvider = string;

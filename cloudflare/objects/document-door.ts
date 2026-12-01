@@ -16,8 +16,6 @@ export const CALLS = [
   "versionsState",
   "restore",
   "currentFiles",
-  "version",
-  "versionFile",
   "tree",
   "treeOp",
   "fileList",

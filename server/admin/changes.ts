@@ -96,7 +96,7 @@ function changeRow(v: SettingsVersion, settings: Settings, avatars: Record<strin
   const at = new Date(v.at).toISOString();
   // (Anyone's level by its words on the Access page.)
   const value = (key: string, x: unknown) =>
-    `<span class="was">${esc(key == "anyone_access" ? (ANYONE_LABEL[x as Anyone] ?? String(x)) : shown(x, settings[key]?.kind))}</span>`;
+    `<span class="was">${esc(key == "anyone_access" ? (ANYONE_LABEL[x as Anyone] ?? String(x)) : shown(x))}</span>`;
   // A setting by its name on the admin page, its key on hover.
   const name = (key: string) => `<span class="key" title="${esc(key)}">${esc(settings[key]?.label ?? key)}</span>`;
   const what = v.changes

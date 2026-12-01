@@ -4,7 +4,8 @@
 
 import { expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
-import { fileStoreOf, KEYS, kvOf, MemoryStorage } from "../document/store/storage";
+import { fileStoreOf, KEYS, kvOf } from "../document/store/storage";
+import { MemoryStorage } from "./helpers/memory-store";
 import { until } from "./helpers/until";
 
 test("get, put and delete, one key or many; list in key order, by prefix, after a key, at most a limit", async () => {

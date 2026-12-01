@@ -4,8 +4,8 @@
 import * as Effect from "effect/Effect";
 import { type DocumentDeps } from "../../document/life/document";
 import { DocumentHost } from "../../document/api/host";
-import { MemoryBlobs, serveBlob } from "../../document/store/blobs";
-import { MemoryStorage } from "../../document/store/storage";
+import { serveBlob } from "../../document/store/blobs";
+import { MemoryBlobs, MemoryStorage } from "./memory-store";
 import { Directory } from "../../server/directory/index.ts";
 import { testSandbox } from "./sandbox";
 import { promised } from "./promised";

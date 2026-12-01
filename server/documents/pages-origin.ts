@@ -46,8 +46,8 @@ export const workerHere = (url: URL, platform: Pick<Platform, "pagesDomain" | "p
  * Whether a document's page at `url`, in a frame of the viewer at `shell`, asks for Erga's service worker: where this
  * origin has it, but not behind a gate in front with the documents on another site than the viewer's (handOff). There
  * the gate's member cookie is another site's cookie in the frame, and a browser sends it with the frame's requests but
- * with none of a worker's: not for the worker's script, and not with a request that the worker passes on (Chromium 153
- * and Firefox 155; dev/gate-browsers.ts with GATE_WORKER shows both). The gate refuses those requests, so a worker
+ * with none of a worker's: not for the worker's script, and not with a request that the worker passes on (observed in
+ * Chromium 153 and Firefox 155). The gate refuses those requests, so a worker
  * there would break the page it answers. Such a server keeps no copy of a document's page for a reload offline.
  */
 export const workerFor = (url: URL, shell: string, platform: Platform) => workerHere(url, platform) && !handOff(platform, new URL(shell));

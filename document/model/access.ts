@@ -62,9 +62,3 @@ export interface PersonRole {
 /** What a role lets someone do with the document's files and its agent (x-erga-access): edit, view, or nothing. */
 export const accessOf = (role: Role | null): "edit" | "view" | null =>
   role == "owner" || role == "editor" ? "edit" : role == "commenter" || role == "viewer" ? "view" : null;
-
-/** Whether a role sees the document's comments, adds them and replies: a commenter, an editor, the owner. A viewer sees none. */
-export const mayComment = (role: Role | null): boolean => role == "commenter" || role == "editor" || role == "owner";
-
-/** Whether a role resolves or reopens any thread: an editor, the owner. A commenter resolves only their own. */
-export const mayResolveAny = (role: Role | null): boolean => role == "editor" || role == "owner";

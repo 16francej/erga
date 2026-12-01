@@ -6,7 +6,8 @@
 import { expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
 import { DiskLink, type FromDisk, type ToDisk } from "../document/store/disk";
-import { fileStoreOf, MemoryStorage } from "../document/store/storage";
+import { fileStoreOf } from "../document/store/storage";
+import { MemoryStorage } from "./helpers/memory-store";
 
 /** A fake dev server: a folder in memory on the other end of the socket. */
 function folder(files: Record<string, string> = {}, dirs: string[] = []) {

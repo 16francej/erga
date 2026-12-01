@@ -1,64 +1,45 @@
-// The admin page's controls for settings, against a stand-in
-// directory: a setting that holds users (kind "users") is a picker, with a
-// chip for each user and a box to add one from the server's users; the
-// logins parser checks what it saves.
+// The admin page's controls for settings, against a stand-in directory: boolean switches, number inputs,
+// deploy-secret rows, and verifying every setting has one place.
 
 import { afterAll, expect, test } from "bun:test";
 import { adminRoutes } from "../server/admin/index.ts";
 import { deploySection, OWN, PAGE_SETTINGS, settingsSection } from "../server/admin/settings.ts";
-import { ConfigError, logins, SETTINGS, type ConfigEntry } from "../server/directory/index.ts";
+import { SETTINGS, type ConfigEntry } from "../server/directory/index.ts";
 import type { Platform, Session } from "../server/platform.ts";
 import { respond } from "../server/http.ts";
 
-test("logins: a list of GitHub logins, tidied; a bad one is refused, saying which", () => {
-  expect(logins(["Alice", "@bob", "alice", " "])).toEqual(["alice", "bob"]);
-  expect(logins("carol, dave  erin")).toEqual(["carol", "dave", "erin"]);
-  expect(() => logins(["no spaces here"])).toThrow(ConfigError);
-  expect(() => logins(["-x"])).toThrow(/"-x", which isn't a GitHub login/);
-  expect(() => logins(42)).toThrow(/list of GitHub logins/);
-});
-
-// A server with one users setting, a switch and a choice, and three users.
-const saved: { key: string; value: unknown }[] = [];
 const entries: ConfigEntry[] = [
   {
-    key: "notice_users",
-    description: "Who gets a notice.",
-    value: ["alice"],
-    default: [],
+    key: "max_file_mb",
+    description: "Largest file.",
+    value: 200,
+    default: 100,
     source: "set",
     locked: false,
-    kind: "users",
     updated: Date.UTC(2026, 9, 5, 14, 3),
     updatedBy: "bob",
   },
   {
-    key: "beta",
-    description: "The beta.",
-    value: "off",
-    default: "off",
+    key: "feedback",
+    description: "Send feedback.",
+    value: true,
+    default: true,
     source: "default",
     locked: false,
-    choices: ["off", "on"],
     updated: null,
     updatedBy: null,
   },
   // An agent setting: on the Agents and models page, never here.
   { key: "agent_daily_tokens", value: 30_000_000, default: 30_000_000, source: "default", locked: false, updated: null, updatedBy: null },
 ];
-const users = ["alice", "bob", "carol"].map((login) => ({ login, name: login, role: login == "bob" ? "admin" : "user", created: 1, addedBy: null, lastSeen: null, bootstrap: false }));
 const platform = {
   sessionOf: async () => ({ login: "bob", name: "bob" }),
   directory: {
-    users: { isAdmin: async () => true, actsAsAdmin: async () => true, list: async () => users },
+    users: { isAdmin: async () => true, actsAsAdmin: async () => true, list: async () => [] },
     config: {
       settings: {},
       list: async () => entries,
-      get: async () => "off",
-      set: async (_: unknown, key: string, value: unknown) => {
-        saved.push({ key, value: logins(value) });
-        return entries[0];
-      },
+      get: async () => true,
     },
     credentials: {
       list: async () => [],
@@ -86,13 +67,12 @@ const server = Bun.serve({
 });
 afterAll(() => server.stop(true));
 
-test("a users setting is a picker: chips for its users, no typed list; the line says when and who set it", async () => {
+test("setting rows render switches and numeric inputs with attribution and no Save button", async () => {
   // (A page's list of settings, as each admin page makes it: server/admin/settings.ts.)
-  const html = await settingsSection(platform, { login: "bob", name: "bob" } as Session, ["notice_users", "beta"], "a-view");
-  expect(html).toContain(`<li class="chip" data-login="alice">alice<button type="button" class="unpick"`);
-  expect(html).toContain(`<datalist id="user-logins"><option value="alice"><option value="bob"><option value="carol"></datalist>`);
+  const html = await settingsSection(platform, { login: "bob", name: "bob" } as Session, ["max_file_mb", "feedback"], "a-view");
+  expect(html).toContain(`data-key="max_file_mb" data-control="typed"`);
   expect(html).toContain(`Set 2026-10-05 14:03 UTC by bob`);
-  expect(html).toMatch(/data-key="beta" data-control="switch"/);
+  expect(html).toMatch(/data-key="feedback" data-control="switch"/);
   // Only the settings that the page names: the agents' are on the Agents and models page.
   expect(html).not.toContain(`data-key="agent_daily_tokens"`);
   // No Save button: a setting saves as it changes (client/common/autosave.ts).

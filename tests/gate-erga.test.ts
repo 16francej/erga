@@ -289,7 +289,7 @@ async function behindAccess() {
 }
 
 test("the gate inside, behind Cloudflare Access: Access's proof is the sign-in; the paths that Access lets through take the gate's own values", async () => {
-  const { s, behind, proof, ada, access } = await behindAccess();
+  const { s, behind, proof, ada } = await behindAccess();
   const b = browser(behind(ada));
   // Her first page: no sign-in of the gate's own, and her account at once, from the address that Access gave.
   const list = await b.go(`${ORIGIN}/documents`);

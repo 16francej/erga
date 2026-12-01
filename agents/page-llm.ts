@@ -47,7 +47,6 @@ import {
 } from "../server/directory/index.ts";
 import { whoOf, type Platform, type Session } from "../server/platform.ts";
 import { domainVisitor, signInChoices } from "../server/identity/index.ts";
-import type { SignInChoice } from "../shared/sign-in.ts";
 import { domainOf, ERGA, liveDoc, tokenOk } from "../server/sites/index.ts";
 import { DEFAULT_PAGE_LLM_MODEL, isModelChoice, MODELS, type ModelChoice } from "../shared/models.ts";
 import { modelError, pageModel } from "./models.ts";

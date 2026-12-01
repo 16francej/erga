@@ -20,7 +20,6 @@
 import { readdirSync, readFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { DeployError } from "../deployer/cloudflare-api";
 import { loadRelease, type Release, unpackRelease } from "../deployer/release-format";
 import { git, ROOT } from "../root";
 

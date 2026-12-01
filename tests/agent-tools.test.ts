@@ -12,7 +12,7 @@ import { VIA } from "../shared/attribution";
 import type { Platform } from "../server/platform";
 import { makeHome } from "../server/documents/index.ts";
 import { newDocMenu, templateById } from "../server/pages/templates.ts";
-import { person, runTool as overHttp, server, signedOut } from "./helpers/app";
+import { person, runTool as overHttp, server } from "./helpers/app";
 import { memory } from "./helpers/memory-sql";
 
 function fresh(opts: ConstructorParameters<typeof Directory>[1] = {}): Directory {

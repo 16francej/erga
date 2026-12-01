@@ -52,9 +52,6 @@ import * as Result from "effect/Result";
 import { storeBlob, type BlobStore } from "../../document/store/blobs.ts";
 import * as Cache from "effect/Cache";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
-
-const enc = new TextEncoder();
 
 /** The model menu's state: the model it's on, and the models the person can use now (with whose key runs each). */
 const modelState = (agent: AgentSession) => ({
@@ -164,7 +161,6 @@ interface Thread {
 }
 
 export class PersonAgents {
-  private clients = new Map<WritableStreamDefaultWriter<Uint8Array>, Listener>();
   private sockets = new Map<(text: string) => void, Listener>();
   private agents = new Map<string, Thread>();
   private bridgeStates = new Map<string, BridgeState>();
@@ -174,7 +170,6 @@ export class PersonAgents {
   private localLogs = new Map<string, Log>();
   private panelSeqs = new Map<string, number>();
   private origins = new Map<string, string>();
-  private beat: Fiber.Fiber<void> | null = null;
   private chats: ChatTables;
   private settings: Cache.Cache<string, AgentSettings, unknown>;
 
@@ -570,7 +565,6 @@ export class PersonAgents {
       if (who.login != login) return;
       if (all || targets.includes(who.doc ?? "")) wanted.add(who.doc);
     };
-    for (const who of this.clients.values()) collect(who);
     for (const who of this.sockets.values()) collect(who);
     if (this.deps.sockets) for (const who of this.deps.sockets.panels()) collect(who);
     const origin = this.originOf(login);
@@ -945,19 +939,6 @@ export class PersonAgents {
       return Promise.resolve();
     }
 
-    if (msg.type == "log") {
-      if (info.onlyDoc && msg.doc != info.onlyDoc) return Promise.resolve();
-      const bState = this.bridgesOf(info.login);
-      const b = bState.bridges.find((x) => x.id == bridgeId);
-      if (!b) return Promise.resolve();
-      const tid = bridgeThreadId(b, msg.doc);
-      this.saveLocalLog(info.login, msg.doc, bridgeId, tid, msg.log);
-      if (activeBridge(bState, msg.doc)?.id == bridgeId) {
-        this.event({ type: "log", thread: localThreadKey(bridgeId, tid), log: msg.log }, info.login, scopeOf(info.login, msg.doc));
-      }
-      return Promise.resolve();
-    }
-
     if (msg.type == "turn_done" && msg.doc) {
       if (info.onlyDoc && msg.doc != info.onlyDoc) return Promise.resolve();
       const who = { login: info.login, ...(info.onlyDoc ? { onlyDoc: info.onlyDoc } : {}), via: VIA.token(info.label) };
@@ -1004,40 +985,9 @@ export class PersonAgents {
 
   // -- live updates: the event stream of one person's pages
 
-  async fetch(request: Request): Promise<Response> {
-    this.keepBeating();
-    const who = listener(request);
-    const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
-    const w = writable.getWriter();
-    this.clients.set(w, who);
-    this.send(w, ": connected\nretry: 2000\n\n");
-    return new Response(readable, { headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store", "X-Accel-Buffering": "no" } });
-  }
-
-  /** Heartbeat for non-hibernatable SSE streams only; WebSockets use client PING/PONG auto-response so the DO can sleep. */
-  private keepBeating() {
-    this.beat ??= Effect.runFork(
-      Effect.sync(() => {
-        for (const c of this.clients.keys()) this.send(c, ": beat\n\n");
-        return this.clients.size > 0;
-      }).pipe(
-        Effect.delay("20 seconds"),
-        Effect.repeat({ while: (open) => open }),
-        Effect.asVoid,
-        Effect.ensuring(
-          Effect.sync(() => {
-            this.beat = null;
-          })
-        )
-      )
-    );
-  }
-
   private event(data: Record<string, unknown>, login: string, scope?: string) {
-    const text = JSON.stringify(data),
-      line = enc.encode(`data: ${text}\n\n`);
+    const text = JSON.stringify(data);
     const hears = (who: Listener) => who.login == login && (!scope || who.scope == scope);
-    for (const [c, who] of this.clients) if (hears(who)) this.send(c, line);
     for (const [to, who] of this.sockets) if (hears(who)) this.sendTo(to, text);
     if (this.deps.sockets) {
       for (const p of this.deps.sockets.panels()) {
@@ -1067,19 +1017,12 @@ export class PersonAgents {
       this.sockets.delete(send);
     }
   }
-
-  private send(w: WritableStreamDefaultWriter<Uint8Array>, s: string | Uint8Array) {
-    w.write(typeof s == "string" ? enc.encode(s) : s).catch(() => {
-      this.clients.delete(w);
-      w.abort().catch(() => {});
-    });
-  }
 }
 
 export type PersonAgentObject = Pick<
   PersonAgents,
-  "agentState" | "agentPrompt" | "agentControl" | "disconnectAgent" | "conversation" | "clearConversation" | "fetch"
->;
+  "agentState" | "agentPrompt" | "agentControl" | "disconnectAgent" | "conversation" | "clearConversation"
+> & { fetch(request: Request): Promise<Response> };
 
 declare module "../../server/platform.ts" {
   interface Platform {

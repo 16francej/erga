@@ -11,7 +11,7 @@ import { expect, journey, servers, test, until, type Tab } from "../helpers/fixt
 import { DISK_MS, F, openEditor, TIMESCALE, type Editor } from "../helpers/editor";
 import { dragAt, dragTo, folderOnDisk, onDisk, SIGN } from "../helpers/drops";
 import { hold, holdLoads } from "../helpers/hold";
-import { clickOn, pointerOnPage, pressOn } from "../helpers/press";
+import { clickOn, pressOn } from "../helpers/press";
 import { newToken } from "../helpers/new-token";
 import { runTool, textOf } from "../helpers/tools";
 import { WAIT_MS } from "../../client/common/frame-swap";
@@ -307,7 +307,8 @@ journey("a deck that changes on disk and by an agent while the person types", ()
       The last one.
     `);
     // (The title as it was, for the steps after this one.)
-    for (const key of "45") await ed.press("Backspace");
+    await ed.press("Backspace");
+    await ed.press("Backspace");
     await ed.shows(`
       # Third slide one two three|
 

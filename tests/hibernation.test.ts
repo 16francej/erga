@@ -20,7 +20,8 @@ import {
 } from "../shared/yjs-protocol";
 import { type DocumentDeps } from "../document/life/document";
 import { DocumentHost } from "../document/api/host";
-import { KEYS, MemoryStorage } from "../document/store/storage";
+import { KEYS } from "../document/store/storage";
+import { MemoryStorage } from "./helpers/memory-store";
 import type { Participants, Tab, TabSocket } from "../document/room/participants";
 import { authorOf, authors, files, introduce } from "../document/model/content";
 import { colorFor, type Author } from "../shared/author";
@@ -120,13 +121,15 @@ class World {
 
   /** A tab connects (the fetch that upgrades): the document opens, the tab joins and asks for what it lacks. `events`: an editor's tab, which hears events too. */
   async connect(events = false, person = { id: "ada", name: "Ada" }): Promise<FakeTab> {
-    const opened = (await Effect.runPromise(
-      this.document.admit(
-        new Request("http://doc/api/room", {
-          headers: { "x-erga-person": JSON.stringify(person), "x-erga-access": "edit" },
-        })
+    expect(
+      await Effect.runPromise(
+        this.document.admit(
+          new Request("http://doc/api/room", {
+            headers: { "x-erga-person": JSON.stringify(person), "x-erga-access": "edit" },
+          })
+        )
       )
-    ))!;
+    ).not.toBeNull();
     const tab = new FakeTab(this, { id: crypto.randomUUID(), readOnly: false, epoch: null, person, events });
     this.sockets.add(tab);
     expect(this.tabs.join(tab, tab.tab)).toBe(true);

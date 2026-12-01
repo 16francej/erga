@@ -7,7 +7,6 @@
 import { afterAll, expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
 import { HEADERS } from "../client/build.ts";
-import { runOn } from "../server/http.ts";
 import { asset, assetScripts, fontTags, scriptTag, serveAsset, serveLibrary, useAssets } from "../server/pages/index.ts";
 import { readerPage, readerVersion } from "../server/pages/reader.ts";
 import type { Platform } from "../server/platform.ts";

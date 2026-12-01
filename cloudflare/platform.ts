@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { OWNER, type Route } from "../server/directory/index.ts";
+import { type Route } from "../server/directory/index.ts";
 import type { DeployerSays, Platform } from "../server/platform";
 import { sessionOf, type SignIn, signInOf } from "../server/identity/index.ts";
 import { directoryOf, secretsKey, grantsOf } from "./d1";
@@ -212,8 +212,6 @@ export const platform = (env: Env, ctx?: ExecutionContext): Platform => {
       snapshot: (doc) => counted("doc", () => host(doc).snapshot()),
       versions: (doc, opts) => host(doc).versionsState(opts),
       restore: (doc, ref, by, path) => host(doc).restore(ref, by, path),
-      version: (doc, ref) => counted("doc", () => host(doc).version(ref)),
-      versionFile: (doc, ref, path) => counted("doc", () => host(doc).versionFile(ref, path)),
       tree: (doc) => counted("doc", () => host(doc).tree()),
       treeOp: (doc, op, by) => counted("doc", () => host(doc).treeOp(op, by)),
       files: (doc) => counted("doc", () => host(doc).fileList()),

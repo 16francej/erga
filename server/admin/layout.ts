@@ -24,7 +24,7 @@ import * as Effect from "effect/Effect";
 import { call, ctx, html, NO_STORE, plainJson, redirect } from "../http.ts";
 import { appPage, asset, AGENT_ICON, inlineScript, link, notFound, pageBars, scriptTag } from "../pages/index.ts";
 import { esc } from "../../shared/html.ts";
-import type { Platform, Session } from "../platform.ts";
+import type { Session } from "../platform.ts";
 import { actingAdmin } from "../identity/index.ts";
 
 export type AdminSection = "analytics" | "auth" | "access" | "documents" | "agents" | "feedback" | "deploy" | "changes" | "about";

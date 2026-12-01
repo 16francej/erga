@@ -4,7 +4,7 @@
 // import) so browser bundles can import this file directly without pulling in
 // server dependencies. Effect Schema decoders live in shared/bridge-schema.ts.
 
-import type { Log, LogEvent } from "./agent-log.ts";
+import type { LogEvent } from "./agent-log.ts";
 import type { Attachment } from "./attach.ts";
 
 /** Prefix for a connected local agent in the panel's model/agent dropdown. */
@@ -26,19 +26,12 @@ export interface PanelOption {
   disconnected?: boolean;
 }
 
-/** A model that a connected local agent advertises. */
-export interface BridgeModel {
-  id: string;
-  label: string;
-}
-
 /**
  * Messages the local bridge daemon sends to PersonAgent over /api/agent/bridge.
  * `hello`: introduces the bridge (stable id, agent preset, display label, bundle version, optional doc/thread).
  * `bind`: binds this bridge to a document (so its panel auto-switches to this local agent's own thread).
  * `unbind`: detaches a document binding without closing the bridge.
  * `event`: streams one LogEvent (text, thinking, tool, asking, user, busy, error, reset) for a document thread.
- * `log`: replaces the stored transcript for a document thread.
  * `turn_done`: tells Erga that a turn finished on `doc`, so the document cuts a version.
  */
 export type FromBridge =
@@ -53,7 +46,6 @@ export type FromBridge =
       threadId?: string | null;
       cwd?: string | null;
       model?: string | null;
-      models?: readonly BridgeModel[];
       reconnect?: boolean;
     }
   | {
@@ -75,11 +67,6 @@ export type FromBridge =
       ev: LogEvent;
     }
   | {
-      type: "log";
-      doc: string | null;
-      log: Log;
-    }
-  | {
       type: "turn_done";
       doc: string | null;
     };
@@ -90,7 +77,6 @@ export type FromBridge =
  * `reset`: start a fresh conversation on `doc`.
  * `disconnect`: the person disconnected this agent from the page: the bridge ends its session and forgets it.
  * `answer`: the user's Approve/Deny answer to a pending permission/question card `id`.
- * `model`: optional model change inside the local agent.
  * `update`: tells the bridge daemon that this server has a newer version of it (at /bridge/bridge.js).
  */
 export type ToBridge =
@@ -113,11 +99,6 @@ export type ToBridge =
       id: string;
       approve: boolean;
       choice?: string;
-    }
-  | {
-      type: "model";
-      doc: string | null;
-      model: string;
     }
   | { type: "disconnect" }
   | {

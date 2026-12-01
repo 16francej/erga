@@ -42,12 +42,10 @@ import {
 } from "../pipeline/pipeline";
 import {
   type CloudflareEntry,
-  type Config,
   type Entry,
   entryOf,
   entryOrigin,
   isAws,
-  originOf,
   readConfig,
   remoteOf,
   withEntry,

@@ -52,8 +52,8 @@
 // iPadOS 26.2. An older browser's nonce never comes to the accept: it gets a page that says so (`unsupported`), each
 // time, and nothing goes on from there. Content on the shell's site opens in every browser.
 // Trap: WebKit sends no cookie at all, not even the shell's own SameSite=None one, with a frame's request that a 302
-// from another site started; with a request that the other site's page started, it sends them (dev/gate-browsers.ts
-// shows both). A page costs no more requests than a redirect.
+// from another site started; with a request that the other site's page started, it sends them (observed in Playwright
+// WebKit 26.6). A page costs no more requests than a redirect.
 //
 // What answers a request with no proof, where not everyone may come in: only these. Anything else is a 401 or a 404,
 // and nothing else goes on to Erga.

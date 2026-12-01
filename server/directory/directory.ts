@@ -39,7 +39,7 @@
 // and the host reads them afresh when it has none, or an old copy.
 
 import * as Effect from "effect/Effect";
-import { ConfigError, ServerConfig } from "./settings.ts";
+import { ServerConfig } from "./settings.ts";
 import { type Access, AccessRules, type Anyone, ANYONE_LABEL, anyoneAccess, anyoneValue, type Facts, higher, sharingOn } from "./access.ts";
 import { type AccountLookup, People, type Person, personHandle } from "./people.ts";
 import { type Actor, NotAllowed, NotFound, type User, type UserRole, Users } from "./users.ts";
@@ -55,21 +55,17 @@ import { Identities, type SignInProvider, type Vouched } from "./identities.ts";
 import { providerName, SIGN_IN_PROVIDERS } from "../../shared/sign-in.ts";
 import { PROVIDERS } from "../../shared/models.ts";
 import { SLUG_MAX, slugify } from "../../document/model/pages.ts";
-import { addressOf, HOME_OWNER, HOME_SLUG, NameError, UNTITLED } from "../../document/model/names.ts";
+import { HOME_OWNER, HOME_SLUG, NameError, UNTITLED } from "../../document/model/names.ts";
 import type { Role } from "../../document/model/access.ts";
 import {
   type Action,
   ANYONE,
-  type DocFound,
   type DocRow,
   fromRow,
-  ID,
   idShaped,
   NO_LINK_SHARING,
-  NO_WRITE,
   type NewDoc,
   type News,
-  type Param,
   type Permission,
   RESERVED,
   type Route,
@@ -98,7 +94,6 @@ const ALLOWS: Record<Action, Role> = {
 export const roleMay = (role: Role | null, action: Action): boolean => role != null && RANK[role] >= RANK[ALLOWS[action]];
 
 export const TITLE_MAX = 200;
-const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const unique = (e: unknown) => /UNIQUE constraint failed|SQLITE_CONSTRAINT/i.test(String((e as Error)?.message ?? e));
 

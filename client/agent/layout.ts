@@ -428,11 +428,3 @@ export function mountLayout(agent: HTMLElement, dock: boolean): LayoutHandle {
   });
 }
 
-/** Slides `el` from where it was (`from`) to where it is now. */
-function slide(el: HTMLElement, from: DOMRect) {
-  const to = el.getBoundingClientRect(), dx = from.left - to.left, dy = from.top - to.top;
-  if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 420, easing: "cubic-bezier(0.45, 0, 0.15, 1)" });
-}
-

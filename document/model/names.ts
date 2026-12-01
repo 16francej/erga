@@ -9,7 +9,6 @@
 
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { slugify } from "./pages.ts";
 
 /** What the document is called: its title, and its address, /<owner>/<slug>. */
 export const DocName = Schema.Struct({

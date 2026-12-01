@@ -23,7 +23,7 @@ export function isAppShortcut(e: Keys, isMac: boolean): boolean {
     key = e.key.toLowerCase();
   if (e.key == "Escape") return true;
   if (!mod) return false;
-  // The page's zoom (libs/text/ui/zoom.ts): the viewer sets it.
+  // The page's zoom (client/viewer/zoom.ts): the viewer sets it.
   if (!e.altKey && ["=", "+", "-", "_", "0"].includes(e.key)) return true;
   if (e.shiftKey) return key == "p";
   return key == "j" || key == "k" || key == "/" || key == "?" || key == "s";

@@ -3,7 +3,6 @@
 // (agents/checkpoint.ts), a run cut off in the middle and resumed.
 
 import { expect, test } from "bun:test";
-import * as Redacted from "effect/Redacted";
 import { startAgent } from "../agents/person/agent";
 import { ChatTables, tableStore } from "../agents/chat-store";
 import { restoredLog, STOPPED, STOPPED_SHOWN, type ChatStore, type StoredChat } from "../agents/checkpoint";

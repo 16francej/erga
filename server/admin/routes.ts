@@ -32,7 +32,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { HttpServerResponse } from "effect/http";
 import { routeFor, SECRET, type RouteRow } from "../../shared/routes.ts";
-import { ConfigError, CredentialError, NotAllowed, roleValue, type UserRole } from "../directory/index.ts";
+import { ConfigError, CredentialError, NotAllowed } from "../directory/index.ts";
 import { notFound } from "../pages/index.ts";
 import { type Platform, type Session, whoOf } from "../platform.ts";
 import { authOps, AuthError, providerOf, ScopeError } from "../identity/index.ts";
@@ -159,15 +159,6 @@ export const ROUTES: readonly RouteRow<Run>[] = [
     tool: "sign_in",
   },
   {
-    method: "GET",
-    path: "/admin/auth/status",
-    // {here, google, providers} (server/identity/apps.ts, AuthStatus: never a secret)
-    run: async (a) => json(await authStatus(a)),
-    action: "Read the same, as JSON, with live checks (Sign-in)",
-    domain: "admin",
-    tool: "sign_in",
-  },
-  {
     method: "POST",
     path: "/admin/credentials",
     // name (anthropic), and value. The answer says what the page shows: never the key.
@@ -242,24 +233,11 @@ export const adminRoutes = Effect.gen(function* () {
 /** Every POST's fields (a field that's missing is ""). */
 const AdminForm = Schema.Struct({
   do: Field,
-  key: Field,
   value: Field,
-  reset: Field,
   name: Field,
-  clear: Field,
   provider: Field,
   clientId: Field,
   secret: Field,
-  force: Field,
-  on: Field,
-  kind: Field,
-  access: Field,
-  id: Field,
-  login: Field,
-  person: Field,
-  role: Field,
-  handle: Field,
-  deploy: Field,
   token: Field,
 });
 type AdminFields = typeof AdminForm.Type;

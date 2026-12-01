@@ -325,7 +325,7 @@ test("documents on another site behind the gate: a document's page asks for no s
     s.fetch(url, { ...init, headers: { [FRONT]: KEY, ...(init.headers as Record<string, string>) } });
   await gated(`${ORIGIN}/auth/sso`, { headers: calling(ADA) });
   // (The app at erga.example, and the documents under localhost: another site. The gate's member cookie is another
-  // site's in the frame there, and no browser sends it with a worker's requests: dev/gate-browsers.ts.)
+  // site's in the frame there, and no browser sends it with a worker's requests.)
   expect(await framed(ORIGIN, gated, ADA)).toBe("false");
   // The app at localhost: the documents (<id>.localhost) are on its own site.
   expect(await framed("https://localhost", gated, ADA)).toBe("true");

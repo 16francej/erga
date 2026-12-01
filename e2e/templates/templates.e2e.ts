@@ -4,10 +4,9 @@
 // with no viewer. (The canvas template: canvas.e2e.ts. A Typst paper: typst.e2e.ts.)
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { dragTo, onDisk } from "../helpers/drops";
 import { F, openEditor, type Editor } from "../helpers/editor";
 import { ROOT } from "../helpers/env";
-import { expect, journey, servers, settle, test, until, type Page, type Tab } from "../helpers/fixtures";
+import { expect, journey, servers, settle, test, type Page } from "../helpers/fixtures";
 import { pointerOnPage, pressOn } from "../helpers/press";
 import { idOf, runTool } from "../helpers/tools";
 import {
@@ -20,19 +19,15 @@ import {
   controlShown,
   editorReady,
   escape,
-  expected,
   fills,
   focusOn,
   full,
   fullBar,
   inPage,
-  newDoc,
   openTab,
-  pictures,
   rawKey,
   scrollToStep,
   servedAsItIs,
-  sign,
   viewerBack,
 } from "./templates";
 

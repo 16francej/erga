@@ -27,7 +27,7 @@ import {
   whyNot,
 } from "../identity/index.ts";
 import { setAt } from "./parts.ts";
-import { chip, deploySection, lockedBadge, PAGE_SETTINGS, setLine, settingLiveRows, settingsSection } from "./settings.ts";
+import { deploySection, lockedBadge, PAGE_SETTINGS, setLine, settingLiveRows, settingsSection } from "./settings.ts";
 
 const STATE_LABEL: Record<CheckState, string> = {
   working: "Working",
@@ -200,7 +200,7 @@ export async function authPage(platform: Platform, session: Session, status: Sig
     <h3 class="sub-head" id="accounts-head">New accounts</h3>
     ${accounts}
   </section>${deploySection(deployed, ["SESSION_SECRET", "SECRETS_KEY", "GITHUB_CLIENT_SECRET"])}
-<script>${TIMES_SCRIPT}${inlineCall("admin-auth")}${inlineCall("admin-settings", { chip: chip("LOGIN", false) })}</script>`,
+<script>${TIMES_SCRIPT}${inlineCall("admin-auth")}${inlineCall("admin-settings")}</script>`,
   });
 }
 

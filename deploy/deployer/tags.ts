@@ -7,8 +7,6 @@
  */
 export const AUTO_MODES = ["off", "releases", "commits"] as const;
 export type AutoMode = (typeof AUTO_MODES)[number];
-/** The two active modes (stored in deploy_control.auto_mode alongside deploy_control.auto = 1). */
-export type AutoTarget = "releases" | "commits";
 
 /** A numbered release tag (vX.Y.Z) and the commit SHA it points to (peeled for annotated tags). */
 export interface ReleaseTag {

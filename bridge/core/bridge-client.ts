@@ -1,10 +1,10 @@
 // Outbound WebSocket client to Erga's /api/agent/bridge endpoint.
 // Keeps one persistent connection per connected standalone agent, reconnects
 // with backoff, replays document bindings with `reconnect: true`, streams
-// chat-native LogEvents, and dispatches incoming prompt/reset/answer/model/update frames.
+// chat-native LogEvents, and dispatches incoming prompt/reset/answer/update frames.
 
-import type { Log, LogEvent } from "../../shared/agent-log.ts";
-import type { BridgeModel, FromBridge, ToBridge } from "../../shared/bridge-protocol.ts";
+import type { LogEvent } from "../../shared/agent-log.ts";
+import type { FromBridge, ToBridge } from "../../shared/bridge-protocol.ts";
 import { parseToBridge } from "../../shared/bridge-schema.ts";
 import { PING, PONG } from "../../shared/room-socket.ts";
 import { BRIDGE_VERSION } from "./updater.ts";
@@ -29,7 +29,6 @@ export interface BridgeClientOptions {
   threadId?: string | null;
   cwd?: string | null;
   model?: string | null;
-  models?: readonly BridgeModel[];
   initialReconnect?: boolean;
   token: () => Promise<string>;
   onMessage: (msg: ToBridge) => void;
@@ -71,10 +70,6 @@ export class ErgaBridgeClient {
 
   sendEvent(doc: string | null, ev: LogEvent): boolean {
     return this.send({ type: "event", doc, ev });
-  }
-
-  sendLog(doc: string | null, log: Log): boolean {
-    return this.send({ type: "log", doc, log });
   }
 
   turnDone(doc: string | null): boolean {
@@ -136,7 +131,6 @@ export class ErgaBridgeClient {
           ...(this.opts.threadId !== undefined ? { threadId: this.opts.threadId } : {}),
           ...(this.opts.cwd !== undefined ? { cwd: this.opts.cwd } : {}),
           ...(this.opts.model !== undefined ? { model: this.opts.model } : {}),
-          ...(this.opts.models?.length ? { models: this.opts.models } : {}),
           ...(reconnect ? { reconnect: true } : {}),
         });
         for (const [doc, info] of this.bindings) {

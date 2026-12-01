@@ -54,8 +54,7 @@ html.stage-pan { cursor: grabbing; }`;
 
 /** Makes the editor's controls on the canvas `C`. Answers them, `paint` (draws a state), `say` and `remove`. */
 export function createUi(C) {
-  const { stage, shadow } = C,
-    html = document.documentElement;
+  const { stage, shadow } = C;
   const key = (k) => (isMac ? `⌘${k}` : `Ctrl+${k}`);
   const tool1 = (name, label, k) => control({ icon: I[name], name: `${label}  ${k}`, pressed: false }, { tool: name }, k);
   const do1 = (name, label, k) => control({ icon: I[name], name: k ? `${label}  ${k}` : label }, { do: name });

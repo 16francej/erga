@@ -5,11 +5,6 @@
 import * as Schema from "effect/Schema";
 import type { FromBridge, ToBridge } from "./bridge-protocol.ts";
 
-const BridgeModelSchema = Schema.Struct({
-  id: Schema.String,
-  label: Schema.String,
-});
-
 const FromBridgeSchema = Schema.fromJsonString(
   Schema.Union([
     Schema.Struct({
@@ -23,7 +18,6 @@ const FromBridgeSchema = Schema.fromJsonString(
       threadId: Schema.optionalKey(Schema.NullOr(Schema.String)),
       cwd: Schema.optionalKey(Schema.NullOr(Schema.String)),
       model: Schema.optionalKey(Schema.NullOr(Schema.String)),
-      models: Schema.optionalKey(Schema.Array(BridgeModelSchema)),
       reconnect: Schema.optionalKey(Schema.Boolean),
     }),
     Schema.Struct({
@@ -43,15 +37,6 @@ const FromBridgeSchema = Schema.fromJsonString(
       type: Schema.Literal("event"),
       doc: Schema.NullOr(Schema.String),
       ev: Schema.Record(Schema.String, Schema.Unknown),
-    }),
-    Schema.Struct({
-      type: Schema.Literal("log"),
-      doc: Schema.NullOr(Schema.String),
-      log: Schema.Struct({
-        items: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
-        busy: Schema.Boolean,
-        undoable: Schema.Number,
-      }),
     }),
     Schema.Struct({
       type: Schema.Literal("turn_done"),
@@ -81,11 +66,6 @@ const ToBridgeSchema = Schema.fromJsonString(
       id: Schema.String,
       approve: Schema.Boolean,
       choice: Schema.optionalKey(Schema.String),
-    }),
-    Schema.Struct({
-      type: Schema.Literal("model"),
-      doc: Schema.NullOr(Schema.String),
-      model: Schema.String,
     }),
     Schema.Struct({ type: Schema.Literal("disconnect") }),
     Schema.Struct({

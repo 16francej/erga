@@ -5,12 +5,10 @@
 import { expect, test } from "bun:test";
 import {
   ConfigError,
-  deployedSettings,
   Directory,
   NotAllowed,
   parseDeployed,
   SETTINGS,
-  type Sql,
 } from "../server/directory/index.ts";
 import { NameError } from "../document/model/names.ts";
 import { slugify } from "../document/model/pages.ts";

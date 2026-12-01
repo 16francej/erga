@@ -21,7 +21,7 @@ import { documentOf } from "./objects/document-stub";
 /** The dev server's routes: null for a path that isn't one of them; refused unless it's local development and the request carries the secret (?link=). */
 export const devRoutes = (env: Env) =>
   Effect.gen(function* () {
-    const { request, url, platform } = yield* ctx;
+    const { request, url } = yield* ctx;
   if (!url.pathname.startsWith("/__erga/")) return null;
   if (!isDev(env, url) || !env.ERGA_LINK_SECRET || url.searchParams.get("link") != env.ERGA_LINK_SECRET) return text("Not found", 404);
   const found = routeFor(ROUTES, request.headers.get("upgrade")?.toLowerCase() == "websocket" ? "WS" : request.method, url.pathname);

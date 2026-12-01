@@ -543,7 +543,6 @@ export class ErgaDaemon {
       threadId,
       cwd,
       model: handle.model,
-      models: handle.models,
       initialReconnect: req.reconnect,
       token: async () => {
         const t = await getAccessToken(origin, CLIENT_NAME, { interactive: false, log: this.log });
@@ -677,11 +676,6 @@ export class ErgaDaemon {
     if (msg.type == "answer") {
       this.event("answer", conn, { approve: msg.approve });
       await conn.handle.answer(msg.id, msg.approve, msg.choice);
-      return;
-    }
-
-    if (msg.type == "model") {
-      await conn.handle.setModel?.(msg.model);
       return;
     }
 

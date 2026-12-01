@@ -3,7 +3,7 @@
 // and editing alike (the editor runs in it). `inDoc` evaluates in that page.
 
 import type { Frame, Page } from "playwright-core";
-import { agentClosed, settle, until, type Server } from "../helpers/fixtures";
+import { agentClosed, until, type Server } from "../helpers/fixtures";
 import { idOf, runTool } from "../helpers/tools";
 
 /** Opens `url` in the tab at this size, as someone who keeps the agent pane closed unless `agent`. */

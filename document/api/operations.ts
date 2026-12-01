@@ -26,11 +26,11 @@ import { EDITS, WorkspaceError, modelPath, type Workspace } from "../room/worksp
 import { PAGE_OPERATIONS } from "./page-operations";
 import { readLines, type TextEdit } from "../../shared/text-edits";
 import { findInSource } from "../../shared/source-select";
-import { textApi, type DocumentApi } from "../../libs/text/api/edits";
+import { textApi } from "../../libs/text/api/edits";
 import { inputProblem } from "./edit-input";
 import { applyPageEdit, describePageApi, type PageEdits, type Sandbox } from "./page-api";
 import { apiPathOf } from "../../shared/page-ops";
-import { checkNewName, cleanPath, cleanTreePath, isPage, parentsOf, TreeError, type TreeOp } from "../model/pages";
+import { checkNewName, cleanTreePath, isPage, parentsOf, TreeError, type TreeOp } from "../model/pages";
 import type { Participant, Room } from "../room/room";
 import type { StoreError } from "../store/storage";
 
