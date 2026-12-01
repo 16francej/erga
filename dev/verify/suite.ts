@@ -35,6 +35,8 @@ export interface Unit {
 }
 
 const CLOUDFLARE: Id[] = ["config", "token", "wrangler", "cloudflare", "zones", "workers-dev", "browsers"];
+/** Cloudflare, OAuth: deploys Erga directly through the API, with no test issuer Worker. */
+const CLOUDFLARE_OAUTH: Id[] = ["config", "token", "cloudflare", "zones", "browsers"];
 /** Erga's own deploy on AWS. */
 const CELLD: Id[] = ["config", "aws", "aws-own", "aws-zones", "browsers"];
 /** The gate on CloudFront, in front of Erga on AWS: its test issuer is a Worker. */
@@ -51,7 +53,7 @@ const COST = {
   cloudflare:
     "Cloudflare: some Workers, one D1 database and one R2 bucket, for about 15 minutes. Expected cost: $0 (the plan's included use).",
   access:
-    "Cloudflare: two Workers, and in the Zero Trust team two Access applications and one identity provider, for about 15 minutes. Expected cost: $0 (the plan's included use).",
+    "Cloudflare: two Workers, one D1 database, one R2 bucket, and in the Zero Trust team two Access applications and one identity provider, for about 15 minutes. Expected cost: $0 (the plan's included use).",
   aws: "AWS: two EC2 machines, two CloudFront distributions with a VPC origin, four Functions, one Lambda@Edge function, two certificates, a bucket, a secret and a KMS key, for about 60 minutes. Cloudflare: one Worker (the test issuer). Expected cost: under $0.50.",
   celld:
     "AWS: two EC2 machines, two CloudFront distributions with a VPC origin, two certificates, a bucket and a KMS key, for about 45 minutes. Expected cost: under $0.50.",
@@ -74,7 +76,14 @@ export const units = (): Unit[] => [
       name: s.name,
       title: TITLES[s.name],
       where: s.where,
-      needs: s.where == "cloudflare" ? [...CLOUDFLARE, ...(s.who == "access" ? (["access"] as Id[]) : [])] : s.who == "oauth" ? CELLD : AWS,
+      needs:
+        s.where == "cloudflare"
+          ? s.who == "oauth"
+            ? CLOUDFLARE_OAUTH
+            : [...CLOUDFLARE, ...(s.who == "access" ? (["access"] as Id[]) : [])]
+          : s.who == "oauth"
+            ? CELLD
+            : AWS,
       wants: s.where == "aws" ? [] : ["analytics"],
       cost: s.who == "access" ? COST.access : s.where == "cloudflare" ? COST.cloudflare : s.who == "oauth" ? COST.celld : COST.aws,
       keep: KEEP[s.where],
@@ -291,8 +300,8 @@ export function commandOf(
   const names = verb ? words.slice(1) : words;
   if (keep && verb) return fail("--keep goes with a run: bun erga verify <setting> --keep.");
   if (verb && options.includes("--yes")) return fail(`--yes goes with a run: ${verb} asks nothing. Leave it out. Nothing ran.`);
-  if (verb == "remove" && options.includes("--origin"))
-    return fail("--origin goes with a run or an update: remove checks nothing. Leave it out. Nothing ran.");
+  if (verb == "remove" && options.includes("--browsers"))
+    return fail("--browsers goes with a run or an update: remove checks nothing. Leave it out. Nothing ran.");
   const unknown = names.find((w) => w != "all" && !all.some((u) => u.id == w || u.name == w));
   if (unknown) return fail(`No setting ${unknown}: ${all.map((u) => u.id).join(", ")}, or all.`);
   const every = names.includes("all");

@@ -373,7 +373,9 @@ test("each setting lists the prerequisites it needs, and says what blocks it", (
   expect(by({}, "3")).toBe("ready");
   // Web Analytics blocks no run: a check fails with it.
   expect(by({ zones: { [CF.shell]: zone({ analytics: true }), [CF.content]: zone() } }, "2")).toBe("ready weak:analytics");
-  expect(by({ wrangler: "" }, "1")).toBe("blocked: wrangler");
+  expect(by({ wrangler: "" }, "2")).toBe("blocked: wrangler");
+  // Setting 1 (cf-oauth) deploys Erga directly through the API, so it needs no wrangler or workers.dev.
+  expect(by({ wrangler: "", subdomain: null }, "1")).toBe("ready");
   // A Cloudflare account that holds another's work blocks each setting that deploys there: also setting 5, whose
   // test issuer is a Worker. Erga's own deploy on AWS needs no Cloudflare.
   const shared: Partial<Facts> = { held: { ...held(), cloudflare: { ...held().cloudflare, workers: ["erga"] } } };
@@ -501,7 +503,7 @@ test("the page says at a glance how much is set up and what passed", () => {
     { wrangler: "", safari: { version: "18.6", automation: "off", preview: false } },
     { left: [{ kind: "Worker", name: "erga-verify-3", unit: "3" }] }
   );
-  expect(headline(s, {}, {})).toBe("Setup: 11 of 13 done. Settings: 3 of 8 ready, 0 passed. 1 left in the accounts.");
+  expect(headline(s, {}, {})).toBe("Setup: 11 of 13 done. Settings: 4 of 8 ready, 0 passed. 1 left in the accounts.");
   const html = view({ state: s });
   expect(html).toContain("Setup: 11 of 13 done.");
   // A prerequisite that is not done says what to do; an address is a link.

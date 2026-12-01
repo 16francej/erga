@@ -59,7 +59,7 @@ import type { Release } from "../../deploy/deployer/release-format.ts";
 import { issuerPart, removeWorker, worker } from "./cloudflare.ts";
 import { assertDedicated, REGION } from "./dedicated.ts";
 import { onlyHere, onlyHereStack, restrict } from "./only-here.ts";
-import { awsHost, CLIENT, local, type Run, secret, type Setting, sh, suiteDir } from "./run.ts";
+import { adaSql, awsHost, CLIENT, local, type Run, secret, type Setting, sh, suiteDir } from "./run.ts";
 import { mine } from "./safe.ts";
 import { buildRelease, hashOf, redeploy, remakes } from "./update.ts";
 
@@ -115,9 +115,6 @@ export function answersOf(unit: AwsUnit, issuer = ""): Answers {
 
 /** The setting whose name the test issuer's Worker has. */
 const ISSUER = { n: 5 } as Setting;
-/** ada, as a provider vouches for her (celld.ts): an admin's row, and the identity that her sign-in cookie names. */
-export const adaSql = (now = Date.now()) =>
-  `INSERT INTO users (login, name, role, created, last_seen) VALUES ('ada', 'Ada', 'admin', ${now}, ${now}) ON CONFLICT (login) DO NOTHING; INSERT INTO identities (provider, subject, login, handle, created, last_used) VALUES ('github', '1', 'ada', 'ada', ${now}, ${now}) ON CONFLICT (provider, subject) DO NOTHING`;
 
 /**
  * The account that the unit's own AWS commands reach (the profile of the answers, as setup's code calls the CLI): the

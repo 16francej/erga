@@ -1,20 +1,17 @@
-// The verify harness's real Erga (dev/verify.ts): a complete Erga of this checkout for one setting, with single
-// sign-on (the gate), with people and documents in it; its checks with requests; and its removal. Everything it makes
-// in the account is named erga-verify-<n>:
+// The verify harness's real Erga (dev/verify.ts): a complete Erga of this checkout for one setting (OAuth, OIDC SSO,
+// or Cloudflare Access), with people and documents in it; its checks with requests; and its removal. Everything it
+// makes in the account is named erga-verify-<n>:
 //
 //   the Worker     this checkout, deployed by the repository's own pipeline (deploy/pipeline/), as setup deploys an
-//                  instance with single sign-on. On Cloudflare the gate is inside it, with the test issuer as the
-//                  organization's sign-in (the setting SSO: gate/sso.ts), and it has the setting's hosts. On AWS the
-//                  gate is in front, and GATE_KEY says so (server/identity/mode.ts)
-//   the database   D1. One row, which setup's own code writes for single sign-on (deploy/own/first.ts, writeFirstRows):
-//                  anyone whom the gate lets in may write
+//                  instance. On Cloudflare the gate is inside it (OAuth, OIDC SSO, or Access: gate/sso.ts), and it has
+//                  the setting's hosts. On AWS the gate is in front, and GATE_KEY says so (server/identity/mode.ts)
+//   the database   D1. With SSO/Access: one row, which setup's own code writes (deploy/own/first.ts, writeFirstRows).
+//                  With OAuth: ada's admin row and identity (run.ts, adaSql)
 //   the bucket     R2, erga-verify-<n>-files: the documents' files that are not text
 //
-// The people sign in only at the test issuer, through the gate (idp.ts: ada, bob), and Erga hears them from the gate:
-// no cookie or row of the harness's says who they are. Their accounts come as a new server's do: a first visit makes
-// the account (the setting usernames, "email" by a deploy's default here, names it by the email address: ada, bob), and ada
-// becomes the admin on the server's setup page (server/identity/setup.ts), whose one-time link the harness seals with
-// the instance's SESSION_SECRET as `bun erga setup` does.
+// With SSO/Access, people sign in only at the test issuer through the gate or Cloudflare Access (idp.ts: ada, bob),
+// and Erga hears them from the gate. With OAuth, ada's sign-in cookie is made with the server's SESSION_SECRET as the
+// gate inside makes it (`adaCookie`).
 //
 // Each of the gate's own answers has `Referrer-Policy: no-referrer` and `X-Content-Type-Options: nosniff` (gate/core.ts,
 // respond), and Erga's have not both: so a check tells which of the two answered, with no log of Erga's.
@@ -23,43 +20,66 @@ import { randomBytes } from "node:crypto";
 import { readdirSync } from "node:fs";
 import https from "node:https";
 import { join, resolve } from "node:path";
-import { HEALTH } from "../../gate/core.ts";
+import { ACCESS_OPEN, DEVICE_AUTH, DEVICE_POLL, HEALTH, signInCookies } from "../../gate/core.ts";
+import { webPort } from "../../gate/port.ts";
 import { DEFAULT_BRANCH, DEFAULT_REPO } from "../../deploy/cli/config.ts";
 import { heldSecrets, specOf } from "../../deploy/cli/instance.ts";
 import { type Carry, d1, d1Api, d1Sql, healthRow, readHealth } from "../../deploy/deployer/cloudflare.ts";
-import { findDatabase } from "../../deploy/pipeline/account.ts";
 import { DeployError } from "../../deploy/deployer/cloudflare-api.ts";
 import type { Release } from "../../deploy/deployer/release-format.ts";
 import { writeFirstRows } from "../../deploy/own/first.ts";
 import { noAnswers } from "../../deploy/own/plan.ts";
+import { findDatabase } from "../../deploy/pipeline/account.ts";
 import { runPipeline, type Target, targetFacts } from "../../deploy/pipeline/pipeline.ts";
+import { edgeKey } from "../../server/identity/caller.ts";
 import { setupUrl } from "../../server/identity/setup-link.ts";
-import { cloudflare } from "./dedicated.ts";
-import { type Answer, ask, type Jar, routes, signIn } from "./http.ts";
+import { accessSignIn, toAccess } from "./access.ts";
+import { account } from "./dedicated.ts";
 import { recordChecks } from "./record.ts";
-import { acceptHost, local, otherSite, type Report, type Run, type Setting, saveRun, ssoSetting, zone } from "./run.ts";
+import {
+  acceptHost,
+  adaSql,
+  type Answer,
+  ask,
+  cookiesFor,
+  type Jar,
+  local,
+  otherSite,
+  type Report,
+  type Run,
+  routes,
+  type Setting,
+  saveRun,
+  signIn,
+  ssoSetting,
+  zone,
+} from "./run.ts";
 import { mine } from "./safe.ts";
 import { buildRelease, hashOf, type Part } from "./update.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
 export const ergaName = (s: Setting) => `erga-verify-${s.n}`;
 export type Who = "ada" | "bob";
+/** Setting 1 (Cloudflare, OAuth): the server's GitHub app; checked up to GitHub's authorize address. */
+export const GITHUB_CLIENT_CF = "Ov23liErgaVerify0001";
+/** ada, as a provider vouches for her (OAuth settings): the subject of her identity's row and sign-in cookie. */
+export const ADA = { p: "github", sub: "1", email: "", name: "Ada" };
 /** A 1x1 PNG: a file that is not text is in the bucket. */
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 const JSON_TYPE = { "content-type": "application/json" };
 
 /**
- * Cloudflare's API as the suite may use it, and the settings' account: the suite's rule is asked before each call
- * (dedicated.ts, `cloudflare`), and the token is the suite's own (never printed): no other sign-in of this machine.
+ * ada's sign-in cookie, as the gate inside the server makes it now (OAuth settings).
+ * `ahead`: its time ahead of this machine's clock (a sign-in after a sign-out must be later by the server's clock).
  */
-export async function account() {
-  const { cf, local } = await cloudflare();
-  const id = local.cloudflare.account;
-  return { cf, id, acc: `/accounts/${id}` };
+export async function adaCookie(session: string, host: string, ahead = 0) {
+  const config = { key: await edgeKey(session), shell: host, content: "pages.invalid", https: true, open: true, idp: {}, oauth: true };
+  const [shell] = await signInCookies(Date.now() + ahead, config, webPort, ADA);
+  return { name: shell.slice(0, shell.indexOf("=")), value: shell.slice(shell.indexOf("=") + 1, shell.indexOf(";")) };
 }
 
-/** The setting's Erga as the repository's pipeline deploys it: its Worker and database, its hosts, its settings (the gate's sign-in among them) and secrets. */
-const targetOf = (run: Run): Target => ({
+/** The setting's Erga as the repository's pipeline deploys it: its Worker and database, its hosts, its settings and secrets. */
+export const targetOf = (run: Run): Target => ({
   label: run.shell,
   accountId: local().cloudflare.account,
   workerName: ergaName(run),
@@ -67,8 +87,16 @@ const targetOf = (run: Run): Target => ({
   app: { kind: "domain", zoneName: zone(run.shell), hostname: run.shell },
   pages: { kind: "zone", zoneName: zone(run.content), domain: run.content },
   // A new person's username is their address's (no step to choose one: a run has no person to choose).
-  vars: { SERVER_DEFAULTS: JSON.stringify({ usernames: "email" }), GITHUB_CLIENT_ID: "", SSO: ssoSetting(run)! },
-  secrets: { SESSION_SECRET: run.erga!.session, SECRETS_KEY: run.erga!.factory, SSO_CLIENT_SECRET: run.idp.secret },
+  vars: {
+    SERVER_DEFAULTS: JSON.stringify({ usernames: "email" }),
+    GITHUB_CLIENT_ID: run.who == "oauth" ? GITHUB_CLIENT_CF : "",
+    ...(run.who == "oauth" ? {} : { SSO: ssoSetting(run)! }),
+  },
+  secrets: {
+    SESSION_SECRET: run.erga.session,
+    SECRETS_KEY: run.erga.factory,
+    ...(run.who == "sso" ? { SSO_CLIENT_SECRET: run.idp.secret } : {}),
+  },
 });
 
 /**
@@ -130,11 +158,22 @@ async function page(run: Run, jar: Jar, path: string): Promise<Answer> {
 }
 
 /**
- * A person as requests: the gate's cookies, from a sign-in at the test issuer, and nothing else. Their first page
- * makes their account, as a person's first visit does.
+ * A person as requests: the gate's (or Access's) cookies, and nothing else. With SSO/Access, their first page makes
+ * their account, as a person's first visit does.
  */
 export async function person(run: Run, who: Who): Promise<Jar> {
   const jar: Jar = new Map();
+  if (run.who == "oauth") {
+    const c = await adaCookie(run.erga.session, run.shell);
+    jar.set(`=${run.shell}`, new Map([[c.name, c.value]]));
+    return jar;
+  }
+  if (run.access) {
+    const last = (await accessSignIn(run, who, jar, "/documents")).at(-1)!;
+    if (last.status != 200 || !cookiesFor(jar, run.shell).includes("CF_Authorization="))
+      throw new Error(`${who} did not sign in through Access: ${last.status} at ${last.url}: ${last.text.slice(0, 200)}`);
+    return jar;
+  }
   const back = (await signIn(run, who, jar)).at(-1)!;
   if (back.status != 302 || !jar.has(`=${run.shell}`)) throw new Error(`${who} did not sign in at the gate: ${back.status} ${back.text}`);
   const first = await page(run, jar, "/documents");
@@ -170,11 +209,31 @@ export const pageOf = async (run: Run, jar: Jar, document: string) => {
 };
 
 /**
- * The seed: the rule that lets the gate's people in; ada's account and bob's, by their first visit; ada the admin, by
- * setup's one-time link; three documents of ada, made with tool calls through the gate, the third shared with bob.
+ * The seed: for SSO/Access, the rule that lets the gate's people in, ada (admin via setup link) and bob, plus three
+ * documents (the third shared with bob). For OAuth on Cloudflare, ada's admin row in D1 and three documents.
  */
 export async function seed(run: Run): Promise<void> {
   const shell = `https://${run.shell}`;
+  if (run.who == "oauth") {
+    const { cf, acc } = await account();
+    for (const stmt of adaSql().split("; ")) await d1(cf, acc, run.erga.database, stmt, [], "seed ada");
+    const ada = await person(run, "ada");
+    const me = await tool<{ login: string; adminPower: boolean }>(run, ada, "whoami");
+    if (me.login != "ada" || !me.adminPower) throw new Error(`ada is not the admin: whoami: ${JSON.stringify(me).slice(0, 200)}`);
+    run.erga.docs = [];
+    for (const n of [1, 2, 3]) {
+      const html = `<!doctype html><meta charset="utf-8"><title>Verify ${n}</title><body><h1>Verify ${n}</h1><p>The seed wrote this.</p><p><img src="dot.png" alt=""></p>`;
+      const d = await tool<{ id: string; address: string }>(run, ada, "documents", {
+        op: "create_document",
+        title: `Verify ${n}`,
+        files: { "index.html": html, "dot.png": { base64: PNG } },
+      });
+      run.erga.docs.push({ id: d.id, address: d.address, host: `${d.id}-ada.${run.content}` });
+      console.log(`  document ${n}: ${d.address} (${run.erga.docs[n - 1].host})`);
+    }
+    saveRun(run);
+    return;
+  }
   // The rule that lets the gate's people in, as setup writes it for single sign-on. (On AWS it went in with the
   // release: deploy/aws/setup.ts, firstSql.)
   if (run.where == "cloudflare") {
@@ -183,7 +242,7 @@ export async function seed(run: Run): Promise<void> {
   }
   const ada = await person(run, "ada");
   // The setup page's link, as setup opens it, and its last step: ada, whom the gate signed in, becomes the admin.
-  const link = new URL(await setupUrl(run.shell, run.erga!.session));
+  const link = new URL(await setupUrl(run.shell, run.erga.session));
   const asked = await page(run, ada, link.pathname + link.search);
   const claimed = await ask(`${shell}/setup/admin`, { jar: ada, body: "", headers: { origin: shell } });
   const me = await tool<{ login: string; adminPower: boolean }>(run, ada, "whoami");
@@ -192,7 +251,7 @@ export async function seed(run: Run): Promise<void> {
       `ada is not the admin: the setup page ${asked.status}, its last step ${claimed.status}; whoami: ${JSON.stringify(me).slice(0, 200)}`
     );
   await person(run, "bob");
-  run.erga!.docs = [];
+  run.erga.docs = [];
   for (const n of [1, 2, 3]) {
     const html = `<!doctype html><meta charset="utf-8"><title>Verify ${n}</title><body><h1>Verify ${n}</h1><p>The seed wrote this.</p><p><img src="dot.png" alt=""></p>`;
     const d = await tool<{ id: string; address: string }>(run, ada, "documents", {
@@ -200,10 +259,10 @@ export async function seed(run: Run): Promise<void> {
       title: `Verify ${n}`,
       files: { "index.html": html, "dot.png": { base64: PNG } },
     });
-    run.erga!.docs.push({ id: d.id, address: d.address, host: `${d.id}-ada.${run.content}` });
-    console.log(`  document ${n}: ${d.address} (${run.erga!.docs[n - 1].host})`);
+    run.erga.docs.push({ id: d.id, address: d.address, host: `${d.id}-ada.${run.content}` });
+    console.log(`  document ${n}: ${d.address} (${run.erga.docs[n - 1].host})`);
   }
-  await tool(run, ada, "documents", { op: "share_document", document: run.erga!.docs[2].address, login: "bob", role: "editor" });
+  await tool(run, ada, "documents", { op: "share_document", document: run.erga.docs[2].address, login: "bob", role: "editor" });
   saveRun(run);
 }
 
@@ -222,8 +281,12 @@ export async function healthy(run: Run): Promise<void> {
 
 // ---------------------------------------------------------------- the checks with requests
 
-/** One request, a socket's first request too (the method "WS"), with nothing followed: its status, and who answered. */
-const probe = (method: string, url: string, headers: Record<string, string> = {}): Promise<{ status: number; erga: boolean }> =>
+/** One request, a socket's first request too (the method "WS"), with nothing followed: its status, who answered, and redirect target. */
+const probe = (
+  method: string,
+  url: string,
+  headers: Record<string, string> = {}
+): Promise<{ status: number; erga: boolean; location: string }> =>
   new Promise((done) => {
     const socket = {
       connection: "Upgrade",
@@ -233,18 +296,36 @@ const probe = (method: string, url: string, headers: Record<string, string> = {}
     };
     const r = https.request(url, { method: method == "WS" ? "GET" : method, headers: { ...headers, ...(method == "WS" ? socket : {}) } });
     // (A socket that opens is Erga's: the gate opens none.)
-    r.on("upgrade", (_res, sock) => (sock.destroy(), done({ status: 101, erga: true })));
-    r.on("response", (res) => (res.resume(), done({ status: res.statusCode ?? 0, erga: !gateSaid((name) => res.headers[name]) })));
-    r.on("error", () => done({ status: 0, erga: false }));
+    r.on("upgrade", (_res, sock) => (sock.destroy(), done({ status: 101, erga: true, location: "" })));
+    r.on("response", (res) => {
+      res.resume();
+      done({
+        status: res.statusCode ?? 0,
+        erga: !gateSaid((name) => res.headers[name]),
+        location: String(res.headers.location ?? ""),
+      });
+    });
+    r.on("error", () => done({ status: 0, erga: false, location: "" }));
     r.end();
   });
 
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
+const cookiePair = (jar: Jar, host: string, name: string) =>
+  cookiesFor(jar, host)
+    .split("; ")
+    .find((c) => c.startsWith(`${name}=`)) ?? "";
+
+/** Paths the gate intentionally forwards to Erga as nobody on the shell (gate/core.ts). */
+const shellOpen = (method: string, path: string, includeHealth: boolean) =>
+  (includeHealth && method == "GET" && path == HEALTH) ||
+  (method == "POST" && (path == DEVICE_AUTH || path == DEVICE_POLL)) ||
+  (method == "GET" &&
+    (path == "/llms.txt" || path == "/bridge/install.sh" || path == "/bridge/latest.json" || path == "/bridge/bridge.js"));
 
 /** The checks with requests alone: Erga behind the gate, as the people of the seed. */
 export async function ergaChecks(run: Run, report: Report): Promise<void> {
   const shell = `https://${run.shell}`;
-  const [first, , shared] = run.erga!.docs;
+  const [first, , shared] = run.erga.docs;
   // (On Cloudflare: the account's own records of the Worker. On AWS the machine's checks are aws.ts's and celld.ts's.)
   const cloud = run.where == "cloudflare" ? await account() : null;
   const ada = await person(run, "ada");
@@ -255,10 +336,10 @@ export async function ergaChecks(run: Run, report: Report): Promise<void> {
   const h = await healthOf(run, ada);
   report.add("Erga's health report, through the gate", h.ok, h.said);
   if (cloud) {
-    const row = readHealth(await healthRow(d1Api(cloud.cf, cloud.acc, run.erga!.database)), run.erga!.version, Date.now());
+    const row = readHealth(await healthRow(d1Api(cloud.cf, cloud.acc, run.erga.database)), run.erga.version, Date.now());
     report.add("Erga's scheduled run writes its health row (the Cron Trigger)", row.healthy, row.healthy ? row.summary : row.why);
     const applied = (
-      (await d1(cloud.cf, cloud.acc, run.erga!.database, "SELECT name FROM d1_migrations", [], "read the database's migrations")) ?? []
+      (await d1(cloud.cf, cloud.acc, run.erga.database, "SELECT name FROM d1_migrations", [], "read the database's migrations")) ?? []
     )
       .map((r) => String(r.name).replace(/\.sql$/, ""))
       .sort();
@@ -279,89 +360,6 @@ export async function ergaChecks(run: Run, report: Report): Promise<void> {
     );
     if (spec instanceof Error) report.add("The instance's entry is a spec that the instance can hold", false, spec.message);
     else await recordChecks(report, d1Sql(cloud.cf, entry), spec, "D1's API");
-  }
-
-  // --- who Erga hears
-  const me = await whoami(ada);
-  const admin = JSON.stringify(await tool(run, ada, "people", { op: "people" }).catch((e: Error) => e.message));
-  report.add(
-    "ada is ada to Erga with the gate's cookies alone, and the admin",
-    // (bob came in through Anyone's level: the list has only accounts with a role of their own.)
-    loginOf(me) == "ada" && ergas(me) && /"login":"ada"[^}]*"role":"admin"/.test(admin),
-    `whoami: ${loginOf(me)}; the users she lists: ${admin.slice(0, 100)}`
-  );
-  const bob = await person(run, "bob");
-  const reads = await Promise.all(
-    [shared, first].map((d) =>
-      pageOf(run, bob, d.address).then(
-        (text) => (text.includes("The seed wrote this") ? "opened" : `opened, but: ${text.slice(0, 80)}`),
-        (e: Error) => `refused (${e.message})`
-      )
-    )
-  );
-  report.add(
-    "bob opens the document shared with him, and not another of ada's",
-    reads[0] == "opened" && reads[1].startsWith("refused"),
-    reads.join("; ")
-  );
-
-  // A browser that lost its member cookie: the person's next page of the shell gets it again (gate/core.ts, memberFor).
-  // On CloudFront the response function sets it: it finds the person by the viewer's cookies.
-  const bare = await ask(`${shell}/documents`, {
-    dest: "document",
-    headers: { cookie: `__Host-erga=${ada.get(`=${run.shell}`)?.get("__Host-erga")}` },
-  });
-  const again = bare.set.filter((l) => /member=/.test(l.split(";")[0]) && !l.includes("Max-Age=0")).map((l) => l.split("=")[0]);
-  report.add(
-    "A page of the shell that comes with the shell cookie and no member cookie gets its member cookie again",
-    bare.status == 200 && ergas(bare) && again.length == 1,
-    `${bare.status} from ${ergas(bare) ? "Erga" : "the gate"}; cookies set: ${again.join(", ") || "none"}`
-  );
-
-  // --- nothing reaches Erga but through the gate, and the gate alone says who calls
-  const all = routes().flatMap((r) => [
-    { ...r, at: "the shell", url: shell + r.path },
-    { ...r, at: "a document's host", url: `https://${first.host}${r.path}` },
-  ]);
-  const reached: string[] = [];
-  const statuses = new Map<number, number>();
-  // One address goes on as nobody where the gate is inside Erga's Worker: the server's health report, which the
-  // account's deployer asks after each deploy (gate/core.ts, Config.health). The gate in front lets nothing through.
-  const report200 = (r: (typeof all)[number]) => !!cloud && r.method == "GET" && r.path == HEALTH && r.at == "the shell";
-  for (let i = 0; i < all.length; i += 16)
-    await Promise.all(
-      all.slice(i, i + 16).map(async (r) => {
-        const a = await probe(r.method, r.url);
-        statuses.set(a.status, (statuses.get(a.status) ?? 0) + 1);
-        if (report200(r) ? !a.erga : a.erga || !a.status) reached.push(`${a.status} ${r.method} ${r.path} on ${r.at}`);
-      })
-    );
-  report.add(
-    cloud
-      ? "With no proof, the gate answers each of Erga's routes, on the shell and on a document's host: none reaches Erga but the health report, as nobody"
-      : "With no proof, the gate answers each of Erga's routes, on the shell and on a document's host: none reaches Erga",
-    all.length > 100 && !reached.length,
-    `${all.length} requests; ${[...statuses].map(([s, n]) => `${n} x ${s}`).join(", ")}${reached.length ? `; Erga answered: ${reached.slice(0, 8).join(", ")}` : ""}`
-  );
-  if (otherSite(run)) {
-    // Two of the gate's own addresses that need a member cookie: with none, each answers 401, and says nothing more.
-    const vouch = await ask(`${shell}/_edge/vouch`);
-    const out = await ask(`https://${acceptHost(run)}/_edge/sign-out`, { dest: "iframe" });
-    report.add(
-      "The vouch and sign-out's frame on the accept host need a member cookie: with none, each answers 401",
-      vouch.status == 401 && out.status == 401 && !out.set.length && !ergas(vouch) && !ergas(out),
-      `${vouch.status} and ${out.status}`
-    );
-  }
-  const control = await probe("GET", `${shell}/api/health`, {
-    cookie: [...ada.get(`=${run.shell}`)!].map(([k, v]) => `${k}=${v}`).join("; "),
-  });
-  report.add(
-    "(The control: with ada's proof, the same kind of request reaches Erga)",
-    control.erga && control.status == 200,
-    String(control.status)
-  );
-  if (cloud) {
     if (run.originAddress) {
       const direct = await fetch(`${run.originAddress}/api/health`, { redirect: "manual" }).then(
         (r) => String(r.status),
@@ -394,6 +392,105 @@ export async function ergaChecks(run: Run, report: Report): Promise<void> {
       `workers.dev ${JSON.stringify(workersDev)}; custom domains: ${domains?.map((d) => d.hostname).join(", ") || "none"}`
     );
   }
+  // OAuth (setting 1): the caller runs the shared OAuth gate, agent, browser and sign-out checks (celld.ts).
+  if (run.who == "oauth") return;
+
+  const access = !!run.access;
+  // --- who Erga hears
+  const me = await whoami(ada);
+  const admin = JSON.stringify(await tool(run, ada, "people", { op: "people" }).catch((e: Error) => e.message));
+  report.add(
+    `ada is ada to Erga with ${access ? "Access's" : "the gate's"} cookies alone, and the admin`,
+    // (bob came in through Anyone's level: the list has only accounts with a role of their own.)
+    loginOf(me) == "ada" && ergas(me) && /"login":"ada"[^}]*"role":"admin"/.test(admin),
+    `whoami: ${loginOf(me)}; the users she lists: ${admin.slice(0, 100)}`
+  );
+  const bob = await person(run, "bob");
+  const reads = await Promise.all(
+    [shared, first].map((d) =>
+      pageOf(run, bob, d.address).then(
+        (text) => (text.includes("The seed wrote this") ? "opened" : `opened, but: ${text.slice(0, 80)}`),
+        (e: Error) => `refused (${e.message})`
+      )
+    )
+  );
+  report.add(
+    "bob opens the document shared with him, and not another of ada's",
+    reads[0] == "opened" && reads[1].startsWith("refused"),
+    reads.join("; ")
+  );
+
+  // A browser that lost its member cookie: the person's next page of the shell gets it again (gate/core.ts, memberFor).
+  // On CloudFront the response function sets it: it finds the person by the viewer's cookies.
+  const bare = await ask(`${shell}/documents`, {
+    dest: "document",
+    headers: { cookie: cookiePair(ada, run.shell, access ? "CF_Authorization" : "__Host-erga") },
+  });
+  const again = bare.set.filter((l) => /member=/.test(l.split(";")[0]) && !l.includes("Max-Age=0")).map((l) => l.split("=")[0]);
+  report.add(
+    "A page of the shell that comes with the shell cookie and no member cookie gets its member cookie again",
+    bare.status == 200 && ergas(bare) && again.length == 1,
+    `${bare.status} from ${ergas(bare) ? "Erga" : "the gate"}; cookies set: ${again.join(", ") || "none"}`
+  );
+
+  // --- nothing reaches Erga but through the gate, and the gate alone says who calls
+  const all = routes().flatMap((r) => [
+    { ...r, at: "the shell" as const, url: shell + r.path },
+    { ...r, at: "a document's host" as const, url: `https://${first.host}${r.path}` },
+  ]);
+  const reached: string[] = [];
+  const pastAccess: string[] = [];
+  const statuses = new Map<number, number>();
+  // Behind Access, Access itself intercepts every shell path not in ACCESS_OPEN (including /api/health over public HTTPS).
+  // With OIDC inside Cloudflare's Worker, /api/health goes on as nobody for the deployer; on all SSO settings, the
+  // open agent/bridge discovery routes on the shell go on as nobody (gate/core.ts).
+  const allowedOpen = (r: (typeof all)[number]) => r.at == "the shell" && shellOpen(r.method, r.path, !!cloud && !access);
+  const accessPrefix = access ? `https://${run.access!.team}.cloudflareaccess.com/` : "";
+  for (let i = 0; i < all.length; i += 16)
+    await Promise.all(
+      all.slice(i, i + 16).map(async (r) => {
+        const a = await probe(r.method, r.url);
+        statuses.set(a.status, (statuses.get(a.status) ?? 0) + 1);
+        const byAccess = access && r.at == "the shell" && a.status == 302 && a.location.startsWith(accessPrefix);
+        if (access && r.at == "the shell" && !byAccess && (!a.erga || allowedOpen(r))) pastAccess.push(r.path);
+        const wentToErga = a.erga && !byAccess;
+        if (allowedOpen(r) ? !wentToErga : wentToErga || !a.status) reached.push(`${a.status} ${r.method} ${r.path} on ${r.at}`);
+      })
+    );
+  report.add(
+    "With no proof, Access or the gate answers each of Erga's routes, on the shell and on a document's host: nothing reaches Erga except the open discovery routes",
+    all.length > 100 && !reached.length,
+    `${all.length} requests; ${[...statuses].map(([s, n]) => `${n} x ${s}`).join(", ")}${reached.length ? `; unexpected: ${reached.slice(0, 8).join(", ")}` : ""}`
+  );
+  if (access) {
+    const openAt = (path: string) => ACCESS_OPEN.some((o) => path == o || path.startsWith(`${o}/`));
+    const shellPaths = [...new Set(all.filter((r) => r.at == "the shell").map((r) => r.path))];
+    const past = [...new Set(pastAccess)].sort();
+    const want = shellPaths.filter(openAt).sort();
+    report.add(
+      "Access lets through with no proof exactly the paths in ACCESS_OPEN (vouch, agents' metadata/token/device, MCP, llms.txt, bridge)",
+      past.join() == want.join(),
+      past.join() == want.join()
+        ? `${past.length} of ${shellPaths.length} paths pass Access: ${past.join(", ")}`
+        : `passed: ${past.join(", ")}; expected: ${want.join(", ")}`
+    );
+  }
+  if (otherSite(run)) {
+    // Two of the gate's own addresses that need a member cookie: with none, each answers 401, and says nothing more.
+    const vouch = await ask(`${shell}/_edge/vouch`);
+    const out = await ask(`https://${acceptHost(run)}/_edge/sign-out`, { dest: "iframe" });
+    report.add(
+      "The vouch and sign-out's frame on the accept host need a member cookie: with none, each answers 401",
+      vouch.status == 401 && out.status == 401 && !out.set.length && !ergas(vouch) && !ergas(out),
+      `${vouch.status} and ${out.status}`
+    );
+  }
+  const control = await probe("GET", `${shell}/api/health`, { cookie: cookiesFor(ada, run.shell) });
+  report.add(
+    "(The control: with ada's proof, the same kind of request reaches Erga)",
+    control.erga && control.status == 200,
+    String(control.status)
+  );
   // The caller's header and the gate's key, from outside: with the real key too, they change nothing.
   const now = Date.now();
   const forged = {
@@ -413,11 +510,22 @@ export async function ergaChecks(run: Run, report: Report): Promise<void> {
   const asBob = await whoami(bob, forged);
   report.add(
     "A forged x-erga-caller (ada) and x-erga-front (the real key, where a gate is in front) change nothing: nobody stays nobody, and bob stays bob",
-    nobody.status == 401 && !ergas(nobody) && loginOf(asBob) == "bob",
-    `with no proof: ${nobody.status} from ${ergas(nobody) ? "Erga" : "the gate"}; with bob's cookies: ${loginOf(asBob)}`
+    (access ? toAccess(run, nobody) : nobody.status == 401 && !ergas(nobody)) && loginOf(asBob) == "bob",
+    `with no proof: ${nobody.status} ${access ? (nobody.headers.get("location") ?? "").slice(0, 50) : `from ${ergas(nobody) ? "Erga" : "the gate"}`}; with bob's cookies: ${loginOf(asBob)}`
   );
 
   await agentChecks(run, report, ada);
+
+  if (access) {
+    // Sign out as bob (Trap: signing ada out here can interfere with her browser sign-in seconds later on Access).
+    const left = await ask(`${shell}/cdn-cgi/access/logout`, { jar: bob, dest: "document" });
+    const then = await whoami(bob);
+    report.add(
+      "Access's own sign-out (/cdn-cgi/access/logout) ends bob's sign-in: the shell then goes to the team's sign-in",
+      toAccess(run, then),
+      `sign-out: ${left.status}; request after: ${then.status} ${(then.headers.get("location") ?? "").slice(0, 50)}`
+    );
+  }
 }
 
 /**

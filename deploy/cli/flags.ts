@@ -36,7 +36,7 @@ export const TAKES: Record<string, { flags?: string[]; options?: string[]; many?
     options: ["--repo", "--branch", "--upstream", "--upstream-repo", "--auto-deploy"],
     words: 1,
   },
-  verify: { flags: ["--keep", "--yes"], options: ["--browsers", "--origin"], words: Infinity },
+  verify: { flags: ["--keep", "--yes"], options: ["--browsers"], words: Infinity },
   feedback: { flags: ["--no-open"], words: 1 },
   help: {},
 };

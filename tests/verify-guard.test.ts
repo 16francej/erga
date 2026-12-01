@@ -7,7 +7,9 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { apiOf, guarded } from "../dev/verify/dedicated";
+import { Cloudflare, DeployError } from "../deploy/deployer/cloudflare-api";
+import { localOf } from "../dev/verify/config";
+import { cloudflareHeld, guarded, LATER } from "../dev/verify/dedicated";
 import { onlyHereTemplate, restrict } from "../dev/verify/only-here";
 import { passes } from "../dev/verify/run";
 import { type AwsScope, apiProblem, awsProblem, awsStrangers, type Scope, workerProblem } from "../dev/verify/safe";
@@ -184,12 +186,12 @@ test("the rule is asked before each call, and a refused call is not sent", async
   let tokens = 0;
   const s = scope({ databases: {} });
   const send = guarded(s, () => `token-${++tokens}`, inner);
-  const api = apiOf(send);
+  const cf = new Cloudflare(LATER, send);
   // A call that the rule lets through goes out with the token of that moment.
-  expect((await api("GET", `${ACC}/workers/scripts`)).status).toBe(200);
+  expect(await cf.call<unknown[]>("GET", `${ACC}/workers/scripts`, "list Workers")).toEqual([]);
   expect(sent).toEqual([{ method: "GET", url: `https://api.cloudflare.com/client/v4${ACC}/workers/scripts`, auth: "Bearer token-1" }]);
   // A database's ID: the account says its name first, and the call goes out only for the suite's own.
-  expect((await api("POST", `${ACC}/d1/database/${DB}/query`, { sql: "SELECT 1" })).status).toBe(200);
+  expect(await cf.call<unknown[]>("POST", `${ACC}/d1/database/${DB}/query`, "query D1", { sql: "SELECT 1" })).toEqual([]);
   expect(sent.map((x) => `${x.method} ${x.url.split("/").slice(-2).join("/")}`)).toEqual([
     "GET workers/scripts",
     `GET database/${DB}`,
@@ -197,7 +199,7 @@ test("the rule is asked before each call, and a refused call is not sent", async
   ]);
   expect(s.databases).toEqual({ [DB]: "erga-verify-2" });
   sent.length = 0;
-  expect((await api("DELETE", `${ACC}/d1/database/${OTHER_DB}`)).status).toBe(0);
+  await expect(cf.call("DELETE", `${ACC}/d1/database/${OTHER_DB}`, "delete D1")).rejects.toThrow(DeployError);
   expect(sent.map((x) => x.method)).toEqual(["GET"]);
   // A refused call throws, and nothing goes out: another Worker, a Worker's upload that binds another's database, another site.
   sent.length = 0;
@@ -219,11 +221,34 @@ test("the rule is asked before each call, and a refused call is not sent", async
   expect(sent.at(-1)?.auth).toBe("Bearer upload-jwt");
 });
 
+test("cloudflareHeld reads account state through the shared Cloudflare client (including 404 team and errors)", async () => {
+  const local = localOf(JSON.stringify({ cloudflare: { ...CF, team: "verify" } }), []);
+  const mk = (orgStatus: number, orgResult: unknown) =>
+    new Cloudflare("t", async (input) => {
+      const path = new URL(String(input)).pathname.replace(/^\/client\/v4/, "");
+      if (path == "/accounts") return Response.json({ success: true, result: [{ id: CF.account }] });
+      if (path == "/zones") return Response.json({ success: true, result: [] });
+      if (path == `${ACC}/access/organizations`)
+        return Response.json({ success: orgStatus == 200, result: orgResult, errors: [] }, { status: orgStatus });
+      if (path == `${ACC}/r2/buckets`) return Response.json({ success: true, result: { buckets: [{ name: "erga-verify-2-files" }] } });
+      if (path == `${ACC}/workers/scripts`) return Response.json({ success: true, result: [{ id: "erga-verify-2" }] });
+      return Response.json({ success: true, result: [] });
+    });
+  const ok = await cloudflareHeld(local, mk(200, { auth_domain: "verify.cloudflareaccess.com" }));
+  expect(ok.accounts).toEqual([CF.account]);
+  expect(ok.team).toBe("verify");
+  expect(ok.workers).toEqual(["erga-verify-2"]);
+  expect(ok.buckets).toEqual(["erga-verify-2-files"]);
+  // 404 on organizations means no Zero Trust team is configured (""); 403 means unreadable (null).
+  expect((await cloudflareHeld(local, mk(404, null))).team).toBe("");
+  expect((await cloudflareHeld(local, mk(403, null))).team).toBeNull();
+});
+
 test("wrangler deploys only a Worker of the suite's, at a run's hosts, bound to the suite's own", () => {
   const c = { shell: CF.shell, content: CF.content };
   const config = {
-    name: "erga-verify-stub-2",
-    main: "dev/verify/stub.ts",
+    name: "erga-verify-idp-2",
+    main: "dev/verify/idp.ts",
     compatibility_date: "2026-01-01",
     workers_dev: false,
     services: [{ binding: "ERGA", service: "erga-verify-2" }],

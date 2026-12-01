@@ -19,9 +19,8 @@
 // to Erga, with its own cookies.
 
 import { ACCESS_OPEN } from "../../gate/core.ts";
-import { account } from "./erga.ts";
-import { type Answer, ask, type Jar } from "./http.ts";
-import { CLIENT, local, type Run, type Setting } from "./run.ts";
+import { account } from "./dedicated.ts";
+import { type Answer, ask, CLIENT, type Jar, local, type Run, type Setting } from "./run.ts";
 import { mine } from "./safe.ts";
 
 const nameOf = (s: Setting) => mine(`erga-verify-${s.n}`);

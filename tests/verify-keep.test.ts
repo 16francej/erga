@@ -11,9 +11,9 @@ import type { Change } from "../deploy/aws/stack";
 import { type VerifyFacts, verifyHtml, verifySide } from "../deploy/cli/verify-view";
 import type { Release } from "../deploy/deployer/release-format";
 import { readKept, writeKept } from "../dev/verify/cli";
-import { issuerPart, workerParts } from "../dev/verify/cloudflare";
+import { issuerPart } from "../dev/verify/cloudflare";
 import type { Id, Prereq } from "../dev/verify/prereqs";
-import type { Run } from "../dev/verify/run";
+import { cookiesFor, routes, ssoSetting } from "../dev/verify/run";
 import {
   commandOf,
   headline,
@@ -95,7 +95,7 @@ test("a part's hash is of its build's output: the same code gives the same hash"
   const idp = await bundleHash("dev/verify/idp.ts");
   expect(idp).toMatch(/^[0-9a-f]{64}$/);
   expect(await bundleHash("dev/verify/idp.ts")).toBe(idp);
-  expect(await bundleHash("dev/verify/stub.ts")).not.toBe(idp);
+  expect(await bundleHash("dev/verify/update.ts")).not.toBe(idp);
   // The issuer's part: its code, where it sends a person back to, and the run's client secret and password.
   const run = { idp: { url: "", secret: "s", password: "p" } };
   const s = { n: 2 } as Parameters<typeof issuerPart>[0];
@@ -104,39 +104,33 @@ test("a part's hash is of its build's output: the same code gives the same hash"
   expect(await issuerPart(s, run, "https://team.example/callback").hash()).not.toBe(hash);
   expect(await issuerPart(s, { idp: { ...run.idp, password: "q" } }, "https://s2.example/_edge/callback").hash()).not.toBe(hash);
 
-  // A setting's Workers: the stub, with the gate inside it; with a real Erga as the origin, none here (the Erga is a
-  // part of its own: its release).
-  const cf = (more: Partial<Run> = {}): Run => ({
-    n: 2,
-    name: "cf-sso",
-    where: "cloudflare",
-    who: "sso",
-    shell: "s2.verify-shell.example",
-    content: "c2.verify-pages.example",
-    key: "edge",
-    parts: {},
-    idp: { url: "https://erga-verify-idp-2.example.workers.dev", secret: "s", password: "p" },
-    ...more,
+  // ssoSetting for each mode: OAuth has none, OIDC names the issuer, Access names team + aud.
+  expect(ssoSetting({ who: "oauth", idp: { url: "", secret: "", password: "" } })).toBeNull();
+  expect(JSON.parse(ssoSetting({ who: "sso", idp: { url: "https://idp.example", secret: "s", password: "p" } })!)).toMatchObject({
+    oidc: { issuer: "https://idp.example", authorize: "https://idp.example/authorize", token: "https://idp.example/token" },
   });
-  const erga = (hosts: string[]) => ({
-    database: "d",
-    version: "v",
-    session: "s",
-    factory: "f",
-    docs: hosts.map((host, i) => ({ id: `d${i}`, address: `/ada/d${i}`, host })),
-  });
-  const hashes = async (r: Run) => Object.fromEntries(await Promise.all(workerParts(r).map(async (p) => [p.name, await p.hash()])));
-  expect(Object.keys(await hashes(cf()))).toEqual(["stub"]);
-  expect(Object.keys(await hashes(cf({ who: "oauth" })))).toEqual(["stub"]);
-  expect(Object.keys(await hashes(cf({ erga: erga([]) })))).toEqual([]);
-  const before = await hashes(cf());
-  expect(await hashes(cf())).toEqual(before);
-  // A new edge key is a new secret of the stub; a new issuer's address is a setting of the gate inside it; so is who
-  // signs people in (anyone, or behind Access).
-  expect((await hashes(cf({ key: "another" }))).stub).not.toBe(before.stub);
-  expect((await hashes(cf({ idp: { url: "https://other.example.workers.dev", secret: "s", password: "p" } }))).stub).not.toBe(before.stub);
-  expect((await hashes(cf({ who: "oauth" }))).stub).not.toBe(before.stub);
-  expect((await hashes(cf({ who: "access", access: { team: "t", aud: "a".repeat(64) } }))).stub).not.toBe(before.stub);
+  expect(
+    JSON.parse(
+      ssoSetting({
+        who: "access",
+        access: { team: "t", aud: "a".repeat(64) },
+        idp: { url: "https://idp.example", secret: "s", password: "p" },
+      })!
+    )
+  ).toEqual({ access: { team: "t", aud: "a".repeat(64) } });
+
+  // Cookie jar matching (=host and .domain) and route discovery.
+  const jar = new Map([
+    ["=s4.verify.example", new Map([["__Host-member", "m1"]])],
+    [".verify.example", new Map([["CF_Authorization", "jwt1"]])],
+    ["=other.example", new Map([["x", "y"]])],
+  ]);
+  expect(cookiesFor(jar, "s4.verify.example")).toBe("__Host-member=m1; CF_Authorization=jwt1");
+  expect(cookiesFor(jar, "other.example")).toBe("x=y");
+  const allRoutes = routes();
+  expect(allRoutes.length).toBeGreaterThan(80);
+  expect(allRoutes.some((r) => r.method == "POST" && r.path == "/mcp")).toBe(true);
+  expect(allRoutes.some((r) => r.method == "GET" && r.path == "/api/health")).toBe(true);
 
   const bytes = (text: string) => new TextEncoder().encode(text);
   const release = (more: Partial<Release> = {}): Release => ({
@@ -361,7 +355,7 @@ test("each command of bun erga verify, from its words: run, --keep, update, remo
   expect(at("2", { open: ["wrangler"] })).toContain(
     "fail: Setting 2 (Cloudflare, SSO, content on another site) can't run. It is blocked by: the wrangler"
   );
-  expect(at("all", { open: ["wrangler"] })).toBe("run 6 celld deploys (5 out)");
+  expect(at("all", { open: ["wrangler"] })).toBe("run 1 6 celld deploys (4 out)");
   expect(at("all", { open: ["config"] })).toBe("fail: No setting is ready. | bun erga verify");
   // What an earlier run left of the setting stops its next run.
   expect(at("2 3", { left: [worker] })).toBe(

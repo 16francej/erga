@@ -5,7 +5,7 @@
 //   bun erga verify <unit>... | all      for each unit: deploy, check, remove (always, also after a failure), and its
 //                                        record. First it checks the prerequisites again, says what the run costs, and
 //                                        asks (--yes: no question). all: each unit that is ready
-//       --browsers chromium,firefox,webkit,safari     --origin stub|erga (bun dev/verify.ts)
+//       --browsers chromium,firefox,webkit,safari   (bun dev/verify.ts)
 //       --keep                           deploy and check, with no remove: the unit stays in the accounts, kept
 //                                        (suite.ts), until `remove`. A deploy that fails is removed
 //   bun erga verify update <unit>|all    on a kept unit (all: each kept one): deploys this checkout's code again, only
@@ -27,6 +27,7 @@ import { join } from "node:path";
 import { ergaDir, readConfig } from "../../deploy/cli/config.ts";
 import { takeLock } from "../../deploy/cli/jobs.ts";
 import { alive, ownStart } from "../../deploy/cli/pid.ts";
+import { DeployError } from "../../deploy/deployer/cloudflare-api.ts";
 import { fail, ROOT, say, sh } from "../../deploy/root.ts";
 import { timeAgo } from "../../shared/time.ts";
 import { guardAws } from "./aws-guard.ts";
@@ -122,12 +123,15 @@ async function leftovers(p: Awaited<ReturnType<typeof probe>>, local: Local): Pr
   const unread: string[] = [];
   const add = (kind: string, names: string[]) =>
     left.push(...names.filter((n) => n.startsWith("erga-verify")).map((name) => ({ kind, name, unit: unitOfName(name) })));
-  if (p.api) {
+  if (p.cf) {
     const acc = `/accounts/${local.cloudflare.account}`;
     const list = async (kind: string, path: string, names: (result: unknown) => string[]) => {
-      const r = await p.api!("GET", `${acc}${path}`);
-      if (r.status == 200) add(kind, names(r.result));
-      else unread.push(`Cloudflare did not list its ${kind}s (HTTP ${r.status}).`);
+      try {
+        add(kind, names(await p.cf!.call("GET", `${acc}${path}`, `list the ${kind}s`)));
+      } catch (e) {
+        const status = e instanceof DeployError ? e.status : 0;
+        unread.push(`Cloudflare did not list its ${kind}s (HTTP ${status}).`);
+      }
     };
     await Promise.all([
       list("Worker", "/workers/scripts", (r) => ((r ?? []) as { id: string }[]).map((s) => s.id)),
@@ -227,15 +231,11 @@ function print(dir: string, state: State, runs: RunRecord[], kept: KeptUnits, no
 }
 
 /** One step of a unit, in a process of its own: its output goes to the terminal and to the log. Its exit code. */
-async function step(
-  u: Unit,
-  name: StepName,
-  o: { env: Record<string, string>; log: string; browsers: string[]; origin?: string }
-): Promise<number> {
+async function step(u: Unit, name: StepName, o: { env: Record<string, string>; log: string; browsers: string[] }): Promise<number> {
   const cmd =
     u.id == "celld" || u.id == "deploys"
       ? [`dev/verify/${u.id}.ts`, name]
-      : ["dev/verify.ts", u.id, name, "--browsers", o.browsers.join(","), ...(o.origin ? ["--origin", o.origin] : [])];
+      : ["dev/verify.ts", u.id, name, "--browsers", o.browsers.join(",")];
   const line = `\n--- ${name}: bun ${cmd.join(" ")}\n`;
   process.stdout.write(line);
   appendFileSync(o.log, line);
@@ -269,7 +269,6 @@ async function run(
     hosts: string[];
     env: Record<string, string>;
     browsers: string[];
-    origin?: string;
     command: string;
     stop: () => boolean;
   }
@@ -326,13 +325,12 @@ export async function verifyMain(args: string[]) {
   const awsOf = readLocal(dir, instanceHosts(readConfig(dir))).aws;
   if (awsOf.profile) await guardAws(awsOf.profile, [awsOf.shell, awsOf.content]);
   // The options that the command line gave: one that does nothing with the command stops it (suite.ts, commandOf).
-  const options = ["--browsers", "--origin", "--yes"].filter((f) => args.includes(f));
+  const options = ["--browsers", "--yes"].filter((f) => args.includes(f));
   const opt = (f: string) => {
     const i = args.indexOf(f);
     return i < 0 ? undefined : args.splice(i, 2)[1];
   };
   const browsers = (opt("--browsers") ?? "chromium,firefox,webkit").split(",").filter(Boolean);
-  const origin = opt("--origin");
   const yes = args.includes("--yes");
   const words = args.filter((a) => !a.startsWith("--"));
   const unknown = browsers.filter((b) => !BROWSERS.includes(b));
@@ -398,7 +396,7 @@ export async function verifyMain(args: string[]) {
     for (const u of cmd.targets) {
       if (stops) break;
       const hosts = hostsOf(u.id, local.cloudflare, local.aws);
-      const { record, result } = await run(dir, u, { mode: cmd.at, hosts, env, browsers, origin, command, stop: () => stops > 0 });
+      const { record, result } = await run(dir, u, { mode: cmd.at, hosts, env, browsers, command, stop: () => stops > 0 });
       const seconds = record.steps.reduce((n, s) => n + (s.seconds ?? 0), 0);
       const cells = tally(record.rows).map((t) => `${t.browser} ${t.pass}/${t.pass + t.fail}`);
       say(`\n${result == "passed" ? "PASS" : "FAIL"}  Setting ${u.id} (${u.title}): ${result} in ${took(seconds)}. ${cells.join(", ")}`);

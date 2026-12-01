@@ -16,9 +16,10 @@
 
 import { existsSync } from "node:fs";
 import { chromium, firefox, webkit } from "playwright-core";
+import { type Cloudflare, DeployError } from "../../deploy/deployer/cloudflare-api.ts";
 import { ROOT, sh } from "../../deploy/root.ts";
 import { dedicatedEnv, type Local, tokenPath } from "./config.ts";
-import { type Api, awsGuarded, awsHeld, cloudflare, cloudflareHeld, REGION, tokenNow } from "./dedicated.ts";
+import { awsGuarded, awsHeld, cloudflare, cloudflareHeld, REGION, tokenNow } from "./dedicated.ts";
 import { awsStrangers, cloudflareStrangers, type Held } from "./safe.ts";
 
 export type Id =
@@ -379,37 +380,50 @@ async function route53(l: Local): Promise<Facts["awsZones"]> {
 }
 
 /** The machine and the accounts, as they are now. `token`: why there is no Cloudflare token for the suite ("": there is one). */
-export async function probe(local: Local, token: string): Promise<{ facts: Facts; api: Api | null }> {
+export async function probe(local: Local, token: string): Promise<{ facts: Facts; cf: Cloudflare | null }> {
   // (The suite's rule is asked before each call: dedicated.ts, `cloudflare`.)
-  const api = !token && !local.problem ? ((await cloudflare().catch(() => null))?.api ?? null) : null;
+  const cf = !token && !local.problem ? ((await cloudflare().catch(() => null))?.cf ?? null) : null;
   const acc = `/accounts/${local.cloudflare.account}`;
   const zone = async (name: string): Promise<Zone | null> => {
-    const found = ((await api!("GET", `/zones?name=${name}`)).result ?? []) as {
-      id: string;
-      name: string;
-      status: string;
-      account: { id: string };
-    }[];
+    const found =
+      (await cf!
+        .call<{ id: string; name: string; status: string; account: { id: string } }[]>("GET", `/zones?name=${name}`, `read zone ${name}`)
+        .catch(() => null)) ?? [];
     const z = found.find((x) => x.name == name);
     if (!z) return null;
-    const ssl = (await api!("GET", `/zones/${z.id}/ssl/universal/settings`)).result as { enabled?: boolean } | null;
+    const ssl = await cf!
+      .call<{ enabled?: boolean }>("GET", `/zones/${z.id}/ssl/universal/settings`, `read SSL settings for ${name}`)
+      .catch(() => null);
     return { id: z.id, account: z.account.id, active: z.status == "active", ssl: ssl?.enabled ?? null, analytics: null };
   };
   const names = [local.cloudflare.shell, local.cloudflare.content].filter(Boolean);
   const awsSet = !!local.aws.profile;
   // (Each `aws` command below is asked of the suite's rule first: no command runs without it.)
   if (awsSet) awsGuarded();
-  const held = await cloudflareHeld(local, api);
+  const held = await cloudflareHeld(local, cf);
   // Only where the zones and the account are the suite's to use, and the settings name a team, is the token asked this.
-  const own = !!api && !!local.cloudflare.team && !cloudflareStrangers(local, held).length;
+  const own = !!cf && !!local.cloudflare.team && !cloudflareStrangers(local, held).length;
   const [zoneList, sites, subdomain, access, wrangler, aws, awsZones, automation] = await Promise.all([
-    Promise.all(names.map(async (n) => [n, api ? await zone(n) : null] as const)),
-    api ? api("GET", `${acc}/rum/site_info/list?per_page=200`) : null,
-    api ? api("GET", `${acc}/workers/subdomain`) : null,
-    // An empty request says it: 403 with no permission, 400 (no values) with it. It makes nothing.
-    own ? api!("POST", `${acc}/access/apps`, {}).then((r) => ([400, 422] as number[]).includes(r.status)) : null,
+    Promise.all(names.map(async (n) => [n, cf ? await zone(n) : null] as const)),
+    cf
+      ? cf
+          .call<{ auto_install?: boolean; ruleset?: { zone_tag?: string; enabled?: boolean } }[]>(
+            "GET",
+            `${acc}/rum/site_info/list?per_page=200`,
+            "read Web Analytics sites"
+          )
+          .catch(() => undefined)
+      : undefined,
+    cf ? cf.call<{ subdomain?: string }>("GET", `${acc}/workers/subdomain`, "read the workers.dev subdomain").catch(() => null) : null,
+    // An empty request says it: 403 with no permission, 400/422 (no values) with it. It makes nothing.
+    own
+      ? cf!.call("POST", `${acc}/access/apps`, "check Access permission", {}).then(
+          () => false,
+          (e) => e instanceof DeployError && (e.status == 400 || e.status == 422)
+          )
+      : null,
     (async () => {
-      if (!api) return "";
+      if (!cf) return "";
       const r = sh(["bunx", "wrangler", "whoami"], {
         cwd: ROOT,
         env: { ...process.env, ...dedicatedEnv(local), CLOUDFLARE_API_TOKEN: tokenNow() },
@@ -429,12 +443,9 @@ export async function probe(local: Local, token: string): Promise<{ facts: Facts
     process.platform == "darwin" ? safariAutomation() : "Safari runs only on a Mac.",
   ]);
   const zones: Record<string, Zone | null> = Object.fromEntries(zoneList);
-  if (sites?.status == 200)
+  if (sites !== undefined)
     for (const z of Object.values(zones))
-      if (z)
-        z.analytics = ((sites.result ?? []) as { auto_install?: boolean; ruleset?: { zone_tag?: string; enabled?: boolean } }[]).some(
-          (s) => s.ruleset?.zone_tag == z.id && s.auto_install === true && s.ruleset.enabled !== false
-        );
+      if (z) z.analytics = (sites ?? []).some((s) => s.ruleset?.zone_tag == z.id && s.auto_install === true && s.ruleset.enabled !== false);
   const installed = (path: () => string) => {
     try {
       return existsSync(path());
@@ -447,7 +458,7 @@ export async function probe(local: Local, token: string): Promise<{ facts: Facts
     token,
     wrangler,
     zones,
-    subdomain: (subdomain?.result as { subdomain?: string } | null)?.subdomain ?? null,
+    subdomain: subdomain?.subdomain ?? null,
     access,
     held: { cloudflare: held, aws: awsSet && !aws.why ? awsHeld(local) : { account: null, stacks: null } },
     aws,
@@ -464,5 +475,5 @@ export async function probe(local: Local, token: string): Promise<{ facts: Facts
     },
     system: sh(["sw_vers", "-productVersion"]).out,
   };
-  return { facts, api };
+  return { facts, cf };
 }

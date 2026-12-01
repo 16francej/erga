@@ -111,25 +111,6 @@ export function guarded(scope: Scope, token: () => string, inner: Fetch = fetch)
   };
 }
 
-/** Cloudflare's API as the suite reads it: the answer's status and its result. It never throws: 0 is no answer, or a call that the rule refused. */
-export type Api = (method: string, path: string, body?: unknown) => Promise<{ status: number; result: unknown }>;
-export const apiOf =
-  (send: Fetch): Api =>
-  async (method, path, body) => {
-    try {
-      const r = await send(`${API}${path}`, {
-        method,
-        headers: { authorization: `Bearer ${LATER}`, "content-type": "application/json" },
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(20_000),
-      });
-      const j = (await r.json().catch(() => null)) as { result?: unknown } | null;
-      return { status: r.status, result: j?.result ?? null };
-    } catch {
-      return { status: 0, result: null };
-    }
-  };
-
 /** What the suite's calls may name: the settings' account and its two test zones, whose IDs the account says. */
 export async function scopeOf(l: Local, send: (scope: Scope) => Fetch): Promise<Scope> {
   const c = l.cloudflare;
@@ -144,19 +125,22 @@ export async function scopeOf(l: Local, send: (scope: Scope) => Fetch): Promise<
     records: {},
     domains: {},
   };
-  const api = apiOf(send(scope));
+  const cf = new Cloudflare(LATER, send(scope));
   for (const name of [c.shell, c.content]) {
-    const found = ((await api("GET", `/zones?name=${name}`)).result ?? []) as { id: string; name: string; account: { id: string } }[];
+    const found =
+      (await cf
+        .call<{ id: string; name: string; account: { id: string } }[]>("GET", `/zones?name=${name}`, `read zone ${name}`)
+        .catch(() => null)) ?? [];
     const z = found.find((x) => x.name == name && x.account.id == c.account);
     if (z) scope.zones[z.id] = name;
   }
   return scope;
 }
 
-let reach: Promise<{ local: Local; scope: Scope; api: Api; cf: Cloudflare }> | null = null;
+let reach: Promise<{ local: Local; scope: Scope; cf: Cloudflare }> | null = null;
 /**
- * Cloudflare's API for this process, with the suite's rule before each call: `api` for the suite's own reads, and
- * `cf` for the deploy's code (deploy/pipeline/). It throws when the settings can't be used, or there is no token.
+ * Cloudflare's API for this process, with the suite's rule before each call: one `Cloudflare` client
+ * (deploy/deployer/cloudflare-api.ts) for both reads and deploys. Throws when the settings can't be used, or there is no token.
  */
 export const cloudflare = () =>
   (reach ??= (async () => {
@@ -165,11 +149,21 @@ export const cloudflare = () =>
     tokenNow();
     const scope = await scopeOf(local, (s) => guarded(s, tokenNow));
     const send = guarded(scope, tokenNow);
-    return { local, scope, api: apiOf(send), cf: new Cloudflare(LATER, send) };
+    return { local, scope, cf: new Cloudflare(LATER, send) };
   })());
 
+/**
+ * Cloudflare's API as the suite may use it, and the settings' account: the suite's rule is asked before each call
+ * (`cloudflare`), and the token is the suite's own (never printed): no other sign-in of this machine.
+ */
+export async function account() {
+  const { cf, local } = await cloudflare();
+  const id = local.cloudflare.account;
+  return { cf, id, acc: `/accounts/${id}` };
+}
+
 /** What the Cloudflare account holds, as the token sees it. A shared account: its two test zones only. */
-export async function cloudflareHeld(l: Local, api: Api | null): Promise<Held["cloudflare"]> {
+export async function cloudflareHeld(l: Local, cf: Cloudflare | null): Promise<Held["cloudflare"]> {
   const none: Held["cloudflare"] = {
     accounts: null,
     zones: {},
@@ -181,11 +175,11 @@ export async function cloudflareHeld(l: Local, api: Api | null): Promise<Held["c
     apps: null,
     providers: null,
   };
-  if (!api) return none;
+  if (!cf) return none;
   /** One page of a list, `most` long at most. Null: not read, or a full page (there may be more: not all was read). */
   const list = async <T>(path: string, most: number, at = (r: unknown) => r): Promise<T[] | null> => {
-    const r = await api("GET", path);
-    const rows = r.status == 200 ? at(r.result) : null;
+    const r = await cf.call("GET", path, "read the account").catch(() => undefined);
+    const rows = r !== undefined ? at(r) : null;
     return Array.isArray(rows) && rows.length < most ? (rows as T[]) : null;
   };
   const acc = `/accounts/${l.cloudflare.account}`;
@@ -214,10 +208,16 @@ export async function cloudflareHeld(l: Local, api: Api | null): Promise<Held["c
     Promise.all(names.map(async (n) => [n, await zone(n)] as const)),
   ]);
   const own = { ...none, accounts: accounts?.map((a) => a.id) ?? null, zones: Object.fromEntries(zones) };
-  const org = l.cloudflare.team || !l.cloudflare.shared ? await api("GET", `${acc}/access/organizations`) : { status: 0, result: null };
-  const domain = (org.result as { auth_domain?: string } | null)?.auth_domain;
   // (A 404: the account has no team.)
-  const team = org.status == 200 && domain ? domain.replace(/\.cloudflareaccess\.com$/, "") : org.status == 404 ? "" : null;
+  const team =
+    l.cloudflare.team || !l.cloudflare.shared
+      ? await cf
+          .call<{ auth_domain?: string }>("GET", `${acc}/access/organizations`, "read the Zero Trust team", undefined, { allow404: true })
+          .then(
+            (r) => (r ? (r.auth_domain ? r.auth_domain.replace(/\.cloudflareaccess\.com$/, "") : null) : ""),
+            () => null
+          )
+      : null;
   // A shared account: the rest of it is not the suite's, and is not read.
   if (l.cloudflare.shared) return { ...own, team };
   const [all, workers, databases, buckets, apps, providers] = await Promise.all([
@@ -307,7 +307,7 @@ export async function assertDedicated(o: { cloudflare: boolean; aws: boolean }):
   const problems: string[] = [];
   if (o.cloudflare) {
     const mine = await cloudflare().catch((e: Error) => e.message);
-    problems.push(...(typeof mine == "string" ? [mine] : cloudflareStrangers(local, await cloudflareHeld(local, mine.api))));
+    problems.push(...(typeof mine == "string" ? [mine] : cloudflareStrangers(local, await cloudflareHeld(local, mine.cf))));
   }
   if (o.aws)
     problems.push(

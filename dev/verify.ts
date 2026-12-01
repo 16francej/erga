@@ -1,22 +1,15 @@
 // Verifies the gate (gate/) end to end, on the real platforms:
-// `bun dev/verify.ts <setting> [step...] [--browsers a,b] [--origin stub]`.
-// It deploys the real gate of a setting with a test issuer whose people are scripted (dev/verify/idp.ts), in front of
-// one of two origins; runs the origin's checks; and removes what it made.
-//
-//   erga   a complete Erga of this checkout, with people and documents (dev/verify/erga.ts): requests as its people,
-//          and journeys in real browsers with the real editor (dev/verify/journeys.ts). The default with SSO on
-//          Cloudflare: the gate inside Erga's Worker, with the test issuer as the organization's sign-in
-//   stub   a small origin that stands in for Erga (dev/verify/stub.ts), with the gate inside it: the gate's own suite,
-//          with requests (dev/verify/http.ts) and in real browsers (dev/verify/browsers.ts). It keeps a log of what
-//          reached it, which Erga does not. `--origin stub`, and settings 1 and 4 (Access is in front of the stub: a
-//          real Erga behind Access is not in the suite)
+// `bun dev/verify.ts <setting> [step...] [--browsers a,b]`.
+// Every setting deploys a complete Erga of this checkout (with people and documents, dev/verify/erga.ts), runs
+// requests and real-browser editor journeys against it (dev/verify/journeys.ts, dev/verify/celld.ts), and removes
+// what it made. For SSO and Access settings, a scripted test issuer (dev/verify/idp.ts) stands in for the
+// organization's identity provider.
 //
 //   <setting>   the plan's number or name: 1 cf-oauth, 2 cf-sso, 3 cf-sso-same, 4 cf-access, 5 aws-sso, 6 aws-oauth
 //   step        deploy, check, remove; none: all three, in that order (remove also when a check fails).
 //               update: on a setting that a run kept (`bun erga verify <n> --keep`), deploys again only the code and
 //               the settings that changed, on the infrastructure that is there (verify/update.ts); then check
-//   --browsers  chromium,firefox,webkit,safari (the default: the first three; safari needs `safaridriver --enable`,
-//               and runs with the stub only)
+//   --browsers  chromium,firefox,webkit (the default: all three)
 //
 // The settings on AWS are a complete Erga on celld, as `bun erga setup` deploys an instance (dev/verify/aws.ts):
 // setting 5 with the gate in front on CloudFront (the checks and the journeys of the real Erga behind a gate), and
@@ -43,12 +36,10 @@
 
 import { writeFileSync } from "node:fs";
 import { allowHere, deployOnAws, loadAws, removeOnAws, runtimeRuns } from "./verify/aws.ts";
-import { browserChecks } from "./verify/browsers.ts";
-import { celld, machineChecks } from "./verify/celld.ts";
+import { celld, gateInsideChecks, machineChecks, oauthJourney, oauthSignOutChecks } from "./verify/celld.ts";
 import { answers, deployCloudflare, removeCloudflare, updateCloudflare } from "./verify/cloudflare.ts";
 import { useDedicated } from "./verify/dedicated.ts";
-import { ergaChecks, healthy, seed } from "./verify/erga.ts";
-import { httpChecks, signIn } from "./verify/http.ts";
+import { ergaChecks, GITHUB_CLIENT_CF, healthy, seed } from "./verify/erga.ts";
 import { journeys } from "./verify/journeys.ts";
 import {
   acceptHost,
@@ -61,6 +52,7 @@ import {
   type Setting,
   saveRun,
   settings,
+  signIn,
   warmHost,
 } from "./verify/run.ts";
 
@@ -76,12 +68,6 @@ const SETTINGS = settings();
 const setting = SETTINGS.find((s) => String(s.n) == args[0] || s.name == args[0]);
 if (!setting) {
   console.error(`Which setting? ${SETTINGS.map((s) => `${s.n} ${s.name}`).join(", ")}`);
-  process.exit(2);
-}
-const real = setting.where == "cloudflare" && setting.who == "sso";
-const origin = flag("--origin") ?? (real ? "erga" : "stub");
-if (setting.where == "cloudflare" && origin != "stub" && !(origin == "erga" && real)) {
-  console.error(`--origin ${origin}: stub, or erga in a setting with SSO on Cloudflare.`);
   process.exit(2);
 }
 const steps = args.length > 1 ? args.slice(1) : ["deploy", "check", "remove"];
@@ -160,10 +146,8 @@ try {
       } else if (step != "remove") throw new Error(`No step "${step}": deploy, update, check or remove.`);
     } else if (step == "deploy") {
       if (setting.where == "aws") await deployGated(setting);
-      else saveRun(await deployCloudflare(setting, origin as "stub" | "erga"));
-      console.log(
-        `Deployed setting ${setting.n} (${setting.name}), with ${setting.where == "aws" || origin == "erga" ? "a real Erga" : "the stub"}.`
-      );
+      else saveRun(await deployCloudflare(setting));
+      console.log(`Deployed setting ${setting.n} (${setting.name}).`);
     } else if (step == "update") {
       const did = setting.where == "aws" ? (await deployGated(setting, true), null) : await updateCloudflare(setting);
       console.log(`Updated setting ${setting.n} (${setting.name})${did ? `: ${did.join(", ") || "nothing changed"}` : ""}.`);
@@ -173,13 +157,23 @@ try {
       const report = new Report();
       if (run.where == "aws") await allowHere("5");
       const runs = run.where != "aws" || (await gatedChecks(run, report));
-      // (The run says which origin it deployed, not this command's --origin.)
-      if (run.erga) {
-        if (runs) await ergaChecks(run, report);
-        if (runs) await journeys(run, report, browsers);
-      } else {
-        await httpChecks(run, report);
-        await browserChecks(run, report, browsers);
+      if (runs) {
+        await ergaChecks(run, report);
+        if (run.who == "oauth") {
+          const root = `https://${run.shell}`;
+          await gateInsideChecks(report, {
+            root,
+            session: run.erga.session,
+            githubClient: GITHUB_CLIENT_CF,
+            seedDocs: false,
+          });
+          const address = run.erga.docs[0] ? `${root}${run.erga.docs[0].address}` : null;
+          for (const name of browsers)
+            await oauthJourney(report, name, name, { root, pages: run.content, session: run.erga.session, address });
+          await oauthSignOutChecks(report, { root, session: run.erga.session });
+        } else {
+          await journeys(run, report, browsers);
+        }
       }
       results(report.rows);
       failed = report.failed;

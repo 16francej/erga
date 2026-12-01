@@ -4,7 +4,7 @@
 // one folder deployed and kept (`--keep`) takes another folder's code (`bun erga verify update`).
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { ergaDir, readConfig } from "../../deploy/cli/config.ts";
 import { hostsOf, type Local, readLocal } from "./config.ts";
 import { hostProblem, under } from "./safe.ts";
@@ -71,11 +71,11 @@ export interface Run extends Setting {
   /** The address that the origin's Worker would have on workers.dev: it must not answer. */
   originAddress?: string;
   /**
-   * The real Erga behind the gate (erga.ts; none: the stub is the origin): its database's ID (Cloudflare's D1; "" on
-   * AWS), the release that runs (its name: update.ts, buildRelease; "": none yet), its SESSION_SECRET (it seals the
-   * first admin's link) and SECRETS_KEY, and the seeded documents, each with its address on the shell and its own host.
+   * The real Erga behind the gate (erga.ts): its database's ID (Cloudflare's D1; "" on AWS), the release that runs
+   * (its name: update.ts, buildRelease; "": none yet), its SESSION_SECRET (it seals the first admin's link) and
+   * SECRETS_KEY, and the seeded documents, each with its address on the shell and its own host.
    */
-  erga?: {
+  erga: {
     database: string;
     version: string;
     session: string;
@@ -86,10 +86,8 @@ export interface Run extends Setting {
   stack?: string;
 }
 
-/** The documents' hosts, and the host that takes the ticket. */
-export const docHost = (r: Setting, n: number) => `d${n}.${r.content}`;
+/** The host that takes the ticket, and the hidden frame that runs the hand-off early (server/identity/caller.ts). */
 export const acceptHost = (r: Setting) => `accept.${r.content}`;
-/** The host of the hidden frame that runs the hand-off early (server/identity/caller.ts, handOff): the real Erga's only. */
 export const warmHost = (r: Setting) => `warm.${r.content}`;
 export const otherSite = (r: Setting) => !`.${r.content}`.endsWith(`.${r.shell}`);
 export const CLIENT = "erga-verify";
@@ -127,6 +125,10 @@ export const loadRun = (n: number): Run | null => (existsSync(file(n)) ? JSON.pa
 export const dropRun = (n: number) => rmSync(file(n), { force: true });
 
 export const secret = (bytes = 32) => Buffer.from(crypto.getRandomValues(new Uint8Array(bytes))).toString("base64url");
+
+/** ada, as a provider vouches for her (OAuth settings): an admin's row, and the identity that her sign-in cookie names. */
+export const adaSql = (now = Date.now()) =>
+  `INSERT INTO users (login, name, role, created, last_seen) VALUES ('ada', 'Ada', 'admin', ${now}, ${now}) ON CONFLICT (login) DO NOTHING; INSERT INTO identities (provider, subject, login, handle, created, last_used) VALUES ('github', '1', 'ada', 'ada', ${now}, ${now}) ON CONFLICT (provider, subject) DO NOTHING`;
 
 /** A row of the report. `ok` null: not run. `browser` "": a check with requests only. */
 export interface Row {
@@ -171,4 +173,114 @@ export async function until(what: string, ready: () => Promise<boolean>, limit =
     if (Date.now() > end) throw new Error(`Timed out: ${what}`);
     await Bun.sleep(every);
   }
+}
+
+// ---------------------------------------------------------------- a client with a cookie jar
+
+/** Cookies by where they go: "=host" (that host only) or ".domain" (it and the hosts under it). */
+export type Jar = Map<string, Map<string, string>>;
+export interface Answer {
+  url: string;
+  status: number;
+  headers: Headers;
+  text: string;
+  /** Its Set-Cookie lines. */
+  set: string[];
+}
+
+export const cookiesFor = (jar: Jar, host: string) =>
+  [...jar]
+    .filter(([at]) => at == `=${host}` || (at[0] == "." && (host == at.slice(1) || host.endsWith(at))))
+    .flatMap(([, cookies]) => [...cookies].map(([k, v]) => `${k}=${v}`))
+    .join("; ");
+
+function keep(jar: Jar, host: string, line: string) {
+  const [pair, ...attrs] = line.split("; ");
+  const at = pair.indexOf("=");
+  const domain = attrs.find((a) => /^domain=/i.test(a))?.slice(7);
+  const key = domain ? `.${domain}` : `=${host}`;
+  if (!jar.has(key)) jar.set(key, new Map());
+  if (attrs.includes("Max-Age=0")) jar.get(key)!.delete(pair.slice(0, at));
+  else jar.get(key)!.set(pair.slice(0, at), pair.slice(at + 1));
+}
+
+export async function ask(
+  url: string,
+  o: { method?: string; headers?: Record<string, string>; body?: string; jar?: Jar; dest?: string } = {}
+): Promise<Answer> {
+  const host = new URL(url).hostname;
+  const headers: Record<string, string> = { ...o.headers };
+  if (o.dest) headers["sec-fetch-dest"] = o.dest;
+  const cookie = [headers.cookie, o.jar ? cookiesFor(o.jar, host) : ""].filter(Boolean).join("; ");
+  if (cookie) headers.cookie = cookie;
+  if (o.body != null && !headers["content-type"]) headers["content-type"] = "application/x-www-form-urlencoded";
+  const r = await fetch(url, { method: o.method ?? (o.body != null ? "POST" : "GET"), headers, body: o.body, redirect: "manual" });
+  const set = r.headers.getSetCookie();
+  if (o.jar) for (const line of set) keep(o.jar, host, line);
+  return { url, status: r.status, headers: r.headers, text: await r.text(), set };
+}
+
+/** Signs `who` in: the gate's sign-in, the issuer's form, the callback. The answers, in order. */
+export async function signIn(run: Run, who: string, jar: Jar, next = "/"): Promise<Answer[]> {
+  const start = await ask(`https://${run.shell}/_edge/sign-in?next=${encodeURIComponent(next)}`, { jar, dest: "document" });
+  const form = await ask(start.headers.get("location") ?? "", { body: new URLSearchParams({ who, pass: run.idp.password }).toString() });
+  const back = await ask(form.headers.get("location") ?? "", { jar, dest: "document" });
+  return [start, form, back];
+}
+
+// ---------------------------------------------------------------- Erga's routes
+
+/** The files that answer routes: the list that the audit's test has (not the dev server's own). */
+const routeFiles = (): string[] => {
+  const test = readFileSync(resolve(import.meta.dir, "../../tests/agent-actions.test.ts"), "utf8");
+  const list = /const ROUTE_FILES = \[([^\]]+)\]/.exec(test)?.[1] ?? "";
+  const files = [...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]).filter((f) => f != "cloudflare/dev.ts");
+  if (files.length < 5) throw new Error("tests/agent-actions.test.ts: the list of route files did not parse.");
+  return files;
+};
+
+/** The gate's own addresses, and some that no list has (a document's API, a document's files). */
+const MORE = [
+  ...[
+    "/_edge/sign-in",
+    "/_edge/callback",
+    "/_edge/vouch",
+    "/_edge/accept",
+    "/_edge/sign-out",
+    "/_edge/x",
+    "/oauth/token",
+    "/oauth/register",
+    "/oauth/authorize",
+  ].flatMap((path) => ["GET", "POST", "OPTIONS"].map((method) => ({ method, path }))),
+  ...[
+    "/",
+    "/.well-known/openid-configuration",
+    "/.well-known/oauth-protected-resource",
+    "/.well-known/oauth-protected-resource/mcp",
+    "/.well-known/oauth-authorization-server",
+    "/ada/untitled",
+    "/d/x1/api/start",
+    "/t/pass/",
+    "/t/pass/file.txt",
+  ].map((path) => ({
+    method: "GET",
+    path,
+  })),
+  { method: "POST", path: "/mcp" },
+  { method: "POST", path: "/oauth/register" },
+  { method: "WS", path: "/d/x1/api/room" },
+  { method: "WS", path: "/t/pass/room" },
+];
+
+/** Every route of Erga's lists (shared/routes.ts), read from the source: its method and an address that matches. */
+export function routes(): { method: string; path: string }[] {
+  const out = new Map<string, { method: string; path: string }>();
+  for (const file of routeFiles()) {
+    const src = readFileSync(resolve(import.meta.dir, "../..", file), "utf8");
+    const rows = [...src.matchAll(/\bmethod:\s*"(GET|POST|PUT|PATCH|DELETE|WS)",\s*path:\s*(["`])([^"`]+)\2/g)];
+    if (!rows.length) throw new Error(`${file}: no route's row parsed.`);
+    for (const m of rows) out.set(`${m[1]} ${m[3]}`, { method: m[1], path: m[3].replace(/<[^>]+>|:\w+/g, "x1") });
+  }
+  for (const r of MORE) out.set(`${r.method} ${r.path}`, r);
+  return [...out.values()];
 }

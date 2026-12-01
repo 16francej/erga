@@ -172,9 +172,9 @@ test("verify ignores no argument: the check takes none, and update and remove as
     at: "fail",
     why: "--yes goes with a run: update asks nothing. Leave it out. Nothing ran.",
   });
-  expect(cmd("remove all", false, "--origin")).toMatchObject({
+  expect(cmd("remove all", false, "--browsers")).toMatchObject({
     at: "fail",
-    why: "--origin goes with a run or an update: remove checks nothing. Leave it out. Nothing ran.",
+    why: "--browsers goes with a run or an update: remove checks nothing. Leave it out. Nothing ran.",
   });
 });
 

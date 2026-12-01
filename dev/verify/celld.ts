@@ -31,24 +31,20 @@ import { openEditor } from "../../e2e/helpers/editor";
 import type { Tab } from "../../e2e/helpers/fixtures";
 import { clickOn } from "../../e2e/helpers/press";
 import type { Server } from "../../e2e/helpers/server";
-import { seal, signInCookies } from "../../gate/core.ts";
+import { seal } from "../../gate/core.ts";
 import { webPort } from "../../gate/port.ts";
 import { edgeKey } from "../../server/identity/caller.ts";
 import { allowHere, answersOf, type AwsRun, type AwsUnit, deployOnAws, GITHUB_CLIENT, loadAws, removeOnAws } from "./aws.ts";
 import { answers } from "./cloudflare.ts";
 import { awsDeployChecks } from "./deploys-aws.ts";
 import { useDedicated } from "./dedicated.ts";
-import { agentChecks, ergas, tool } from "./erga.ts";
-import { type Answer, ask, type Jar } from "./http.ts";
+import { ADA, adaCookie, agentChecks, ergas, tool } from "./erga.ts";
+import { type Answer, ask, type Jar, local, Report, resultsFile, type Run as VerifyRun } from "./run.ts";
 import { recordChecks } from "./record.ts";
-import { local, Report, resultsFile, type Run as VerifyRun } from "./run.ts";
 
 /** This file's two units (see the top). */
 export type Unit = Exclude<AwsUnit, "5">;
 let unit: Unit = "celld";
-/** ada, as a provider vouches for her: the subject of her identity's row (aws.ts), and of her sign-in cookie. */
-const ADA = { p: "github", sub: "1", email: "", name: "Ada" };
-type Run = AwsRun;
 
 /** The deploy; `update`: on a deploy that a run kept, only what changed (aws.ts). */
 async function deploy(update = false) {
@@ -143,58 +139,56 @@ async function check(browsers: string[]) {
   );
   const address = at ? root + at.replace(/[?&]edit$/, "") : null;
   if (unit == "celld") {
-    await journey(report, "chromium", "", run, root, address);
+    await oauthJourney(report, "chromium", "", { root, pages: run.pages, session: run.session, address });
     // Last, on the same instance: the deploys from this machine, and from the deployer in the account (deploys-aws.ts).
     await awsDeployChecks(report, run).catch((e: Error) => report.add("The deploy scenarios on AWS ran to their end", false, e.message));
     return report;
   }
-  await gateInside(report, run, root);
+  await gateInsideChecks(report, { root, session: run.session, githubClient: GITHUB_CLIENT, seedDocs: true });
   for (const name of browsers) {
     if (!(name in TYPES)) throw new Error(`Setting 6 runs in chromium, firefox and webkit: no "${name}".`);
-    await journey(report, name, name, run, root, address);
+    await oauthJourney(report, name, name, { root, pages: run.pages, session: run.session, address });
   }
-  await signOutChecks(report, run, root);
+  await oauthSignOutChecks(report, { root, session: run.session });
   return report;
 }
 
 const TYPES: Record<string, BrowserType> = { chromium, firefox, webkit };
 
 /**
- * ada's sign-in cookie, as the gate inside the server makes it now (the first of a sign-in's cookies; see the top).
- * `ahead`: its time, ahead of this machine's clock: a sign-in after a sign-out must be later by the server's clock.
+ * One OAuth journey with the real editor, in one browser, as ada (shared by settings 1 and 6, and celld): the
+ * document opens, takes text typed with real keys, the room's socket connects, and a new tab shows the text. `label`:
+ * the rows' browser ("": the unit celld's one journey). Settings 1 and 6 go on: what the document's page may read and
+ * ask, and sign-out by the account menu.
  */
-export async function adaCookie(session: string, host: string, ahead = 0) {
-  const config = { key: await edgeKey(session), shell: host, content: "pages.invalid", https: true, open: true, idp: {}, oauth: true };
-  const [shell] = await signInCookies(Date.now() + ahead, config, webPort, ADA);
-  return { name: shell.slice(0, shell.indexOf("=")), value: shell.slice(shell.indexOf("=") + 1, shell.indexOf(";")) };
-}
-
-/**
- * One journey with the real editor, in one browser, as ada: the document opens, takes text typed with real keys, the
- * room's socket connects, and a new tab shows the text. `label`: the rows' browser ("": the unit celld's one journey).
- * Setting 6 goes on: what the document's page may read and ask, and sign-out by the account menu.
- */
-async function journey(report: Report, name: string, label: string, run: Run, root: string, address: string | null) {
+export async function oauthJourney(
+  report: Report,
+  name: string,
+  label: string,
+  o: { root: string; pages: string; session: string; address: string | null }
+) {
+  const { root, pages, session, address } = o;
   const add = (check: string, ok: boolean | null, note = "") => report.add(check, ok, note, label);
   const url = new URL(root);
   /** A document's page is on a host of its own, under the pages' domain. */
-  const onPages = (host: string) => host.endsWith(`.${run.pages}`);
+  const onPages = (host: string) => host.endsWith(`.${pages}`);
   const rows = [
     `The real editor opens the document (headless ${name})`,
     "Text typed with real keys shows on the page",
-    "The room's WebSocket connects through CloudFront and the VPC origin",
+    "The room's WebSocket connects",
     "The typed text is saved: the document shows it again in a new tab",
   ];
   if (!address) {
     for (const row of rows) add(row, null, "no document");
     return;
   }
+  if (!(name in TYPES)) throw new Error(`The journeys run in chromium, firefox and webkit: no "${name}".`);
   const browser = await TYPES[name].launch();
   try {
     if (label) add("The browser", true, `${name} ${browser.version()}`);
     const context = await browser.newContext({ viewport: { width: 1100, height: 800 } });
     // (After another browser's sign-out: a sign-in later than it.)
-    const cookie = await adaCookie(run.session, url.host, label ? 5000 : 0);
+    const cookie = await adaCookie(session, url.host, label ? 5000 : 0);
     await context.addCookies([{ ...cookie, domain: url.hostname, path: "/", secure: true, httpOnly: true, sameSite: "Lax" }]);
     /** Each socket a tab or its frames opened: where to, the frames each way, and how it ended. */
     const sockets: { to: string; got: number; sent: number; end: string }[] = [];
@@ -299,19 +293,20 @@ async function journey(report: Report, name: string, label: string, run: Run, ro
 }
 
 /**
- * Setting 6, with requests: the gate inside celld. Its own answers (the agents' metadata and token endpoint, its
- * sign-in's start), who Erga hears for each kind of proof, and an agent's whole way in (erga.ts, agentChecks).
+ * OAuth gate-inside checks with requests (shared by settings 1 and 6): the gate's own answers (agents' metadata and
+ * token endpoint, sign-in start to GitHub), who Erga hears for each kind of proof, and an agent's whole way in.
  */
-async function gateInside(report: Report, run: Run, root: string) {
+export async function gateInsideChecks(report: Report, o: { root: string; session: string; githubClient: string; seedDocs: boolean }) {
+  const { root, session, githubClient, seedDocs } = o;
   const host = new URL(root).host;
   const as = { shell: host } as VerifyRun;
-  const c = await adaCookie(run.session, host);
+  const c = await adaCookie(session, host);
   const ada: Jar = new Map([[`=${host}`, new Map([[c.name, c.value]])]]);
-  const whoami = (o: { jar?: Jar; headers?: Record<string, string> } = {}) =>
+  const whoami = (req: { jar?: Jar; headers?: Record<string, string> } = {}) =>
     ask(`${root}/api/tools/whoami`, {
-      jar: o.jar,
+      jar: req.jar,
       body: "{}",
-      headers: { "content-type": "application/json", origin: root, ...o.headers },
+      headers: { "content-type": "application/json", origin: root, ...req.headers },
     });
   const loginOf = (a: Answer) => {
     try {
@@ -330,7 +325,7 @@ async function gateInside(report: Report, run: Run, root: string) {
     ask(`${root}/_edge/none`),
   ]);
   report.add(
-    "The gate inside celld answers its own addresses: the agents' metadata, the token endpoint, and a 404 for any other of /_edge/",
+    "The gate inside answers its own addresses: the agents' metadata, the token endpoint, and a 404 for any other of /_edge/",
     [meta, tokenGet, tokenPost, none].every((a) => !ergas(a)) &&
       meta.status == 200 &&
       JSON.parse(meta.text).token_endpoint == `${root}/oauth/token` &&
@@ -346,7 +341,7 @@ async function gateInside(report: Report, run: Run, root: string) {
     "Sign-in starts at the gate: on to GitHub with the server's client, the gate's callback, a state and a PKCE challenge; the state cookie is __Host-, HttpOnly, Lax",
     start.status == 302 &&
       `${to.origin}${to.pathname}` == "https://github.com/login/oauth/authorize" &&
-      to.searchParams.get("client_id") == GITHUB_CLIENT &&
+      to.searchParams.get("client_id") == githubClient &&
       to.searchParams.get("redirect_uri") == `${root}/_edge/callback` &&
       to.searchParams.get("code_challenge_method") == "S256" &&
       to.searchParams.get("code_challenge")?.length == 43 &&
@@ -374,7 +369,7 @@ async function gateInside(report: Report, run: Run, root: string) {
     `no proof: ${nobody.status} from ${by(nobody)}; ada: ${loginOf(me)}, admin power: ${admin.adminPower}`
   );
   const now = Math.floor(Date.now() / 1000);
-  const key = await edgeKey(run.session);
+  const key = await edgeKey(session);
   const good = [...ada.get(`=${host}`)!][0];
   const person = { ...ADA, i: Date.now() };
   const flip = (v: string) => v.replace(/\.(.)/, (_m, ch) => `.${ch == "A" ? "B" : "A"}`);
@@ -403,22 +398,24 @@ async function gateInside(report: Report, run: Run, root: string) {
     `${both.status} from ${by(both)}`
   );
 
-  // --- an agent's whole way in, as against the real Erga behind a gate in front (three documents first: it lists them)
-  for (const n of [1, 2, 3])
-    await tool(as, ada, "documents", {
-      op: "create_document",
-      title: `Verify ${n}`,
-      files: {
-        "index.html": `<!doctype html><meta charset="utf-8"><title>Verify ${n}</title><body><h1>Verify ${n}</h1><p>The seed wrote this.</p>`,
-      },
-    });
+  // --- an agent's whole way in (three documents first when not already seeded: it lists them)
+  if (seedDocs)
+    for (const n of [1, 2, 3])
+      await tool(as, ada, "documents", {
+        op: "create_document",
+        title: `Verify ${n}`,
+        files: {
+          "index.html": `<!doctype html><meta charset="utf-8"><title>Verify ${n}</title><body><h1>Verify ${n}</h1><p>The seed wrote this.</p>`,
+        },
+      });
   await agentChecks(as, report, ada);
 }
 
-/** Setting 6, last: ada signs out with a request, and a copy of her cookie from before it names nobody. */
-async function signOutChecks(report: Report, run: Run, root: string) {
+/** OAuth sign-out with requests (shared by settings 1 and 6): ada signs out, and a copy of her cookie from before it names nobody. */
+export async function oauthSignOutChecks(report: Report, o: { root: string; session: string }) {
+  const { root, session } = o;
   const host = new URL(root).host;
-  const c = await adaCookie(run.session, host, 10_000);
+  const c = await adaCookie(session, host, 10_000);
   const cookie = `${c.name}=${c.value}`;
   const whoami = () =>
     ask(`${root}/api/tools/whoami`, { body: "{}", headers: { "content-type": "application/json", origin: root, cookie } });

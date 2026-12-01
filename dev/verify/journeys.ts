@@ -16,7 +16,7 @@
 //
 // Trap: Playwright's WebKit keeps no cookie that a frame on another site sets, so it can't end the hand-off (gate/core.ts
 // names the first browsers that can). Where the documents are on another site, such a browser's frame must show the
-// gate's page for it, each time, and ask nothing more: that is its pass (browsers.ts, UNSUPPORTED). The rows of an
+// gate's page for it, each time, and ask nothing more: that is its pass (UNSUPPORTED). The rows of an
 // open document are not its rows. Chromium and Firefox must open the document.
 // Trap: Firefox can still say a frame's last address (about:blank, a step of the hand-off) for a request of the
 // document that has just come. Such a request must at least be to a document's host.
@@ -26,12 +26,15 @@ import { openEditor } from "../../e2e/helpers/editor";
 import type { Tab } from "../../e2e/helpers/fixtures";
 import { clickOn } from "../../e2e/helpers/press";
 import type { Server } from "../../e2e/helpers/server";
-import { BEACON, UNSUPPORTED, UNSUPPORTED_SAYS } from "./browsers.ts";
 import { ergas, pageOf, person } from "./erga.ts";
-import { ask } from "./http.ts";
-import { otherSite, type Report, type Run, warmHost } from "./run.ts";
+import { ask, otherSite, type Report, type Run, warmHost } from "./run.ts";
 
 const TYPES: Record<string, BrowserType> = { chromium, firefox, webkit };
+/** Where Cloudflare's analytics script comes from. */
+const BEACON = "static.cloudflareinsights.com";
+/** The check that an unsupported browser passes, and the words of the gate's page for it (gate/core.ts, unsupported). */
+const UNSUPPORTED = "An unsupported browser sees a clear page in the document's frame, each time, and the frame asks nothing more";
+const UNSUPPORTED_SAYS = "This browser can't open documents on this server";
 
 /** Waits until `ready` gives a value (asked each 100 ms); null after `limit`. */
 async function wait<T>(ready: () => T | Promise<T>, limit: number): Promise<T | null> {
@@ -163,9 +166,10 @@ async function one(name: string, run: Run, report: Report, browser: Browser): Pr
   const t0 = Date.now();
   await signInAt(tab, run, "ada");
   const listed = await wait(async () => (await tab.innerText("body")).includes("Verify 1"), 10_000);
+  const formShown = new RegExp(`^tab 200 ${new URL(run.idp.url).host.replace(/\./g, "\\.")}/authorize$`);
   add(
     "Sign-in at the issuer's form, one time; Erga's list shows ada's documents",
-    count(/\/_edge\/callback$/) == 1 && !!listed,
+    count(formShown) == 1 && !!listed,
     seen.pages.join(" > ")
   );
   if (handOff) {
@@ -369,10 +373,17 @@ async function one(name: string, run: Run, report: Report, browser: Browser): Pr
     await tab.goto(`${shell}/documents`);
     await clickOn(tab, "[data-erga-account] button");
     await clickOn(tab, `.erga-account-menu a[href="/auth/logout"]`);
-    const asks = await wait(() => tab.url().startsWith(run.idp.url), 15_000);
+    const atSignIn = () =>
+      tab.url().startsWith(run.idp.url) || (!!run.access && new URL(tab.url()).host == `${run.access.team}.cloudflareaccess.com`);
+    if (run.access) {
+      // Behind Access, Erga's sign-out page runs /_edge/sign-out in a hidden frame and then navigates to /cdn-cgi/access/logout.
+      await wait(() => tab.url().includes("/cdn-cgi/access/logout") || atSignIn(), 15_000);
+      await tab.goto(`${shell}/documents`).catch(() => null);
+    }
+    const asks = await wait(() => atSignIn(), 15_000);
     const out = seen.pages.slice(mark).filter((p) => /logout|sign-out/.test(p));
     const kept = (await context.cookies())
-      .filter((c) => /^(__Host-erga|__Host-member|member)$/.test(c.name))
+      .filter((c) => /^(__Host-erga|__Host-member|member|CF_Authorization)$/.test(c.name))
       .map((c) => `${c.name} at ${c.domain}`);
     add(
       "Sign-out by the account menu: the gate ends its cookies, on the content's site too, and the shell asks for sign-in",
@@ -385,6 +396,8 @@ async function one(name: string, run: Run, report: Report, browser: Browser): Pr
       before.opened ? !after.opened : null,
       `before: ${before.steps.join(" > ")}; after: ${after.steps.join(" > ")}`
     );
+    // Behind Access there is no __Host-erga shell cookie: Access itself ends its session at /cdn-cgi/access/logout.
+    if (run.access) return;
     // The gate keeps no state: it takes the copy's signature for good until its end. Erga refuses it by its time (the
     // person signed out since). A request that is not a page gets the refusal only; a page gets a redirect to itself
     // that has the gate end the browser's cookies (server/identity/admit.ts, signedOut: CloudFront runs no response
