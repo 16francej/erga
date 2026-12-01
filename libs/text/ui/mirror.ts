@@ -12,7 +12,7 @@
 // kept whole, with its subtree, its state, and what the page's script did to it. Nodes of others in the page (an
 // extension's element, the editor's layers) are not bound, and stay where they are.
 
-import type { ChangeSet } from "@codemirror/state";
+import { ChangeSet } from "@codemirror/state";
 import * as M from "../../../shared/manuscript";
 
 /** Elements a change in which makes the page load again: the browser runs scripts / resolves base URLs only on load. */
@@ -143,6 +143,25 @@ export class Mirror {
   }
 
   /**
+   * Whether the tree is `want`, the parse of the source: each element, by its tag and its start. After a change went
+   * in place it is; if not, the page does not show the source (render.ts loads it again).
+   */
+  agrees(want: M.ElementNode): boolean {
+    const els = (n: M.ElementNode) => n.children.filter((c): c is M.ElementNode => c.kind == "element");
+    const same = (a: M.ElementNode, b: M.ElementNode): boolean => {
+      const x = els(a),
+        y = els(b);
+      return x.length == y.length && x.every((c, i) => c.tag == y[i].tag && c.from == y[i].from && same(c, y[i]));
+    };
+    return same(this.root, want);
+  }
+
+  /** Moves the tree's positions through a change that the page does not show (render.ts, follow). */
+  move(changes: ChangeSet): void {
+    mapTree(this.root, changes);
+  }
+
+  /**
    * Whether `changes` from `oldSrc` to `newSrc` can be reconciled in place without mutating the DOM or binding.
    */
   canReconcile(changes: ChangeSet, oldSrc: string, newSrc: string): boolean {
@@ -207,15 +226,28 @@ export class Mirror {
       at = c;
     }
     const live = t && (this.dom.get(t) as Element | undefined);
-    // Its attributes alone (a theme's class on the <body>, a to-do's style): set in place, those that changed.
+    // Its attributes alone (a theme's class on the <body>, a to-do's style): set in place, those that changed. Only
+    // while its tag is still one open tag: new text in the tag can end it and start elements of its own (an element
+    // put in before this one, as '<section| id="a">…</section>\n<section|>': wholeTags). Those are the region's.
     if (t && live?.isConnected && lo > t.from + t.tag.length && hi < t.openTo) {
-      const openTo = changes.mapPos(t.openTo, -1);
+      const from = changes.mapPos(t.from, 1),
+        openTo = changes.mapPos(t.openTo, -1);
+      const open = M.parseHtml(newSrc.slice(from, openTo)).children;
       const was = this.attrsOf(oldSrc.slice(t.from, t.openTo), t.tag),
-        now = this.attrsOf(newSrc.slice(changes.mapPos(t.from, 1), openTo), t.tag);
-      if (was && now) return { kind: "attrs", target: t, live, was, now };
+        now = this.attrsOf(newSrc.slice(from, openTo), t.tag);
+      if (was && now && open.length == 1 && open[0].kind == "element" && open[0].openTo == openTo - from)
+        return { kind: "attrs", target: t, live, was, now };
     }
-    // The text of a style or the title: set in place (a script's: the page loads again).
-    if (t && live?.isConnected && (t.tag == "style" || t.tag == "title") && t.openTo <= lo && hi <= t.closeFrom) {
+    // The text of a style or the title: set in place (a script's: the page loads again). Text that ends the element
+    // is more than its text.
+    if (
+      t &&
+      live?.isConnected &&
+      (t.tag == "style" || t.tag == "title") &&
+      t.openTo <= lo &&
+      hi <= t.closeFrom &&
+      !newSrc.slice(changes.mapPos(t.openTo, -1), changes.mapPos(t.closeFrom, 1)).toLowerCase().includes(`</${t.tag}`)
+    ) {
       return { kind: "text", target: t, live };
     }
     // The region: the deepest bound element in <body> or <head> whose content holds every change.
@@ -421,6 +453,41 @@ export class Mirror {
     if (n.nodeType == 3) return this.ownedText.has(n as Text);
     return n.nodeType == 1 && !(n as Element).localName.startsWith("erga-") && !(n as Element).hasAttribute("data-erga") && ours.has(n);
   }
+}
+
+/**
+ * A change as whole tags, where it can be one. A diff of two texts (document/model/merge.ts) can put new text into
+ * the open tag of the element after it ('<section| id="a">…</section>\n<section|>' for a section put in before
+ * another), or take text out up to there: the element after it would not be the same node (its start is touched),
+ * and would lose what the page's script did to it. The same change, before the tag, leaves that element whole.
+ */
+export function wholeTags(changes: ChangeSet, old: string): ChangeSet {
+  const out: { from: number; to: number; insert: string }[] = [];
+  let moved = false,
+    lo = 0;
+  changes.iterChanges((from, to, _fb, _tb, inserted) => {
+    let insert = inserted.toString();
+    // The open tag that an insertion or a deletion ends in, up to there (`head`). If the change's own text ends with
+    // it, the text at the change's end is the text before the change: the change is the same one, that much sooner.
+    const end = from == to ? from : insert ? -1 : to;
+    const tag = end < 0 ? -1 : old.lastIndexOf("<", end - 1);
+    const head = old.slice(tag, end),
+      k = head.length;
+    const sooner =
+      tag >= 0 &&
+      /^<[a-z]/i.test(old.slice(tag, tag + 2)) &&
+      !head.includes(">") &&
+      (from == to ? tag >= lo && insert.endsWith(head) : from < tag && from - k >= lo && old.slice(from - k, from) == head);
+    lo = to;
+    if (sooner) {
+      moved = true;
+      if (from == to) insert = head + insert.slice(0, -k);
+      from -= k;
+      to -= k;
+    }
+    out.push({ from, to, insert });
+  });
+  return moved ? ChangeSet.of(out, changes.length) : changes;
 }
 
 /** Every live element the mirror ever bound (a WeakSet: a node unbound by a change is still ours to remove). */

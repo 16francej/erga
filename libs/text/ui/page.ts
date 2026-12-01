@@ -34,6 +34,7 @@ import { mapMarks, paintMarks, playTyping, rangesIn, setPeers } from "./marks";
 import { applyChanges, changed, isStale, keepView, render, restoreView, teardown, topText, upToDate } from "./render";
 import { currentSelection, make, redo, takePageEdits, undo } from "./change";
 import { hasHistory } from "./history";
+import { wholeTags } from "./mirror";
 
 export class Page {
   readonly core: EditorCore;
@@ -179,6 +180,8 @@ export class Page {
   applyExternal(changes: ChangeSet, agent: TypingAgent | null = null): void {
     if (changes.empty) return;
     const ed = this.core;
+    // (A block put in before another stays apart from it: the other one is the element that it was.)
+    changes = wholeTags(changes, src(ed));
     const tr = ed.state.update({ changes, annotations: noHistory(), userEvent: "external" });
     const oldSrc = src(ed);
     const oldUnits = ed.units;
@@ -188,7 +191,7 @@ export class Page {
     mapMarks(ed, changes);
     // (Read first: a change that replaces the block with the caret takes the focus with it, and this puts it back.)
     const hadFocus = hasFocus(ed);
-    keepView(ed, () => applyChanges(ed, tr, oldUnits, oldSrc), changes);
+    keepView(ed, () => applyChanges(ed, tr, oldUnits, oldSrc, true), changes);
     if (hadFocus) syncDOMSelection(ed, true);
     changed(ed);
     notify(ed, { docChanged: true, selectionSet: false, rendered: false, changes, remote: true });

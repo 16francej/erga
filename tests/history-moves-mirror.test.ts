@@ -2,11 +2,11 @@
 // Mirror text-node ownership and planning (libs/text/ui/mirror.ts), and PageEditor reconcileEach + make() atomicity.
 
 import { describe, expect, test } from "bun:test";
-import { ChangeSet, EditorSelection, EditorState, Transaction } from "@codemirror/state";
+import { ChangeSet, EditorSelection, EditorState, Text, Transaction } from "@codemirror/state";
 import * as M from "../shared/manuscript";
 import { history, historyField, isolateHistory, redo, undo } from "../libs/text/ui/history";
 import { watchMoves } from "../libs/text/ui/moves";
-import { Mirror } from "../libs/text/ui/mirror";
+import { Mirror, wholeTags } from "../libs/text/ui/mirror";
 import { PageEditor } from "../libs/text/ui/editor";
 import { Page } from "../libs/text/ui/page";
 import { carrySrc, elOf, markUnit, src as coreSrc } from "../libs/text/ui/core";
@@ -638,6 +638,55 @@ describe("Mirror.wasOurs and canReconcile", () => {
   });
 });
 
+// Pete's manager added a section on disk before the last section of a page that Pete had open. The diff put the new
+// text into the last section's open tag, and the editor read it as a change of that section's attributes: the last
+// section had the new one's id, and the new one's content was nowhere.
+describe("a change from elsewhere that puts a block in before another of its kind", () => {
+  const OLD = '<html><body><details>More</details>\n<section><h2>Projects</h2><div id="plans-app"></div></section></body></html>';
+  const ADDED = '<section id="state"><h2>Current state</h2><ol><li>One</li></ol></section>\n';
+  const AT = OLD.indexOf("<section>");
+  const NEW = OLD.slice(0, AT) + ADDED + OLD.slice(AT);
+  /** As the diff gives it (document/model/merge.ts): the new text after "<section", ending with the next "<section". */
+  const SPLIT = ChangeSet.of({ from: AT + 8, insert: ADDED.slice(8) + "<section" }, OLD.length);
+  const outline = (el: FakeElement): string =>
+    `${el.localName}${el.getAttribute("id") ? `#${el.getAttribute("id")}` : ""}${el.children.length ? `(${el.children.map(outline).join(" ")})` : ""}`;
+  const WANT = "body(details section#state(h2 ol(li)) section(h2 div#plans-app))";
+
+  test("wholeTags reads it as the block before the tag; a deletion likewise; a change of attributes stays as it is", () => {
+    expect(SPLIT.apply(Text.of([OLD])).toString()).toBe(NEW);
+    const whole = wholeTags(SPLIT, OLD);
+    expect(whole.toJSON()).toEqual(ChangeSet.of({ from: AT, insert: ADDED }, OLD.length).toJSON());
+    // The same block taken out again, as the diff gives it: from after its "<section" to after the next one's.
+    const out = ChangeSet.of({ from: AT + 8, to: AT + 8 + ADDED.length }, NEW.length);
+    expect(out.apply(Text.of([NEW])).toString()).toBe(OLD);
+    expect(wholeTags(out, NEW).toJSON()).toEqual(ChangeSet.of({ from: AT, to: AT + ADDED.length }, NEW.length).toJSON());
+    // New text that starts in an attribute's value: '<p id="|new">New</p><p id="|old">'.
+    const P = '<p id="old">Old</p>';
+    const inValue = ChangeSet.of({ from: 7, insert: 'new">New</p><p id="' }, P.length);
+    expect(wholeTags(inValue, P).toJSON()).toEqual(ChangeSet.of({ from: 0, insert: '<p id="new">New</p>' }, P.length).toJSON());
+    const attr = ChangeSet.of({ from: AT + 8, insert: ' id="projects"' }, OLD.length);
+    expect(wholeTags(attr, OLD)).toBe(attr);
+  });
+
+  test("the binding alone, given the change as the diff has it, shows both blocks, and keeps what was in the one after", () => {
+    const doc = new FakeDocument(OLD);
+    const mirror = Mirror.bind(doc as unknown as Document, M.parseHtml(OLD), OLD)!;
+    const app = doc.body.children[1].children[1];
+    expect(mirror.reconcile(SPLIT, OLD, NEW, M.basicDecoder)).not.toBeNull();
+    expect(outline(doc.body)).toBe(WANT);
+    expect(doc.body.children[2].children[1]).toBe(app);
+    expect(mirror.agrees(M.parseHtml(NEW))).toBe(true);
+    // (A tree that is not the text's parse, as the binding had after it took this change for attributes, is told.)
+    expect(mirror.agrees(M.parseHtml(OLD))).toBe(false);
+    // A style's text that ends the style is more than its text.
+    const css = "<html><head><style>p { color: red; }</style></head><body><p>One</p></body></html>";
+    const m2 = Mirror.bind(new FakeDocument(css) as unknown as Document, M.parseHtml(css), css)!;
+    const at = css.indexOf("red");
+    const ends = ChangeSet.of({ from: at, insert: "blue; }</style><script>x</script><style>p { color: " }, css.length);
+    expect(m2.canReconcile(ends, css, ends.apply(Text.of([css])).toString())).toBe(false);
+  });
+});
+
 describe("PageEditor reconcileEach & make()", () => {
   function mountFake(html: string, fakeDoc: FakeDocument, Editor: typeof Page = PageEditor) {
     const updates: PageUpdate[] = [];
@@ -782,5 +831,45 @@ describe("PageEditor reconcileEach & make()", () => {
     expect(ed.undo()).toBe(true);
     expect(ed.state.doc.toString()).toBe('<html><body><div class="canvas"><p id="a">Uno</p></div></body></html>');
     expect(ed.undo()).toBe(false);
+  });
+
+  test("a block from elsewhere put in before another of its kind: the page shows both, and the one after is the element that it was", () => {
+    const src = "<html><body><p>Zero</p>\n<section><h2>Projects</h2></section></body></html>";
+    const doc = new FakeDocument(src);
+    (doc as unknown as { hasFocus(): boolean }).hasFocus = () => false;
+    const { ed } = mountFake(src, doc);
+    const projects = doc.body.children[1];
+    const at = src.indexOf("<section>") + 8;
+    ed.applyExternal(ChangeSet.of({ from: at, insert: ' id="state"><h2>Current state</h2></section>\n<section' }, src.length));
+    expect(ed.upToDate).toBe(true);
+    expect(doc.body.children.map((c) => `${c.localName}#${c.getAttribute("id")}:${c.textContent}`)).toEqual([
+      "p#null:Zero",
+      "section#state:Current state",
+      "section#null:Projects",
+    ]);
+    expect(doc.body.children[2]).toBe(projects);
+    expect(ed.core.units.map((u) => ed.state.sliceDoc(u.contentFrom, u.contentTo))).toEqual(["Zero", "Current state", "Projects"]);
+  });
+
+  // A key typed in a page that waited for an agent's turn to end went into the file as many characters before its
+  // place as the agent's change was long: the units stayed where the old text had them.
+  test("a page that lacks a change from elsewhere (a script) keeps its text blocks where their text is; a block whose text changed after it takes no key", () => {
+    const src = "<html><body><p>One</p><p>Two</p></body></html>";
+    const doc = new FakeDocument(src);
+    (doc as unknown as { hasFocus(): boolean }).hasFocus = () => false;
+    const { ed } = mountFake(src, doc);
+    const [one, two] = doc.body.children;
+    const texts = () => ed.core.units.map((u) => ed.state.sliceDoc(u.contentFrom, u.contentTo));
+    ed.applyExternal(ChangeSet.of({ from: src.indexOf("<p>"), insert: "<script>let x = 1;</script>" }, src.length));
+    expect([ed.upToDate, ed.stale]).toEqual([false, true]);
+    expect(texts()).toEqual(["One", "Two"]);
+    expect(ed.core.units.map((u) => elOf(ed.core, u))).toEqual([one, two] as unknown as Element[]);
+    const at = ed.state.doc.toString().indexOf("Two");
+    ed.applyExternal(ChangeSet.of({ from: at, to: at + 3, insert: "Three" }, ed.state.doc.length));
+    expect(texts()).toEqual(["One", "Three"]);
+    // The page still shows "Two" there: that block is no unit's element, and takes no key.
+    expect([two.textContent, two.classList.contains("erga-locked"), two.getAttribute("contenteditable")]).toEqual(["Two", true, "false"]);
+    expect(ed.core.units.map((u) => elOf(ed.core, u))).toEqual([one, undefined] as unknown as Element[]);
+    expect(one.classList.contains("erga-locked")).toBe(false);
   });
 });

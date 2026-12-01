@@ -38,6 +38,12 @@ const agree = (a: Editor, b: Editor, ok: (source: string) => boolean, what: stri
     async () => (show ? [(await a.source()).match(show)?.[0], (await b.source()).match(show)?.[0]] : null)
   ) as Promise<string>;
 
+/**
+ * What a body shows, as an expression for the page: each element (but the editor's own, and a drawing's inside) with
+ * its depth, its id and its own text.
+ */
+const SHOWN = `((body) => [...body.querySelectorAll("*")].filter((e) => { for (let p = e; p != body; p = p.parentElement) if (p.localName.startsWith("erga-") || p.hasAttribute("data-erga") || p.localName == "script" || (p != e && p.localName == "svg")) return false; return true; }).map((e) => { let d = 0; for (let p = e; p != body; p = p.parentElement) d++; return d + " " + e.localName + (e.id ? "#" + e.id : "") + " " + [...e.childNodes].filter((n) => n.nodeType == 3).map((n) => n.nodeValue).join("").replace(/\\s+/g, " ").trim(); }))`;
+
 const LONG = " This sentence makes the paragraph much longer, so that it wraps onto more lines than it did.".repeat(4);
 
 /** The top of the first text block whose text starts with `text`, as an expression for the page (null: no such block). */
@@ -277,6 +283,64 @@ journey("two people on one page", () => {
     ]);
     expect(await a.count(".erga-locked")).toBe(0);
     await until(async () => (await b.count("#steps li")) == 2 && (await b.count("#chart")) == 1, 5000, "the other page has the edits");
+  });
+
+  // Pete's manager added a section on disk (the bridge's file sync) before the last section of a page that Pete had
+  // open. His tab never showed it: the last section had the new one's id, and the new one's content was nowhere. The
+  // change came as text put into the next block's open tag ('<section| id="state">…</section>\n<section|>'), and the
+  // editor took it for a change of that block's attributes.
+  test("blocks added on disk before a block of their kind, at a block's start and many at once: both pages show what the file says, the block after is the element that it was, and the next key goes into the file", async () => {
+    const reading = await watchView(a, HEAT);
+    /** Writes the file with each `now` in place of its `was`; once a page's editor has that text, the page shows it. */
+    const put = async (edits: [was: string, now: string][]) => {
+      await until(async () => a.disk() == (await a.source()), 5000, "the file on disk has the room's text");
+      let text = a.disk();
+      for (const [was, now] of edits) {
+        expect(text).toContain(was);
+        text = text.replace(was, now);
+      }
+      a.write(text);
+      for (const ed of [a, b]) {
+        await until(
+          () => ed.frame<boolean>(`ergaFrame.page.state.doc.toString() == ${JSON.stringify(text)}`),
+          DISK_MS,
+          "the page's editor has the file"
+        );
+        const [page, file] = await ed.frame<[string[], string[]]>(
+          `[${SHOWN}(${F}.body), ${SHOWN}(new DOMParser().parseFromString(ergaFrame.page.state.doc.toString(), "text/html").body)]`
+        );
+        expect(page).toEqual(file);
+      }
+    };
+    // A block with an id before one of its kind with none, which the page's script works in: what Pete's manager added.
+    await a.frame(`(() => { ${F}.querySelector(".note").own = true; return true; })()`);
+    const NOTE = '<div class="note">';
+    await put([[NOTE, `<div id="state" class="note"><h2>Current state</h2><ol><li>One</li><li>Two</li></ol></div>\n    ${NOTE}`]]);
+    expect(await a.textOf("#state h2")).toBe("Current state");
+    expect(await a.frame<boolean>(`${F}.querySelectorAll(".note")[1].own === true`), "the block after is the element that it was").toBe(
+      true
+    );
+    // A block with no id before one with an id; a heading at the start of the page's <main>, before its heading; many
+    // blocks at once, as a paste makes them; and a word elsewhere.
+    const many = Array.from({ length: 40 }, (_, i) => `<p>Line ${i + 1}.</p>`).join("\n    ");
+    await put([
+      ["<main>\n    <h1", '<main>\n    <h1 id="top">Top</h1>\n    <h1'],
+      ['<p id="p7">', '<p>Before.</p>\n    <p id="p7">'],
+      ['<p id="p9">', `${many}\n    <ul><li>A</li><li>B</li></ul>\n    <table><tr><td>1</td><td>2</td></tr></table>\n    <p id="p9">`],
+      ["Section 4", "Section four"],
+    ]);
+    still(await reading(), false);
+    expect(await a.count(".erga-locked")).toBe(0);
+    // The page still edits: the next key goes where the caret is, in both pages and in the file.
+    await caretAtEnd(a, "#p20");
+    await a.type(" Typed.");
+    await agree(
+      a,
+      b,
+      (t) => / Typed\.<\/p>\s*<h2 id="s3">Section four/.test(t) && t.includes("<p>Line 40.</p>"),
+      "both pages hold the key and the blocks"
+    );
+    await expect.poll(() => a.disk(), { timeout: DISK_MS }).toContain(" Typed.</p>");
   });
 
   // Was a bug: after the other tab's indent, the page rendered the list again and the keys typed next were lost.

@@ -352,23 +352,63 @@ export function verify(ed: EditorCore, unit: M.Unit): boolean {
 
 /**
  * Shows a change on the page, in place if it can. A page that lacks a change already (unshown, stale: it loads again
- * soon, at the end of an agent's turn) has the tree and the units of an older text: a later change put into it went
- * to other places (a paragraph showed text from beside it). Nothing more goes into it: the page that loads again
- * shows every change.
+ * soon, at the end of an agent's turn) has the tree of an older text: a later change put into it went to other places
+ * (a paragraph showed text from beside it). Nothing more goes into it: the page that loads again shows every change.
+ * Its units follow the text meanwhile (follow). `remote`: the change is from elsewhere (page.ts, applyExternal).
  */
-export function applyChanges(ed: EditorCore, tr: { changes: ChangeSet }, oldUnits: M.Unit[], oldSrc: string): void {
+export function applyChanges(ed: EditorCore, tr: { changes: ChangeSet }, oldUnits: M.Unit[], oldSrc: string, remote = false): void {
   if (ed.headless && !ed.doc) {
     ed.units = analyze(ed, src(ed)).units;
     return;
   }
   if (!ed.doc || ed.rendering) return;
   const how =
-    !ed.unshown && !isStale(ed) && (reconcile(ed, tr.changes, oldUnits, oldSrc, src(ed)) || reconcileEach(ed, tr.changes, oldSrc));
+    !ed.unshown &&
+    !isStale(ed) &&
+    (reconcile(ed, tr.changes, oldUnits, oldSrc, src(ed)) || (!ed.rendering && reconcileEach(ed, tr.changes, oldSrc)));
   if (how) {
     ed.unshown = false;
     recheck(ed, tr.changes, how == "region");
-  } else ed.unshown = true;
+  } else {
+    ed.unshown = true;
+    // (A change that went into the page wrong, reconcile: the page loads again already, with the new text's units.)
+    if (ed.rendering) ed.units = analyze(ed, src(ed)).units;
+    else follow(ed, tr.changes, remote);
+  }
   showChecks(ed);
+}
+
+/**
+ * In a page that lacks a change (unshown), the units are still the source's: a text block that the change did not
+ * touch keeps its element, where its text is now, so the caret is read and a key is typed where they show. The other
+ * blocks are the new text's, with no element. After a change from elsewhere (`remote`) the page stays until an
+ * agent's turn ends: a block that the change touched shows text the source no longer has, and takes no key (locked).
+ * After the person's own change it loads again at once, and the keys typed meanwhile are held for the page that
+ * comes: the block with the caret stays as it is. (Before, the units stayed where the old text had them: a key typed
+ * in a page that waited for an agent's turn to end went into the source as many characters off as the agent's change
+ * was long.)
+ */
+function follow(ed: EditorCore, changes: ChangeSet, remote: boolean): void {
+  const ranges: [number, number][] = [];
+  changes.iterChangedRanges((fa, ta) => ranges.push([fa, ta]));
+  ed.mirror?.move(changes);
+  // The blocks that the change did not touch, by where they start now.
+  const was = ed.units,
+    kept = new Map<number, M.Unit>();
+  for (const u of was) if (!ranges.some(([fa, ta]) => fa < u.to && ta > u.from)) kept.set(changes.mapPos(u.from, 1), u);
+  ed.units = analyze(ed, src(ed)).units.map((f) => {
+    const u = kept.get(f.from);
+    if (!u || u.to - u.from != f.to - f.from || u.runs.length != f.runs.length) return f;
+    // The same block: its places in the new text, on the nodes that the page has.
+    f.runs.forEach((r, i) => (r.node = u.runs[i].node));
+    return Object.assign(u, f, { node: u.node });
+  });
+  if (!remote) return;
+  const now = new Set(ed.units);
+  for (const u of was) {
+    const el = now.has(u) ? null : elOf(ed, u);
+    if (el) lock(ed, u, el);
+  }
 }
 
 /** The checkboxes in the text, ticked as the file says: once someone clicks one, its attribute no longer shows. */
@@ -436,6 +476,13 @@ function reconcile(ed: EditorCore, changes: ChangeSet, oldUnits: M.Unit[], oldSr
   // The units in the element the change is in (or the unit that holds it), found by the old tree's shape.
   const e = mirror.reconcile(changes, oldSrc, html, ed.decoder);
   if (!e) return false;
+  // The binding's tree is now the new text's parse. If it is not, the change went into the page wrong: the page
+  // loads again from the text, at once, and takes no key meanwhile (it never stays a page that the text is not).
+  if (!mirror.agrees(M.parseHtml(html))) {
+    console.error("page editor: a change did not go into the page as its HTML has it; the page loads again");
+    requestReload(ed, "mismatch");
+    return false;
+  }
   let region = e;
   const isUnit = (a: M.ElementNode) => {
     const el = mirror.nodeOf(a);

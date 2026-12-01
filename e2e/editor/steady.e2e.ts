@@ -200,21 +200,21 @@ journey("a page with parts of its own: keys go where the caret is", () => {
     );
   });
 
-  // An agent added a tag to the page's head (a change that the page can't show in place: it loads again at the turn's
-  // end), then changed a paragraph, in the same turn. The second change went into the page by the places that the
+  // An agent added a script to the page's head (a change that the page can't show in place: it loads again at the
+  // turn's end), then changed a paragraph, in the same turn. The second change went into the page by the places that the
   // text had before the first: the paragraph showed text from beside it ('lass="lede">People with a role of their ').
-  test("an agent changes the page's head, then a paragraph, in one turn: the paragraph shows no other text; at the turn's end the page shows both, and edits", async ({
+  // And a key typed in the page meanwhile went into the file as many characters before its place as the script is
+  // long ('Z<p id="last">Last paragraph.').
+  test("an agent changes the page's head, then a paragraph, in one turn: the paragraph shows no other text, and keys typed meanwhile go where the caret is; the page then shows both, and edits", async ({
     tab,
   }) => {
     const WAS = "A block with an id.",
-      NOW = "The block with an id.";
+      NOW = "The block with an id.",
+      SCRIPT = "<script>window.note = 1</script>";
     await agentPlays(ed, [
       {
         tool: "edit",
-        args: {
-          path: "index.html",
-          edits: [{ oldText: "<title>Page parts</title>", newText: '<title>Page parts</title><meta name="note">' }],
-        },
+        args: { path: "index.html", edits: [{ oldText: "<title>Page parts</title>", newText: `<title>Page parts</title>${SCRIPT}` }] },
       },
       { tool: "edit", args: { path: "index.html", edits: [{ oldText: WAS, newText: NOW }] } },
       { text: "Done.", delay: 12_000 },
@@ -225,14 +225,26 @@ journey("a page with parts of its own: keys go where the caret is", () => {
       "the page's editor has both changes"
     );
     expect([WAS, NOW]).toContain(await ed.textOf("#target"));
-    // The turn ends (the person starts a new conversation): the page loads again, shows both changes, and edits.
-    await ed.page.click("#agent-reset");
+    // The page waits for the turn's end. Keys typed in it go where the caret is, and the page loads again for them.
+    expect(await ed.frame<boolean>(`ergaFrame.page.stale`)).toBe(true);
+    await ed.clickEnd("#last");
+    for (const key of "ZY") await tab.page.keyboard.press(key);
+    await until(
+      () => ed.frame<boolean>(`/<p id="last">[^<]*ZY<\\/p>/.test(ergaFrame.page.state.doc.toString())`),
+      5000,
+      "the keys are at the end of the last paragraph, in the file",
+      () => ed.frame<string>(`ergaFrame.page.state.doc.toString().match(/.{40}Z.{0,40}/s)?.[0]`)
+    );
     await expect.poll(() => ed.textOf("#target"), { timeout: 10_000 }).toBe(NOW);
+    expect(await ed.frame<number>(`window.note`), "the page loaded again: the agent's script ran").toBe(1);
+    // The turn ends (the person starts a new conversation), and the page edits.
+    await ed.page.click("#agent-reset");
     await ed.loaded();
     await ed.clickEnd("#target");
     await tab.page.keyboard.press("!");
     await expect.poll(() => ed.disk(), { timeout: DISK_MS }).toContain(`${NOW}!</p>`);
-    expect(ed.disk()).toContain('<meta name="note">');
+    expect(ed.disk()).toContain(SCRIPT);
+    expect(ed.disk()).toMatch(/<p id="last">[^<]*ZY<\/p>/);
   });
 });
 
