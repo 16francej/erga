@@ -771,6 +771,7 @@ window.addEventListener("pagehide", () => {
       person: $("agent").dataset.person ?? "",
       doc: DOC,
       log: talk.drawn(),
+      times: l.style.getPropertyValue("--time-w"),
       model: model.innerHTML,
       thread: activeThread ?? undefined,
       top: l.scrollTop,

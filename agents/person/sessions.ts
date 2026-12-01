@@ -30,7 +30,7 @@ import { callDocument, type Caller } from "../../server/operations/index.ts";
 import { roleMay, type Directory, type Route as DocRoute } from "../../server/directory/index.ts";
 import { assetManifest } from "../../server/pages/index.ts";
 import { isModelChoice, type AgentSettings } from "../models.ts";
-import { emptyLog, reduce, type Log, type LogEvent } from "../../shared/agent-log.ts";
+import { emptyLog, reduce, stamp, type Log, type LogEvent } from "../../shared/agent-log.ts";
 import { checkAttachments, fileRefs } from "../../shared/attach.ts";
 import { VIA } from "../../shared/attribution.ts";
 import {
@@ -618,7 +618,8 @@ export class PersonAgents {
       const trimmed = text.slice(0, 20000);
       const ctx = context ? context.slice(0, 4000) : null;
       const refs = fileRefs(files);
-      const userEv: LogEvent = { t: "user", text: trimmed, ...(refs?.length ? { files: refs } : {}), ...(id ? { id } : {}) };
+      // (A connected agent's thread has its times from here, as Erga's own agent's has them from its loop: stamp.)
+      const userEv = stamp(log, { t: "user", text: trimmed, ...(refs?.length ? { files: refs } : {}), ...(id ? { id } : {}) });
       const busyEv: LogEvent = { t: "busy", busy: true };
       reduce(log, userEv);
       reduce(log, busyEv);
@@ -637,7 +638,7 @@ export class PersonAgents {
         ...(id ? { id } : {}),
       });
       if (!sent) {
-        const errEv: LogEvent = { t: "error", text: `${bridgeLabelFor(active, targetDoc)} disconnected.` };
+        const errEv = stamp(log, { t: "error", text: `${bridgeLabelFor(active, targetDoc)} disconnected.` });
         const idleEv: LogEvent = { t: "busy", busy: false };
         reduce(log, errEv);
         reduce(log, idleEv);
@@ -934,10 +935,12 @@ export class PersonAgents {
       if (!b) return Promise.resolve();
       const tid = bridgeThreadId(b, msg.doc);
       const log = this.localLogOf(info.login, msg.doc, bridgeId, tid);
-      reduce(log, msg.ev);
+      // The time of each line is the time at which this server had it, never the bridge's own clock.
+      const ev = stamp(log, msg.ev);
+      reduce(log, ev);
       this.saveLocalLog(info.login, msg.doc, bridgeId, tid, log);
       if (activeBridge(bState, msg.doc)?.id == bridgeId) {
-        this.event({ type: "agent", thread: localThreadKey(bridgeId, tid), ev: msg.ev }, info.login, scopeOf(info.login, msg.doc));
+        this.event({ type: "agent", thread: localThreadKey(bridgeId, tid), ev }, info.login, scopeOf(info.login, msg.doc));
       }
       return Promise.resolve();
     }

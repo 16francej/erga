@@ -97,7 +97,7 @@ test("a message sent while the agent resumes runs, and the resume never says the
   expect(await resumed).toBe(true);
   await until(() => busy.at(-1) == false);
   expect(busy).toEqual([true, false]);
-  expect(a.log().items.at(-1)).toEqual({ kind: "assistant", text: "Again." });
+  expect(a.log().items.at(-1)).toMatchObject({ kind: "assistant", text: "Again." });
 });
 
 /** The states and effects a list of events goes through, from `from`. */

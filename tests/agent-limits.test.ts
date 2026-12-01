@@ -50,7 +50,7 @@ test("on the server's keys, a run ends after MAX_STEPS model turns, and says why
   // A new run has its own count.
   await run(a, `@script [{"tool":"tick"},{"text":"Done."}]`);
   expect(tick.calls).toBe(MAX_STEPS + 1);
-  expect(a.log().items.at(-1)).toEqual({ kind: "assistant", text: "Done." });
+  expect(a.log().items.at(-1)).toMatchObject({ kind: "assistant", text: "Done." });
 });
 
 test("on the person's own key, a run has no step limit", async () => {

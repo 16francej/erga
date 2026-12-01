@@ -323,7 +323,7 @@ for (const from of APIS)
       const { errors, last, sent, body } = await switched(from, to);
       expect(errors).toEqual([]);
       expect(sent).toEqual([to]);
-      expect(last).toEqual({ kind: "assistant", text: "On it." });
+      expect(last).toMatchObject({ kind: "assistant", text: "On it." });
       // The conversation is whole: the calls, the file's text, the answer, the new message.
       for (const text of ["a.txt", "b.txt", "a.txt: hello", "It says hello.", "try again? can you see the errors?"])
         expect(body).toContain(text);

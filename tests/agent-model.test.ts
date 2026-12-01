@@ -166,7 +166,7 @@ test("a turn on Opus in fast mode: the request, the streamed text and thinking, 
   // What the panel saw, as it streamed.
   expect(events.filter((e) => e.t != "busy").map((e) => e.t)).toEqual(["user", "thinking", "tool", "tool", "text"]);
   expect(events.find((e) => e.t == "tool" && e.status == "done")).toMatchObject({ name: "read", path: "a.png" });
-  expect(loop.log.items.at(-1)).toEqual({ kind: "assistant", text: "It shows a dot." });
+  expect(loop.log.items.at(-1)).toMatchObject({ kind: "assistant", text: "It shows a dot." });
   expect(loop.messages.map((m) => m.role)).toEqual(["user", "assistant", "tool", "assistant"]);
   expect(loop.model).toBe("Opus 5.5 fast");
 });
@@ -273,7 +273,7 @@ test("a long conversation with a whole page's picture from before the rule: the 
   const { loop, turn, errors } = opus(looked([...Array.from({ length: 20 }, () => pngOf(1280, 800)), pngOf(1280, 4200)]));
   answer = () => refusedPicture(requests.at(-1)!.body) ?? sse([{ type: "text", text: "On it." }], "end_turn");
   expect(errors(await turn("Go on."))).toEqual([]);
-  expect(loop.log.items.at(-1)).toEqual({ kind: "assistant", text: "On it." });
+  expect(loop.log.items.at(-1)).toMatchObject({ kind: "assistant", text: "On it." });
   // The tall picture has words in its place, with its size; the others went as they are.
   const sent = JSON.stringify(requests[0].body.messages);
   expect(sent.split('"type":"image"').length - 1).toBe(20);
@@ -296,7 +296,7 @@ test("a request that the API refuses ends the turn with the API's words and how 
   // The person goes on: the agent takes the message, and answers.
   answer = () => sse([{ type: "text", text: "Here." }], "end_turn");
   expect(errors(await turn("go on"))).toEqual([]);
-  expect(loop.log.items.at(-1)).toEqual({ kind: "assistant", text: "Here." });
+  expect(loop.log.items.at(-1)).toMatchObject({ kind: "assistant", text: "Here." });
   expect(loop.messages.map((m) => m.role)).toEqual(["user", "user", "assistant"]);
 });
 
@@ -323,7 +323,7 @@ test("an overload that passes: the loop asks again, and the turn goes on with no
   answer = () => answers.shift()!() as Response;
   expect(errors(await turn("Hi"))).toEqual([]);
   expect(requests.length).toBe(3);
-  expect(loop.log.items.at(-1)).toEqual({ kind: "assistant", text: "Here." });
+  expect(loop.log.items.at(-1)).toMatchObject({ kind: "assistant", text: "Here." });
 });
 
 test("an answer that stops in the middle ends the turn with a reason, never in silence", async () => {
@@ -434,7 +434,7 @@ test("a conversation from before a deploy that changed the prompt and the tools 
   const { loop, turn, errors } = opus(stored, { prompt: "You help, in the new way.", tools: [READ] });
   bindingApi([[[{ type: "text", text: "Here." }], "end_turn"]]);
   expect(errors(await turn("And now?"))).toEqual([]);
-  expect(loop.log.items.at(-1)).toEqual({ kind: "assistant", text: "Here." });
+  expect(loop.log.items.at(-1)).toMatchObject({ kind: "assistant", text: "Here." });
   // The old thinking stayed out of the request; the words of that turn went.
   expect(thinkingIn(requests[0].body)).toEqual([]);
   expect(JSON.stringify(requests[0].body.messages)).toContain("Hello.");

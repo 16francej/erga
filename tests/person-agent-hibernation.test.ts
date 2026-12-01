@@ -170,6 +170,33 @@ test("bridge sessions, explicit picks, prompt/event relay, approval, model switc
 
   await inst2.bridgeMessage(br.entry, JSON.stringify({ type: "event", doc: "doc1", ev: { t: "text", delta: "Still alive!" } }));
   expect(panel1.received.some((m) => m.type == "agent" && m.thread == "local:agy-1:sess-1")).toBe(true);
+  // Each line of a connected agent's thread has the server's time, the person's message too: the panel hears it, and
+  // the thread keeps it.
+  const heard = panel1.received
+    .filter((m) => m.type == "agent" && m.thread == "local:agy-1:sess-1")
+    .map((m) => m.ev as { t: string; text?: string; delta?: string; at?: number });
+  expect(heard.filter((ev) => ev.t == "user" || ev.t == "text").map((ev) => [ev.text ?? ev.delta, typeof ev.at])).toEqual([
+    ["Hello after sleep", "number"],
+    ["Still alive!", "number"],
+  ]);
+  await inst2.bridgeMessage(
+    br.entry,
+    JSON.stringify({ type: "event", doc: "doc1", ev: { t: "tool", id: "c1", name: "Read", path: "a.txt", status: "running" } })
+  );
+  await inst2.bridgeMessage(
+    br.entry,
+    JSON.stringify({ type: "event", doc: "doc1", ev: { t: "tool", id: "c1", name: "Read", path: "a.txt", status: "done" } })
+  );
+  const kept = (await new PersonAgents({ sql, platform, sockets: pool.sockets }).conversation("ada", "doc1")).items as {
+    kind: string;
+    at?: number;
+    end?: number;
+  }[];
+  expect(kept.map((i) => [i.kind, typeof i.at, typeof i.end])).toEqual([
+    ["user", "number", "undefined"],
+    ["assistant", "number", "undefined"],
+    ["tool", "number", "number"],
+  ]);
 
   expect(await inst2.agentControl("ada", "doc1", "approve", "call-wake", "allow")).toEqual({ ok: true });
   expect(br.json().some((m) => m.type == "answer" && m.id == "call-wake" && m.approve == true && m.choice == "allow")).toBe(true);

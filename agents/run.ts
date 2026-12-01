@@ -22,7 +22,7 @@ import * as Stream from "effect/Stream";
 import { type AiError, LanguageModel, Prompt, Tool, type Response, type Toolkit } from "effect/ai";
 import { fileRefs, messageContent, type Attachment } from "../shared/attach";
 import { noMarks } from "../shared/page-report";
-import { emptyLog, reduce, type Log, type LogEvent } from "../shared/agent-log";
+import { emptyLog, reduce, stamp, type Log, type LogEvent } from "../shared/agent-log";
 import type { ToolContent } from "../document/api/operations";
 import {
   ASK_LOST,
@@ -291,6 +291,8 @@ export function startLoop(opts: LoopOptions): AgentLoop {
       if (ev.status == "running" || ev.status == "asking") paths.set(ev.id, { path: ev.path, name: ev.name });
       else ev = { ...ev, path: paths.get(ev.id)?.path ?? null, name: paths.get(ev.id)?.name ?? ev.name };
     }
+    // Each line has the time at which the server had it: the tabs get the event with it.
+    ev = stamp(log, ev);
     checkpoints.logged(reduce(log, ev));
     for (const l of listeners) l(ev);
   };

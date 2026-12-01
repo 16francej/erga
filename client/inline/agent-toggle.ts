@@ -26,6 +26,7 @@ function drawAsLeft(kept: Drawn | null, doc: string | null) {
     const log = document.getElementById("agent-log")!,
       model = document.getElementById("agent-model")!;
     if (kept.thread) agent.dataset.thread = kept.thread;
+    log.style.setProperty("--time-w", kept.times);
     log.innerHTML = kept.log;
     model.innerHTML = kept.model;
     log.scrollTop = kept.bottom ? log.scrollHeight : kept.top;

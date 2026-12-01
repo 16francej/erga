@@ -164,7 +164,38 @@ body.layout-dragging, body.layout-dragging * { cursor: grabbing !important; user
 .msg-assistant tbody tr:last-child td { border-bottom: 0; }
 .msg-assistant :is(th, td).r { text-align: right; }
 .msg-assistant :is(th, td).c { text-align: center; }
-.msg-thinking { color: var(--chrome); font-size: 12.5px; white-space: pre-wrap; max-height: 4.8em; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, transparent, #000 1.6em); mask-image: linear-gradient(to bottom, transparent, #000 1.6em); display: flex; flex-direction: column; justify-content: flex-end; }
+/* A step of the agent's work: a call, or a thought as one line (client/agent/agent-chat.ts). The steps show while
+   their stretch runs, and under its line when the person opened it. A thought shows whole there. */
+.agent-log > .step { flex: none; }
+.agent-log > .step + .step, .msg-worked + .step { margin-top: -5px; }
+.msg-thinking { display: flex; gap: 7px; align-items: baseline; padding-left: 13px; color: var(--soft); font-size: 12.5px; }
+.msg-thinking > span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0.8; }
+.msg-thinking.whole > span { white-space: pre-wrap; overflow: visible; overflow-wrap: anywhere; }
+.msg-thinking[hidden] { display: none; }
+/* The line of a stretch that ended ("Worked for 7m 14s · 9 steps"): a click shows its steps, a second one hides them. */
+.msg-worked { -webkit-appearance: none; appearance: none; flex: none; display: flex; align-items: center; gap: 10px; width: 100%; margin: 2px 0; padding: 0; border: 0;
+  background: none; text-align: left; color: var(--soft); font: 12.5px/1.45 var(--font-text); font-variant-numeric: tabular-nums; cursor: pointer;
+  -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+.msg-worked::after { content: ""; flex: 1; min-width: 16px; height: 1px; background: color-mix(in srgb, var(--fg) 12%, transparent); }
+.msg-worked[aria-expanded="true"] { color: var(--fg); }
+@media (hover: hover) { .msg-worked:hover { color: var(--fg); } }
+.msg-worked:focus-visible { outline: 2px solid var(--caret); outline-offset: 3px; border-radius: 4px; }
+/* The name of a day, above its first line, in a thread that has a line from before today. */
+.msg-day { flex: none; margin-top: 4px; text-align: center; color: var(--soft); font: 11px/1.45 var(--font-text); -webkit-user-select: none; user-select: none; }
+/* A line's time (its data-time), drawn here so that the line's text is its text alone: small and pale, on the line's
+   first row, at the log's right edge. The times make one column, as wide as the widest time of a day in the browser's
+   form (--time-w, which agent-chat.ts measures with .msg-time-probe), each at its right edge. */
+:is(.msg-user, .msg-thinking, .msg-tool:not(.asking))[data-time]::after, :is(.msg-assistant, .msg-error)[data-time]::before, .msg-time-probe {
+  font: 400 11px/1.45 var(--font-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* (It takes no pointer: a drag along a line to the log's edge selects the line's text, as with no time there.) */
+:is(.msg-user, .msg-thinking, .msg-tool:not(.asking))[data-time]::after, :is(.msg-assistant, .msg-error)[data-time]::before {
+  content: attr(data-time); flex: none; box-sizing: content-box; min-width: var(--time-w, 0px); padding-left: 10px; text-align: right; color: var(--chrome); pointer-events: none; }
+.msg-time-probe { position: absolute; visibility: hidden; }
+/* In an answer the time floats in the first row (3px down: on the row's baseline). The rows under it are whole. */
+:is(.msg-assistant, .msg-error)[data-time]::before { float: right; margin-top: 3px; }
+/* Your message stands beside its time. */
+.msg-user[data-time] { position: relative; margin-right: calc(var(--time-w, 0px) + 10px); max-width: calc(100% - var(--time-w, 0px) - 34px); }
+.msg-user[data-time]::after { position: absolute; left: 100%; top: 10px; }
 .msg-tool { color: var(--soft); font-size: 12.5px; display: flex; gap: 7px; align-items: baseline; }
 .msg-tool::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--chrome); transform: translateY(-1px); }
 .msg-tool.running::before { background: var(--caret); animation: agent-pulse 1s ease-in-out infinite alternate; }

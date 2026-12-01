@@ -21,10 +21,13 @@ import {
   script,
   tail,
   turnEnded,
+  steps,
+  times,
   turnLine,
   watchAnswer,
-  watchCalls,
+  watchSteps,
   watchTail,
+  worked,
 } from "./panel";
 
 const s = await servers.main();
@@ -67,24 +70,75 @@ journey("a turn of the agent in the editor", () => {
     await bo.loaded();
     await page.bringToFront();
 
-    // One turn: an edit, and a look at the page (the server's browser renders it).
-    const seen = await watchCalls(page);
+    // One turn: a thought, an edit and a read; then a look at the page (the server's browser renders it).
+    const seen = await watchSteps(page);
     await say(
       page,
       script("Check it", [
-        edit("Typing never waits.", "Typing never waits, by agent."),
+        {
+          thinking: ["The quote has no author.\n\n", "I will edit the quote first."],
+          ...edit("Typing never waits.", "Typing never waits, by agent."),
+        },
+        { tool: "read", args: { path: "index.html" } },
         { text: "Now a look.", tool: "page", args: { op: "view_page", selector: "h1" } },
         { text: "Looked." },
       ])
     );
     await answered(page, "Looked.", 13_000);
     expect((await answers(page)).at(-2), "what the agent says between its calls stays").toBe("Now a look.");
-    // The turn's calls have one line: the look takes the edit's place. After the turn, only the picture stays.
+    // While the agent worked, each step had its line as it came: the thought (its last line), then each call under it.
     const lines = await seen();
-    expect(Math.max(...lines.map((l) => l.length)), JSON.stringify(lines)).toBe(1);
-    const order = lines.flat().filter((l, i, all) => l != all[i - 1]);
-    expect(order.slice(0, 3)).toEqual(["Editing", "Edited", "Looking at the page"]);
-    expect(await calls(page), "view_page answers a picture of the page").toEqual(["Looked at the page [picture]"]);
+    expect(
+      lines.some((l) => l.length == 3 && l[0] == "(I will edit the quote first.)" && l[1] == "Edited" && l[2].startsWith("Read")),
+      JSON.stringify(lines)
+    ).toBe(true);
+    expect(
+      lines.some((l) => l.at(-1) == "Looking at the page"),
+      JSON.stringify(lines)
+    ).toBe(true);
+    // Each reply folded the steps before it behind one line: how long they took, and how many they were.
+    expect(await steps(page)).toEqual([]);
+    const folded = await worked(page);
+    expect(folded.map((l) => l.replace(/\d+s/, "Ns"))).toEqual(["Worked for Ns · 3 steps", "Worked for Ns · 1 step"]);
+    // A click on a line shows its steps (the thought whole, the picture that view_page answered); a second click hides them.
+    const line = (n: number) => page.locator("#agent-log > button.msg-worked").nth(n);
+    await line(1).click();
+    expect(await steps(page)).toEqual(["Looked at the page [picture]"]);
+    expect(await worked(page)).toEqual([folded[0], `${folded[1]} [open]`]);
+    await line(0).click();
+    expect(await steps(page)).toEqual([
+      "(The quote has no author.\n\nI will edit the quote first.)",
+      "Edited",
+      "Read",
+      "Looked at the page [picture]",
+    ]);
+    await line(1).click();
+    await line(0).click();
+    expect(await steps(page)).toEqual([]);
+    expect(await worked(page)).toEqual(folded);
+    // Each line has its time, in the browser's own form: the person's message, the answers, and each step.
+    const shown = await times(page);
+    expect(shown.length).toBe(7);
+    expect(
+      shown.filter((t) => !/^\d{1,2}:\d{2}/.test(t)),
+      JSON.stringify(shown)
+    ).toEqual([]);
+    // A thread that is all from today names no day. The next day (this tab's clock, a day on), it is yesterday's.
+    const days = () => page.evaluate(() => [...document.querySelectorAll("#agent-log > .msg-day")].map((e) => e.textContent));
+    expect(await days()).toEqual([]);
+    await page.evaluate(() => {
+      const real = Date.now,
+        next = new Date();
+      next.setDate(next.getDate() + 1);
+      const on = next.getTime() - real();
+      Date.now = () => real() + on;
+      (window as unknown as { __clock: () => void }).__clock = () => void (Date.now = real);
+    });
+    await line(0).click();
+    expect(await days()).toEqual(["Yesterday"]);
+    await page.evaluate(() => (window as unknown as { __clock: () => void }).__clock());
+    await line(0).click();
+    expect(await days()).toEqual([]);
     await expect.poll(() => turnLine(page)).toBe("Done. 1 change in index.html. [See changes] [Undo the turn]");
 
     await expect.poll(() => bo.textOf("blockquote p")).toBe("Typing never waits, by agent.");
@@ -349,10 +403,9 @@ journey("a turn of the agent in the editor", () => {
     expect(seen).toEqual([
       "user pending, working",
       "user, working",
-      "user, tool running",
-      "user, tool done, working",
-      "user, tool done, assistant",
-      "user, assistant",
+      "user, tool step running",
+      "user, tool step done, working",
+      "user, worked, assistant",
     ]);
   });
 
@@ -498,8 +551,9 @@ journey("a turn of the agent in the editor", () => {
     expect(await input()).toBe("half a thought");
     // The messages sent before show their files as they did.
     await expect.poll(() => sentFiles("What do these show?")).toEqual(SENT);
-    // Of the calls of the turns before, the conversation read again shows only the picture.
-    expect(await calls(page)).toEqual(["Looked at the page [picture]"]);
+    // The conversation read again has each stretch's line, with its steps out of sight: a reload closes them all.
+    expect(await calls(page)).toEqual([]);
+    expect((await worked(page)).some((l) => /^Worked for \d+s · 3 steps$/.test(l))).toBe(true);
 
     // Collapsed, and the box cleared: both stay so after the next reload.
     await ada.press("ControlOrMeta+j");

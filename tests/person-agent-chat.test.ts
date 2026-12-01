@@ -32,7 +32,13 @@ test("a conversation stored and restored goes on where it was: the transcript an
   await until(() => t.load("admin:root")?.state.running === false);
 
   const b = startAgent({ cfg: script, owner: "root", admin: true, feedback: true, tools: [], store, stored: t.load("admin:root") });
-  expect(b.log().items).toEqual([{ kind: "user", text: `@script [{"text":"Hello, root."}]` }, { kind: "assistant", text: "Hello, root." }]);
+  // Each item has the time at which the server had it, the person's message too, and the store keeps the times.
+  const time = expect.any(Number);
+  expect(b.log().items).toEqual([
+    { kind: "user", text: `@script [{"text":"Hello, root."}]`, at: time },
+    { kind: "assistant", text: "Hello, root.", at: time },
+  ]);
+  expect(b.log().items).toEqual(a.log().items);
   expect(b.messages().map((m) => (m as { role: string }).role)).toEqual(["user", "assistant"]);
   expect(await b.resume()).toBe(false);
   await turn(b, `@script [{"text":"Again."}]`);
@@ -41,6 +47,38 @@ test("a conversation stored and restored goes on where it was: the transcript an
   await until(() => t.load("admin:root")!.messages.length == 4);
   await b.reset();
   expect(t.load("admin:root")).toBeNull();
+});
+
+test("the server notes the time of each item of a turn: the person's message, a thought, a call with its end, the reply", async () => {
+  const noop: AgentTool = {
+    name: "noop",
+    label: "Noop",
+    description: "Does nothing.",
+    parameters: Schema.Struct({}),
+    execute: async () => ({ content: [{ type: "text", text: "ok" }], details: {} }),
+  };
+  const heard: { t: string; at?: number }[] = [];
+  const before = Date.now();
+  const a = startAgent({ cfg: script, owner: "root", admin: true, feedback: true, tools: [noop] });
+  a.subscribe((ev) => heard.push(ev));
+  await turn(a, `@script [{"thinking":["First ","the tool."],"tool":"noop","args":{}},{"text":"Do","more":"ne."}]`);
+  const items = a.log().items as { kind: string; at?: number; end?: number }[];
+  expect(items.map((i) => i.kind)).toEqual(["user", "thinking", "tool", "assistant"]);
+  const times = items.map((i) => i.at!);
+  expect(times.every((t) => t >= before && t <= Date.now())).toBe(true);
+  expect(times).toEqual([...times].sort((x, y) => x - y));
+  expect(items[2].end).toBeGreaterThanOrEqual(items[2].at!);
+  // The tabs hear each time with its event; more of a thought or of an answer has none.
+  const timeOf = (t: string) => heard.filter((ev) => ev.t == t).map((ev) => typeof ev.at);
+  expect(timeOf("user")).toEqual(["number"]);
+  expect(timeOf("thinking")).toEqual(["number", "undefined"]);
+  expect(timeOf("tool")).toEqual(["number", "number"]);
+  expect(timeOf("text")[0]).toBe("number");
+  expect(
+    timeOf("text")
+      .slice(1)
+      .every((t) => t == "undefined")
+  ).toBe(true);
 });
 
 test("the admin agent, killed while a tool call ran, goes on after the restart without running it again", async () => {

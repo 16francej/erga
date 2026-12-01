@@ -10,10 +10,32 @@
 // "Working…": from the moment a message is sent, before the server has it, until the answer's first word, its first
 // call, or its failure. Before, a sent message showed nothing more until the model's first word, however long that took.
 //
+// The agent's work (shared/agent-log.ts, stretches): while the agent is in a stretch, each of its steps has a line (a
+// call; a thought, cut to one line). When the reply lands, the steps fold behind one line ("Worked for 7m 14s · 9
+// steps"), a button: a click shows the steps again, and a second click hides them. Each line has its time, at the
+// log's right edge, in the browser's own form: the element's data-time, which the stylesheet draws, so a line's text
+// is its text alone. A thread with a line from an earlier day names each day once. These lines that are no item (a
+// stretch's line, a day's name) stand before an item's element (`extras`).
+//
 // An answer is Markdown (markdown.ts), drawn block by block. As it streams, a draw changes only the blocks that differ:
 // the last one. So text that the person selected higher up stays selected, and a table that they scrolled stays there.
 
-import { asked, callShown, emptyLog, reduce, showsWork, type Log, type LogEvent, type LogItem } from "../../shared/agent-log";
+import {
+  asked,
+  dayName,
+  dayStarts,
+  emptyLog,
+  lastLine,
+  reduce,
+  role,
+  showsWork,
+  stretches,
+  stretchLine,
+  type Log,
+  type LogEvent,
+  type LogItem,
+  type Stretch,
+} from "../../shared/agent-log";
 import type { FileRef } from "../../shared/attach";
 import { fileChip } from "./attach-ui";
 import { sendStep, type SendEvent, type SendState } from "./sends";
@@ -75,6 +97,44 @@ export function chat(opts: ChatOptions): Chat {
   let tail = -1;
   const streams = (i: number) => log.busy && i == log.items.length - 1;
 
+  // A line's time of day, in the browser's own form: "2:03 PM", "14:03". The times make one column, as wide as the
+  // widest time of a day in that form (--time-w), each at its right edge.
+  const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+  function column() {
+    const probe = Object.assign(document.createElement("span"), { className: "msg-time-probe" });
+    document.body.append(probe);
+    let w = 0;
+    for (let h = 0; h < 24; h++) {
+      probe.textContent = clock.format(new Date(2026, 0, 1, h, 44));
+      w = Math.max(w, probe.getBoundingClientRect().width);
+    }
+    probe.remove();
+    const width = `${Math.ceil(w)}px`;
+    if (w && logEl.style.getPropertyValue("--time-w") != width) logEl.style.setProperty("--time-w", width);
+  }
+  // (A log drawn as the tab's last page left it has that page's width: it stays until the fonts are here.)
+  if (!logEl.style.getPropertyValue("--time-w")) column();
+  void document.fonts?.ready.then(column);
+
+  /** The stretches of the agent's work as the log has them now; each item's part in the panel; each step's stretch. */
+  let roles: ReturnType<typeof role>[] = [],
+    stretchOf: (Stretch | undefined)[] = [];
+  /** The stretches that the person opened, each by its first step. A new page, or a new thread, has none open. */
+  const open = new Set<number>();
+  function plan() {
+    roles = log.items.map((_, i) => role(log, i));
+    stretchOf = [];
+    for (const s of stretches(log)) for (let i = s.from; i < s.to; i++) stretchOf[i] = s;
+  }
+  /** How item `i` shows: a step shows while its stretch runs, and when its stretch is open (a thought whole, then). */
+  function state(i: number): "line" | "hidden" | "step" | "whole" {
+    if (roles[i] != "step") return roles[i] == "line" ? "line" : "hidden";
+    const s = stretchOf[i]!;
+    return s.live ? "step" : open.has(s.from) ? "whole" : "hidden";
+  }
+  /** Each element's state as drawn. */
+  let states: string[] = [];
+
   /** Draws the answer `i` into `el`: only its blocks from the first that differs from what `el` shows. */
   function answer(el: HTMLElement, i: number) {
     const item = log.items[i];
@@ -95,8 +155,9 @@ export function chat(opts: ChatOptions): Chat {
     tail = now;
   }
 
-  /** A message of yours: its text, and what was attached, as chips (thumbnails for images). */
-  function userMessage(el: HTMLElement, text: string, files?: FileRef[]) {
+  /** A message of yours: its text, and what was attached, as chips (thumbnails for images); its time. */
+  function userMessage(el: HTMLElement, text: string, files: FileRef[] | undefined, at: number | undefined) {
+    if (at != null) el.dataset.time = clock.format(at);
     if (text) el.append(text);
     if (!files?.length) return;
     const list = document.createElement("span");
@@ -107,11 +168,22 @@ export function chat(opts: ChatOptions): Chat {
   function renderItem(item: LogItem, i: number): HTMLElement {
     const el = document.createElement("div");
     el.className = "msg-" + item.kind;
-    if (item.kind == "user") userMessage(el, item.text, item.files);
-    else if (item.kind == "thinking" || item.kind == "error") el.textContent = item.text;
+    const as = (states[i] = state(i));
+    if (as != "line") el.classList.add("step");
+    el.hidden = as == "hidden";
+    if (item.kind == "user") {
+      userMessage(el, item.text, item.files, item.at);
+      return el;
+    }
+    // (A call that waits is a card, with no time.)
+    if (item.at != null && !(item.kind == "tool" && item.status == "asking")) el.dataset.time = clock.format(item.at);
+    if (item.kind == "error") el.textContent = item.text;
     else if (item.kind == "assistant") answer(el, i);
-    else if (!callShown(log, i)) el.hidden = true;
-    else {
+    else if (item.kind == "thinking") {
+      // One line while it runs: its last line with text. Under its stretch's line, opened, all of it.
+      el.classList.toggle("whole", as == "whole");
+      el.append(Object.assign(document.createElement("span"), { textContent: as == "whole" ? item.text.trim() : lastLine(item.text) }));
+    } else {
       const [doing, done] = verbs[item.name] ?? [item.name, item.name];
       const what = item.path ? ` <code>${esc(item.path)}</code>` : "";
       // A call from an agent you shared the page with (the share button) says so.
@@ -192,6 +264,16 @@ export function chat(opts: ChatOptions): Chat {
   jump.addEventListener("click", () => follow(true));
   // Approve or Deny on a call that waits (one listener on the log: a log drawn before this script ran has the buttons too).
   logEl.addEventListener("click", (e) => {
+    // A stretch's line: its steps show, or hide again. The person reads here: the log stays where it is.
+    const line = (e.target as Element).closest<HTMLButtonElement>("button.msg-worked");
+    if (line) {
+      const from = Number(line.dataset.from);
+      if (!open.delete(from)) open.add(from);
+      following = false;
+      sync();
+      if (atBottom()) follow(true);
+      return;
+    }
     const b = (e.target as Element).closest<HTMLButtonElement>("button[data-answer]");
     if (!b || !e.isTrusted) return;
     for (const x of b.parentElement!.querySelectorAll("button")) x.disabled = true;
@@ -211,26 +293,77 @@ export function chat(opts: ChatOptions): Chat {
     } else working.remove();
   }
 
+  /** The lines that are no item: a day's name and a stretch's line, each before the element of item `before`. */
+  let extras: { before: number; el: HTMLElement }[] = [];
+  function extrasNow(): { before: number; cls: string; text: string; open?: boolean }[] {
+    const now = Date.now();
+    const out: { before: number; cls: string; text: string; open?: boolean }[] = dayStarts(log, now).map((d) => ({
+      before: d.i,
+      cls: "msg-day",
+      text: dayName(d.day, now),
+    }));
+    for (const s of new Set(stretchOf)) {
+      const text = s && stretchLine(s);
+      if (text) out.push({ before: s.from, cls: "msg-worked", text, open: open.has(s.from) });
+    }
+    // (A day's name stands over the line of a stretch that starts the day.)
+    return out.sort((a, b) => a.before - b.before || (a.cls == "msg-day" ? -1 : 1));
+  }
+  function extraEl(x: { before: number; cls: string; text: string; open?: boolean }): HTMLElement {
+    if (x.cls == "msg-day") return Object.assign(document.createElement("div"), { className: x.cls, textContent: x.text });
+    const b = Object.assign(document.createElement("button"), { type: "button", className: x.cls, textContent: x.text });
+    b.dataset.from = String(x.before);
+    b.setAttribute("aria-expanded", String(!!x.open));
+    return b;
+  }
+  /** After a change of the log or of what is open: each step shows as its state says, and the extras are as they must be. */
+  function sync(but = -1) {
+    for (let j = 0; j < els.length; j++) if (j != but && states[j] != state(j)) draw(j);
+    const want = extrasNow();
+    // The same lines at the same places: each keeps its element (and the focus on it), with its text as it is now.
+    if (want.length == extras.length && want.every((x, k) => x.before == extras[k].before && extras[k].el.classList.contains(x.cls))) {
+      want.forEach((x, k) => {
+        const el = extras[k].el;
+        if (el.textContent != x.text) el.textContent = x.text;
+        if (x.cls == "msg-worked" && el.getAttribute("aria-expanded") != String(!!x.open))
+          el.setAttribute("aria-expanded", String(!!x.open));
+      });
+      return;
+    }
+    for (const x of extras) x.el.remove();
+    extras = want.map((x) => ({ before: x.before, el: extraEl(x) }));
+    for (const x of extras) els[x.before].before(x.el);
+  }
+
   function render() {
     later.clear();
     // (The conversation as the server has it: it says whether the agent works.)
     awaited = false;
+    open.clear();
+    plan();
     const next = log.items.map((it, i) => renderItem(it, i));
+    const lines = extrasNow().map((x) => ({ before: x.before, el: extraEl(x) }));
+    /** The log's elements in their order: each item's, with its extras before it. */
+    const all = next.flatMap((el, i) => [...lines.filter((x) => x.before == i).map((x) => x.el), el]);
     const now = ([...logEl.children] as HTMLElement[]).filter((el) => el != working);
     // A message on its way that the transcript has now (its echo came while the socket was down) is done.
     for (const it of log.items) if (it.kind == "user" && it.id) step(it.id, { t: "echo" });
     tail = -1;
-    if (!sends.size && now.length == next.length && next.every((el, i) => el.isEqualNode(now[i]))) {
-      els = now;
+    if (!sends.size && now.length == all.length && all.every((el, i) => el.isEqualNode(now[i]))) {
+      // Drawn the same already (as the tab's last page left it): its elements stay.
+      const at = new Map(all.map((el, i) => [el, now[i]]));
+      els = next.map((el) => at.get(el)!);
+      extras = lines.map((x) => ({ before: x.before, el: at.get(x.el)! }));
       settle();
       mark();
       return;
     }
     logEl.textContent = "";
     els = next;
+    extras = lines;
     settle();
     // Messages on their way (or that weren't sent, with Try again) stay at the end: a reconnect mustn't lose them.
-    logEl.append(...els, ...[...sends.values()].map((m) => m.el));
+    logEl.append(...all, ...[...sends.values()].map((m) => m.el));
     mark();
     follow(true);
   }
@@ -297,13 +430,14 @@ export function chat(opts: ChatOptions): Chat {
       // for each screen frame, with all that came. (A hidden tab has no frames: there, at once.)
       later.add(i);
       if (later.size == 1) requestAnimationFrame(drawLater);
-    } else if (i >= 0) {
-      later.delete(i);
-      draw(i, i >= before);
-    }
-    // A call, a message or the turn's end may remove the line of an earlier call (callShown).
-    if (ev.t == "tool" || ev.t == "busy" || ev.t == "user") {
-      for (let j = 0; j < els.length; j++) if (j != i && els[j].hidden == callShown(log, j)) draw(j);
+    } else {
+      // A new item, a call's change or the turn's end may fold a stretch behind its line, or make an earlier call a step.
+      plan();
+      if (i >= 0) {
+        later.delete(i);
+        draw(i, i >= before);
+      }
+      sync(i);
     }
     settle();
     mark();
@@ -313,7 +447,8 @@ export function chat(opts: ChatOptions): Chat {
   function pending(id: string, text: string, files: FileRef[] | undefined, resend: () => void) {
     const el = document.createElement("div");
     el.className = "msg-user pending";
-    userMessage(el, text, files);
+    // (Its time is this tab's until the server's copy comes, with the server's.)
+    userMessage(el, text, files, Date.now());
     logEl.append(el);
     sends.set(id, { state: "pending", el, resend });
     mark();
@@ -323,7 +458,11 @@ export function chat(opts: ChatOptions): Chat {
 
   const drawn = () => {
     if (later.size) drawLater();
-    return els.map((el) => el.outerHTML).join("");
+    const mine = new Set([...els, ...extras.map((x) => x.el)]);
+    return ([...logEl.children] as HTMLElement[])
+      .filter((el) => mine.has(el))
+      .map((el) => el.outerHTML)
+      .join("");
   };
 
   function clearPending() {

@@ -44,6 +44,29 @@ async function watch(page: Page, name: string, read: string) {
 export const watchCalls = (page: Page) => watch(page, "__calls", CALLS);
 
 /**
+ * The steps of the agent's work that show in the panel, in their order: a call's line as `calls` has it, and a
+ * thought's in brackets. Each shows while its stretch runs, and when its stretch's line is open.
+ */
+const STEPS = `[...document.querySelectorAll("#agent-log > .step:not([hidden])")].map((e) => e.classList.contains("msg-thinking") ? "(" + e.textContent + ")" : e.textContent + (e.querySelector("img.shot")?.naturalWidth > 0 ? " [picture]" : ""))`;
+export const steps = (page: Page) => page.evaluate<string[]>(STEPS);
+/** Records the steps that show each time the panel's log changes. */
+export const watchSteps = (page: Page) => watch(page, "__steps", STEPS);
+
+/** The lines of the stretches of work that ended ("Worked for 2s · 3 steps"), with "[open]" where the steps show. */
+export const worked = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll("#agent-log > button.msg-worked")].map(
+      (b) => b.textContent + (b.getAttribute("aria-expanded") == "true" ? " [open]" : "")
+    )
+  );
+
+/** The time that each message, answer and step shows (its data-time; "" for none), in the log's order. */
+export const times = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>("#agent-log > :is(.msg-user, .msg-assistant, .step)")].map((e) => e.dataset.time ?? "")
+  );
+
+/**
  * Records the last answer's markup each time the panel's log changes (a reply that streams), and keeps its first block
  * as first drawn (window.__block).
  */

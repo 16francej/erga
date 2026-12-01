@@ -8,13 +8,15 @@
 // conversation itself.
 
 /**
- * The panel as a page drew it: the conversation's markup, the model, and the scroll place. Only `person`'s, and only
- * for a page of the same thread (`doc`: the document's id; null: a page outside a document).
+ * The panel as a page drew it: the conversation's markup, the width of its column of times (the log's --time-w: the
+ * lines wrap by it), the model, and the scroll place. Only `person`'s, and only for a page of the same thread (`doc`:
+ * the document's id; null: a page outside a document).
  */
 export interface Drawn {
   person: string;
   doc: string | null;
   log: string;
+  times: string;
   model: string;
   thread?: string;
   top: number;

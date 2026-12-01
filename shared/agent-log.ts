@@ -5,6 +5,15 @@
 // apply them with `reduce`. Tool calls an external agent makes through the
 // API (`via: "external"`) land in the same transcript. A transcript is private to one person and one document: their
 // tabs all show it, collaborators never see it.
+//
+// Each item has the time at which the server first had it (`at`, ms): the server puts it on the event (`stamp`),
+// before `reduce`, for both kinds of agent (agents/run.ts, agents/person/sessions.ts). A thread from before the times
+// has none: its lines show no time, and the lines of its work say the steps alone.
+//
+// What the panel shows of the agent's work (`role`, `stretches`, `stretchLine`): a call or a thought is a step. The
+// steps between two lines that stay (a message, an error, a call the person must see or answer) are a stretch. While
+// the agent is in a stretch, each of its steps has a line. When it ended, the steps fold behind one line, "Worked
+// for 7m 14s · 9 steps", which the person can open (client/agent/agent-chat.ts).
 
 import type { FileRef } from "./attach";
 
@@ -24,12 +33,27 @@ export interface AskChoice {
   readonly kind?: "allow" | "always" | "deny";
 }
 
+/** When the server first had an item (ms); none in a thread from before the times. */
+interface Timed {
+  at?: number;
+}
+
+/**
+ * A call's times, beside `at`: `end`, when it ended; `asked`, since when it waits for the person's answer; `waited`,
+ * how long it waited in all (ms). The wait is the person's time, not the agent's work.
+ */
+interface CallTimes extends Timed {
+  end?: number;
+  asked?: number;
+  waited?: number;
+}
+
 export type LogItem =
   /** `files`: what was attached, as the log shows it; `id`: the sending tab's own id for it (client/agent/sends.ts). */
-  | { kind: "user"; text: string; files?: FileRef[]; id?: string }
-  | { kind: "assistant"; text: string }
-  | { kind: "thinking"; text: string }
-  | {
+  | ({ kind: "user"; text: string; files?: FileRef[]; id?: string } & Timed)
+  | ({ kind: "assistant"; text: string } & Timed)
+  | ({ kind: "thinking"; text: string } & Timed)
+  | ({
       kind: "tool";
       id: string;
       name: string;
@@ -40,14 +64,14 @@ export type LogItem =
       choices?: readonly AskChoice[];
       image?: string;
       via?: "external";
-    }
-  | { kind: "error"; text: string };
+    } & CallTimes)
+  | ({ kind: "error"; text: string } & Timed);
 
 export type LogEvent =
-  | { t: "user"; text: string; files?: FileRef[]; id?: string }
-  | { t: "text"; delta: string }
-  | { t: "thinking"; delta: string }
-  | {
+  | ({ t: "user"; text: string; files?: FileRef[]; id?: string } & Timed)
+  | ({ t: "text"; delta: string } & Timed)
+  | ({ t: "thinking"; delta: string } & Timed)
+  | ({
       t: "tool";
       id: string;
       name: string;
@@ -58,8 +82,8 @@ export type LogEvent =
       choices?: readonly AskChoice[];
       image?: string;
       via?: "external";
-    }
-  | { t: "error"; text: string }
+    } & Timed)
+  | ({ t: "error"; text: string } & Timed)
   | { t: "busy"; busy: boolean }
   /** How many of the agent's changes "Undo the agent's change" can take back. */
   | { t: "undoable"; count: number; redo: number }
@@ -83,18 +107,113 @@ export function turnEnded(log: Log): string {
 }
 
 /**
- * Whether item `i` has a line in the panel. A tool call that the person must see or answer has one: a call that waits
- * for them, a picture that a tool returned, an error that nothing got past (a later call on the same file that worked
- * makes it history). Of the other calls, one line only: the turn's last call, while the turn runs. The next call takes
- * its place, and the turn's end removes it.
+ * What item `i` is in the panel. A "line" stays: a message, an error, and a call that the person must see or answer
+ * (one that waits for them; one that failed, until a later call on the same file works). A "step" is the agent's
+ * work: any other call, and a thought. A thought with no text is "none".
  */
-export function callShown(log: Log, i: number): boolean {
+export function role(log: Log, i: number): "line" | "step" | "none" {
   const item = log.items[i];
-  if (item.kind != "tool" || item.status == "asking" || item.image) return true;
-  const after = log.items.slice(i + 1);
-  if (item.status == "error")
-    return !after.some((x) => x.kind == "tool" && x.status == "done" && x.path == item.path && (x.name == item.name || x.name == "write"));
-  return log.busy && !after.some((x) => x.kind == "tool") && (item.status == "running" || !after.some((x) => x.kind == "user"));
+  if (item.kind == "thinking") return item.text.trim() ? "step" : "none";
+  if (item.kind != "tool" || item.status == "asking") return "line";
+  if (item.status != "error") return "step";
+  const past = log.items
+    .slice(i + 1)
+    .some((x) => x.kind == "tool" && x.status == "done" && x.path == item.path && (x.name == item.name || x.name == "write"));
+  return past ? "step" : "line";
+}
+
+/** A thought's one line while it runs: its last line with text. */
+export const lastLine = (text: string): string => text.trimEnd().split("\n").at(-1)!.trim();
+
+/** The steps between two lines that stay: the items from `from` up to `to`. */
+export interface Stretch {
+  from: number;
+  to: number;
+  /** How many steps, and how many of them are calls. */
+  steps: number;
+  calls: number;
+  /** The agent is in it: each step has a line, and the stretch has none. */
+  live: boolean;
+  /**
+   * How long it took (ms): from its first step to the line after it, less the time its calls waited for the person.
+   * With no line after it, or the person's next message there, to its last step's end. Null while it is live, and
+   * in a thread with no times.
+   */
+  ms: number | null;
+}
+
+export function stretches(log: Log): Stretch[] {
+  const out: Stretch[] = [];
+  let cur: Stretch | null = null;
+  const close = (next: LogItem | undefined) => {
+    if (!cur) return;
+    const steps = log.items.slice(cur.from, cur.to);
+    const first = steps[0].at;
+    const last = Math.max(...steps.map((x) => (x.kind == "tool" ? x.end : undefined) ?? x.at ?? Number.NaN));
+    const end = (next && next.kind != "user" ? next.at : undefined) ?? (Number.isNaN(last) ? undefined : last);
+    const waited = steps.reduce((n, x) => n + ((x.kind == "tool" && x.waited) || 0), 0);
+    cur.live = !next && log.busy;
+    cur.ms = cur.live || first == null || end == null ? null : Math.max(0, end - first - waited);
+    out.push(cur);
+    cur = null;
+  };
+  log.items.forEach((item, i) => {
+    const r = role(log, i);
+    if (r == "line") return close(item);
+    if (r == "none") return;
+    cur ??= { from: i, to: i, steps: 0, calls: 0, live: false, ms: null };
+    cur.to = i + 1;
+    cur.steps++;
+    if (item.kind == "tool") cur.calls++;
+  });
+  close(undefined);
+  return out;
+}
+
+/** Thinking with no call leaves a line when it took longer than this (ms). */
+export const THOUGHT_MIN = 5000;
+
+/** A length of time as a line says it: "42s", "7m 14s", "1h 4m"; less than a second is "1s". */
+export function span(ms: number): string {
+  const s = Math.max(1, Math.round(ms / 1000));
+  return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+}
+
+/**
+ * The line of a stretch, or null for none: a stretch that runs has none (its steps show), and thinking with no call
+ * has one only when it took more than THOUGHT_MIN. With no times, the steps alone.
+ */
+export function stretchLine(s: Stretch): string | null {
+  if (s.live) return null;
+  if (!s.calls) return s.ms != null && s.ms > THOUGHT_MIN ? `Thought for ${span(s.ms)}` : null;
+  const steps = `${s.steps} ${s.steps == 1 ? "step" : "steps"}`;
+  return s.ms == null ? steps : `Worked for ${span(s.ms)} · ${steps}`;
+}
+
+/** The start of the local day of a time (ms). */
+const dayOf = (at: number): number => new Date(at).setHours(0, 0, 0, 0);
+
+/**
+ * The items that start a day, each with its day: for a thread with a line from before today, the first item of each
+ * day. A thread that is all from today (or has no times) names no day.
+ */
+export function dayStarts(log: Log, now: number): { i: number; day: number }[] {
+  const out: { i: number; day: number }[] = [];
+  log.items.forEach((item, i) => {
+    if (item.at == null || role(log, i) == "none") return;
+    const day = dayOf(item.at);
+    if (day != out.at(-1)?.day) out.push({ i, day });
+  });
+  return out.some((d) => d.day != dayOf(now)) ? out : [];
+}
+
+/** A day's name: "Today", "Yesterday", or its date in the browser's form ("Mon, Nov 30"), with the year when it is another. */
+export function dayName(day: number, now: number, locale?: string): string {
+  const today = new Date(dayOf(now));
+  if (day == today.getTime()) return "Today";
+  if (day == new Date(today).setDate(today.getDate() - 1)) return "Yesterday";
+  const year = new Date(day).getFullYear() == today.getFullYear() ? {} : ({ year: "numeric" } as const);
+  return new Date(day).toLocaleDateString(locale, { weekday: "short", month: "short", day: "numeric", ...year });
 }
 
 /**
@@ -105,7 +224,7 @@ export function callShown(log: Log, i: number): boolean {
  */
 export function showsWork(log: Log): boolean {
   let i = log.items.length - 1;
-  while (i >= 0 && !callShown(log, i)) i--;
+  while (i >= 0 && role(log, i) == "none") i--;
   const last = log.items[i];
   if (!last) return false;
   return (
@@ -152,24 +271,57 @@ export function asked(item: { name: string; detail?: string; call?: ToolCall }):
   };
 }
 
+/**
+ * The event with the time now, where it makes a line or changes a call: the server calls it before `reduce`, and
+ * sends the tabs what it gives. More text of an answer or a thought that is there already gets no time.
+ */
+export function stamp(log: Log, ev: LogEvent, now = Date.now()): LogEvent {
+  if (ev.t == "user" || ev.t == "error" || ev.t == "tool") return { ...ev, at: now };
+  const last = log.items.at(-1)?.kind;
+  if ((ev.t == "text" && last != "assistant") || (ev.t == "thinking" && last != "thinking")) return { ...ev, at: now };
+  return ev;
+}
+
+const timed = (at: number | undefined): Timed => (at == null ? {} : { at });
+
+/** A call's times after an event: it keeps when it came; its wait for the person ends when its state is another. */
+function callTimes(old: Extract<LogItem, { kind: "tool" }> | undefined, ev: Extract<LogEvent, { t: "tool" }>): CallTimes {
+  const asked = ev.status != "asking" ? undefined : old?.status == "asking" ? old.asked : ev.at;
+  const waited =
+    (old?.waited ?? 0) + (old?.status == "asking" && ev.status != "asking" && old.asked != null && ev.at != null ? ev.at - old.asked : 0);
+  return {
+    ...timed(old ? old.at : ev.at),
+    ...(ev.at != null && (ev.status == "done" || ev.status == "error") ? { end: ev.at } : {}),
+    ...(asked == null ? {} : { asked }),
+    ...(waited ? { waited } : {}),
+  };
+}
+
 /** Applies one event in place; returns the index of the item it touched, or -1. */
 export function reduce(log: Log, ev: LogEvent): number {
   const items = log.items;
   const last = items[items.length - 1];
   switch (ev.t) {
     case "user":
-      items.push({ kind: "user", text: ev.text, ...(ev.files?.length ? { files: ev.files } : {}), ...(ev.id ? { id: ev.id } : {}) });
+      items.push({
+        kind: "user",
+        text: ev.text,
+        ...(ev.files?.length ? { files: ev.files } : {}),
+        ...(ev.id ? { id: ev.id } : {}),
+        ...timed(ev.at),
+      });
       return items.length - 1;
     case "text":
       if (last?.kind == "assistant") { last.text += ev.delta; return items.length - 1; }
-      items.push({ kind: "assistant", text: ev.delta });
+      items.push({ kind: "assistant", text: ev.delta, ...timed(ev.at) });
       return items.length - 1;
     case "thinking":
       if (last?.kind == "thinking") { last.text += ev.delta; return items.length - 1; }
-      items.push({ kind: "thinking", text: ev.delta });
+      items.push({ kind: "thinking", text: ev.delta, ...timed(ev.at) });
       return items.length - 1;
     case "tool": {
       const i = items.findIndex((x) => x.kind == "tool" && x.id == ev.id);
+      const old = i >= 0 ? (items[i] as Extract<LogItem, { kind: "tool" }>) : undefined;
       const item: LogItem = {
         kind: "tool",
         id: ev.id,
@@ -181,6 +333,7 @@ export function reduce(log: Log, ev: LogEvent): number {
         ...(ev.status == "asking" && ev.choices?.length ? { choices: ev.choices } : {}),
         image: ev.image,
         via: ev.via,
+        ...callTimes(old, ev),
       };
       if (i >= 0) {
         items[i] = item;
@@ -189,9 +342,18 @@ export function reduce(log: Log, ev: LogEvent): number {
       items.push(item);
       return items.length - 1;
     }
-    case "error": items.push({ kind: "error", text: ev.text }); return items.length - 1;
-    case "busy": log.busy = ev.busy; return -1;
-    case "undoable": log.undoable = ev.count; return -1;
-    case "reset": items.length = 0; log.busy = false; return -1;
+    case "error":
+      items.push({ kind: "error", text: ev.text, ...timed(ev.at) });
+      return items.length - 1;
+    case "busy":
+      log.busy = ev.busy;
+      return -1;
+    case "undoable":
+      log.undoable = ev.count;
+      return -1;
+    case "reset":
+      items.length = 0;
+      log.busy = false;
+      return -1;
   }
 }
