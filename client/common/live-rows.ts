@@ -65,7 +65,11 @@ export function liveList(el: HTMLElement, o: LiveList, signal?: AbortSignal): vo
   since = Math.max(since, Number(el.dataset.liveAt || 0) - 5000);
   signal?.addEventListener("abort", () => {
     lists.delete(el);
-    if (!lists.size) stop?.();
+    if (!lists.size) {
+      pending.clear();
+      own.clear();
+      stop?.();
+    }
   });
   if (lists.size > 1) return;
   news.start();

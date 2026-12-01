@@ -1,5 +1,5 @@
 // Connect an agent: one dialog, the same from each place that offers it. The quick actions' button opens it (the bars of
-// every page: bars.ts; the admin pages: client/admin/admin-share.ts), and so does the agent's panel, from the last row of
+// every page: bars.ts; the admin pages: client/admin/admin.ts), and so does the agent's panel, from the last row of
 // its menu and from its line when it has no key (client/agent/person-agent.ts asks with the window's event
 // CONNECT_AGENT: agent-prompt.ts). Three ways, each a row that opens in place to one prompt to paste into the agent:
 // - Use the Erga Bridge: the installer's line and `erga-bridge connect`, for this document. Only this way puts the agent

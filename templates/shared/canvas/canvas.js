@@ -28,6 +28,7 @@
 // beside the page's <body> (which holds only what the source has). The arrows' lines are in a layer under the body:
 // the body is clear (this script sees to it), and the page's ground is on <html>.
 
+import { esc } from "../local.js";
 import { createStage } from "../stage.js";
 
 const NS = "http://www.w3.org/2000/svg";
@@ -35,7 +36,6 @@ const POINT = /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/;
 const html = document.documentElement;
 /** The canvas's element. Erga may put a new one in its place (an edit that changes it whole): canvas() has the one in the page. */
 let root = document.querySelector(".canvas");
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const center = (r) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
 
 /** Erga shows the page (its viewer, its editor, a published site): then Erga says who edits, and saves. */

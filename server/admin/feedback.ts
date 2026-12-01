@@ -2,11 +2,10 @@
 // stay here; the setting's row, ./settings.ts), then the feedback people sent, which only the admins read. The
 // unresolved ones first, newest first, each with who sent it, when, the page it came from and Resolve; under them the resolved
 // ones, closed until an admin opens them, each with Reopen. A click saves the status by itself
-// (client/inline/admin-feedback.ts). A feedback with a context (shared/feedback-context.ts) shows it under its text,
+// (client/admin/feedback.ts). A feedback with a context (shared/feedback-context.ts) shows it under its text,
 // closed: where the caret was, the keys pressed last, the problems the editor showed, and the page's HTML there.
 
 import { esc } from "../../shared/html.ts";
-import { inlineCall, TIMES_SCRIPT } from "../pages/index.ts";
 import { type LiveRows, type Platform, type Session, whoOf } from "../platform.ts";
 import type { FeedbackRow } from "../directory/index.ts";
 import { adminPage } from "./layout.ts";
@@ -79,8 +78,7 @@ ${unresolved.map(feedbackRow).join("\n")}
 ${resolved.map(feedbackRow).join("\n")}
   </ol>
   </details>
-  </section>
-<script>${TIMES_SCRIPT}${inlineCall("admin-settings")}${inlineCall("admin-feedback")}</script>`,
+  </section>`,
   });
 }
 

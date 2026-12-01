@@ -1,6 +1,6 @@
 // deck/editor.js: the editor of a deck of slides (the slides template): the list of slides, the bars, and hands on the boxes of a slide.
 //
-// A deck's own script loads it when the pencil goes on, and gives it the deck (templates/slides/slides.js):
+// A deck's own script loads it when the pencil goes on, and gives it the deck (templates/shared/deck/slides.js):
 //
 //   const editor = await (await import("/erga/deck/editor.js")).mount(deck);   // later: editor.unmount()
 //

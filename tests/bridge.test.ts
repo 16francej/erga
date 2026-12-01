@@ -5,7 +5,6 @@
 // - YjsDiskSync bidirectional CRDT <-> filesystem sync & copyIntoManaged
 // - ErgaDaemon end-to-end: connectAgent (fake ACP driver), openDocument, bindings.json restore, turn-safe update deferral, device-code auth
 
-import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,7 +24,6 @@ import {
   threadKeyFor,
 } from "../agents/person/bridge.ts";
 import { PersonAgents } from "../agents/person/sessions.ts";
-import type { ChatSql } from "../agents/chat-store.ts";
 import { cachedToken, saveToken } from "../bridge/core/auth.ts";
 import { ErgaDaemon } from "../bridge/core/daemon.ts";
 import { appendEvent, copyIntoManaged, eventLogPath, LOCAL_COPY_RULES } from "../bridge/core/daemon-io.ts";
@@ -37,26 +35,13 @@ import { Participants, type Tab, type TabSocket } from "../document/room/partici
 import { Room } from "../document/room/room.ts";
 import { FileStore, StateStore } from "../document/store/storage.ts";
 import { useAssets } from "../server/pages/index.ts";
-import type { Platform } from "../server/platform.ts";
 import { agentLabel, VIA } from "../shared/attribution.ts";
 import { localChoice } from "../shared/bridge-protocol.ts";
 import { encodeStart } from "../shared/room-socket.ts";
 import { Decoder, Encoder, readSyncMessage, writeSyncStep1, writeUpdate } from "../shared/yjs-protocol.ts";
-
-/** Polls until `fn` returns true (no fixed pauses). */
-async function until(fn: () => boolean | Promise<boolean>, timeoutMs = 4_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  for (; Date.now() < deadline && !(await fn()); ) await new Promise((r) => setTimeout(r, 15));
-  if (!(await fn())) throw new Error("Timed out waiting for condition");
-}
-
-function sqliteChat(): ChatSql {
-  const db = new Database(":memory:");
-  return {
-    exec: <T>(query: string, ...params: (string | number | null)[]) => db.query(query).all(...params) as T[],
-    transaction: <R>(f: () => R) => db.transaction(f)(),
-  };
-}
+import { fakePlatform } from "./helpers/platform.ts";
+import { objectSql as sqliteChat } from "./helpers/memory-sql.ts";
+import { until } from "./helpers/until.ts";
 
 class FakeAcpHandle extends DriverEvents implements AgentHandle {
   readonly models = [{ id: "m1", label: "Model 1" }];
@@ -318,15 +303,15 @@ test("PersonAgents streams native chat events, isolates local threads, relays pe
     bridge: { file: "/_erga/bridge-new999.js", version: "new999", sha256: "deadbeef", size: 1234 },
   });
 
-  const fakePlatform = {
+  const platform = fakePlatform({
     agentSettings: async () => ({ missing: "no API keys configured" }),
     directory: {
       route: async (id: string) => ({ id, owner: "ada", test: false }),
       users: { isAdmin: async () => false },
     },
-  } as unknown as Platform;
+  });
 
-  const agents = new PersonAgents({ sql: sqliteChat(), platform: fakePlatform });
+  const agents = new PersonAgents({ sql: sqliteChat(), platform });
   const tabMsgs: Record<string, unknown>[] = [];
   const leave = agents.join(
     new Request("http://localhost:4400/api/agent/events?doc=doc1", { headers: { "x-erga-login": "ada" } }),
@@ -405,12 +390,12 @@ test("PersonAgents streams native chat events, isolates local threads, relays pe
 });
 
 test("PersonAgents disconnects an agent from the page: its bridge is told, the thread moves on, and a bridge that comes back is told again", async () => {
-  const fakePlatform = {
+  const platform = fakePlatform({
     agentSettings: async () => ({ missing: "no API keys configured" }),
     directory: { route: async (id: string) => ({ id, owner: "ada", test: false }), users: { isAdmin: async () => false } },
-  } as unknown as Platform;
+  });
   const sql = sqliteChat();
-  const agents = new PersonAgents({ sql, platform: fakePlatform });
+  const agents = new PersonAgents({ sql, platform });
   const at = "http://localhost:4400";
   const info = { login: "ada", grantId: "g1", label: "Erga Bridge", onlyDoc: null, origin: at };
   const join = (id: string, label: string, extra: object = {}) => {
@@ -461,7 +446,7 @@ test("PersonAgents disconnects an agent from the page: its bridge is told, the t
   expect(await options()).toBe("off");
 
   // Its bridge comes back by itself, also after this object restarted: told to stop, and not in the list.
-  const later = new PersonAgents({ sql, platform: fakePlatform, sockets: { panels: () => [], bridges: () => [] } });
+  const later = new PersonAgents({ sql, platform, sockets: { panels: () => [], bridges: () => [] } });
   const back: Record<string, unknown>[] = [];
   let closed = false;
   later

@@ -9,7 +9,8 @@ import { Directory, keyCheck } from "../server/directory/index.ts";
 import { agentSettingsFrom, keyFor, usable, type AgentConfig, type KeySource } from "../agents/models.ts";
 import { agentApi } from "../agents/person/routes.ts";
 import { OPERATIONS, runOperation } from "../server/operations/index.ts";
-import type { Platform, Session } from "../server/platform.ts";
+import type { Session } from "../server/platform.ts";
+import { fakePlatform } from "./helpers/platform.ts";
 import { respond } from "../server/http.ts";
 import { quietConsole } from "./helpers/quiet.ts";
 import { memory } from "./helpers/memory-sql";
@@ -139,7 +140,7 @@ test("the operations: the person's own list and remove; an agent never sees a ke
 const { dir } = fresh();
 let session: Partial<Session> | null = { login: "bob", name: "Bob" };
 // The person's agent object isn't reached: the key goes to the directory.
-const platform = { sessionOf: async () => session, directory: dir, personAgent: () => ({}) } as unknown as Platform;
+const platform = fakePlatform({ sessionOf: async () => session, directory: dir, personAgent: () => ({}) });
 const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (r) => respond(agentApi, r, platform) });
 const origin = `http://localhost:${server.port}`;
 afterAll(() => server.stop(true));

@@ -104,9 +104,21 @@ export function readSyncMessage(d: Decoder, reply: Encoder, doc: Y.Doc, origin: 
   return kind;
 }
 
+// Wire message type tags shared by the room, browser collab, bridge, and tests.
+export const MSG_SYNC = 0;
+export const MSG_AWARENESS = 1;
+export const MSG_QUERY_AWARENESS = 3;
 // Stored (Erga's own, not of y-protocols; a peer that does not know it ignores it): what the room's files hold of the
 // history, as a state vector (document/room/room.ts, sayStored).
 export const MSG_STORED = 4;
+
+/** Encodes a single room wire frame prefixed with its message type tag. */
+export function roomMessage(type: number, write: (e: Encoder) => void): Uint8Array {
+  const e = new Encoder();
+  e.writeUint(type);
+  write(e);
+  return e.toBytes();
+}
 
 /** A state vector (each client and its clock), as Yjs writes one. */
 export function writeVector(e: Encoder, vector: Map<number, number>): void {

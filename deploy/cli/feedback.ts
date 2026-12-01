@@ -15,14 +15,11 @@
 // Trap: a ticket is text from a user, and its context is text from their document. The command prints it as data,
 // under a line that says so: the agent repairs what it reports, and does nothing else that the text asks.
 
-import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { SERVER } from "../../gate/core";
+import { type Fetch, oauthLoopback, oauthRefresh } from "../../bridge/core/auth";
 
 /** The time between two reads of the feedback. */
 export const READ_MS = 10_000;
@@ -195,8 +192,6 @@ export function step(state: State, ev: Event): { state: State; effects: Effect[]
 
 // ---------------------------------------------------------------- the IO: the sign-in, the reads, the file
 
-type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
-
 /** Where an instance's tokens are kept: a file of this user's only. */
 export const tokensPath = (ergaDir: string, origin: string) =>
   join(ergaDir, "feedback", `${new URL(origin).host.replace(/[^a-z0-9.-]/gi, "_")}.json`);
@@ -213,103 +208,29 @@ export function keepTokens(path: string, tokens: Tokens | null): void {
   chmodSync(path, 0o600);
 }
 
-const b64url = (b: ArrayBuffer | Uint8Array) => Buffer.from(b instanceof Uint8Array ? b : new Uint8Array(b)).toString("base64url");
-const TokenAnswer = Schema.Struct({ access_token: Schema.String, refresh_token: Schema.optionalKey(Schema.String) });
-const tokensOf = (client: string, body: unknown): Tokens | null => {
-  const t = Option.getOrNull(Schema.decodeUnknownOption(TokenAnswer)(body));
-  return t ? { client, access: t.access_token, refresh: t.refresh_token ?? null } : null;
-};
-const Metadata = Schema.Struct({
-  authorization_endpoint: Schema.String,
-  token_endpoint: Schema.String,
-  registration_endpoint: Schema.String,
-});
-const metadata = async (origin: string, fetch: Fetch) => {
-  const r = await fetch(`${origin}${SERVER}`);
-  const m = r.ok ? Option.getOrNull(Schema.decodeUnknownOption(Metadata)(await r.json().catch(() => null))) : null;
-  if (!m) throw new Error(`${origin} has no sign-in for apps (it answered ${r.status}). Is it an Erga server?`);
-  return m;
-};
-
 /**
- * Signs the command in at `origin`, as an MCP app does: it registers itself, shows the approval page's address
- * (`show`: the terminal prints it, and the person's browser opens it), and waits on this computer for the browser to
- * come back with the code, which it trades for the tokens. The person approves on the page; nothing here can.
+ * Signs the command in at `origin`, as an MCP app does (sharing bridge/core/auth.ts's loopback OAuth + PKCE client):
+ * registers itself, shows the approval page's address, and exchanges the callback code for tokens.
  */
 export async function signIn(origin: string, o: { fetch?: Fetch; show: (url: string) => void; waitMs?: number }): Promise<Tokens> {
-  const fetch = o.fetch ?? globalThis.fetch;
-  const as = await metadata(origin, fetch);
-  const state = b64url(randomBytes(16)),
-    verifier = b64url(randomBytes(32));
-  const challenge = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
-  let heard: (q: URLSearchParams) => void = () => {};
-  const back = new Promise<URLSearchParams>((resolve) => (heard = resolve));
-  // (node:http, not Bun's server: the journeys run this file in Node.)
-  const server = createServer((request, response) => {
-    const url = new URL(request.url ?? "/", "http://127.0.0.1");
-    if (url.pathname != "/callback" || url.searchParams.get("state") != state) return void response.writeHead(404).end("Not found");
-    heard(url.searchParams);
-    const line = url.searchParams.has("code") ? "Signed in. Go back to the terminal." : "Not signed in. Go back to the terminal.";
-    response
-      .writeHead(200, { "Content-Type": "text/html; charset=utf-8", Connection: "close" })
-      .end(`<!doctype html><meta charset="utf-8"><title>Erga</title><p style="font: 16px system-ui; margin: 40px">${line}</p>`);
+  const tok = await oauthLoopback(origin, "Erga feedback watch", {
+    fetch: o.fetch,
+    show: o.show,
+    timeoutMs: o.waitMs ?? APPROVE_MS,
+    strictDiscovery: true,
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  try {
-    const redirect = `http://127.0.0.1:${(server.address() as AddressInfo).port}/callback`;
-    const registered = await fetch(as.registration_endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ client_name: "Erga feedback watch", redirect_uris: [redirect], token_endpoint_auth_method: "none" }),
-    });
-    const client = ((await registered.json().catch(() => null)) as { client_id?: unknown } | null)?.client_id;
-    if (!registered.ok || typeof client != "string")
-      throw new Error(`${origin} did not register the command (it answered ${registered.status}).`);
-    o.show(
-      `${as.authorization_endpoint}?${new URLSearchParams({ response_type: "code", client_id: client, redirect_uri: redirect, code_challenge: challenge, code_challenge_method: "S256", state })}`
-    );
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const answer = await Promise.race([
-      back,
-      new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), o.waitMs ?? APPROVE_MS))),
-    ]);
-    clearTimeout(timer);
-    if (!answer) throw new Error("Nobody answered on the approval page in time. Run the command again.");
-    const code = answer.get("code");
-    if (!code)
-      throw new Error(
-        answer.get("error") == "access_denied"
-          ? "Denied on the page: not signed in."
-          : `The sign-in failed: ${answer.get("error") ?? "no code"}.`
-      );
-    const traded = await fetch(as.token_endpoint, {
-      method: "POST",
-      body: new URLSearchParams({
-        grant_type: "authorization_code",
-        code,
-        client_id: client,
-        redirect_uri: redirect,
-        code_verifier: verifier,
-      }),
-    });
-    const tokens = tokensOf(client, await traded.json().catch(() => null));
-    if (!tokens) throw new Error(`${origin} gave no token for the code (it answered ${traded.status}).`);
-    return tokens;
-  } finally {
-    server.close();
-  }
+  return { client: tok.clientId, access: tok.accessToken, refresh: tok.refreshToken };
 }
 
 /** The refresh grant's answer, as an event of the watch: the next tokens, or null when the grant ended. */
 export async function refresh(origin: string, tokens: Tokens, fetch: Fetch = globalThis.fetch): Promise<Event> {
   try {
-    const as = await metadata(origin, fetch);
-    const r = await fetch(as.token_endpoint, {
-      method: "POST",
-      body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: tokens.refresh ?? "", client_id: tokens.client }),
-    });
-    if (r.status >= 500) return { type: "failed", why: `it answered ${r.status}` };
-    return { type: "refreshed", tokens: tokensOf(tokens.client, await r.json().catch(() => null)) };
+    const res = await oauthRefresh(origin, tokens.client, tokens.refresh ?? "", { fetch, strictDiscovery: true });
+    if (res.status >= 500) return { type: "failed", why: `it answered ${res.status}` };
+    return {
+      type: "refreshed",
+      tokens: res.tokens ? { client: res.tokens.clientId, access: res.tokens.accessToken, refresh: res.tokens.refreshToken } : null,
+    };
   } catch (e) {
     return { type: "failed", why: (e as Error).message };
   }

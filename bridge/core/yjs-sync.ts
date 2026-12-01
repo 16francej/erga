@@ -23,7 +23,10 @@ import {
   Awareness,
   Decoder,
   Encoder,
+  MSG_AWARENESS,
+  MSG_QUERY_AWARENESS,
   MSG_STORED,
+  MSG_SYNC,
   applyAwarenessUpdate,
   encodeAwarenessUpdate,
   readSyncMessage,
@@ -31,10 +34,6 @@ import {
   writeSyncStep1,
   writeUpdate,
 } from "../../shared/yjs-protocol.ts";
-
-const MSG_SYNC = 0,
-  MSG_AWARENESS = 1,
-  MSG_QUERY_AWARENESS = 3;
 
 const TEXT_MAX = 512 * 1024;
 const PING_EVERY_MS = 15_000;

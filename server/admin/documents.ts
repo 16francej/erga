@@ -2,7 +2,7 @@
 // for their files (how long an unedited new document stays, the largest file, the largest project), and the published
 // sites: the document on each domain.
 
-import { TIMES_SCRIPT, inlineCall, link } from "../pages/index.ts";
+import { link } from "../pages/index.ts";
 import { esc } from "../../shared/html.ts";
 import { type LiveRow, type LiveRows, type Platform, type Session } from "../platform.ts";
 import { adminPage } from "./layout.ts";
@@ -67,8 +67,7 @@ export async function documentsPage(platform: Platform, session: Session, origin
     <ol class="rows settings" data-live-kind="setting" data-live-view="admin-sites" data-live-at="${Date.now()}">
 ${sites}
     </ol>
-  </section>
-<script>${TIMES_SCRIPT}${inlineCall("admin-settings")}</script>`,
+  </section>`,
   });
 }
 

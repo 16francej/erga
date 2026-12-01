@@ -1,11 +1,11 @@
-// /admin/auth, the Sign-in page: everything that governs how people sign in on this server (client/inline/admin-auth.ts
+// /admin/auth, the Sign-in page: everything that governs how people sign in on this server (client/admin/auth.ts
 // changes it). It shows what the sign-in reports (server/identity/settings.ts, authOps.status): the mode, and that
 // mode's own parts: each OAuth provider's card; none with a gate in front. A secret that is set shows as its last 4
 // characters, with Replace and Remove: the page never has the secret. Then what a new account gets: how its username is
 // assigned (usernamesRow: a radio, with what each option requires under it), and the deploy's secrets that
 // sign-in needs.
 
-import { inlineCall, link, TIMES_SCRIPT } from "../pages/index.ts";
+import { link } from "../pages/index.ts";
 import { esc } from "../../shared/html.ts";
 import { type LiveRow, type LiveRows, type Platform, type Session, whoOf } from "../platform.ts";
 import { type ConfigEntry, USERNAME_RULES, type UsernameRule } from "../directory/index.ts";
@@ -199,8 +199,7 @@ export async function authPage(platform: Platform, session: Session, status: Sig
   <section class="new-accounts" aria-labelledby="accounts-head">
     <h3 class="sub-head" id="accounts-head">New accounts</h3>
     ${accounts}
-  </section>${deploySection(deployed, ["SESSION_SECRET", "SECRETS_KEY", "GITHUB_CLIENT_SECRET"])}
-<script>${TIMES_SCRIPT}${inlineCall("admin-auth")}${inlineCall("admin-settings")}</script>`,
+  </section>${deploySection(deployed, ["SESSION_SECRET", "SECRETS_KEY", "GITHUB_CLIENT_SECRET"])}`,
   });
 }
 

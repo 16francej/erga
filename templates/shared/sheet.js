@@ -33,6 +33,7 @@
 // Trap: Erga refuses a call made while another is under way ("the page changed"). The calls go one after the other
 // (`send`), and the grid shows a typed value at once, before its call answers (`ahead`).
 
+import { applyOps, loadApi } from "./local.js";
 import { K, MAX_COLS, MAX_ROWS, REF_SRC, a1, boxOf, colIndex, colName, isErr, parseArea, sheetRef } from "./sheet/core.js";
 import { calcOf } from "./sheet/formula.js";
 import { installGrid } from "./sheet/grid.js";
@@ -125,34 +126,6 @@ function readSheet(table, i, tables) {
 }
 
 /** Makes the operations of the page's API on the page's own elements: what Erga does to the source, done to the DOM. */
-function applyOps(ops) {
-  const one = (sel) => {
-    const all = document.querySelectorAll(sel);
-    if (all.length != 1) throw new Error(`"${sel}" names ${all.length} elements of the page.`);
-    return all[0];
-  };
-  const parts = (html) => {
-    const t = document.createElement("template");
-    t.innerHTML = html;
-    return t.content;
-  };
-  // Each operation names the page as it is before the call: all the elements are found first, and what comes beside
-  // an element goes in before that element is replaced or removed.
-  const todo = ops.map((op) => ({ op, at: one(op.el ?? op.before ?? op.after ?? op.into ?? op.prepend) }));
-  for (const { op, at } of todo) {
-    if (op.op == "attr") op.value == null ? at.removeAttribute(op.name) : at.setAttribute(op.name, op.value);
-    else if (op.op != "insert") continue;
-    else if (op.before) at.before(parts(op.html));
-    else if (op.after) at.after(parts(op.html));
-    else if (op.into) at.append(parts(op.html));
-    else at.prepend(parts(op.html));
-  }
-  for (const { op, at } of todo) {
-    if (op.op == "replace") at.replaceWith(parts(op.html));
-    else if (op.op == "remove") at.remove();
-  }
-}
-
 /** A custom function's hint, from its own text: WITH_TAX(amount, rate). */
 function signature(name, f) {
   const m = /^[^(]*\(([^)]*)\)/.exec(Function.prototype.toString.call(f));
@@ -718,10 +691,9 @@ export function sheets(options = {}) {
     app.draw();
   }
   loadFunctions();
-  const meta = doc.querySelector('meta[name="erga-api"]')?.getAttribute("content");
-  if (meta && !erga())
-    apiReady = import(new URL(meta, doc.baseURI).href).then(
-      (mod) => (api = mod.default),
+  if (doc.querySelector('meta[name="erga-api"]')?.getAttribute("content") && !erga())
+    apiReady = loadApi({ doc, fallback: null }).then(
+      (mod) => (api = mod),
       () => (api = null)
     );
   if (!app.phone) app.focusGrid();

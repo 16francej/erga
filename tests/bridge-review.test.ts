@@ -2,13 +2,11 @@
 // ErgaBridgeClient reconnect semantics, daemon mount deduplication & socket perms,
 // and OAuth loopback bad-state handling.
 
-import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as Y from "yjs";
-import type { ChatSql } from "../agents/chat-store.ts";
 import { activeBridge, bridgeStep, EMPTY_BRIDGES, panelOptions } from "../agents/person/bridge.ts";
 import { PersonAgents } from "../agents/person/sessions.ts";
 import { defaultOrigin, login, saveToken, stateDir } from "../bridge/core/auth.ts";
@@ -18,23 +16,11 @@ import { daemonLockPath, daemonRpc, daemonSocketPath } from "../bridge/core/daem
 import { YjsDiskSync } from "../bridge/core/yjs-sync.ts";
 import { assets, files, roomInfo } from "../document/model/content.ts";
 import { digest } from "../document/room/room.ts";
-import type { Platform } from "../server/platform.ts";
 import { encodeStart } from "../shared/room-socket.ts";
 import { Decoder, Encoder, readSyncMessage, writeSyncStep1, writeUpdate } from "../shared/yjs-protocol.ts";
-
-async function until(fn: () => boolean | Promise<boolean>, timeoutMs = 4_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  for (; Date.now() < deadline && !(await fn()); ) await new Promise((r) => setTimeout(r, 15));
-  if (!(await fn())) throw new Error("Timed out waiting for condition");
-}
-
-function sqliteChat(): ChatSql {
-  const db = new Database(":memory:");
-  return {
-    exec: <T>(query: string, ...params: (string | number | null)[]) => db.query(query).all(...params) as T[],
-    transaction: <R>(f: () => R) => db.transaction(f)(),
-  };
-}
+import { fakePlatform } from "./helpers/platform.ts";
+import { objectSql as sqliteChat } from "./helpers/memory-sql.ts";
+import { until } from "./helpers/until.ts";
 
 test("YjsDiskSync matches Erga's 16-char SHA-1 asset digest without upload/download loops", async () => {
   const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
@@ -234,7 +220,7 @@ test("PersonAgents removes dead bridges on send failure and enforces edit access
     ["doc-none", null],
   ]);
 
-  const fakePlatform = {
+  const platform = fakePlatform({
     agentSettings: async () => ({ missing: "no API keys" }),
     directory: {
       route: async (id: string) => ({ id, owner: "pete", test: false }),
@@ -248,9 +234,9 @@ test("PersonAgents removes dead bridges on send failure and enforces edit access
         return new Response("ok");
       },
     },
-  } as unknown as Platform;
+  });
 
-  const agents = new PersonAgents({ sql: sqliteChat(), platform: fakePlatform });
+  const agents = new PersonAgents({ sql: sqliteChat(), platform });
   const tabMsgs: Record<string, unknown>[] = [];
   const leave = agents.join(
     new Request("http://localhost:4400/api/agent/events?doc=doc-edit", { headers: { "x-erga-login": "pete" } }),

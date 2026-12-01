@@ -1,4 +1,4 @@
-// A list's Load more (the Analytics page, client/inline/admin-analytics.ts) as a state machine: one state, the events,
+// A list's Load more (the Analytics page, client/admin/analytics.ts) as a state machine: one state, the events,
 // and `step`, which gives the next state and what to do. The page keeps the state, fetches, and adds the rows.
 
 export type LoadMore =

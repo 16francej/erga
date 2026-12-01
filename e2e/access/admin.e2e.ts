@@ -171,8 +171,38 @@ journey("an admin on the admin pages", () => {
       "About",
     ]);
     // A mark on this window, for the steps after: still here after the links, so the pages came in place.
+    // Also check that SPA navigation adds no duplicate window press listeners or extra /api/news sockets.
     await page.evaluate(() => {
-      (window as unknown as { stayed: boolean }).stayed = true;
+      const w = window as unknown as {
+        stayed: boolean;
+        __pressAdded: number;
+        __newsPeak: number;
+        __restoreSpy: () => void;
+      };
+      w.stayed = true;
+      w.__pressAdded = 0;
+      w.__newsPeak = 0;
+      const newsSockets: WebSocket[] = [];
+      const origAdd = window.addEventListener.bind(window);
+      const OrigWS = window.WebSocket;
+      window.addEventListener = ((type: string, listener: EventListenerOrEventListenerObject, opts?: boolean | AddEventListenerOptions) => {
+        if (type == "pointerdown") w.__pressAdded++;
+        return origAdd(type, listener, opts);
+      }) as typeof window.addEventListener;
+      window.WebSocket = new Proxy(OrigWS, {
+        construct(target, args: [string | URL, ...(string | string[])[]]) {
+          const ws = new target(...args);
+          if (String(args[0]).includes("/api/news")) {
+            newsSockets.push(ws);
+            w.__newsPeak = Math.max(w.__newsPeak, newsSockets.filter((s) => s.readyState < WebSocket.CLOSING).length);
+          }
+          return ws;
+        },
+      });
+      w.__restoreSpy = () => {
+        window.addEventListener = origAdd;
+        window.WebSocket = OrigWS;
+      };
     });
     await agent("set_setting", { key: "max_project_gb", value: 6 });
     await soon(() => rows.seen()).toBe(1);
@@ -206,6 +236,13 @@ journey("an admin on the admin pages", () => {
     // The bars and the agent stay as they were, on the page that came in place.
     expect(await looks(page, APP)).toEqual(admin);
     expect(await stayed()).toBe(true);
+    expect(
+      await page.evaluate(() => {
+        const w = window as unknown as { __pressAdded: number; __newsPeak: number; __restoreSpy: () => void };
+        w.__restoreSpy();
+        return { pressAdded: w.__pressAdded, newsPeak: w.__newsPeak };
+      })
+    ).toEqual({ pressAdded: 0, newsPeak: 1 });
   });
 
   test("Users follows an agent's changes as they are made: a person added, their role, the person removed", async () => {

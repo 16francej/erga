@@ -25,10 +25,11 @@ import {
 import { files, roomInfo } from "../document/model/content.ts";
 import { respond } from "../server/http.ts";
 import { serveBridgeBundle, serveBridgeInstaller, serveBridgeLatest, useAssets } from "../server/pages/index.ts";
-import type { Platform } from "../server/platform.ts";
 import { launcherScript } from "../shared/bridge-install.ts";
 import { encodeStart } from "../shared/room-socket.ts";
 import { Decoder, Encoder, readSyncMessage, writeSyncStep1 } from "../shared/yjs-protocol.ts";
+import { fakePlatform } from "./helpers/platform.ts";
+import { until } from "./helpers/until.ts";
 
 const CLI = join(import.meta.dir, "..", "bridge", "core", "cli.ts");
 
@@ -37,12 +38,6 @@ function writeLauncher(home: string): string {
   const path = join(bridgeDir(home), "erga-bridge");
   writeFileSync(path, launcherScript(), { mode: 0o755 });
   return path;
-}
-
-async function until(fn: () => boolean | Promise<boolean>, timeoutMs = 5_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  for (; Date.now() < deadline && !(await fn()); ) await new Promise((r) => setTimeout(r, 20));
-  if (!(await fn())) throw new Error("Timed out waiting for condition");
 }
 
 async function buildBridgeBundle(version: string): Promise<Uint8Array> {
@@ -181,10 +176,10 @@ test("downloadAndSwap verifies SHA-256, flips symlinks, and the launcher rolls b
 test("the server's installer installs the bridge: the program, its launcher, the server it updates from, and the command on PATH", async () => {
   const bundleText = 'console.log("bridge-test:" + process.argv.slice(2).join(","));\n';
   const sha256 = sha256Hex(new TextEncoder().encode(bundleText));
-  const platform = {
+  const platform = fakePlatform({
     assets: async (req: Request) =>
       new URL(req.url).pathname == "/_erga/bridge-abc1234567.js" ? new Response(bundleText) : new Response("not found", { status: 404 }),
-  } as unknown as Platform;
+  });
   const bridge = { file: "/_erga/bridge-abc1234567.js", version: "abc1234567", sha256, size: bundleText.length };
   const assets = (b: typeof bridge) =>
     useAssets({

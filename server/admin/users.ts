@@ -1,4 +1,4 @@
-// The users, a section of the Access page (/admin/access; client/inline/admin-users.ts makes its changes).
+// The users, a section of the Access page (/admin/access; client/admin/users.ts makes its changes).
 
 import { type Identity, type Person, ROLE_LABEL, type User, USER_ROLES, type UserRole } from "../directory/index.ts";
 import { ICON } from "../pages/index.ts";
@@ -75,7 +75,7 @@ function personRow(p: Person): string {
 
 /**
  * The users, on the Access page (/admin/access): every account with a role of its own and everyone waiting for their
- * first sign-in, each with one role; add one, remove one (client/inline/admin-users.ts). An account that came in
+ * first sign-in, each with one role; add one, remove one (client/admin/users.ts). An account that came in
  * through a group or through Anyone has no row.
  */
 export async function usersSection(platform: Platform, session: Session): Promise<string> {

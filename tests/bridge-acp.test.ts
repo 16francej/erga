@@ -9,12 +9,7 @@ import { ALLOW_SESSION_CHOICE, createAcpDriver, permissionChoices } from "../bri
 import { detectAgents, parseCommandString, resolveAgentPreset } from "../bridge/drivers/presets.ts";
 import type { DriverEvent } from "../bridge/drivers/stdio.ts";
 import { ACP_IDLE, acpTurnStep, type AcpTurn, type AcpTurnEvent } from "../bridge/drivers/turn.ts";
-
-async function until(fn: () => boolean, timeoutMs = 4_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  for (; Date.now() < deadline && !fn(); ) await new Promise((r) => setTimeout(r, 15));
-  if (!fn()) throw new Error("Timed out waiting for condition");
-}
+import { until } from "./helpers/until.ts";
 
 function writeFakeAcpServer(dir: string, mode: "load" | "resume" = "load"): string {
   const script = join(dir, `fake-acp-${mode}.mjs`);

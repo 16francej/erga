@@ -3,7 +3,6 @@
 // beside its file, and only an unmount removes the folder: to the trash, after a last sync, and never a folder in use.
 
 import { expect, test } from "bun:test";
-import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,16 +10,10 @@ import * as Y from "yjs";
 import { saveToken } from "../bridge/core/auth.ts";
 import { ErgaDaemon } from "../bridge/core/daemon.ts";
 import { assets, files, roomInfo } from "../document/model/content.ts";
+import { digest } from "../document/room/room.ts";
 import { encodeStart } from "../shared/room-socket.ts";
 import { Decoder, Encoder, readSyncMessage, writeSyncStep1, writeUpdate } from "../shared/yjs-protocol.ts";
-
-const digest = (bytes: Uint8Array) => createHash("sha1").update(bytes).digest("hex").slice(0, 16);
-
-async function until(fn: () => boolean, timeoutMs = 4_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  for (; Date.now() < deadline && !fn(); ) await new Promise((r) => setTimeout(r, 15));
-  if (!fn()) throw new Error("Timed out waiting for condition");
-}
+import { until } from "./helpers/until.ts";
 
 /** An Erga server with one document (doc1, /ada/trip): its start state, its room, and its files that aren't text. */
 function ergaWith(texts: Record<string, string>, blobs: Record<string, Uint8Array>) {

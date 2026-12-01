@@ -1,4 +1,4 @@
-// What the Analytics page (/admin; server/admin/analytics.ts) and its Load more (client/inline/admin-analytics.ts) show
+// What the Analytics page (/admin; server/admin/analytics.ts) and its Load more (client/admin/analytics.ts) show
 // alike: a person's row in its two lists, from what the operation `analytics` answers (server/operations/admin.ts),
 // and the numbers' short form.
 

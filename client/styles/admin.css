@@ -1,6 +1,6 @@
 /* The one stylesheet of every admin page (server/admin/layout.ts: /admin, API keys, Authentication, Access, the
    changelog and Users). The build writes it as admin.css, named by its hash (client/build.ts), and every admin page links
-   the same file, so the browser keeps one copy, and a page shown in place (client/admin/admin-nav.ts) needs no style of
+   the same file, so the browser keeps one copy, and a page shown in place (client/admin/admin.ts) needs no style of
    its own. A page can't add its own: one look, the same on every page.
 
    The look of a thing is the same wherever it is:

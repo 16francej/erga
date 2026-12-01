@@ -3,38 +3,18 @@
 // browser (localStorage), and gives the page as a file to put back on the server. An image goes into the page itself
 // (a data: address), made smaller if it is large.
 
-/**
- * The page's own edits: the module that its <meta name="erga-api"> names, beside the page. It loads at the first
- * edit: a page without it (a copy of the page alone) still shows its drawing.
- */
-let api = null;
-const edits = () =>
-  (api ??= import(new URL(document.querySelector('meta[name="erga-api"]')?.content || "api.js", document.baseURI).href).then(
-    (m) => m.default,
-    () => ((api = null), Promise.reject(new Error("This page's own edits (api.js) did not load: put the file beside the page.")))
-  ));
+import { applyOps, downloadHtml, hashText, loadApi, storeGet, storeSet } from "../local.js";
+
+/** The page's own edits: the module that its <meta name="erga-api"> names, beside the page. */
+const edits = () => loadApi({ errorMessage: "This page's own edits (api.js) did not load: put the file beside the page." });
 
 const KEY = `canvas:${location.pathname.replace(/index\.html$/, "")}`;
-/** A short mark of a text: the drawing that the browser keeps belongs to the page's source it was made from. */
-function mark(text) {
-  let h = 5381;
-  for (let i = 0; i < text.length; i++) h = ((h << 5) + h + text.charCodeAt(i)) | 0;
-  return `${text.length}:${h}`;
-}
 
 export default function local(C) {
-  const base = mark(C.root.innerHTML),
+  const base = hashText(C.root.innerHTML),
     blank = !C.root.children.length;
   let said = null;
-  const store = (name, value) => {
-    try {
-      if (value === undefined) return localStorage.getItem(name);
-      localStorage.setItem(name, value);
-      return true;
-    } catch {
-      return value === undefined ? null : false;
-    }
-  };
+  const store = (name, value) => (value === undefined ? storeGet(name) : storeSet(name, value));
 
   /** The canvas as the page's source has it, with each thing on a line of its own. */
   function tidy() {
@@ -43,35 +23,6 @@ export default function local(C) {
     for (const k of [...copy.children]) k.before("\n  ");
     if (copy.children.length) copy.append("\n");
     return copy;
-  }
-
-  /** Makes a list of the API's operations on the page. Each names its element as it is before the call. */
-  function run(ops) {
-    const one = (sel) => {
-      const found = document.querySelectorAll(sel);
-      if (found.length != 1) throw new Error(`"${sel}" names ${found.length} elements`);
-      return found[0];
-    };
-    const made = (text) => {
-      const t = document.createElement("template");
-      t.innerHTML = text;
-      return t.content;
-    };
-    const steps = ops.map((op) => {
-      if (op.op == "insert") {
-        const [how, sel] = ["into", "before", "after", "prepend"].flatMap((k) => (k in op ? [[k, op[k]]] : []))[0];
-        const at = one(sel),
-          nodes = made(op.html);
-        return () =>
-          how == "into" ? at.append(nodes) : how == "prepend" ? at.prepend(nodes) : how == "before" ? at.before(nodes) : at.after(nodes);
-      }
-      const el = one(op.el);
-      if (op.op == "remove") return () => el.remove();
-      if (op.op == "replace") return () => el.replaceWith(made(op.html));
-      if (op.op == "attr") return () => (op.value == null ? el.removeAttribute(op.name) : el.setAttribute(op.name, op.value));
-      return () => {};
-    });
-    for (const step of steps) step();
   }
 
   return {
@@ -105,7 +56,7 @@ export default function local(C) {
       try {
         ops = (await edits()).apply(C.clean().outerHTML, edit, input);
         if (!Array.isArray(ops)) throw new Error(ops?.refused ?? "the edit gave no operations");
-        run(ops);
+        applyOps(ops);
       } catch (e) {
         console.warn(`canvas: the edit ${edit} was not made: ${e.message}`);
         C.say?.(e.message);
@@ -157,12 +108,8 @@ export default function local(C) {
       if (!page.getAttribute("class")) page.removeAttribute("class");
       for (const made of page.querySelectorAll(".canvas-under, .canvas-ui, style[data-canvas]")) made.remove();
       page.querySelector(".canvas").replaceWith(tidy());
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob([`<!doctype html>\n${page.outerHTML}\n`], { type: "text/html" }));
       const name = location.pathname.split("/").pop() || "index.html";
-      a.download = name.includes(".") ? name : `${name}.html`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+      downloadHtml(`<!doctype html>\n${page.outerHTML}\n`, name.includes(".") ? name : `${name}.html`);
     },
   };
 }

@@ -1,7 +1,7 @@
 // /admin/access, the Access page: everything that governs who may use this server, and what they may do. Three
 // sections: the groups (each rule: a group, and its access), the users with a role of their own (./users.ts), and
 // everyone else: Anyone's level, whether users can share with anyone with the link, and the published sites, which are
-// always public (client/inline/admin-access.ts and admin-users.ts change them). A person's access is the highest of
+// always public (client/admin/access.ts and users.ts change them). A person's access is the highest of
 // their role, every group rule that matches them and Anyone's level (server/directory/access.ts).
 
 import {
@@ -20,7 +20,7 @@ import {
   sharingOn,
 } from "../directory/index.ts";
 import { SIGN_IN_PROVIDERS } from "../../shared/sign-in.ts";
-import { ICON, inlineCall, TIMES_SCRIPT } from "../pages/index.ts";
+import { ICON } from "../pages/index.ts";
 import { esc } from "../../shared/html.ts";
 import { type LiveRow, type LiveRows, type Platform, type Session, whoOf } from "../platform.ts";
 import { adminPage } from "./layout.ts";
@@ -142,8 +142,7 @@ export async function accessPage(platform: Platform, session: Session) {
     ${PUBLISHED_ROW}
     </ol>
     <p class="hint" id="public-hint" role="status"></p>
-  </section>
-<script>${TIMES_SCRIPT}${inlineCall("admin-access")}${inlineCall("admin-users", { me: session.login.toLowerCase() })}</script>`,
+  </section>`,
   });
 }
 

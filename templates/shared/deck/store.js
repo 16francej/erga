@@ -12,6 +12,8 @@
 // Trap: a selector in an operation names an element of the deck as it was before the edit. pageStore finds every
 // element first, then changes the page.
 
+import { applyOps, loadApi, makeQueue } from "../local.js";
+
 const slidesOf = () => [...document.querySelectorAll("body > section")];
 
 /**
@@ -44,7 +46,7 @@ let changed = false,
   takenBack = 0;
 
 function ergaStore() {
-  let line = Promise.resolve();
+  const enqueue = makeQueue();
   /** What happened to the deck: the bars show from it whether there is a step to take back, or to make again. */
   const seen = (what) => {
     if (what == "edit") (changed = true), (takenBack = 0);
@@ -61,13 +63,12 @@ function ergaStore() {
     erga: true,
     /** One of the deck's edits. One at a time: each is made on the source as the one before left it. */
     edit(name, input) {
-      const run = async () => {
+      return enqueue(async () => {
         if (!window.ergaEditor?.editing) return { ok: false, error: "The editor is off." };
         const r = await window.ergaEditor.call(name, input);
         if (r?.ok) seen("edit");
         return r && typeof r == "object" ? r : { ok: false, error: "The edit didn't answer." };
-      };
-      return (line = line.then(run, run));
+      });
     },
     undo: () => (history("historyUndo"), seen("undo")),
     redo: () => (history("historyRedo"), seen("redo")),
@@ -110,8 +111,7 @@ function tidy(box) {
 }
 
 async function pageStore(deck, hooks) {
-  const meta = document.querySelector('meta[name="erga-api"]')?.getAttribute("content") || "api.js";
-  const api = (await import(new URL(meta, document.baseURI).href)).default;
+  const api = await loadApi();
   const source = () =>
     slidesOf()
       .map((s) => deck.clean(s).outerHTML)
@@ -149,16 +149,6 @@ async function pageStore(deck, hooks) {
     to.push(now);
     restore(s);
   }
-  const find = (sel) => {
-    const el = document.querySelector(sel);
-    if (!el) throw new Error(`no element ${sel}`);
-    return el;
-  };
-  const parse = (html) => {
-    const t = document.createElement("template");
-    t.innerHTML = html.trim();
-    return t.content;
-  };
   return {
     erga: false,
     /** One of the deck's edits. `quiet`: no step of its own to undo (it takes back what the step before made). */
@@ -173,20 +163,7 @@ async function pageStore(deck, hooks) {
       run = null;
       if (!quiet) keep();
       try {
-        // Every element as the deck is now, then the changes.
-        const made = ops.map((op) => ({
-          op,
-          el: op.el ? find(op.el) : null,
-          where: ["before", "after", "into", "prepend"].flatMap((k) => (op[k] ? [[k, find(op[k])]] : []))[0],
-        }));
-        const place = (w, nodes) => (w[0] == "into" ? w[1].append(nodes) : w[1][w[0]](nodes));
-        for (const { op, el, where } of made) {
-          if (op.op == "insert") place(where, parse(op.html));
-          else if (op.op == "move") place(where, el);
-          else if (op.op == "remove") el.remove();
-          else if (op.op == "replace") el.replaceWith(parse(op.html));
-          else if (op.op == "attr") op.value == null ? el.removeAttribute(op.name) : el.setAttribute(op.name, op.value);
-        }
+        applyOps(ops, { strict: false, trim: true });
       } catch (e) {
         return { ok: false, error: String(e?.message ?? e) };
       }

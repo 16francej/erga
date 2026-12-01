@@ -1,4 +1,4 @@
-// The admin pages' setting rows: each setting with the control it's set with (client/inline/admin-settings.ts saves it
+// The admin pages' setting rows: each setting with the control it's set with (client/admin/settings.ts saves it
 // as it changes: there is no Save button, and the save mark left of the buttons' bar says how far it is). Each setting
 // is on the page of what it governs (PAGE_SETTINGS): sign-in, documents, agents and models, feedback; public sharing is
 // the Access page's own switch. A page lists its settings with settingsSection, follows them with settingLiveRows, and
@@ -133,7 +133,7 @@ export async function settingRows(platform: Platform, session: Session, keys: re
 
 /**
  * A list of setting rows on a page, which follows the server: `view` names the page's rows (server/news/routes.ts), and
- * client/inline/admin-settings.ts saves each row as it changes (data-settings).
+ * client/admin/settings.ts saves each row as it changes (data-settings).
  */
 const settingsList = (rows: { html: string }[], view: string, o: { more?: string; hidden?: boolean; first?: string } = {}) =>
   `<ol class="rows settings${o.more ? ` ${o.more}` : ""}" data-settings data-live-kind="setting" data-live-view="${view}" data-live-order="asc" data-live-at="${Date.now()}"${o.hidden ? " hidden" : ""}>

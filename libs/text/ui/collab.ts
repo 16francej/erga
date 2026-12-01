@@ -30,7 +30,10 @@ import {
   writeUpdate,
   readSyncMessage,
   SYNC_STEP2,
+  MSG_AWARENESS,
+  MSG_QUERY_AWARENESS,
   MSG_STORED,
+  MSG_SYNC,
   readVector,
   applyAwarenessUpdate,
   removeAwarenessStates,
@@ -122,7 +125,6 @@ export interface CollabOptions {
 }
 
 /** The message types, as the room sends them (document/room/room.ts). */
-const MSG_SYNC = 0, MSG_AWARENESS = 1, MSG_QUERY_AWARENESS = 3;
 /** How often an idle socket is checked (a PING, document/room/participants.ts), and how long its answer may take before it's given up for dead. */
 const PING_EVERY = 15_000, PONG_WITHIN = 8_000;
 

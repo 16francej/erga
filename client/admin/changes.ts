@@ -2,7 +2,7 @@
 // as it's made, whoever made the change (client/common/live-rows.ts).
 
 import { liveList } from "../common/live-rows";
-import times from "./times";
+import times from "../inline/times";
 
 export default function adminChanges(): void {
   const list = document.querySelector<HTMLElement>("ol.changes[data-live-kind]");

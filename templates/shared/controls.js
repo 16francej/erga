@@ -7,7 +7,7 @@
 //
 // Every Erga server gives this file out at that address. A plain server does too, if it holds this folder as "erga".
 // The address always gives the newest version. A page that needs to change this file, or to keep one version of it,
-// copies the file into its own folder and imports the copy. The file imports nothing.
+// copies the file into its own folder and imports the copy.
 //
 // Put the controls on a surface of erga.css: a glass bar (class erga-glass) or a tool bar (class erga-pop). Controls
 // in a shadow root need a link to erga.css in that root.
@@ -21,6 +21,8 @@
 //   quiet(els, within)                        controls that go pale while someone types. Answers { typed(), wake() }.
 //   openMenu(menu, anchor, items, bounds, focus)   fills a menu and opens it at a button.
 //   menuKey(menu, event)                      the arrow keys of an open menu. Answers whether it took the key.
+
+import { esc } from "./local.js";
 
 const svg = (inner) => `<svg viewBox="0 0 24 24" aria-hidden="true">${inner}</svg>`;
 const dots = (r, ...at) =>
@@ -65,7 +67,6 @@ export const icons = {
   side: svg('<rect x="4.25" y="5.25" width="15.5" height="13.5" rx="2.5"/><path d="M12 5.25v13.5"/>'),
 };
 
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const el = (html) => {
   const t = document.createElement("template");
   t.innerHTML = html.trim();

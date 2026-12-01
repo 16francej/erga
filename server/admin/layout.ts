@@ -1,21 +1,18 @@
 // The layout every admin page shares (/admin, /admin/auth, /admin/access, /admin/documents, /admin/agents,
 // /admin/feedback, /admin/deploy, /admin/changes, /admin/about): the bars of every page (server/pages/bars.ts: Erga › Admin › the page upper
-// left; upper right the quick actions, with Connect an agent, whose dialog is admin-share.js, built from
-// client/admin/admin-share.ts, and left of them the save mark: every setting saves by itself, and the mark says how far
-// it is, client/common/admin-save.ts), the person's agent in the lower left (server/pages/agent.ts, as on every page),
-// and, on the left, a sidebar that links to Analytics, Sign-in, Access, Documents, Agents and models, Feedback, Deploy,
-// the Changelog and About.
+// left; upper right the quick actions, with Connect an agent, and left of them the save mark: every setting saves by
+// itself, and the mark says how far it is, client/common/admin-save.ts), the person's agent in the lower left
+// (server/pages/agent.ts, as on every page), and, on the left, a sidebar that links to Analytics, Sign-in, Access,
+// Documents, Agents and models, Feedback, Deploy, the Changelog and About.
 //
 // The sidebar collapses to a rail of icons and expands again, with an animation, and this browser remembers which
 // (localStorage "erga:admin-sidebar"), set before the sidebar paints, so it doesn't jump. On a phone it is a row of
 // links above the page.
 //
-// In the browser the admin pages are one page (admin-nav.js, built from
-// client/admin/admin-nav.ts): a link to another admin page changes only <main>
-// (and the title, the breadcrumb and the sidebar's mark), so the agent panel
-// and its conversation stay. Each page is still made whole here, for a deep
-// link or a reload. Every page has the same look: the one stylesheet,
-// admin.css (client/styles/admin.css), and no style of its own.
+// In the browser the admin pages are one page (admin.js, built from client/admin/admin.ts): a link to another admin page
+// changes only <main> (and the title, the breadcrumb and the sidebar's mark), so the agent panel and its conversation
+// stay. Each page is still made whole here, for a deep link or a reload. Every page has the same look: the one
+// stylesheet, admin.css (client/styles/admin.css), and no style of its own.
 //
 // Only the page: who may see it is checked on the server, before any admin
 // page is made (adminGate, below, in server/app.ts; and each page's own routes).
@@ -117,14 +114,12 @@ export interface AdminLayout {
 /** The admin pages' one stylesheet (client/styles/admin.css, built as admin.css): the same file on every admin page. */
 const adminStyleTag = () => `<link rel="stylesheet" id="erga-admin-style" href="${asset("admin.css")}">`;
 
-/** The sidebar's remembered state, before it paints; the first page's view (window.ergaView: what its scripts stop when it goes). */
-const EARLY_SCRIPT = `${inlineScript("admin-sidebar-early")}${inlineScript("admin-view")}${inlineScript("img-fallback")}`;
-/** The sidebar's toggle (client/inline/admin-sidebar.ts). */
-const SIDEBAR_SCRIPT = inlineScript("admin-sidebar");
+/** The sidebar's remembered state, before it paints, and fallback avatars. */
+const EARLY_SCRIPT = `${inlineScript("admin-sidebar-early")}${inlineScript("img-fallback")}`;
 
 /** An admin page, whole: the header, the sidebar and the page's own body. */
 export function adminLayout(o: AdminLayout): string {
-  // Connect an agent among the quick actions: the editor's icon, its dialog from admin-share.js (client/common/connect-dialog.ts, with a token for admin access).
+  // Connect an agent among the quick actions: the editor's icon, its dialog from admin.js (client/common/connect-dialog.ts, with a token for admin access).
   const share = `<button type="button" class="erga-view-button" id="btn-share" aria-label="Connect an agent" data-tip="Connect an agent">${AGENT_ICON}</button>`;
   const bars = pageBars(o.session, [{ label: "Admin", href: "/admin" }, { label: o.title }], { here: "h1", share, save: true });
   const side = adminSidebar(o.here, (path) => link(path, o.session));
@@ -132,14 +127,14 @@ export function adminLayout(o: AdminLayout): string {
 ${bars}
 <div class="admin-body">
 ${side}
-<main class="admin-main" id="admin-panes">
+<main class="admin-main" id="admin-panes" data-section="${o.here ?? ""}" data-me="${esc(o.session.login.toLowerCase())}">
 <header class="page-head"><h2 id="page-head">${esc(o.title)}</h2>${o.lede ? `<p class="lede">${esc(o.lede)}</p>` : ""}</header>
 ${o.body}
 </main>
 </div>
-${SIDEBAR_SCRIPT}
-${scriptTag("admin-share.js")}
-${scriptTag("admin-nav.js")}`, false);
+${scriptTag("admin.js")}`,
+    false
+  );
 }
 
 /** adminLayout as the answer of a route. */

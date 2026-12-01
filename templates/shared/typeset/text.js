@@ -1,7 +1,9 @@
 // text.js: a source file's text, for typeset.js: typing with brackets in pairs, the engine's colours as HTML, the
 // lines' indent, the difference of two texts, and the steps for undo. Only functions of text: no page, no engine.
 
-export const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+import { esc } from "../local.js";
+
+export { esc };
 
 /** A bracket or a quote, and its other half. An engine adds its own (Typst: the dollar signs of math). */
 export const PAIRS = { "(": ")", "[": "]", "{": "}", '"': '"' };

@@ -79,8 +79,8 @@ export interface SharedPart {
 export const sharedBuildOf = (path: string) =>
   path.startsWith(SHARED_BUILDS) ? (/^([0-9a-f]{64})\/[^/]+$/.exec(path.slice(SHARED_BUILDS.length))?.[1] ?? null) : null;
 
-/** A hashed file's address without its hash and extension ("/_erga/main-1a2b3c4d.js" → "/_erga/main"): the same for every build of it. */
-export const stemOf = (url: string) => url.replace(/-[a-z0-9]+\.[a-z0-9]+$/i, "");
+/** A hashed file's address without its hash ("/_erga/main-1a2b3c4d.js" → "/_erga/main.js"): the same for every build of it, distinct across extensions. */
+export const stemOf = (url: string) => url.replace(/-[a-z0-9]+(\.[a-z0-9]+)$/i, "$1");
 
 /** Every file a manifest names (the typefaces' files too: the app's and the templates'). */
 export function namedBy(m: AssetManifest): string[] {

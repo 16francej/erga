@@ -7,13 +7,13 @@
 // way (document_llm_models_off). A box changed elsewhere (another tab, an agent) shows here as it is made. Each saves
 // by itself, with no Save button (client/common/autosave.ts), and the save mark left of the buttons' bar says how far
 // it is: refused, the value stays, with the server's reason under it. The daily token limit's row is a setting row:
-// admin-settings.ts saves it, and it shows only when the server provides keys.
+// settings.ts saves it, and it shows only when the server provides keys.
 
 import { post, runTool, say } from "../common/admin-post";
 import { saveMark } from "../common/admin-save";
 import { autosave } from "../common/autosave";
 import { changed, liveList, refresh } from "../common/live-rows";
-import times from "./times";
+import times from "../inline/times";
 
 /** The Document LLM API's models: the setting their boxes save. Its row shows the models that are ticked on the providers' rows. */
 const LLM_MODELS = "document_llm_models_off";

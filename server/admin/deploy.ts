@@ -16,7 +16,7 @@
 // release that its own code is of beside the server's, and how its last update of that code went.
 //
 // A server with no deployer deploys from a machine: the page says so, and what it knows of that machine's
-// auto-deploy, and shows its jobs, with no commits and no button. The page's script (client/inline/admin-deploy.ts)
+// auto-deploy, and shows its jobs, with no commits and no button. The page's script (client/admin/deploy.ts)
 // draws the live part, the status and the token section's words again (GET /admin/deploy/view) while the page is open.
 
 import { autoText, blocked, AWAY, type Deployer, deployerOf, deploys, NO_TOKEN, status, tokenText } from "../../shared/deployer.ts";
@@ -25,7 +25,7 @@ import { type InstanceView, instanceHtml } from "./deploy-view.ts";
 import { timeAgo } from "../../shared/time.ts";
 import type { AutoDeployMode, DeployState } from "../directory/index.ts";
 import { TOKEN_FIELD, tokenSteps } from "../identity/index.ts";
-import { inlineCall, link } from "../pages/index.ts";
+import { link } from "../pages/index.ts";
 import { type Platform, type Session, whoOf } from "../platform.ts";
 import { adminPage } from "./layout.ts";
 
@@ -244,8 +244,7 @@ export async function deployPage(platform: Platform, session: Session, url: URL,
     <div id="deployer-live">${says}</div>
   </section>`
       : ""
-  }${bound && token ? tokenSection(bound, deployer.at, token, session, refused) : ""}
-<script>${inlineCall("admin-deploy")}</script>`,
+  }${bound && token ? tokenSection(bound, deployer.at, token, session, refused) : ""}`,
     },
     refused ? 400 : 200
   );

@@ -4,17 +4,17 @@
 
 import { expect, test } from "bun:test";
 import { PersonAgents } from "../agents/person/sessions";
-import type { Platform } from "../server/platform";
 import { objectSql } from "./helpers/memory-sql";
+import { fakePlatform } from "./helpers/platform";
 
 const script = { own: {}, server: {}, mode: "server" as const, off: [], model: "script" as const, effort: "medium" as const };
 
 function agents() {
-  const platform = {
+  const platform = fakePlatform({
     agentSettings: async () => script,
     directory: { users: { isAdmin: async () => false, actsAsAdmin: async () => false }, config: { get: async () => true } },
-  };
-  return new PersonAgents({ sql: objectSql(), platform: platform as unknown as Platform });
+  });
+  return new PersonAgents({ sql: objectSql(), platform });
 }
 
 const users = async (a: PersonAgents) =>

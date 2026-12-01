@@ -7,7 +7,7 @@ import { runTool, say } from "../common/admin-post";
 import { saveMark } from "../common/admin-save";
 import { autosave } from "../common/autosave";
 import { liveList, refresh } from "../common/live-rows";
-import times from "./times";
+import times from "../inline/times";
 
 export interface UsersConfig {
   /** The signed-in admin's login, in lower case. */

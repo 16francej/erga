@@ -5,15 +5,15 @@
 import { expect, test } from "bun:test";
 import { ChatTables } from "../agents/chat-store";
 import { PersonAgents } from "../agents/person/sessions";
-import type { Platform } from "../server/platform";
 import { objectSql } from "./helpers/memory-sql";
+import { fakePlatform } from "./helpers/platform";
 import { until } from "./helpers/until";
 
 const script = { own: {}, server: {}, mode: "server" as const, off: [], model: "script" as const, effort: "medium" as const };
-const platform = {
+const platform = fakePlatform({
   agentSettings: async () => script,
   directory: { users: { isAdmin: async () => false, actsAsAdmin: async () => false }, config: { get: async () => true } },
-} as unknown as Platform;
+});
 
 /** What a thread shows: each item's kind and text. */
 const shown = async (a: PersonAgents, doc: string | null) =>

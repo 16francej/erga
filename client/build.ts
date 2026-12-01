@@ -20,7 +20,7 @@
 //     settings-<h>.js    document settings (settings.ts), imported when the gear is reached for
 //     pages-tree-<h>.js  a document's pages (pages-tree.ts), imported when someone opens the tree
 //     agent-<h>.js                each person's agent panel, on every page (client/agent/person-agent.ts)
-//     admin-share-<h>.js, admin-nav-<h>.js   the admin pages' Share and navigation
+//     admin-<h>.js       the admin pages' one script (client/admin/admin.ts)
 //     live-<h>.js        open pages across a redeploy (live.ts), on every page of the site's own
 //     chunk-<h>.js       code two of them share, or that one of them imports only when it needs it (the source
 //                        view's CodeMirror and languages, the agent's screenshots)
@@ -69,8 +69,7 @@ export const ENTRIES: Record<string, string> = {
   "settings.js": "client/pages/settings.ts",
   "pages-tree.js": "client/pages/pages-tree.ts",
   "agent.js": "client/agent/person-agent.ts",
-  "admin-share.js": "client/admin/admin-share.ts",
-  "admin-nav.js": "client/admin/admin-nav.ts",
+  "admin.js": "client/admin/admin.ts",
   "live.js": "client/live/live.ts",
 };
 

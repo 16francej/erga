@@ -3,11 +3,11 @@
 
 import { afterAll, expect, test } from "bun:test";
 import { agentApi } from "../agents/person/routes.ts";
-import type { Platform } from "../server/platform.ts";
 import { respond } from "../server/http.ts";
+import { fakePlatform } from "./helpers/platform.ts";
 
 const agent = { agentState: async () => ({ enabled: true }), conversation: async () => ({ items: [] }) };
-const platform = { sessionOf: async () => ({ login: "bob", name: "Bob" }), personAgent: () => agent } as unknown as Platform;
+const platform = fakePlatform({ sessionOf: async () => ({ login: "bob", name: "Bob" }), personAgent: () => agent });
 const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (r) => respond(agentApi, r, platform) });
 const site = `http://localhost:${server.port}`;
 afterAll(() => server.stop(true));

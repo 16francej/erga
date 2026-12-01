@@ -9,10 +9,10 @@ import { ADMIN_OFF, Directory, modelOff } from "../server/directory/index.ts";
 import { allTools, runTool } from "../agents/tools";
 import type { AgentConfig } from "../agents/models";
 import { type Caller, OperationError } from "../server/operations/index.ts";
-import type { Platform } from "../server/platform";
 import { MODELS_OFF_AT_FIRST } from "../shared/models";
 import { person, ROOT, runTool as overHttp, server } from "./helpers/app";
 import { memory } from "./helpers/memory-sql";
+import { fakePlatform } from "./helpers/platform";
 
 const root = { login: "root", admin: true };
 const tool = (name: string) => allTools().find((t) => t.name == name)!;
@@ -39,7 +39,7 @@ test("a document's author: the models the admin left on; a chosen model that goe
   await dir.add({ id: "aaaaaaaa", owner: "ada", title: "Plan", created: 1 });
   const fast = MODELS_OFF_AT_FIRST;
   let keys = cfg({ server: { anthropic: Redacted.make("k1"), google: Redacted.make("k2") }, off: ["opus", ...fast] });
-  const ada: Caller = { dir, who: { login: "ada" }, platform: { agentSettings: async () => keys } as unknown as Platform };
+  const ada: Caller = { dir, who: { login: "ada" }, platform: fakePlatform({ agentSettings: async () => keys }) };
   const share = async (args: Record<string, unknown>) =>
     ((await runTool(tool("share_document"), { document: "plan", ...args }, ada)) as { llmApi: Record<string, unknown> }).llmApi;
   // At first: every model that a server key runs for the agents (a provider with a key, and the model on there), of

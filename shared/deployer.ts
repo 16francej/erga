@@ -1,5 +1,5 @@
 // A server's deployer, as one value: where it is now. The Deploy page (server/admin/deploy.ts), its script
-// (client/inline/admin-deploy.ts) and the operations (server/operations/deploys.ts) decide with this value, and say
+// (client/admin/deploy.ts) and the operations (server/operations/deploys.ts) decide with this value, and say
 // what it is with the words here. So the Auto-deploy row, the buttons and the token's section never say two things.
 //
 // The value comes from two facts (deployerOf): whether a deployer looked at GitHub lately (the instance's database),

@@ -12,7 +12,7 @@ import {
   type Settings,
   type SettingsVersion,
 } from "../directory/index.ts";
-import { inlineCall, link, TIMES_SCRIPT } from "../pages/index.ts";
+import { link } from "../pages/index.ts";
 import { esc } from "../../shared/html.ts";
 import { providerName } from "../../shared/sign-in.ts";
 import { type LiveRow, type LiveRows, type Platform, type Session, whoOf } from "../platform.ts";
@@ -136,10 +136,7 @@ export async function changesPage(platform: Platform, session: Session, before?:
 ${rows.map((r) => r.html).join("\n")}
   </ol>
   <p class="changes-empty"${rows.length ? " hidden" : ""}>${before ? "No older changes." : "No changes yet."}</p>
-  ${before || older ? `<p class="changes-more">${before ? `<a href="${esc(link("/admin/changes", session))}">Newest</a>` : ""}${before && older ? " · " : ""}${older ? `<a href="${esc(link(`/admin/changes?before=${last!.n}`, session))}">Older changes</a>` : ""}</p>` : ""}
-<script>
-  ${TIMES_SCRIPT}${before ? "" : inlineCall("admin-changes")}
-</script>`,
+  ${before || older ? `<p class="changes-more">${before ? `<a href="${esc(link("/admin/changes", session))}">Newest</a>` : ""}${before && older ? " · " : ""}${older ? `<a href="${esc(link(`/admin/changes?before=${last!.n}`, session))}">Older changes</a>` : ""}</p>` : ""}`,
   });
 }
 

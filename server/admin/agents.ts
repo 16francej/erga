@@ -1,14 +1,14 @@
-// /admin/agents, the Agents and models page (client/inline/admin-agents.ts): everything that governs the models this
+// /admin/agents, the Agents and models page (client/admin/agents.ts): everything that governs the models this
 // server runs. The users' agents: whose keys they use (the agent_keys setting); when the server provides them, one row
 // for each provider: its key (set, replace, remove: the page shows only its last 4 characters) and, once the server
 // has one, the provider's models it runs (the agent_models_off setting holds the ones not ticked); and the daily token
 // limit for each user. Then the Document LLM API, which runs on the same keys: its switch and, while it is on, whether
 // viewers who aren't signed in may call it, its daily spend limit, the most tokens for an answer, and the models a document's author may choose (a box
 // for each model that is ticked above; the document_llm_models_off setting holds the ones not ticked); and its use this month (./page-llm.ts). The setting rows
-// are ./settings.ts's, saved by client/inline/admin-settings.ts.
+// are ./settings.ts's, saved by client/admin/settings.ts.
 
 import type { CredentialEntry } from "../directory/index.ts";
-import { inlineCall, link, TIMES_SCRIPT } from "../pages/index.ts";
+import { link } from "../pages/index.ts";
 import { esc } from "../../shared/html.ts";
 import { type LiveRow, type LiveRows, type Platform, type Session, whoOf } from "../platform.ts";
 import { byLine } from "../../shared/attribution.ts";
@@ -24,9 +24,9 @@ const modelsOf = (name: string) => (Object.keys(MODELS) as ModelChoice[]).filter
 /**
  * A provider's row: its name and the key's state. A key that is set shows as its last 4 characters ("•••• abcd": the
  * page never has the key), with Replace, which opens the box to paste another, and Remove. With no key, the box to
- * paste one shows at once. A pasted key saves by itself (client/inline/admin-agents.ts). Once the server has a key
+ * paste one shows at once. A pasted key saves by itself (client/admin/agents.ts). Once the server has a key
  * (stored, or the deploy's), its models, each ticked if available. data-off: the provider's models that are off, for
- * a row with no box (no key): a save keeps them off (client/inline/admin-agents.ts).
+ * a row with no box (no key): a save keeps them off (client/admin/agents.ts).
  */
 export function credentialRow(c: CredentialEntry, session: Session, place: number, off: readonly string[]): string {
   const id = `key-${c.name}`;
@@ -68,7 +68,7 @@ const LLM_MODELS = "setting:document_llm_models_off";
 /**
  * The Document LLM API's models: a box for each model that is ticked on the providers' rows above (a provider with a
  * key, and the model on for the agents), in that order, ticked if a document's author may choose it. A save keeps the
- * others as they are (data-off: client/inline/admin-agents.ts).
+ * others as they are (data-off: client/admin/agents.ts).
  */
 function llmModelsRow(credentials: CredentialEntry[], agentsOff: readonly string[], off: readonly string[]): string {
   const keyed = credentials.filter((c) => (c.set && !c.unreadable) || (!c.set && c.fallback)).map((c) => c.name);
@@ -135,8 +135,7 @@ ${credentials.map((c, place) => credentialRow(c, session, place, off)).join("\n"
 ${llmModelsRow(credentials, off, llmOff)}
     </ol>
     </div>
-  </section>${pageLlmSection(use, session)}
-<script>${TIMES_SCRIPT}${inlineCall("admin-agents")}${inlineCall("admin-settings")}</script>`,
+  </section>${pageLlmSection(use, session)}`,
   });
 }
 
@@ -162,7 +161,7 @@ export const agentsLlmRows: LiveRows = llmRows(PAGE_SETTINGS.llmApi);
 export const agentsLlmOnRows: LiveRows = llmRows(PAGE_SETTINGS.llmApiOn);
 /**
  * The models' row, in a list and a view of its own, as the server's keys, the agents' models and the setting are now:
- * the page's own script saves it and keeps it live (client/inline/admin-agents.ts), since a key's change, or a box
+ * the page's own script saves it and keeps it live (client/admin/agents.ts), since a key's change, or a box
  * above, changes it too.
  */
 export const agentsLlmModelsRows: LiveRows = async (platform, session, keys) => {

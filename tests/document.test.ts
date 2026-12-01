@@ -23,7 +23,10 @@ import {
   Decoder,
   Encoder,
   encodeAwarenessUpdate,
+  MSG_AWARENESS,
+  MSG_SYNC,
   readSyncMessage,
+  roomMessage as message,
   writeSyncStep1,
   writeUpdate,
 } from "../shared/yjs-protocol";
@@ -406,14 +409,6 @@ test("a file asked for at a version comes with the version viewers see now: the 
 // ---------------------------------------------------------------- with someone in its room
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
-const MSG_SYNC = 0,
-  MSG_AWARENESS = 1;
-const message = (type: number, write: (e: Encoder) => void) => {
-  const e = new Encoder();
-  e.writeUint(type);
-  write(e);
-  return e.toBytes();
-};
 
 /**
  * A tab in the document's room, as a socket's adapter joins one (admit, then participants.join): its own replica and

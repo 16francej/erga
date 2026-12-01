@@ -6,7 +6,8 @@
 import { afterAll, expect, test } from "bun:test";
 import { adminRoutes } from "../server/admin/index.ts";
 import { checkKey, CredentialError, Credentials, Directory, keyCheck, NotAllowed } from "../server/directory/index.ts";
-import type { Platform, Session } from "../server/platform.ts";
+import type { Session } from "../server/platform.ts";
+import { fakePlatform } from "./helpers/platform.ts";
 import { quietConsole } from "./helpers/quiet.ts";
 import { respond } from "../server/http.ts";
 import { memory } from "./helpers/memory-sql";
@@ -168,7 +169,7 @@ test("the deploy's own secrets only as set or not", async () => {
 // The real page, on the real directory: what POST /admin/credentials answers, and what the pages show.
 const { dir } = fresh("the secrets key", ["ANTHROPIC_API_KEY"]);
 const session = { login: "ada", name: "Ada", admin: true } as unknown as Session;
-const platform = { sessionOf: async () => session, directory: dir } as unknown as Platform;
+const platform = fakePlatform({ sessionOf: async () => session, directory: dir });
 const server = Bun.serve({
   // (Its own address: with all addresses, a test server of the browser tests can take the same port on 127.0.0.1.)
   hostname: "127.0.0.1",

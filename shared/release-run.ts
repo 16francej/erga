@@ -5,7 +5,7 @@
 // (deploy/deployer/github.ts), since GitHub allows an address 60 calls an hour with no credential, and a cloud's
 // machines share theirs. So the server says it by the commit's age (releaseSays): no release yet, and failed an hour
 // after the commit. A person's browser has an address of its own. For a public repository at github.com, the page's
-// script (client/inline/admin-deploy.ts) asks GitHub there for the commit's jobs, and the row then says what is true:
+// script (client/admin/deploy.ts) asks GitHub there for the commit's jobs, and the row then says what is true:
 // the release runs (for how long), it failed (which job), it passed, or the commit has no run. Each row links to its
 // run. With no answer (a private repository, GitHub's limit, no network) the row keeps the server's words and its
 // link to the commit's checks at GitHub. A repository at another host has the words alone.

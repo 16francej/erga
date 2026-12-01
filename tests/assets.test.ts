@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import { HEADERS } from "../client/build.ts";
 import { asset, assetScripts, fontTags, scriptTag, serveAsset, serveLibrary, useAssets } from "../server/pages/index.ts";
 import { readerPage, readerVersion } from "../server/pages/reader.ts";
-import type { Platform } from "../server/platform.ts";
+import { fakePlatform } from "./helpers/platform.ts";
 import { ASSET_PREFIX, stemOf, type AssetManifest } from "../shared/assets.ts";
 import { respond } from "../server/http.ts";
 import { person, server } from "./helpers/app";
@@ -65,7 +65,8 @@ test("a page names this build's files: its scripts as modules, with the chunks t
   expect(fontTags(true)).toStartWith(`<link rel="preload" as="font" type="font/woff2" crossorigin href="/_erga/fonts/inter-latin-normal-iiii9999.woff2">`);
   // A build's file and the next one's have the same stem: how an open page tells it has another build's (client/live/live.ts).
   expect(stemOf("/_erga/main-aaaa1111.js")).toBe(stemOf("/_erga/main-zzzz0000.js"));
-  expect(stemOf("/_erga/fonts/inter-latin-normal-iiii9999.woff2")).toBe("/_erga/fonts/inter-latin-normal");
+  expect(stemOf("/_erga/admin-aaaa1111.js")).not.toBe(stemOf("/_erga/admin-bbbb2222.css"));
+  expect(stemOf("/_erga/fonts/inter-latin-normal-iiii9999.woff2")).toBe("/_erga/fonts/inter-latin-normal.woff2");
 });
 
 test("an editor's page names room sync and the text editor's chunks on its own origin, with the integrity of every script it may load, before any of the page's own; Erga's inline scripts are one", () => {
@@ -134,20 +135,25 @@ test("an editor's page names room sync and the text editor's chunks on its own o
 
 test("a library's address imports its newest build, asked for again each time, from any origin; the text editor's only asks for it", async () => {
   useAssets(MANIFEST);
-  const r = await respond(Effect.succeed(serveLibrary("room.js")), new Request("https://erga.test/erga/room.js"), {} as Platform);
+  const r = await respond(Effect.succeed(serveLibrary("room.js")), new Request("https://erga.test/erga/room.js"), fakePlatform({}));
   expect(await r.text()).toBe('import "/_erga/frame-bbbb2222.js";\n');
   expect(r.headers.get("cache-control")).toBe("no-cache");
   expect(r.headers.get("access-control-allow-origin")).toBe("*");
   expect(r.headers.get("content-type")).toMatch(/^text\/javascript/);
   // A page that names the text editor asks for it, and loads no editor: a reader's page stays light. Room sync
   // imports the build when the page is edited (libs/text/ui/frame.ts).
-  const text = await respond(Effect.succeed(serveLibrary("text.js")), new Request("https://erga.test/erga/text.js"), {} as Platform);
+  const text = await respond(Effect.succeed(serveLibrary("text.js")), new Request("https://erga.test/erga/text.js"), fakePlatform({}));
   expect(await text.text()).toBe("window.ergaEditor?.register({ text: true });\n");
   expect(text.headers.get("cache-control")).toBe("no-cache");
 });
 
 test("served by the Worker, a hashed file is kept a year and any origin may load it; a missing one is never kept", async () => {
-  const platform = { assets: async (r: Request) => new URL(r.url).pathname == "/_erga/main-aaaa1111.js" ? new Response("export {}", { headers: { "Content-Type": "text/javascript" } }) : new Response("Not found", { status: 404 }) } as unknown as Platform;
+  const platform = fakePlatform({
+    assets: async (r: Request) =>
+      new URL(r.url).pathname == "/_erga/main-aaaa1111.js"
+        ? new Response("export {}", { headers: { "Content-Type": "text/javascript" } })
+        : new Response("Not found", { status: 404 }),
+  });
   const ok = await respond(serveAsset, new Request("https://erga.test/_erga/main-aaaa1111.js"), platform);
   expect(ok.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
   expect(ok.headers.get("access-control-allow-origin")).toBe("*");

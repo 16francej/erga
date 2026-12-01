@@ -4,7 +4,7 @@
 import { runTool } from "../common/tools";
 import { type LoadEffect, type LoadEvent, type LoadMore, step } from "../common/load-more";
 import { type AnalyticsList, type AnalyticsPerson, LIST_PAGE, personRow } from "../../shared/analytics";
-import times from "./times";
+import times from "../inline/times";
 
 export default function adminAnalytics(): void {
   for (const button of document.querySelectorAll<HTMLButtonElement>("button.more[data-list]")) {

@@ -5,6 +5,8 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -144,49 +146,185 @@ export function isRemoteSession(): boolean {
   return false;
 }
 
-async function discover(origin: string): Promise<OAuthMeta> {
+export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
+
+export interface OAuthTokens {
+  clientId: string;
+  accessToken: string;
+  refreshToken: string | null;
+  expiresIn: number;
+}
+
+async function discover(origin: string, fetchFn: Fetch = globalThis.fetch, strict = false): Promise<OAuthMeta> {
   const fallback: OAuthMeta = {
     authorization_endpoint: `${origin}/oauth/authorize`,
     token_endpoint: `${origin}/oauth/token`,
     registration_endpoint: `${origin}/oauth/register`,
   };
   try {
-    const r = await fetch(`${origin}/.well-known/oauth-authorization-server`, { signal: AbortSignal.timeout(8_000) });
-    if (!r.ok) return fallback;
-    const j = (await r.json()) as Partial<OAuthMeta>;
+    const r = await fetchFn(`${origin}/.well-known/oauth-authorization-server`, { signal: AbortSignal.timeout(8_000) });
+    if (!r.ok) {
+      if (strict) throw new Error(`${origin} has no sign-in for apps (it answered ${r.status}). Is it an Erga server?`);
+      return fallback;
+    }
+    const j = (await r.json().catch(() => null)) as Partial<OAuthMeta> | null;
+    if (strict && (!j?.authorization_endpoint || !j.token_endpoint || !j.registration_endpoint))
+      throw new Error(`${origin} has no sign-in for apps (it answered ${r.status}). Is it an Erga server?`);
     return {
-      authorization_endpoint: j.authorization_endpoint ?? fallback.authorization_endpoint,
-      ...(j.device_authorization_endpoint ? { device_authorization_endpoint: j.device_authorization_endpoint } : {}),
-      token_endpoint: j.token_endpoint ?? fallback.token_endpoint,
-      registration_endpoint: j.registration_endpoint ?? fallback.registration_endpoint,
+      authorization_endpoint: j?.authorization_endpoint ?? fallback.authorization_endpoint,
+      ...(j?.device_authorization_endpoint ? { device_authorization_endpoint: j.device_authorization_endpoint } : {}),
+      token_endpoint: j?.token_endpoint ?? fallback.token_endpoint,
+      registration_endpoint: j?.registration_endpoint ?? fallback.registration_endpoint,
     };
-  } catch {
+  } catch (e) {
+    if (strict) throw e;
     return fallback;
+  }
+}
+
+/** Trades a refresh token at `origin`'s token endpoint. Returns `{ status, tokens }` (tokens null when rejected). */
+export async function oauthRefresh(
+  origin: string,
+  clientId: string,
+  refreshToken: string,
+  opts: { fetch?: Fetch; strictDiscovery?: boolean } = {}
+): Promise<{ status: number; tokens: OAuthTokens | null }> {
+  const fetchFn = opts.fetch ?? globalThis.fetch;
+  const meta = await discover(origin, fetchFn, opts.strictDiscovery);
+  const body = new URLSearchParams({
+    grant_type: "refresh_token",
+    refresh_token: refreshToken,
+    client_id: clientId,
+  });
+  const r = await fetchFn(meta.token_endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: body.toString(),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!r.ok) return { status: r.status, tokens: null };
+  const tok = (await r.json().catch(() => null)) as { access_token?: string; refresh_token?: string; expires_in?: number } | null;
+  if (!tok?.access_token) return { status: r.status, tokens: null };
+  return {
+    status: r.status,
+    tokens: {
+      clientId,
+      accessToken: tok.access_token,
+      refreshToken: tok.refresh_token ?? null,
+      expiresIn: tok.expires_in ?? 3600,
+    },
+  };
+}
+
+/**
+ * Runs OAuth 2.1 + PKCE + Dynamic Client Registration over a local loopback HTTP callback server (works in both Bun
+ * and Node). Calls `show(url)` once the approval URL is ready and returns the exchanged tokens.
+ */
+export async function oauthLoopback(
+  origin: string,
+  clientName: string,
+  opts: { fetch?: Fetch; show: (url: string) => void | Promise<void>; timeoutMs?: number; strictDiscovery?: boolean }
+): Promise<OAuthTokens> {
+  const fetchFn = opts.fetch ?? globalThis.fetch;
+  const meta = await discover(origin, fetchFn, opts.strictDiscovery);
+  const verifier = b64url(randomBytes(32));
+  const challenge = b64url(createHash("sha256").update(verifier).digest());
+  const state = b64url(randomBytes(16));
+
+  let heard: (q: URLSearchParams) => void = () => {};
+  const back = new Promise<URLSearchParams>((resolve) => (heard = resolve));
+  const server = createServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://127.0.0.1");
+    if (url.pathname != "/callback") return void response.writeHead(404).end("Not found");
+    if (url.searchParams.get("state") != state)
+      return void response
+        .writeHead(400, { "Content-Type": "text/html; charset=utf-8", Connection: "close" })
+        .end("<h1>Invalid callback</h1>");
+    heard(url.searchParams);
+    const line = url.searchParams.has("code") ? "Signed in. Go back to the terminal." : "Not signed in. Go back to the terminal.";
+    response
+      .writeHead(200, { "Content-Type": "text/html; charset=utf-8", Connection: "close" })
+      .end(`<!doctype html><meta charset="utf-8"><title>Erga</title><p style="font: 16px system-ui; margin: 40px">${line}</p>`);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+
+  try {
+    const redirectUri = `http://127.0.0.1:${(server.address() as AddressInfo).port}/callback`;
+    const regRes = await fetchFn(meta.registration_endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        client_name: clientName,
+        redirect_uris: [redirectUri],
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
+        token_endpoint_auth_method: "none",
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const reg = (await regRes.json().catch(() => null)) as { client_id?: unknown } | null;
+    if (!regRes.ok || typeof reg?.client_id != "string")
+      throw new Error(`${origin} did not register the command (it answered ${regRes.status}).`);
+
+    const authUrl = new URL(meta.authorization_endpoint);
+    authUrl.searchParams.set("response_type", "code");
+    authUrl.searchParams.set("client_id", reg.client_id);
+    authUrl.searchParams.set("redirect_uri", redirectUri);
+    authUrl.searchParams.set("code_challenge", challenge);
+    authUrl.searchParams.set("code_challenge_method", "S256");
+    authUrl.searchParams.set("state", state);
+    await opts.show(authUrl.toString());
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const answer = await Promise.race([
+      back,
+      new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), opts.timeoutMs ?? 180_000))),
+    ]);
+    clearTimeout(timer);
+    if (!answer) throw new Error("Nobody answered on the approval page in time. Run the command again.");
+    const code = answer.get("code");
+    if (!code)
+      throw new Error(
+        answer.get("error") == "access_denied"
+          ? "Denied on the page: not signed in."
+          : `The sign-in failed: ${answer.get("error") ?? "no code"}.`
+      );
+
+    const tokBody = new URLSearchParams({
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: redirectUri,
+      client_id: reg.client_id,
+      code_verifier: verifier,
+    });
+    const tokRes = await fetchFn(meta.token_endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: tokBody.toString(),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const tok = (await tokRes.json().catch(() => null)) as { access_token?: string; refresh_token?: string; expires_in?: number } | null;
+    if (!tokRes.ok || !tok?.access_token) throw new Error(`${origin} gave no token for the code (it answered ${tokRes.status}).`);
+    return {
+      clientId: reg.client_id,
+      accessToken: tok.access_token,
+      refreshToken: tok.refresh_token ?? null,
+      expiresIn: tok.expires_in ?? 3600,
+    };
+  } finally {
+    server.close();
   }
 }
 
 async function refresh(entry: StoredToken): Promise<StoredToken | null> {
   if (!entry.refreshToken) return null;
-  const meta = await discover(entry.origin);
-  const body = new URLSearchParams({
-    grant_type: "refresh_token",
-    refresh_token: entry.refreshToken,
-    client_id: entry.clientId,
-  });
-  const r = await fetch(meta.token_endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: body.toString(),
-    signal: AbortSignal.timeout(10_000),
-  }).catch(() => null);
-  if (!r?.ok) return null;
-  const tok = (await r.json()) as { access_token?: string; refresh_token?: string; expires_in?: number };
-  if (!tok.access_token) return null;
+  const res = await oauthRefresh(entry.origin, entry.clientId, entry.refreshToken).catch(() => null);
+  if (!res?.tokens) return null;
   const updated: StoredToken = {
     ...entry,
-    accessToken: tok.access_token,
-    refreshToken: tok.refresh_token ?? entry.refreshToken,
-    expiresAt: Date.now() + Math.max(60, (tok.expires_in ?? 3600) - 30) * 1000,
+    accessToken: res.tokens.accessToken,
+    refreshToken: res.tokens.refreshToken ?? entry.refreshToken,
+    expiresAt: Date.now() + Math.max(60, res.tokens.expiresIn - 30) * 1000,
   };
   saveToken(updated);
   return updated;
@@ -331,108 +469,23 @@ export async function login(
     }
     return waitForDeviceLogin(pending, { timeoutMs: opts.timeoutMs });
   }
-  const verifier = b64url(randomBytes(32));
-  const challenge = b64url(createHash("sha256").update(verifier).digest());
-  const state = b64url(randomBytes(16));
-
-  let resolveCode!: (code: string) => void;
-  let rejectCode!: (err: Error) => void;
-  const gotCode = new Promise<string>((res, rej) => {
-    resolveCode = res;
-    rejectCode = rej;
-  });
-
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch(req) {
-      const u = new URL(req.url);
-      if (u.pathname != "/callback") return new Response("Not found", { status: 404 });
-      const gotState = u.searchParams.get("state");
-      if (gotState != state) {
-        return new Response("<h1>Invalid callback</h1>", { status: 400, headers: { "Content-Type": "text/html; charset=utf-8" } });
-      }
-      const err = u.searchParams.get("error");
-      if (err) {
-        rejectCode(new Error(`Authorization denied: ${err}`));
-        return new Response("<h1>Denied</h1><p>You can close this tab.</p>", {
-          headers: { "Content-Type": "text/html; charset=utf-8" },
-        });
-      }
-      const code = u.searchParams.get("code");
-      if (!code) {
-        return new Response("<h1>Invalid callback</h1>", { status: 400, headers: { "Content-Type": "text/html; charset=utf-8" } });
-      }
-      resolveCode(code);
-      return new Response(
-        "<!doctype html><meta charset=utf-8><style>body{font:16px/1.5 system-ui;max-width:30em;margin:15vh auto;padding:0 1em}</style><h1>Connected to Erga</h1><p>You can close this tab and return to your agent.</p>",
-        { headers: { "Content-Type": "text/html; charset=utf-8" } }
-      );
+  const tok = await oauthLoopback(origin, clientName, {
+    timeoutMs: opts.timeoutMs,
+    show: async (authUrl) => {
+      log(`Approve Erga access in your browser: ${authUrl}`);
+      if (opts.open !== false) await openBrowser(authUrl);
     },
   });
-
-  try {
-    const redirectUri = `http://127.0.0.1:${server.port}/callback`;
-    const regRes = await fetch(meta.registration_endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        client_name: clientName,
-        redirect_uris: [redirectUri],
-        grant_types: ["authorization_code", "refresh_token"],
-        response_types: ["code"],
-        token_endpoint_auth_method: "none",
-      }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!regRes.ok) throw new Error(`OAuth client registration failed (${regRes.status}): ${await regRes.text()}`);
-    const reg = (await regRes.json()) as { client_id?: string };
-    if (!reg.client_id) throw new Error("OAuth registration returned no client_id.");
-
-    const authUrl = new URL(meta.authorization_endpoint);
-    authUrl.searchParams.set("response_type", "code");
-    authUrl.searchParams.set("client_id", reg.client_id);
-    authUrl.searchParams.set("redirect_uri", redirectUri);
-    authUrl.searchParams.set("code_challenge", challenge);
-    authUrl.searchParams.set("code_challenge_method", "S256");
-    authUrl.searchParams.set("state", state);
-
-    log(`Approve Erga access in your browser: ${authUrl.toString()}`);
-    if (opts.open !== false) await openBrowser(authUrl.toString());
-
-    const timer = setTimeout(() => rejectCode(new Error("Timed out waiting for browser approval.")), opts.timeoutMs ?? 180_000);
-    const code = await gotCode.finally(() => clearTimeout(timer));
-
-    const tokBody = new URLSearchParams({
-      grant_type: "authorization_code",
-      code,
-      redirect_uri: redirectUri,
-      client_id: reg.client_id,
-      code_verifier: verifier,
-    });
-    const tokRes = await fetch(meta.token_endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: tokBody.toString(),
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!tokRes.ok) throw new Error(`Token exchange failed (${tokRes.status}): ${await tokRes.text()}`);
-    const tok = (await tokRes.json()) as { access_token?: string; refresh_token?: string; expires_in?: number };
-    if (!tok.access_token) throw new Error("Token exchange returned no access_token.");
-
-    const entry: StoredToken = {
-      origin,
-      clientName,
-      clientId: reg.client_id,
-      accessToken: tok.access_token,
-      refreshToken: tok.refresh_token,
-      expiresAt: Date.now() + Math.max(60, (tok.expires_in ?? 3600) - 30) * 1000,
-    };
-    saveToken(entry);
-    return entry;
-  } finally {
-    server.stop(true);
-  }
+  const entry: StoredToken = {
+    origin,
+    clientName,
+    clientId: tok.clientId,
+    accessToken: tok.accessToken,
+    ...(tok.refreshToken ? { refreshToken: tok.refreshToken } : {}),
+    expiresAt: Date.now() + Math.max(60, tok.expiresIn - 30) * 1000,
+  };
+  saveToken(entry);
+  return entry;
 }
 
 /**

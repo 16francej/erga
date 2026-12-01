@@ -12,6 +12,7 @@
 // script's own (document.adoptedStyleSheets).
 
 import { button as make, icons as icon } from "/erga/controls.js";
+import { downloadHtml, storeGet, storeRemove, storeSet } from "../local.js";
 
 /** A button, as HTML (the bars here are written as one string, and hear their clicks by data-act). */
 const button = (o) => make(o).html;
@@ -63,7 +64,7 @@ const draft = {
   lost: false,
   load() {
     try {
-      const d = JSON.parse(localStorage.getItem(KEY) ?? "null");
+      const d = JSON.parse(storeGet(KEY) ?? "null");
       if (d?.file !== FILE || typeof d.html != "string") return;
       const t = document.createElement("template");
       t.innerHTML = d.html;
@@ -79,22 +80,15 @@ const draft = {
     const html = sourceOf();
     draft.has = html != FILE;
     draft.lost = false;
-    try {
-      if (draft.has) localStorage.setItem(KEY, JSON.stringify({ file: FILE, html }));
-      else localStorage.removeItem(KEY);
-      // (An empty deck opened in the editor by itself: once it has words, the page still opens there.)
-      if (draft.has && localEdit) localStorage.setItem(KEY + ":edit", "1");
-    } catch {
-      // (More than the browser keeps for a page: large pictures. The deck is still whole on the page.)
-      draft.lost = true;
-    }
+    if (draft.has) {
+      if (!storeSet(KEY, JSON.stringify({ file: FILE, html }))) draft.lost = true;
+      else if (localEdit) storeSet(KEY + ":edit", "1");
+    } else storeRemove(KEY);
     drawTop();
   },
   reset() {
-    try {
-      localStorage.removeItem(KEY);
-      localStorage.removeItem(KEY + ":edit");
-    } catch {}
+    storeRemove(KEY);
+    storeRemove(KEY + ":edit");
     location.reload();
   },
 };
@@ -314,11 +308,7 @@ async function download() {
     doc.removeAttribute("data-erga-editing");
     page = "<!doctype html>\n" + doc.outerHTML + "\n";
   }
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([page], { type: "text/html" }));
-  a.download = "index.html";
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  downloadHtml(page);
 }
 
 // ---------------------------------------------------------------- presenting

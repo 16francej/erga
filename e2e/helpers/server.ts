@@ -131,11 +131,11 @@ let fixtures = 0;
 
 /**
  * Copies e2e/fixtures/<name> to `dir`. The slides fixture is the slides template with a text of its own: it keeps
- * only its page, and its two scripts come from the template (templates/slides).
+ * only its page, and its edits script comes from the template (templates/slides/api.js).
  */
 export function copyFixture(name: string, dir: string) {
   cpSync(join(ROOT, "e2e/fixtures", name), dir, { recursive: true });
-  if (name == "slides") for (const f of ["slides.js", "api.js"]) cpSync(join(ROOT, "templates/slides", f), join(dir, f));
+  if (name == "slides") cpSync(join(ROOT, "templates/slides/api.js"), join(dir, "api.js"));
 }
 
 export async function startServer(opts: ServerOptions = {}): Promise<Server> {

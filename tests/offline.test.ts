@@ -10,7 +10,7 @@ import { useAssets } from "../server/pages/index.ts";
 import { inlineCall } from "../server/pages/inline.ts";
 import { readerPage } from "../server/pages/reader.ts";
 import { workerHere } from "../server/documents/index.ts";
-import type { Platform } from "../server/platform.ts";
+import { fakePlatform } from "./helpers/platform.ts";
 
 const SHELL = "https://erga.test",
   PREFIX = "/t/tok/";
@@ -107,8 +107,8 @@ test("a page's other address is the same page's with ?edit or without, as the pe
 });
 
 test("Erga's worker is on the app's origin and a document's own pages origin, never on a shared pages host", () => {
-  const own = { pagesDomain: () => "erga-pages.test", pagesShared: () => null } as unknown as Platform;
-  const shared = { pagesDomain: () => "erga-pages.test", pagesShared: () => "pages.erga.test" } as unknown as Platform;
+  const own = fakePlatform({ pagesDomain: () => "erga-pages.test", pagesShared: () => null });
+  const shared = fakePlatform({ pagesDomain: () => "erga-pages.test", pagesShared: () => "pages.erga.test" });
   expect(workerHere(new URL("https://erga.test/erga-sw.js"), own)).toBe(true);
   expect(workerHere(new URL("https://abcd1234-ada.erga-pages.test/erga-sw.js"), own)).toBe(true);
   expect(workerHere(new URL("https://pages.erga.test/erga-sw.js"), shared)).toBe(false);

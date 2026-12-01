@@ -15,6 +15,9 @@ import {
   Decoder,
   Encoder,
   encodeAwarenessUpdate,
+  MSG_AWARENESS,
+  MSG_QUERY_AWARENESS,
+  MSG_SYNC,
   readSyncMessage,
   removeAwarenessStates,
   SYNC_STEP2,
@@ -22,10 +25,6 @@ import {
   writeUpdate,
 } from "../../shared/yjs-protocol";
 import { until } from "./fixtures";
-
-const MSG_SYNC = 0,
-  MSG_AWARENESS = 1,
-  MSG_QUERY_AWARENESS = 3;
 
 /** The address of the room's WebSocket, for the document at `address`. */
 export const roomUrl = (address: string) => `${address.replace(/^http/, "ws")}/api/room/doc`;

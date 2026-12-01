@@ -7,24 +7,17 @@ import {
   Awareness,
   Decoder,
   Encoder,
+  MSG_AWARENESS,
+  MSG_SYNC,
   applyAwarenessUpdate,
   encodeAwarenessUpdate,
   readSyncMessage,
   removeAwarenessStates,
+  roomMessage as message,
   writeSyncStep1,
   writeUpdate,
   type AwarenessChange,
 } from "../../shared/yjs-protocol";
-
-const MSG_SYNC = 0,
-  MSG_AWARENESS = 1;
-
-const message = (type: number, write: (e: Encoder) => void) => {
-  const e = new Encoder();
-  e.writeUint(type);
-  write(e);
-  return e.toBytes();
-};
 
 /**
  * A tab's connection to the room, which hears the room's messages as a participant's tabs do. (The room keeps no list

@@ -4,13 +4,13 @@
 
 import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { PersonAgents } from "../agents/person/sessions";
-import type { Platform } from "../server/platform";
 import { objectSql } from "./helpers/memory-sql";
+import { fakePlatform } from "./helpers/platform";
 
 afterEach(() => setSystemTime());
 
 function agents(read: () => Promise<{ missing: string }>) {
-  return new PersonAgents({ sql: objectSql(), platform: { agentSettings: read } as unknown as Platform });
+  return new PersonAgents({ sql: objectSql(), platform: fakePlatform({ agentSettings: read }) });
 }
 
 test("the panel's state reads the settings once in 5 s; a turn reads them at once", async () => {

@@ -1,6 +1,6 @@
 // /admin, the Analytics page: what people did each day (server/directory/activity.ts), in four charts of the last 7,
 // 30 or 90 days (?days=), and two lists of people: the most active in the last 7 days, and the newest. Each list shows
-// LIST_PAGE people, and Load more (client/inline/admin-analytics.ts) asks the operation `analytics` for the next ones.
+// LIST_PAGE people, and Load more (client/admin/analytics.ts) asks the operation `analytics` for the next ones.
 // The operation reads the same numbers as this page (`analytics`, below), for an admin's agent.
 //
 // The charts are inline SVG, a bar for each day (UTC), with the day's numbers in its title (the hover).
@@ -8,7 +8,7 @@
 import type { Actor, DayActivity, Directory, PersonActivity } from "../directory/index.ts";
 import { esc } from "../../shared/html.ts";
 import { type AnalyticsList, type AnalyticsPerson, compact, LIST_PAGE, personRow } from "../../shared/analytics.ts";
-import { inlineCall, link, TIMES_SCRIPT } from "../pages/index.ts";
+import { link } from "../pages/index.ts";
 import type { Platform, Session } from "../platform.ts";
 import { whoOf } from "../platform.ts";
 import { adminPage } from "./layout.ts";
@@ -192,7 +192,6 @@ export async function analyticsPage(platform: Platform, session: Session, days: 
   )}
   </div>
   ${listSection("active", "Most active in the last 7 days", "By edits and views, then by tokens.", a.active)}
-  ${listSection("newest", "Newest users", null, a.newest)}
-<script>${TIMES_SCRIPT}${inlineCall("admin-analytics")}</script>`,
+  ${listSection("newest", "Newest users", null, a.newest)}`,
   });
 }

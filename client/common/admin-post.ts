@@ -1,4 +1,4 @@
-// What the admin pages' scripts (client/inline/admin-*.ts) share: a hint that says how it went, the page again as the
+// What the admin pages' scripts (client/admin/*.ts) share: a hint that says how it went, the page again as the
 // server has it now, and a POST of a secret (a key, an app's values) to its page. Every other change is an operation
 // (client/common/tools.ts).
 

@@ -185,7 +185,7 @@ for (const type of ["online", "offline"]) addEventListener(type, () => showNote(
 // ------------------------------------------------------------------ is this page current?
 
 /**
- * The editor's files this page uses, as it has them: their addresses, by their stems ("/_erga/main": the same for every
+ * The editor's files this page uses, as it has them: their addresses, by their stems ("/_erga/main.js": the same for every
  * build of a file). Its scripts and stylesheets, and the editor's page and frame once it's open (window.ergaBuilt).
  */
 function inUse(): Map<string, string> {

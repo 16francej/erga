@@ -75,7 +75,10 @@ import {
   writeUpdate,
   readSyncMessage,
   SYNC_STEP1,
+  MSG_AWARENESS,
+  MSG_QUERY_AWARENESS,
   MSG_STORED,
+  MSG_SYNC,
   writeVector,
   applyAwarenessUpdate,
   removeAwarenessStates,
@@ -90,8 +93,6 @@ import { FileStore, StateStore, StoreError } from "../store/storage";
 import { parentOf } from "../model/pages";
 import { NOTHING, nextWrites, retryIn, type Commit as Planned, type WriteEvent, type Writes } from "./writes";
 import type { Act } from "../../shared/attribution.ts";
-
-const MSG_SYNC = 0, MSG_AWARENESS = 1, MSG_QUERY_AWARENESS = 3;
 
 /** One tab of a participant, joined to the room (its socket). Its participant's record keeps it: the room has no list. */
 export interface Connection {

@@ -5,11 +5,11 @@
 // the talk's edits (api.js) are made on the page in this browser.
 
 import { button, icons, sep } from "/erga/controls.js";
+import { applyOps, downloadHtml, esc, loadApi } from "../local.js";
 import { snapMove } from "/erga/place.js";
 import { hands, inside } from "./hands.js";
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
 const STYLE = `
 :host { all: initial; }
@@ -65,7 +65,7 @@ const STYLE = `
 /** The editor's tools: the strip, the corners, and (on a plain server) the page's own edits. `talk`: what talk.js gives them. */
 export async function makeTools(talk) {
   const { stageEl, canvas, cam, erga, TEXT, stops, box, title, show, select, edit } = talk;
-  const api = erga ? null : (await import("./api.js")).default;
+  const api = erga ? null : await loadApi();
   const host = document.createElement("talk-tools"),
     root = host.attachShadow({ mode: "open" });
   // (Erga's look for the controls: a shadow root needs a link of its own for the classes. The strip shows once it has come.)
@@ -323,32 +323,7 @@ export async function makeTools(talk) {
       return void say(ops?.refused ?? "The edit did nothing.");
     }
     record();
-    // (All the operations name the page as it is before the edit.)
-    const q = (s) => (s ? document.querySelector(s) : null),
-      found = ops.map((op) => ({ op, el: q(op.el), by: q(op.before ?? op.after ?? op.into ?? op.prepend) }));
-    /** Puts an element, with the white space before it, where the operation says: by the element `by`. */
-    const put = (op, by, nodes) => {
-      if (op.before) (lead(by) ?? by).before(...nodes);
-      else if (op.after) by.after(...nodes);
-      else if (op.prepend) by.prepend(...nodes);
-      else if (by.lastChild?.nodeType == 3 && !by.lastChild.data.trim()) by.lastChild.before(...nodes);
-      else by.append(...nodes);
-    };
-    let added = null;
-    for (const { op, el, by } of found) {
-      if (op.op == "insert" && by) {
-        const beside = op.into || op.prepend ? by.lastElementChild : by,
-          pad = beside ? padOf(beside) : padOf(by) + "  ",
-          t = document.createElement("template");
-        t.innerHTML = op.html.replace(/\n/g, "\n" + pad);
-        added ??= t.content.firstElementChild;
-        put(op, by, [document.createTextNode("\n" + pad), ...t.content.childNodes]);
-      } else if (op.op == "move" && el && by) put(op, by, [lead(el) ?? document.createTextNode("\n" + padOf(by)), el]);
-      else if (op.op == "remove" && el) {
-        lead(el)?.remove();
-        el.remove();
-      } else if (op.op == "attr" && el) op.value == null ? el.removeAttribute(op.name) : el.setAttribute(op.name, op.value);
-    }
+    const added = applyOps(ops, { strict: false, indent: true });
     // A new stop's title is selected, to type over.
     const first = added?.matches(".stop") ? added.querySelector(TEXT) : null;
     if (first) {
@@ -383,11 +358,7 @@ export async function makeTools(talk) {
     const html = clean(page)
       .outerHTML.replace(/^(<html[^>]*>)(?=<head)/, "$1\n")
       .replace(/\s*<\/body>\s*<\/html>$/, "\n</body>\n</html>");
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob(["<!doctype html>\n" + html + "\n"], { type: "text/html" }));
-    a.download = "index.html";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    downloadHtml(`<!doctype html>\n${html}\n`, "index.html", 1000);
     say("Saved a copy: index.html. Put it in the talk's folder.");
   }
   if (!erga) {
