@@ -50,8 +50,6 @@ export function signInOf(a: Answers, githubId: string | undefined, vars: Record<
   const want: Record<string, string> = varsOf(a, githubId, oidc);
   if ((want.SSO ?? "") != (vars.SSO ?? ""))
     return { bad: "the deployed single sign-on (SSO) is not the one that the answers name: deploy again" };
-  // The setting from before the gate: a server with it and no gate does not come up (server/identity/mode.ts).
-  if (vars.PROXY_SIGN_IN) return { bad: "it still has the old setting PROXY_SIGN_IN, which Erga reads no more: deploy again" };
   if ((want.GITHUB_CLIENT_ID ?? "") != (vars.GITHUB_CLIENT_ID ?? ""))
     return {
       bad: `it signs in with the app ${vars.GITHUB_CLIENT_ID || "(none)"}, not yours (${want.GITHUB_CLIENT_ID || "none"}): deploy again`,

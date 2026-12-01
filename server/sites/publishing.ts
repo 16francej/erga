@@ -184,7 +184,7 @@ export class Publishing implements SiteObject {
   /** Renders the document as it is now and makes it the live snapshot. Null: the domain's document changed meanwhile. */
   private async render(epoch: number, docId: string): Promise<LivePage | null> {
     const doc = await this.deps.document(docId);
-    const now = doc && !doc.test ? await this.deps.current(doc.id) : null;
+    const now = doc ? await this.deps.current(doc.id) : null;
     if (!doc || !now) throw new Error("The document has no files.");
     const text = (path: string) => {
       const f = now.files[path];

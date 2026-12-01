@@ -20,7 +20,6 @@ import { Cloudflare, DeployError, Unhealthy, tried } from "./cloudflare-api";
 import { NoTable, type Sql } from "./instance";
 import type { Step } from "./job";
 import type { Release } from "./release-format";
-import { OLD_SECRETS_KEY, readsSecretsKey, SECRETS_KEY } from "./secrets-key";
 import type { CloudflareTarget } from "./spec";
 import { blobKey, type LargeFile, megabytes } from "./large";
 import {
@@ -591,41 +590,22 @@ const worker = (run: CloudflareRun) =>
       carry.rowAt = before?.at;
       // The instance's deployer, when setup made one: the Worker binds it, to hand it the token that a person pastes.
       const deployer = await hasDeployer(cf, run.spec.target);
-      /** `rename`: Cloudflare gives the key its new name with this upload (secrets-key.ts), or refuses the upload. */
-      const upload = (rename: boolean) => {
-        const metadata = workerMetadata(release, run.spec, {
-          dbId,
-          assetsJwt,
-          upload: `${release.version}-${now}`,
-          secrets: run.secrets,
-          deployer,
-        });
-        if (rename) metadata.bindings.push({ type: "inherit", name: SECRETS_KEY, old_name: OLD_SECRETS_KEY });
-        const form = new FormData();
-        form.set("metadata", JSON.stringify(metadata));
-        for (const [module, bytes] of Object.entries(release.modules))
-          form.append(module, new File([new Uint8Array(bytes)], module, { type: "application/javascript+module" }));
-        return cf.call("PUT", `${acc}/workers/scripts/${name}${rename ? "?bindings_inherit=strict" : ""}`, "upload the Worker", form);
-      };
-      // The key under its old name (secrets-key.ts): a release that reads the new name, on a Worker whose settings list
-      // no SECRETS_KEY. Cloudflare says whether there is a key to rename (10057: none), never that list: just after an
-      // upload, it does not have the secrets that the Worker kept.
-      const rename =
-        readsSecretsKey(release) && run.secrets?.[SECRETS_KEY] == null && !(await secretNames(cf, acc, name)).includes(SECRETS_KEY);
-      const moved =
-        rename &&
-        (await upload(true).then(
-          () => true,
-          (e: unknown) => {
-            if (String((e as Error)?.message).includes("[code 10057]")) return false;
-            throw e;
-          }
-        ));
-      if (!moved) await upload(false);
+      const metadata = workerMetadata(release, run.spec, {
+        dbId,
+        assetsJwt,
+        upload: `${release.version}-${now}`,
+        secrets: run.secrets,
+        deployer,
+      });
+      const form = new FormData();
+      form.set("metadata", JSON.stringify(metadata));
+      for (const [module, bytes] of Object.entries(release.modules))
+        form.append(module, new File([new Uint8Array(bytes)], module, { type: "application/javascript+module" }));
+      await cf.call("PUT", `${acc}/workers/scripts/${name}`, "upload the Worker", form);
       delete carry.assetsJwt;
       // Its Cron Trigger, each minute: the server's own health into its database, and the default homepage.
       await setSchedule(cf, acc, name);
-      return `${name}, release ${release.version}; its Cron Trigger runs each minute${moved ? `; its key ${OLD_SECRETS_KEY} has the name ${SECRETS_KEY} now` : ""}`;
+      return `${name}, release ${release.version}; its Cron Trigger runs each minute`;
     })
   );
 

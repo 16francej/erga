@@ -227,7 +227,7 @@ const github: OAuthProvider = {
     if (!user.login || typeof user.id != "number") return null;
     const login = user.login.toLowerCase();
     // No email: GitHub's profile email isn't one it vouches for. Its organizations, when a rule names any: asked now,
-    // with their token. An account from before identities has its GitHub login as its username (oldLogin).
+    // with their token.
     const orgs = groups ? await memberships(api, token) : null;
     return {
       provider: "github",
@@ -237,7 +237,6 @@ const github: OAuthProvider = {
       emails: [],
       groups: orgs?.map((o) => groupOf("github_org", o)) ?? null,
       picture: githubAvatar(user.id),
-      oldLogin: login,
     };
   },
   // GitHub's public users API (GET /users/<login>): asked as the sign-in app, so GitHub counts the lookups against the

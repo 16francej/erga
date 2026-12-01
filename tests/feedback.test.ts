@@ -182,11 +182,7 @@ test("the setting feedback_context, on: a person's own agent's feedback keeps wh
 test("a feedback kept before the admins saw names is unresolved, and stays without a name", async () => {
   const { sql, dir } = setup();
   // (As the server before wrote it, under the words "without your name": then the migration that keeps that.)
-  sql.db
-    .query(
-      "INSERT INTO feedback (id, text, login, via, target, at, issue, tried) VALUES ('fb-old00000', 'Old', 'bob', 'their agent', '', 500, 7, 600)"
-    )
-    .run();
+  sql.db.query("INSERT INTO feedback (id, text, login, via, at) VALUES ('fb-old00000', 'Old', 'bob', 'their agent', 500)").run();
   sql.db.exec(readFileSync(new URL("../server/migrations/0520_feedback_names.sql", import.meta.url), "utf8"));
   expect(await dir.feedback.list(ada)).toMatchObject([
     { id: "fb-old00000", text: "Old", login: "", name: null, via: null, status: "unresolved" },

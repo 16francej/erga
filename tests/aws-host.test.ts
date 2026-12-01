@@ -109,7 +109,6 @@ test("on AWS the entry comes from the stack's outputs, and the pages need a doma
     },
   });
   expect(entry.vars).toMatchObject({ GITHUB_CLIENT_ID: "Iv1.ada" });
-  expect(entry.vars.PROXY_SIGN_IN).toBeUndefined();
   // The CLI's default profile is no profile of the entry.
   expect("profile" in awsEntry({ ...aws, profile: "default" }, "1", {}, undefined)).toBe(false);
   // CloudFront in front: the pages take a whole zone that is not the app's. With the organization's sign-in: a name under it too.
@@ -409,14 +408,10 @@ test("the sign-in's endpoints come from its issuer; setup's check of the sign-in
   await expect(discoverOidc("https://none.example.com", issuer(document))).rejects.toThrow("didn't answer");
 
   // The settings that the release runs with must be the answers' sign-in. On AWS the gate's values are in its own
-  // code, in the stacks: the server's settings name no sign-in, and the proxy's old setting is gone.
+  // code, in the stacks: the server's settings name no sign-in.
   const deployed = varsOf(viaGate, undefined);
   expect(Object.keys(deployed)).toEqual(["GITHUB_CLIENT_ID", "SERVER_DEFAULTS"]);
   expect(signInOf(viaGate, undefined, deployed)).toBe("ok");
-  // A release from before, with the proxy's setting: setup deploys again.
-  expect(signInOf(viaGate, undefined, { ...deployed, PROXY_SIGN_IN: "{}" })).toMatchObject({
-    bad: expect.stringContaining("PROXY_SIGN_IN"),
-  });
   // An instance whose entry names a GitHub app (one from before the setup page): its client id.
   const github = { ...aws, pages: "example-pages.com" };
   expect(signInOf(github, "Iv1.ada", { GITHUB_CLIENT_ID: "Iv1.ada" })).toBe("ok");

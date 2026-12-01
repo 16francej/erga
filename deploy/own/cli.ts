@@ -95,7 +95,6 @@ import {
   keepsOf,
   missing,
   moveText,
-  oldDeployerText,
   planText,
   type Seen,
   type State,
@@ -411,9 +410,6 @@ async function setUp(a: Answers, o: Run): Promise<"done" | "dry" | "wait" | "pag
           ? `PLAN  ${a.host} runs. I will install its deployer, with no token, and deploy ${a.host} again, so that its Worker binds the deployer:\nPLAN  ${deploysText(a, worker, seen.admin ? "its Deploy page (/admin/deploy)" : "its setup page", true)}`
           : `PLAN  ${a.host} runs. I will remove its deployer (the Worker ${worker}-deployer, with the token that it holds), and deploy ${a.host} again without it:\nPLAN  ${deploysText(a)}`
       );
-      const { keepsToken } = await import("../pipeline/deployer");
-      if (state.do == "install" && seen.deployer && !(await keepsToken((await connect()).cf, { account: a.account, worker })))
-        say(`PLAN  ${oldDeployerText(a.host, tokenPage(a, seen), true)}`);
       return "dry";
     }
     if (o.dryRun && (state.at == "app" || state.at == "build" || state.at == "page" || state.at == "terminal")) {
@@ -541,11 +537,8 @@ async function setUp(a: Answers, o: Run): Promise<"done" | "dry" | "wait" | "pag
           break;
         }
         o.auto = did.auto;
-        if (did.replaced) o.last.push(oldDeployerText(a.host, tokenPage(a, seen)));
         pass(
-          did.replaced
-            ? o.last.at(-1)!
-            : `The deployer of ${a.host} is installed, with no token yet. The user pastes its token on the server: ${tokenPage(a, seen)}. With a token, it ${autoText(did.auto, a.branch)}.`
+          `The deployer of ${a.host} is installed, with no token yet. The user pastes its token on the server: ${tokenPage(a, seen)}. With a token, it ${autoText(did.auto, a.branch)}.`
         );
         break;
       }
@@ -589,18 +582,12 @@ async function setUp(a: Answers, o: Run): Promise<"done" | "dry" | "wait" | "pag
         // On Cloudflare too: the deployer gets this checkout's code (each deploy gives it its release's). It keeps the
         // token that it holds, its store and its switch: the user makes no new token for a newer deployer.
         if (a.where != "aws" && there) {
-          const c = await connect();
-          const { keepsToken, installDeployer } = await import("../pipeline/deployer");
-          if (o.dryRun)
-            say(
-              (await keepsToken(c.cf, { account: a.account, worker }))
-                ? `PLAN  Its deployer's code changes to this code's. It keeps the token that it holds.${stays}`
-                : `PLAN  ${oldDeployerText(a.host, tokenPage(a, seen), true)}${stays}`
-            );
+          if (o.dryRun) say(`PLAN  Its deployer's code changes to this code's. It keeps the token that it holds.${stays}`);
           else {
-            const { kept } = await installDeployer(c.cf, { account: a.account, worker });
-            if (!kept) o.last.push(oldDeployerText(a.host, tokenPage(a, seen)));
-            pass(kept ? `The deployer of ${a.host} has this code now. It holds what it held.${stays}` : `${o.last.at(-1)!}${stays}`);
+            const c = await connect();
+            const { installDeployer } = await import("../pipeline/deployer");
+            await installDeployer(c.cf, { account: a.account, worker });
+            pass(`The deployer of ${a.host} has this code now. It holds what it held.${stays}`);
           }
         }
         // The mode that the user chose in this run (--auto-deploy): setup changes an instance's mode only so.

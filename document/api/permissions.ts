@@ -19,11 +19,11 @@ const PERMISSIONS_FRESH_MS = 5 * 60_000;
 export interface AccessOptions {
   storage: Storage;
   directory: {
-    decide(who: Asker | null, doc: { id: string; owner: string; test: boolean }, permissions: readonly PersonRole[]): Promise<Role | null>;
+    decide(who: Asker | null, doc: { id: string; owner: string }, permissions: readonly PersonRole[]): Promise<Role | null>;
     permissions(id: string): Promise<PersonRole[]>;
   };
   /** The document (null: there's none). */
-  info: () => Promise<{ id: string; owner: string; test?: boolean } | null>;
+  info: () => Promise<{ id: string; owner: string } | null>;
   background: (work: Promise<unknown>) => void;
   log: (line: string) => void;
 }
@@ -92,7 +92,7 @@ export class Permissions {
   async roleOf(who: Asker): Promise<Role | null> {
     const info = await this.o.info();
     if (!info) return null;
-    return this.o.directory.decide(who, { id: info.id, owner: info.owner, test: !!info.test }, await this.permissions(info.id));
+    return this.o.directory.decide(who, { id: info.id, owner: info.owner }, await this.permissions(info.id));
   }
 
   /**

@@ -36,12 +36,9 @@ export interface Release {
   migrations: Record<string, string>;
   /** The metadata of each binding the pipeline does not make, as the release's own code writes it (bindings.ts). */
   bindings?: Record<string, Record<string, unknown>>;
-  /** The Worker as one module (celld/index.js), which the machine on AWS runs (celld.ts). A release from before 2026-11-20 has none. */
+  /** The Worker as one module (celld/index.js), which the machine on AWS runs (celld.ts). */
   celld?: Uint8Array;
-  /**
-   * The deployer on Cloudflare as one module (deployer/worker.js: deploy/deployer/worker.ts), which each deploy gives
-   * the instance's deployer. A release from before 2026-11-22 has none.
-   */
+  /** The deployer on Cloudflare as one module (deployer/worker.js: deploy/deployer/worker.ts). */
   deployer?: Uint8Array;
   /**
    * The SHA-256 of the gate's source in this commit (gate/): the code of the gate in front of an instance on AWS, its

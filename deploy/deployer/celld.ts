@@ -25,7 +25,7 @@ export function celldProject(release: Release, vars: Record<string, string>): Ef
   if (!release.celld)
     return Effect.fail(
       new DeployError({
-        message: `Release ${release.version} does not carry the Worker as one module, which the machine on AWS runs: it is from before 2026-11-20. Deploy a newer commit.`,
+        message: `Release ${release.version} does not carry the Worker as one module (celld/index.js).`,
       })
     );
   const worker = release.worker;

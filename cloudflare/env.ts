@@ -111,11 +111,6 @@ export interface Env {
   SSO?: string;
   /** With an OIDC issuer in SSO: the client's secret there (a secret). */
   SSO_CLIENT_SECRET?: string;
-  /**
-   * The setting of the sign-in at a proxy in front, from before the gate. The server reads nothing from it: a server
-   * that still has it, and no gate, refuses every request with an error that says so (server/identity/mode.ts).
-   */
-  PROXY_SIGN_IN?: string;
   /** On celld (deploy/aws/machine.ts): the DevTools address of a headless Chrome on the same machine, for view_page (cloudflare/browser.ts). */
   ERGA_CHROME?: string;
   /**

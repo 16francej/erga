@@ -42,7 +42,6 @@ const DIGESTS_MAX = 200;
 export interface ViewAnswer {
   role: Role | null;
   name: DocName | null;
-  test: boolean;
   ver?: string;
   /** The page's file, or null: no such page. */
   file?: string | null;
@@ -238,15 +237,15 @@ export class DocumentView {
 
   /** The answer for someone who may view (`role`, or anyone): which file the address `page` is, in what viewers see now, and that version. */
   answer(
-    info: { index: string; test?: boolean; disk?: unknown },
+    info: { index: string; disk?: unknown },
     role: Role | null,
     name: DocName | null,
     page: string
   ): Effect.Effect<ViewAnswer, StoreError | NoSuchDocument> {
-    return Effect.map(this.now(info), (state) => this.answerFrom(state, info, role, name, page));
+    return Effect.map(this.now(info), (state) => this.answerFrom(state, role, name, page));
   }
 
-  private answerFrom(state: ViewState, info: { test?: boolean }, role: Role | null, name: DocName | null, page: string): ViewAnswer {
+  private answerFrom(state: ViewState, role: Role | null, name: DocName | null, page: string): ViewAnswer {
     const paths = new Set(state.paths);
     const found = page
       ? resolvePage((p) => paths.has(p), page, state.index)
@@ -260,7 +259,6 @@ export class DocumentView {
     return {
       role,
       name,
-      test: !!info.test,
       ver: state.ver,
       file: found?.file ?? null,
       canonical: found?.canonical ?? null,

@@ -4,9 +4,6 @@
 //
 //   bun tests/helpers/cloudflare-setup.ts '<JSON: each run's arguments, after the host>'
 //
-// A run ["old-deployer"] is no run of the command: it puts a deployer from before the deployer kept its own token in
-// the account (its token is a secret of its Worker), as an older setup left it.
-//
 // The command's .erga folder is beside the clone that GIT_DIR names (deploy/cli/config.ts, ergaDir). After each run's
 // lines comes one line, MARK and JSON: what the account has then, read through Cloudflare's API as setup reads it.
 //
@@ -21,7 +18,7 @@ import { readControl, writeAuto } from "../../deploy/deployer/control";
 import { setupMain } from "../../deploy/own/cli";
 import { cloudflare } from "../../deploy/own/facts";
 import { DIR } from "../../deploy/own/store";
-import { DEPLOYER_TAG, deployerName } from "../../deploy/pipeline/deployer";
+import { deployerName } from "../../deploy/pipeline/deployer";
 import { targetFacts } from "../../deploy/pipeline/pipeline";
 import { FLEET_ACCOUNT, type mockCloudflare } from "../../dev/mock-cloudflare";
 import { bootstrap, next, prepareRelease, ROOT } from "./deploys.ts";
@@ -51,21 +48,6 @@ if (import.meta.main) {
   await Effect.runPromise(writeAuto(sql, "commits"));
 
   for (const run of JSON.parse(process.argv[2]) as string[][]) {
-    if (run[0] == "old-deployer") {
-      const form = new FormData();
-      form.set(
-        "metadata",
-        JSON.stringify({
-          main_module: "worker.js",
-          compatibility_date: "2026-09-01",
-          bindings: [{ type: "secret_text", name: "CLOUDFLARE_API_TOKEN", text: "a-token-from-before" }],
-          tags: [DEPLOYER_TAG],
-        })
-      );
-      form.append("worker.js", new File(["export default {}"], "worker.js", { type: "application/javascript+module" }));
-      await c.cf.call("PUT", `${acc}/workers/scripts/${deployerName(target.worker)}`, "upload a deployer from before", form);
-      continue;
-    }
     await setupMain([HOST, "--host", "cloudflare", ...run]);
     const scripts = (await c.cf.call<{ id: string }[]>("GET", `${acc}/workers/scripts`, "list the Workers")) ?? [];
     const settings = await c.cf.call<{ bindings?: { name: string; service?: string }[] }>(

@@ -13,11 +13,10 @@ const alarm = (o: Partial<Extract<ExpiryEvent, { type: "alarm" }>> = {}): Expiry
 });
 const HOUR = 60 * 60 * 1000;
 
-test("the state comes from the record: a test or disk document is kept, then scratch, then edited", () => {
+test("the state comes from the record: a disk document is kept, then scratch, then edited", () => {
   expect(expiryOf({})).toBe("unedited");
   expect(expiryOf({ modified: 5 })).toBe("kept");
   expect(expiryOf({ scratch: true, modified: 5 })).toBe("scratch");
-  expect(expiryOf({ scratch: true, test: true })).toBe("kept");
   expect(expiryOf({ disk: {} })).toBe("kept");
 });
 

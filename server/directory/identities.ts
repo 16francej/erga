@@ -60,11 +60,6 @@ export interface Vouched {
   groups?: string[] | null;
   /** Their picture's address, one a page may show (shared/avatars.ts); null or absent: none. */
   picture?: string | null;
-  /**
-   * The username of an account from before identities that this identity may claim, once, while that account has no
-   * identity (accounts.ts, resolve): those accounts have their GitHub login as their username. Absent: none.
-   */
-  oldLogin?: string;
 }
 
 /** The addresses the provider verified, lowercase: never a noreply one. No address ever finds or links an account. */
@@ -217,11 +212,6 @@ export class Identities {
     );
   }
 
-  /** Whether an account has no identity at all: one from before identities, or one an admin added by its GitHub login. */
-  async unclaimed(login: string): Promise<boolean> {
-    return (await this.of(login)).length == 0;
-  }
-
   /** Why `name` can't be a new account's username, or null if it can. */
   async usernameProblem(raw: string): Promise<string | null> {
     const name = raw.trim().toLowerCase();
@@ -229,7 +219,7 @@ export class Identities {
     if (name.length > 39) return "A username is at most 39 characters.";
     if (!USERNAME.test(name)) return "A username has only lowercase letters, digits and dashes, and starts and ends with a letter or a digit.";
     if (name.includes("--")) return "A username has no two dashes together.";
-    if (name.startsWith("test-") || RESERVED.has(name) || NOT_A_USERNAME.has(name)) return `"${name}" is reserved: choose another.`;
+    if (RESERVED.has(name) || NOT_A_USERNAME.has(name)) return `"${name}" is reserved: choose another.`;
     if (await this.inUse(name)) return `"${name}" is taken: choose another.`;
     return null;
   }
@@ -251,7 +241,7 @@ export class Identities {
    */
   async suggest(v: Pick<Vouched, "handle" | "name">): Promise<string> {
     const base = usernameFrom(v.handle) || valid(v.name ?? "");
-    if (!base || base.startsWith("test-")) return "";
+    if (!base) return "";
     for (let i = 1; i < 50; i++) {
       const name = i == 1 ? base : `${base}${i}`;
       if (!(await this.usernameProblem(name))) return name;

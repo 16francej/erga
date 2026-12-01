@@ -188,11 +188,6 @@ function ensureDevVars(file: string) {
     add.push(`# Who you are locally: signed in as this login, without GitHub.\nDEV_LOGIN=${login}`);
   }
   if (!has("SESSION_SECRET")) add.push(`SESSION_SECRET=${randomBytes(32).toString("hex")}`);
-  if (!has("ANTHROPIC_API_KEY")) {
-    // An agent key from .env, where it used to live.
-    const key = existsSync(join(ROOT, ".env")) ? /^ANTHROPIC_API_KEY=(.+)$/m.exec(readFileSync(join(ROOT, ".env"), "utf8"))?.[1] : undefined;
-    if (key) add.push(`ANTHROPIC_API_KEY=${key}`);
-  }
   if (!add.length) return;
   writeFileSync(file, (text && !text.endsWith("\n") ? text + "\n" : text) + add.join("\n") + "\n");
   console.log(`  ${text ? "added to" : "made"} .dev.vars: ${add.map((l) => l.split("\n").pop()!.split("=")[0]).join(", ")}`);

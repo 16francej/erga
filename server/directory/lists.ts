@@ -32,7 +32,7 @@ export class Lists {
     const rows = await this.sql.all<Row & { role: Role; shared: number }>(
       `SELECT d.*, p.role, (SELECT COUNT(*) FROM permissions q WHERE q.doc_id = d.id AND q.role != 'owner') AS shared
        FROM permissions p JOIN documents d ON d.id = p.doc_id
-       WHERE p.login = ?1 AND d.test = 0 AND ${which}${only ? ` AND d.id IN (${only.map((_, i) => `?${i + 2}`).join(", ")})` : ""}
+       WHERE p.login = ?1 AND ${which}${only ? ` AND d.id IN (${only.map((_, i) => `?${i + 2}`).join(", ")})` : ""}
        ORDER BY COALESCE(d.modified, d.created) DESC`,
       login.toLowerCase(),
       ...(only ?? [])
@@ -67,7 +67,7 @@ export class Lists {
     }
     q = q.replace(/^\/+|\/+$/g, "").toLowerCase();
     const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-    const match = `test = 0 AND scratch = 0 AND (?1 = '' OR LOWER(title) LIKE ?2 ESCAPE '\\' OR owner LIKE ?2 ESCAPE '\\'
+    const match = `scratch = 0 AND (?1 = '' OR LOWER(title) LIKE ?2 ESCAPE '\\' OR owner LIKE ?2 ESCAPE '\\'
          OR (owner || '/' || slug) LIKE ?2 ESCAPE '\\' OR id = ?1)`;
     const [rows, [count]] = await Promise.all([
       this.sql.all<Row>(

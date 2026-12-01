@@ -140,7 +140,7 @@ export class DocumentObject extends DurableObject<Env> {
     id: string,
     files: Record<string, FileData>,
     index: string,
-    opts: { test?: boolean; expires: number | null; modified?: number; scratch?: boolean }
+    opts: { expires: number | null; modified?: number; scratch?: boolean }
   ): Promise<boolean> {
     return run(this.document.create(owner, id, files, index, opts));
   }

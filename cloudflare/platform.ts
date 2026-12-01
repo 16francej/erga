@@ -66,8 +66,6 @@ const SETTINGS = Config.all({
   /** The gate inside this Worker, with the organization's sign-in (gate/sso.ts), and its issuer's client secret. */
   sso: text("SSO"),
   ssoSecret: text("SSO_CLIENT_SECRET"),
-  /** The old sign-in at a proxy, which the gate replaced: with no gate's key, the server refuses to come up (mode.ts). */
-  proxy: text("PROXY_SIGN_IN"),
   /** How often a served site looks for a newer publish (ms); not a number: 0, every request. */
   siteRecheckMs: text("ERGA_SITE_RECHECK_MS").pipe(Config.map((v) => (v ? Number(v) || 0 : 5000))),
 });
@@ -83,7 +81,6 @@ export const signInOfEnv = (env: Env): SignIn => {
     gate: s.gate,
     sso: s.sso,
     ssoSecret: s.ssoSecret,
-    proxy: s.proxy,
     apps: s.apps,
     origins: { github: standIn(s.origins.github), google: standIn(s.origins.google) },
   });
@@ -116,11 +113,8 @@ const Says = Schema.Union([
     ok: Schema.Literal(true),
     ready: Schema.Boolean,
     head: Schema.NullOr(Schema.String),
-    // (A deployer from before 2026-11-22 says neither: the Deploy page says that its code is not known.)
-    version: Schema.optional(Schema.String),
-    renewed: Schema.optional(
-      Schema.NullOr(Schema.Struct({ at: Schema.Number, version: Schema.String, why: Schema.NullOr(Schema.String) }))
-    ),
+    version: Schema.String,
+    renewed: Schema.NullOr(Schema.Struct({ at: Schema.Number, version: Schema.String, why: Schema.NullOr(Schema.String) })),
   }),
   Schema.Struct({ ok: Schema.Literal(false), why: Schema.String }),
 ]);

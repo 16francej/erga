@@ -19,7 +19,13 @@ export async function asNewServer(s: ReturnType<typeof server>, host: string) {
   for (const { table, row } of firstRows({ ...noAnswers(host), signIn: "sso" }))
     await sql.run(`INSERT INTO ${table} (${Object.keys(row)}) VALUES (${Object.keys(row).map(() => "?")})`, ...Object.values(row));
   const deployer = { held: false, asked: [] as string[] };
-  const says = () => ({ ok: true as const, ready: deployer.held, head: deployer.held ? "a".repeat(40) : null });
+  const says = () => ({
+    ok: true as const,
+    ready: deployer.held,
+    head: deployer.held ? "a".repeat(40) : null,
+    version: "1".repeat(12),
+    renewed: null,
+  });
   const deploy: Platform["deploy"] = {
     ...s.platform.deploy,
     deployer: {

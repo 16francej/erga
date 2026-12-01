@@ -64,7 +64,6 @@ test("slugs are unique per owner, follow the title, and leave history behind", a
 test("the list, removal and who may", async () => {
   const dir = fresh();
   await dir.add(doc("aaaaaaaa", "One"));
-  await dir.add(doc("tttttttt", "Test", { test: true }));
   expect((await dir.lists.list("ada")).map((d) => d.id)).toEqual(["aaaaaaaa"]);
   const one = (await dir.get("aaaaaaaa"))!;
   // The owner may do anything; nobody else anything, until it's shared.
@@ -373,9 +372,8 @@ test("search: an admin finds any of the server's documents by title, owner, addr
   await dir.add(doc("aaaaaaaa", "Front page", { modified: 10 }));
   await dir.add(doc("bbbbbbbb", "Garden notes", { owner: "bo", modified: 30 }));
   await dir.add(doc("cccccccc", "100% done_now", { owner: "bo", modified: 20 }));
-  await dir.add(doc("tttttttt", "Garden test", { test: true }));
   const ids = async (q: string) => (await dir.lists.search(ada, q)).documents.map((d) => d.id);
-  // Nothing typed: the most recently edited first; never a test document.
+  // Nothing typed: the most recently edited first.
   expect(await ids("")).toEqual(["bbbbbbbb", "cccccccc", "aaaaaaaa"]);
   // By title (any case), owner, address (or a URL with it) and id.
   expect(await ids("GARDEN")).toEqual(["bbbbbbbb"]);
@@ -403,7 +401,7 @@ test("search: an admin finds any of the server's documents by title, owner, addr
 test("the default homepage is every admin's to edit, also where its host names the admin who had it before", async () => {
   const dir = fresh({ admins: ["ada", "root"] });
   await dir.users.add({ login: "ada", admin: true }, "bo", { role: "user" });
-  const host = { id: "aaaaaaaa", owner: "ada", test: false };
+  const host = { id: "aaaaaaaa", owner: "ada" };
   const permissions = [{ login: "-home", role: "owner" as const }];
   expect(await dir.decide({ login: "root", admin: true }, host, permissions)).toBe("editor");
   expect(await dir.decide({ login: "ada", admin: true }, host, permissions)).toBe("editor");

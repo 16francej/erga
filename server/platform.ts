@@ -183,7 +183,7 @@ export interface Platform {
       doc: Route,
       files: Record<string, FileData>,
       index: string,
-      opts: { test?: boolean; expires: number | null; modified?: number; scratch?: boolean }
+      opts: { expires: number | null; modified?: number; scratch?: boolean }
     ): Promise<boolean>;
     /** A scratch document saved: its host keeps it. False if it has no host. */
     keep(doc: Route): Promise<boolean>;

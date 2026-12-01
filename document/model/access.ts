@@ -11,7 +11,6 @@ export type Role = "owner" | "editor" | "commenter" | "viewer";
 /** Someone asking, as the app said (x-erga-who): the directory's Who, which the document only passes on to the directory's rule. */
 export interface Asker {
   login: string;
-  test?: boolean;
   by?: string;
 }
 

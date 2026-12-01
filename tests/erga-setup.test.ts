@@ -24,7 +24,7 @@ import { liveOf, observe } from "../deploy/own/facts";
 import { step } from "../deploy/own/flow";
 import { noAnswers } from "../deploy/own/plan";
 import { loadSecrets, namesAt, putSecret } from "../deploy/own/store";
-import { DEPLOYER_TAG, installDeployer, removeDeployer } from "../deploy/pipeline/deployer";
+import { installDeployer, removeDeployer } from "../deploy/pipeline/deployer";
 import { targetFacts } from "../deploy/pipeline/pipeline";
 import { ACCOUNT_ID, FLEET_ACCOUNT, mockCloudflare } from "../dev/mock-cloudflare";
 import { LOSE, HOST as MOVES, MARK as MOVED, PAGES } from "./helpers/cloudflare-move.ts";
@@ -173,7 +173,7 @@ test("the deployer, installed with no token: the instance's next deploy binds it
   expect(bindingsOf(mock.state, target.worker).DEPLOYER).toBeUndefined();
   expect(step(a, await observe(a, dir, connect)).state).toEqual({ at: "deployer", do: "install" });
   // The install alone leaves the instance's Worker as it is: the deployer is not whole yet.
-  expect(await installDeployer(cf, target)).toEqual({ name: "erga-ada-example-com-deployer", kept: false, replaced: false });
+  expect(await installDeployer(cf, target)).toEqual({ name: "erga-ada-example-com-deployer", kept: false });
   expect(await observe(a, dir, connect)).toMatchObject({ deployer: true, bound: false });
   expect(step(a, await observe(a, dir, connect)).state).toEqual({ at: "deployer", do: "install" });
   // A deploy of the release that runs: the Worker binds its deployer, and the flow goes on to the setup page.
@@ -200,13 +200,13 @@ test("the deployer, installed with no token: the instance's next deploy binds it
     });
   await removeDeployer(cf, target);
   expect((await Effect.runPromise(readControl(sql)))?.autoMode).toBeUndefined();
-  expect(await set("install")).toEqual({ replaced: false, auto: "releases" });
+  expect(await set("install")).toEqual({ auto: "releases" });
   expect(await observe(a, dir, connect)).toMatchObject({ deployer: true, bound: true });
   await Effect.runPromise(writeAuto(sql, "commits"));
   expect(await set("remove")).toBeNull();
   expect(await observe(a, dir, connect)).toMatchObject({ deployer: false, bound: false });
-  expect(await set("install")).toEqual({ replaced: false, auto: "commits" });
-  expect(await set("install", "off")).toEqual({ replaced: false, auto: "off" });
+  expect(await set("install")).toEqual({ auto: "commits" });
+  expect(await set("install", "off")).toEqual({ auto: "off" });
   expect((await Effect.runPromise(readControl(sql)))?.autoMode).toBe("off");
   // No token went anywhere: the deployer's one secret is its own.
   expect(Object.keys(mock.state.secrets["erga-ada-example-com-deployer"])).toEqual(["KEY"]);
@@ -254,18 +254,6 @@ test("a deploy from a machine gives the instance's deployer the release's own de
   // Setup's own deploy, just after its install with the checkout's code, leaves the deployer.
   await deploy(true);
   expect([said(), sent.length]).toEqual([[], 1]);
-
-  // A deployer from before the deployer kept its own token has no such secret: the deploy leaves it, and says what replaces it.
-  await removeDeployer(cf, target);
-  const form = new FormData();
-  form.set("metadata", JSON.stringify({ main_module: "worker.js", compatibility_date: "2026-09-01", tags: [DEPLOYER_TAG] }));
-  form.append("worker.js", new File(["export default {}"], "worker.js", { type: "application/javascript+module" }));
-  await cf.call("PUT", `/accounts/${ACCOUNT_ID}/workers/scripts/${NAME}`, "upload a deployer from before", form);
-  await deploy();
-  expect(said()).toEqual([
-    `The deployer ${NAME} keeps its code: it is from before the deployer kept its own token. Run the setup command again: it replaces it.`,
-  ]);
-  expect(sent).toHaveLength(1);
 }, 120_000);
 
 test("single sign-on on Cloudflare: the gate's setting and the client's secret go with the first deploy, the documents get a domain of their own, and the next step is the setup page", async () => {
@@ -302,7 +290,7 @@ test("single sign-on on Cloudflare: the gate's setting and the client's secret g
   // setting from before the gate.
   const bound = bindingsOf(mock.state, WORKER);
   expect(JSON.parse(bound.SSO.text!)).toEqual({ oidc: { issuer: ISSUER, ...endpoints, client: "erga-client" } });
-  expect([bound.GITHUB_CLIENT_ID.text, bound.PROXY_SIGN_IN, bound.GATE_KEY]).toEqual(["", undefined, undefined]);
+  expect([bound.GITHUB_CLIENT_ID.text, bound.GATE_KEY]).toEqual(["", undefined]);
   expect(Object.keys(mock.state.secrets[WORKER]).sort()).toEqual(["SECRETS_KEY", "SESSION_SECRET", "SSO_CLIENT_SECRET"]);
   expect(mock.state.secrets[WORKER].SSO_CLIENT_SECRET).toBe("the-client-secret");
   // Its own address, and every name of the documents' domain: no shared pages Worker, which the gate could not guard.
@@ -477,7 +465,7 @@ test("the dry run in a new clone, as the user's agent runs it: the plan is the t
   }
 });
 
-test("the command itself, on an instance that runs with no deployer: it installs the deployer and binds it, and keeps the instance's auto-deploy mode; an old deployer's token is not kept", async () => {
+test("the command itself, on an instance that runs with no deployer: it installs the deployer and binds it, and keeps the instance's auto-deploy mode", async () => {
   const tmp = mkdtempSync(join(tmpdir(), "erga-setup-"));
   try {
     Bun.spawnSync(["git", "init", "-q", tmp]);
@@ -487,9 +475,6 @@ test("the command itself, on an instance that runs with no deployer: it installs
       ["--deploys", "cloud"],
       ["--deploys", "cloud", "--auto-deploy", "off"],
       ["--deploys", "local"],
-      ["old-deployer"],
-      ["--deploys", "cloud", "--dry-run"],
-      ["--deploys", "cloud"],
     ];
     const p = Bun.spawn([process.execPath, join(ROOT, "tests/helpers/cloudflare-setup.ts"), JSON.stringify(runs)], {
       env: { ...process.env, GIT_DIR: join(tmp, ".git"), SSH_CONNECTION: undefined },
@@ -509,7 +494,7 @@ test("the command itself, on an instance that runs with no deployer: it installs
         lines = [];
       } else if (!line.startsWith("  ")) lines.push(line);
     }
-    const [dry, install, again, off, local, dryOld, old] = ran;
+    const [dry, install, again, off, local] = ran;
     const facts = (r: (typeof ran)[number]) => [r.deployer, r.bound, r.auto];
     const PAGE = `https://${RUNS}/admin/deploy`;
 
@@ -542,20 +527,6 @@ test("the command itself, on an instance that runs with no deployer: it installs
     ]);
     expect(facts(off)).toEqual([true, "erga-next-deployer", "off"]);
     expect(facts(local)).toEqual([false, null, "off"]);
-
-    // A deployer from before the deployer kept its own token: the plan, the step and the last line say that its token goes.
-    const OLD = `The old deployer's token is not kept: the new deployer holds no token, and nothing deploys by itself until the user pastes a token on ${PAGE}.`;
-    expect(dryOld.out.filter((l) => l.startsWith("PLAN")).at(-1)).toBe(
-      `PLAN  Its deployer is from before the deployer kept its own token: I will replace it with a new one. ${OLD}`
-    );
-    expect(old.out[0]).toBe(
-      `PASS  The deployer of ${RUNS} was from before the deployer kept its own token: it is replaced by a new one. ${OLD}`
-    );
-    expect(old.out.at(-1)).toStartWith(
-      `DONE  Tell the user: Erga is live at https://${RUNS}, and it has its admin. The deployer of ${RUNS} was from before`
-    );
-    expect(old.out.at(-1)).toContain(OLD);
-    expect(facts(old)).toEqual([true, "erga-next-deployer", "off"]);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

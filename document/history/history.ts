@@ -211,7 +211,7 @@ export class History {
     return Effect.gen(function* () {
       const changes = yield* self.versions.changes(previous, version);
       // The agent's key, as it is now (an admin may have stored one since the document opened).
-      const key = info.test ? "" : yield* Effect.promise(() => self.host.deps.descriptionKey());
+      const key = yield* Effect.promise(() => self.host.deps.descriptionKey());
       // Its tokens are the server's key's, and nobody's in the day's counts.
       const used = (input: number, output: number) =>
         self.host.deps.background(

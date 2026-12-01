@@ -156,10 +156,10 @@ export function mountPeople(shell: Shell) {
     $("account-name").textContent = shell.me.name;
     $("account-login").textContent = shell.me.name.toLowerCase() == shell.me.user ? "" : shell.me.user;
     const set = (id: string, href: string | undefined) => { const a = $(id) as HTMLAnchorElement; a.hidden = !href; if (href) a.href = href; };
-    set("account-documents", shell.me.user.startsWith("test-") ? undefined : accountLinks!.docs);
-    set("account-settings", shell.me.user.startsWith("test-") ? undefined : accountLinks!.settings);
+    set("account-documents", accountLinks!.docs);
+    set("account-settings", accountLinks!.settings);
     set("account-admin", accountLinks!.admin);
-    set("account-feedback", shell.me.user.startsWith("test-") ? undefined : accountLinks!.feedback);
+    set("account-feedback", accountLinks!.feedback);
     set("account-out", accountLinks!.signOut);
   }
   /** A participant with no caret in this page's text says so (the page's editor shows the others' where they are). */

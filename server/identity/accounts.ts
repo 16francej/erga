@@ -6,20 +6,15 @@
 //      its account, whatever its email or login is now. Each provider's
 //      account is its own Erga account: nothing links two of them, by email
 //      or otherwise.
-//   2. An identity whose old login (Vouched.oldLogin: a GitHub login) names an
-//      account with no identity at all (one from before identities) claims
-//      it, once: the accounts from before keep that login as their username.
-//      An account that has an identity is never claimed by a login: a login
-//      that changed hands is taken, and its person gets another username.
-//   3. An identity whose verified address names an account that keeps its person (server/directory/people.ts,
+//   2. An identity whose verified address names an account that keeps its person (server/directory/people.ts,
 //      `keeps`) takes that account, once. Only `bun erga setup` writes such a row, when it moves a server to single
 //      sign-on: there the accounts' people come back with another identity. An account that has an identity of that
 //      provider already is never taken.
-//   4. Anyone else who may join makes a new account. Where the setting usernames gives them a name (usernames.ts: their
+//   3. Anyone else who may join makes a new account. Where the setting usernames gives them a name (usernames.ts: their
 //      GitHub username, or their address's part before the @) and that name is free, Erga makes the account under it,
 //      at once. Else they choose a username first (/auth/username): until they do, who they are waits in a signed
 //      cookie for half an hour, and nothing is written.
-//   5. Anyone who may not join sees one page (refusedPage), which says nothing
+//   4. Anyone who may not join sees one page (refusedPage), which says nothing
 //      of who may: the server's access rules are private.
 //
 // The emails a provider verified are kept to match a person an admin added
@@ -52,7 +47,7 @@ const JOIN_SECONDS = 30 * 60;
 /** Where a sign-in goes next. */
 export type Outcome =
   | { kind: "in"; login: string; claimed?: boolean }
-  | { kind: "new"; suggestion: string; taken?: string }
+  | { kind: "new"; suggestion: string }
   | { kind: "refused"; login?: string };
 
 /**
@@ -84,21 +79,7 @@ export async function resolve(dir: Directory, v: Vouched, o: { join: boolean; cr
     if (!user) return { kind: "refused", login: known.login };
     return { kind: "in", login: user.login };
   }
-  let taken: string | undefined;
-  if (v.oldLogin) {
-    const row = await users.get(v.oldLogin);
-    if (row && (await identities.unclaimed(row.login))) {
-      if (o.onlyAdmins && !(await users.isAdmin(row.login))) return { kind: "refused" };
-      // Its row first: a bootstrap admin has none yet, and the link writes the picture into it.
-      const user = await users.signedIn(row.login, v.name, { create: o.create });
-      if (!user) return { kind: "refused", login: row.login };
-      await identities.link(row.login, v);
-      users.forget(row.login);
-      return { kind: "in", login: user.login, claimed: true };
-    }
-    if (row) taken = row.login;
-  }
-  // The account that this person keeps across the server's move to another sign-in (step 3).
+  // The account that this person keeps across the server's move to another sign-in (step 2).
   const keeps = await dir.people.keeps(v);
   if (keeps && (await users.get(keeps.login)) && !(await identities.of(keeps.login)).some((i) => i.provider == v.provider)) {
     if (o.onlyAdmins && !(await users.isAdmin(keeps.login))) return { kind: "refused" };
@@ -111,7 +92,7 @@ export async function resolve(dir: Directory, v: Vouched, o: { join: boolean; cr
     return { kind: "in", login: user.login, claimed: true };
   }
   if (!o.join) return { kind: "refused" };
-  return taken ? { kind: "new", suggestion: await identities.suggest(v), taken } : { kind: "new", suggestion: await identities.suggest(v) };
+  return { kind: "new", suggestion: await identities.suggest(v) };
 }
 
 // ------------------------------------------------------------ after a provider's answer
@@ -157,7 +138,7 @@ export const vouchedSignIn = Effect.fnUntraced(function* (
     const name = assigned(rule, facts, v);
     const made = name && name == outcome.suggestion ? yield* makeAccount(platform, name, v) : null;
     if (typeof made == "string") return { identity } as Ended;
-    const taken = outcome.taken ?? (name && (yield* call(() => dir.identities.inUse(name))) ? name : undefined);
+    const taken = name && (yield* call(() => dir.identities.inUse(name))) ? name : undefined;
     // On to the username step, with its cookie: who they are, signed, for half an hour.
     const value = yield* call(() => Join.seal(platform.secret, { v, next: safeNext(next), ...(taken ? { taken } : {}) }));
     return { identity, next: "/auth/username", cookies: [setCookie(request, JOIN, value, JOIN_SECONDS, "/auth")] } as Ended;
@@ -247,7 +228,6 @@ const Join = signed(
       emails: Schema.mutable(Schema.Array(Schema.Struct({ email: Schema.String, verified: Schema.Boolean }))),
       groups: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
       picture: Schema.optionalKey(Schema.NullOr(Schema.String)),
-      oldLogin: Schema.optionalKey(Schema.String),
     }),
     next: Schema.String,
     taken: Schema.optionalKey(Schema.String),
@@ -364,7 +344,6 @@ export const devSignIn: Route = Effect.gen(function* () {
       emails,
       groups,
       picture,
-      ...(info.handle == "login" ? { oldLogin: handle.toLowerCase() } : {}),
     },
     next,
     {}

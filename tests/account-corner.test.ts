@@ -6,10 +6,19 @@ import { makeHome } from "../server/documents/index.ts";
 import { server, signedOut, type Server } from "./helpers/app";
 import { until } from "./helpers/until";
 
-/** The dev login signs in with a pretend GitHub account, so it has GitHub's picture, by its id: that picture. */
+/** Links a GitHub identity to the dev login, so it has GitHub's picture, by its id: that picture. */
 async function githubPicture(s: Server): Promise<string> {
   const picture = "https://avatars.githubusercontent.com/u/4242?s=64";
-  await s.fetch(`/auth/dev?provider=github&subject=4242&handle=tester&picture=${encodeURIComponent(picture)}`);
+  await s.platform.directory.users.signedIn("tester", "Tester");
+  await s.platform.directory.identities.link("tester", {
+    provider: "github",
+    subject: "4242",
+    handle: "tester",
+    name: "Tester",
+    emails: [],
+    picture,
+  });
+  s.platform.directory.users.forget("tester");
   return picture;
 }
 

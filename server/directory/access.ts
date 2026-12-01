@@ -150,8 +150,7 @@ export class AccessRules {
   /** Every group rule, by kind and value (remembered a few seconds: every request asks). */
   async all(): Promise<AccessRule[]> {
     if (this.remembered && Date.now() - this.remembered.at < 10_000) return this.remembered.rules;
-    // (Rules for one account, from before 0250 made them users' roles, stay in the table; nothing reads them.)
-    const rows = (await this.sql.all<Row>("SELECT * FROM access_rules WHERE kind IN ('workspace', 'github_org')")).map(fromRow);
+    const rows = (await this.sql.all<Row>("SELECT * FROM access_rules")).map(fromRow);
     const rules = rows.sort((a, b) => RULE_KINDS.indexOf(a.kind) - RULE_KINDS.indexOf(b.kind) || a.value.localeCompare(b.value));
     this.remembered = { at: Date.now(), rules };
     return rules;

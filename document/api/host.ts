@@ -475,7 +475,7 @@ export class DocumentHost<S extends TabSocket = TabSocket> extends Document<Serv
       if (!info) return null;
       const role = who ? yield* self.roleOf(who) : null;
       const name = info.name ?? null;
-      if (!role && !opts.anyone) return { role: null, name, test: !!info.test };
+      if (!role && !opts.anyone) return { role: null, name };
       const shares = yield* io(() => self.access.shares());
       return yield* self.hold(self.views.answer(info, role, name, opts.page)).pipe(
         Effect.map((answer) => ({ ...answer, shares })),

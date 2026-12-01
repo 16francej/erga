@@ -38,16 +38,13 @@ export type SignIn = OAuthSignIn | GateSignIn;
 /**
  * The mode, from the deploy's values. `gate`: GATE_KEY; any value there says a gate is in front. `sso`: SSO, the
  * organization's sign-in of a gate inside this Worker, with `ssoSecret` (SSO_CLIENT_SECRET); values that name no
- * sign-in throw (gate/sso.ts). `proxy`: PROXY_SIGN_IN, the setting of the sign-in at a proxy in front, which the gate
- * replaced: the server reads nothing from it. A server that still has it, and no gate, would come up in the OAuth
- * mode with no sign-in that works. A server whose values throw here does not come up (every request fails, the
+ * sign-in throw (gate/sso.ts). A server whose values throw here does not come up (every request fails, the
  * health check's too), and its error says what to do: it never comes up as one where anyone may come in.
  */
 export const signInOf = (o: {
   gate: string;
   sso: string;
   ssoSecret: string;
-  proxy: string;
   apps: Record<Provider, AppValues>;
   origins: Record<Provider, string | null>;
 }): SignIn => {
@@ -56,12 +53,6 @@ export const signInOf = (o: {
   if (gate && sso) throw new Error("This server has GATE_KEY (a gate in front) and SSO (the gate inside): it takes one of them.");
   if (gate) return { mode: "gate", at: "front", key: gate };
   if (sso) return { mode: "gate", at: "inside", sso: ssoOf(sso, o.ssoSecret.trim()) };
-  if (o.proxy.trim())
-    throw new Error(
-      "This server has the setting PROXY_SIGN_IN and no gate. Erga reads PROXY_SIGN_IN no more: with single sign-on, " +
-        "the gate signs people in, in front of the server (GATE_KEY) or inside it (SSO). " +
-        "Run bun erga setup again with --sign-in sso. Or remove PROXY_SIGN_IN: then people sign in with the OAuth providers."
-    );
   return { mode: "oauth", apps: o.apps, origins: o.origins };
 };
 

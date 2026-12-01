@@ -377,8 +377,6 @@ async function build(): Promise<void> {
   for (const d of readdirSync(join(OUT, DIR, "shared"), { withFileTypes: true }))
     if (d.isDirectory() && !readdirSync(join(OUT, DIR, "shared", d.name)).length)
       rmSync(join(OUT, DIR, "shared", d.name), { recursive: true });
-  // What builds from before the hashed files left at the top.
-  for (const old of ["page.js", "frame.js", "settings.js", "pages-tree.js", "admin-agent.js", "admin-share.js", "admin-nav.js", "live.js", "style.css", "editor.html", "build.json", "fonts"]) rmSync(join(OUT, old), { recursive: true, force: true });
 
   const size = (url: string) => made.get(url)!.length;
   const first = [

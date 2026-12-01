@@ -3,7 +3,7 @@
 
 import { beforeAll, describe, expect, test } from "bun:test";
 import { Cloudflare } from "../deploy/deployer/cloudflare-api";
-import { DEPLOYER_TAG, installDeployer, keepsToken } from "../deploy/pipeline/deployer";
+import { DEPLOYER_TAG, installDeployer } from "../deploy/pipeline/deployer";
 import { FLEET_ACCOUNT, mockCloudflare } from "../dev/mock-cloudflare";
 import { bindingsOf, bootstrap, databaseOf, prepareRelease, SHA1 } from "./helpers/deploys.ts";
 
@@ -18,7 +18,7 @@ describe("the install", () => {
     await bootstrap(mock);
     const cf = new Cloudflare("mock-setup-token", mock.fetch);
     const from = mock.state.calls.length;
-    expect(await installDeployer(cf, TARGET)).toEqual({ name: "erga-next-deployer", kept: false, replaced: false });
+    expect(await installDeployer(cf, TARGET)).toEqual({ name: "erga-next-deployer", kept: false });
     const script = mock.state.scripts["erga-next-deployer"];
     const bindings = bindingsOf(mock.state, "erga-next-deployer");
     expect(Object.keys(bindings).sort()).toEqual(["ACCOUNT", "DATABASE", "DB", "INSTANCE", "KEY", "STATE", "WORKER"]);
@@ -52,7 +52,7 @@ describe("the install", () => {
     // A second install: the deployer gets this code again, and keeps its secret (and so the token in its store).
     const uploads = () => mock.state.calls.filter((c) => c == `PUT ${acc}/workers/scripts/erga-next-deployer`).length;
     const before = uploads();
-    expect(await installDeployer(cf, TARGET)).toEqual({ name: "erga-next-deployer", kept: true, replaced: false });
+    expect(await installDeployer(cf, TARGET)).toEqual({ name: "erga-next-deployer", kept: true });
     expect(uploads()).toBe(before + 1);
     expect(mock.state.secrets["erga-next-deployer"]).toEqual({ KEY: key });
     expect(JSON.stringify(mock.state.scripts["erga-next-deployer"].metadata)).not.toContain(key);
@@ -66,33 +66,6 @@ describe("the install", () => {
       "STATE",
       "WORKER",
     ]);
-  });
-
-  test("a deployer from before it kept its own token (its token was a secret of the Worker) is replaced by a new one", async () => {
-    const mock = mockCloudflare({ fleet: true });
-    await bootstrap(mock);
-    const cf = new Cloudflare("mock-setup-token", mock.fetch);
-    const acc = `/accounts/${FLEET_ACCOUNT}`;
-    const form = new FormData();
-    form.set(
-      "metadata",
-      JSON.stringify({
-        main_module: "worker.js",
-        compatibility_date: "2026-09-01",
-        bindings: [{ type: "secret_text", name: "CLOUDFLARE_API_TOKEN", text: "a-token-from-before" }],
-        tags: [DEPLOYER_TAG],
-      })
-    );
-    form.append("worker.js", new File(["export default {}"], "worker.js", { type: "application/javascript+module" }));
-    await cf.call("PUT", `${acc}/workers/scripts/erga-next-deployer`, "upload a deployer from before", form);
-    // Setup's dry run says so before: this deployer does not keep what it holds.
-    expect(await keepsToken(cf, TARGET)).toBe(false);
-    const from = mock.state.calls.length;
-    expect(await installDeployer(cf, TARGET)).toEqual({ name: "erga-next-deployer", kept: false, replaced: true });
-    expect(await keepsToken(cf, TARGET)).toBe(true);
-    // The old Worker went, with its secret: the new one holds only its own.
-    expect(mock.state.calls.slice(from)).toContain(`DELETE ${acc}/workers/scripts/erga-next-deployer?force=true`);
-    expect(Object.keys(mock.state.secrets["erga-next-deployer"])).toEqual(["KEY"]);
   });
 
   test("never replaces a Worker that Erga did not make, and needs the instance's Worker and database", async () => {

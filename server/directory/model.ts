@@ -29,7 +29,6 @@ export interface DocRow {
   modified: number | null;
   /** When it goes if nobody edits it; null once someone has. A scratch one goes then, edited or not. */
   expires: number | null;
-  test: boolean;
   /** A scratch document: off its owner's list, and deleted at `expires` until someone saves it. */
   scratch: boolean;
   /** How many pages it has, as its object last counted; null if not counted yet. */
@@ -136,7 +135,6 @@ export interface NewDoc {
   created: number;
   modified?: number | null;
   expires?: number | null;
-  test?: boolean;
   scratch?: boolean;
   /** A role for anyone who has the link, from the start (local development's documents on disk). */
   everyone?: Grant;
@@ -148,7 +146,6 @@ export interface NewDoc {
 export interface Route {
   id: string;
   owner: string;
-  test: boolean;
 }
 
 /** The shape of an owner (a GitHub login) and of a document's id (8 lowercase letters and digits). */
@@ -171,7 +168,6 @@ export interface Row {
   created: number;
   modified: number | null;
   expires: number | null;
-  test: number;
   scratch?: number;
   pages?: number | null;
 }
@@ -185,7 +181,6 @@ export const fromRow = (r: Row): DocRow => ({
   created: Number(r.created),
   modified: r.modified == null ? null : Number(r.modified),
   expires: r.expires == null ? null : Number(r.expires),
-  test: !!r.test,
   scratch: !!r.scratch,
   pages: r.pages == null ? null : Number(r.pages),
 });

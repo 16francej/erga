@@ -34,14 +34,16 @@ import { expiryOf, expiryStep, type ExpiryEffect, type ExpiryEvent } from "./exp
 import { next, type Phase, type PhaseEvent } from "./phase.ts";
 
 /**
- * What a document is: its id, who made it, which file is its page, whether
- * it's a test document, when a file last changed (never, if unset), and where
- * it is on disk (local development). (A document from before 2026-10-20 may
- * also hold `published`, from when viewers could see one chosen version: it is
- * no longer read.)
+ * What a document is: its id, who made it, which file is its page, when a file
+ * last changed (never, if unset), and where it is on disk (local development).
  */
 export interface DocumentInfo {
-  id: string; owner: string; index: string; created: number; modified?: number; test?: boolean; disk?: OnDisk;
+  id: string;
+  owner: string;
+  index: string;
+  created: number;
+  modified?: number;
+  disk?: OnDisk;
   /** Its title and address as the directory last said (D1 is the truth; every rename passes here). */
   name?: DocName;
   /** It has edits no version holds yet: it cuts one as it opens. */
@@ -68,7 +70,6 @@ export interface DocumentDirectory extends NamesDirectory {
     created: number;
     modified?: number | null;
     expires?: number | null;
-    test?: boolean;
     everyone?: "editor";
   }): Promise<{ doc: NamedRow }>;
   edited(id: string, at: { modified: number | null; pageTitle: string | null }): Promise<{ doc: NamedRow; renamed: boolean } | null>;
@@ -79,7 +80,7 @@ export interface DocumentDirectory extends NamesDirectory {
   remove(id: string): Promise<void>;
   decide(
     who: Asker | null,
-    doc: { id: string; owner: string; test: boolean },
+    doc: { id: string; owner: string },
     permissions: readonly { login: string; role: Role }[]
   ): Promise<Role | null>;
   permissions(id: string): Promise<{ login: string; role: Role }[]>;
@@ -396,7 +397,7 @@ export abstract class Document<O extends Open> {
     id: string,
     files: Record<string, FileData>,
     index: string,
-    opts: { test?: boolean; expires: number | null; modified?: number; scratch?: boolean }
+    opts: { expires: number | null; modified?: number; scratch?: boolean }
   ): Effect.Effect<boolean, StoreError> {
     const self = this;
     return Effect.gen(function* () {
@@ -419,11 +420,10 @@ export abstract class Document<O extends Open> {
         index,
         created: Date.now(),
         ...(opts.modified ? { modified: opts.modified } : {}),
-        ...(opts.test ? { test: true } : {}),
         ...(opts.scratch ? { scratch: true as const } : {}),
       };
       yield* io(() => self.updateInfo(() => info));
-      if (!info.test && opts.expires != null) yield* io(() => self.storage.setAlarm(opts.expires!));
+      if (opts.expires != null) yield* io(() => self.storage.setAlarm(opts.expires!));
       // Its first version: the files it starts from.
       const first = new Map(Object.entries(files).map(([path, data]) => [path, typeof data == "string" ? encoder.encode(data) : data]));
       yield* self.made(info, first);
@@ -481,11 +481,10 @@ export abstract class Document<O extends Open> {
     const { doc } = await this.directory.add({
       id: info.id, owner: info.owner,
       title: (text && titleOf(text)) || UNTITLED,
-      // A test document's address stays its id (the suite addresses it so); one on disk is its folder's or file's name.
-      ...(info.test ? { slug: info.id, slugSet: true } : info.disk ? { slug: info.disk.slug, slugSet: true } : {}),
-      created: info.created, modified: info.modified ?? null,
-      expires: info.modified || info.test || info.disk ? null : (await this.storage.getAlarm()),
-      test: info.test,
+      ...(info.disk ? { slug: info.disk.slug, slugSet: true } : {}),
+      created: info.created,
+      modified: info.modified ?? null,
+      expires: info.modified || info.disk ? null : await this.storage.getAlarm(),
       ...(info.disk ? { everyone: "editor" as const } : {}),
     });
     return doc;

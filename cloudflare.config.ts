@@ -83,9 +83,7 @@ export default defineConfig(({ mode }) => ({
       GITHUB_CLIENT_ID: mode == "development" ? local(process.env.ERGA_GITHUB_CLIENT_ID ?? "") : bindings.text(""),
       ...optionalSecret(mode, "GITHUB_CLIENT_SECRET"),
       SESSION_SECRET: bindings.secret(),
-      // Encrypts the secrets that the server stores (cloudflare/d1.ts, secretsKey). Locally, the session secret stands
-      // in. A release that declares it reads this name: its deploy gives an older instance's key the name
-      // (deploy/deployer/secrets-key.ts).
+      // Encrypts the secrets that the server stores (cloudflare/d1.ts, secretsKey). Locally, the session secret stands in.
       ...optionalSecret(mode, "SECRETS_KEY"),
       ANTHROPIC_API_KEY: bindings.secret(),
       // Local development only (vite dev reads them from .dev.vars); a deployed instance never has them.

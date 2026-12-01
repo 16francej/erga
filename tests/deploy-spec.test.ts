@@ -65,7 +65,7 @@ const aws = {
     app: "erga.example.com",
     pages: { kind: "domain", domain: "pages.example.com" },
   },
-  settings: { PROXY_SIGN_IN: '{"team":"example"}', SERVER_DEFAULTS: "{}" },
+  settings: { SERVER_DEFAULTS: "{}" },
   secrets: ["SESSION_SECRET", "SECRETS_KEY"],
 };
 const awsShared = {

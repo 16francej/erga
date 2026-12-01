@@ -22,7 +22,6 @@ import { entryAt } from "../cli/running";
 import { d1, d1Sql } from "../deployer/cloudflare";
 import { setUpAuto } from "../deployer/control";
 import { Cloudflare, type Fetch } from "../deployer/cloudflare-api";
-import { movedNames, OLD_SECRETS_KEY, SECRETS_KEY } from "../deployer/secrets-key";
 import type { AutoMode } from "../deployer/tags";
 import { SSO } from "../../shared/sign-in";
 import { type Account, lacksText, type Seen } from "./flow";
@@ -92,17 +91,12 @@ const random = () => randomBytes(32).toString("hex");
 export function secretsFor(dir: string, a: Answers, held: string[]): Record<string, string> {
   const file = loadSecrets(dir);
   const own = (file[a.host] ??= {});
-  // The key under its old name (deploy/deployer/secrets-key.ts): the file's copy takes the new name, and a server that
-  // holds the old name holds the key: its deploy gives it the new name, and setup makes and sends no other.
-  if (own[OLD_SECRETS_KEY]) own[SECRETS_KEY] ??= own[OLD_SECRETS_KEY];
-  delete own[OLD_SECRETS_KEY];
-  const has = movedNames(held);
   // A new SESSION_SECRET would sign everyone out, and a new SECRETS_KEY would make the values encrypted with the old one
   // unreadable: a server that has them keeps them.
-  for (const k of ["SESSION_SECRET", SECRETS_KEY]) if (!own[k] && !has.includes(k)) own[k] = random();
+  for (const k of ["SESSION_SECRET", "SECRETS_KEY"]) if (!own[k] && !held.includes(k)) own[k] = random();
   saveSecrets(file, dir);
-  const want = { SESSION_SECRET: own.SESSION_SECRET, [SECRETS_KEY]: own[SECRETS_KEY], [SSO_SECRET]: own[SSO_SECRET] };
-  return Object.fromEntries(Object.entries(want).filter((e): e is [string, string] => !!e[1] && !has.includes(e[0])));
+  const want = { SESSION_SECRET: own.SESSION_SECRET, SECRETS_KEY: own.SECRETS_KEY, [SSO_SECRET]: own[SSO_SECRET] };
+  return Object.fromEntries(Object.entries(want).filter((e): e is [string, string] => !!e[1] && !held.includes(e[0])));
 }
 
 /** The first deploy, then the first rows. The result: the commit it deployed. */
@@ -353,8 +347,7 @@ export const autoOnCloudflare = (cf: Cloudflare, target: { account: string; work
  * hands the deployer the token that the user pastes there. Auto-deploy first, before a deployer looks: the mode that
  * the user chose (`auto`), else the mode that the instance has, else releases (control.ts, setUpAuto).
  *
- * The answer, for an install. `replaced`: a deployer was there, from before the deployer kept its own token: a new
- * one is in its place, and the old one's token is gone. `auto`: the instance's auto-deploy mode now.
+ * The answer, for an install: `auto`, the instance's auto-deploy mode now.
  */
 export async function setDeployer(o: {
   dir: string;
@@ -369,12 +362,13 @@ export async function setDeployer(o: {
   net: Fetch;
   token: string;
   print?: (line: string) => void;
-}): Promise<{ replaced: boolean; auto: AutoMode } | null> {
-  let did: { replaced: boolean; auto: AutoMode } | null = null;
+}): Promise<{ auto: AutoMode } | null> {
+  let did: { auto: AutoMode } | null = null;
   if (o.to == "remove") await removeDeployer(o.cf, o.target);
   else {
     const auto = await autoOnCloudflare(o.cf, o.target, o.auto);
-    did = { replaced: (await installDeployer(o.cf, o.target)).replaced, auto };
+    await installDeployer(o.cf, o.target);
+    did = { auto };
   }
   // The release that runs is the one that deploys: its tests ran before its first deploy.
   await deployInstance({

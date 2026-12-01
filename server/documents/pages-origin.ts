@@ -248,7 +248,7 @@ async function pageFile(request: Request, url: URL, doc: { owner: string; id: st
   // The token names the document; the directory confirms it's still its owner's (remembered, so usually without asking the
   // database). Both at once: a file is only read, so asking the document before the answer comes costs nothing if it's no.
   // The document hears the token's share counter, and refuses one from before a share ended (document/model/access.ts).
-  const at = { id: doc.id, owner: doc.owner.toLowerCase(), test: false };
+  const at = { id: doc.id, owner: doc.owner.toLowerCase() };
   const inner = forwarded(new Request(request.url, { method: request.method, headers: asked }), url, `/doc${rest}`, null, "files");
   inner.headers.set("x-erga-shares", String(claims.shares));
   const [route, answer] = await Promise.all([platform.directory.route(doc.id), platform.docs.fetch(at, inner)]);

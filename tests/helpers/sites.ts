@@ -65,4 +65,4 @@ export function memorySite(o: {
 }
 
 /** A document's row, as far as a publish reads it. */
-export const docRow = (id: string, title = "Home", owner = "-home", slug = "home") => ({ id, owner, slug, title, test: false }) as DocRow;
+export const docRow = (id: string, title = "Home", owner = "-home", slug = "home") => ({ id, owner, slug, title }) as DocRow;

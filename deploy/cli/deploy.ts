@@ -26,7 +26,6 @@ import * as Effect from "effect/Effect";
 import { type Carry, liveDeployment, liveRelease, rollbackTo } from "../deployer/cloudflare";
 import { deploy } from "../deployer/deploy";
 import { fetchRelease, releaseAddress } from "../deployer/registry";
-import { movedNames, readsSecretsKey } from "../deployer/secrets-key";
 import { Cloudflare, DeployError, type Fetch, tried, Unhealthy } from "../deployer/cloudflare-api";
 import {
   STEPS,
@@ -287,7 +286,6 @@ export async function deployInstance(o: DeployOptions): Promise<string> {
     let spec = await specOn(sql);
     // The names of the secrets that the instance holds: read now, before the deploy changes the Worker (just after an
     // upload, Cloudflare's settings do not list the secrets that the Worker kept), with those that this deploy sends.
-    // (A release that reads SECRETS_KEY gives the key that name, deploy/deployer/secrets-key.ts: the names follow.)
     let held = [...new Set([...(await heldSecrets(entry, reach)), ...sent])].sort();
     /** The entry as it is now, as a spec. */
     const specNow = () => specOf(entryOf(readConfig(o.dir), o.host)!, held);
@@ -437,7 +435,6 @@ export async function deployInstance(o: DeployOptions): Promise<string> {
           log(`${removed.join(", ")} left ${o.host}'s custom domains: the Worker's deploy facts, and the entry.`);
         }
       }
-      if (readsSecretsKey(release)) held = movedNames(held);
       log(`Deployed ${sha.slice(0, 12)} to https://${targetHost(t)}: healthy.`);
       // Its deployer, when it has one: the release's own deployer code, as the deployer in the cloud gives itself.
       if (!o.deployerStays) {

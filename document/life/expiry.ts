@@ -32,8 +32,8 @@ export type ExpiryEffect =
   | { type: "destroy"; why: string };
 
 /** The state its record holds. */
-export function expiryOf(info: { scratch?: true; modified?: number; test?: boolean; disk?: unknown }): Expiry {
-  if (info.test || info.disk) return "kept";
+export function expiryOf(info: { scratch?: true; modified?: number; disk?: unknown }): Expiry {
+  if (info.disk) return "kept";
   if (info.scratch) return "scratch";
   return info.modified ? "kept" : "unedited";
 }

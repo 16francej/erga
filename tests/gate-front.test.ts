@@ -146,13 +146,6 @@ test("the mode is the deploy's: a gate in front (GATE_KEY), the gate inside (SSO
   expect(() => signInOf({ ...values, sso: oidc })).toThrow("SSO_CLIENT_SECRET");
   expect(() => signInOf({ ...values, sso: "{}" })).toThrow("SSO must be");
   expect(() => signInOf({ ...values, sso: access, gate: KEY })).toThrow("one of them");
-  // The setting that the server read before the gate, and no gate: it would come up with no sign-in that works.
-  for (const proxy of ['{"kind":"cloudflare-access","team":"t","aud":"a"}', "{}", " x "])
-    expect(() => signInOf({ ...values, proxy })).toThrow(/PROXY_SIGN_IN.*no gate/s);
-  // With a gate the gate signs people in, whatever the old setting says.
-  expect(signInOf({ ...values, proxy: "{}", gate: KEY })).toEqual({ mode: "gate", at: "front", key: KEY });
-  expect(signInOf({ ...values, proxy: "{}", sso: access }).mode).toBe("gate");
-  expect(signInOf({ ...values, proxy: "  " }).mode).toBe("oauth");
 });
 
 test("a first sign-in: the gate signed them in, and the account comes with a username; then every request is theirs", async () => {

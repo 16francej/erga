@@ -26,8 +26,6 @@ import { ROOT } from "../root";
 
 export { hasDeployer } from "../deployer/cloudflare";
 export { DEPLOYER_TAG, deployerName } from "../deployer/worker-form";
-/** The deployer's secret that seals its token (deploy/deployer/token.ts). */
-const KEY = "KEY";
 
 /** deploy/deployer/worker-main.ts as one module: what the Worker runs. `version`: the release that the code is of, which the deployer says. */
 export async function deployerModule(version: string): Promise<string> {
@@ -46,15 +44,13 @@ export async function deployerModule(version: string): Promise<string> {
 /**
  * Installs the instance's deployer, or brings the one that an earlier install made to this code: its bindings and its
  * schedule too. It keeps its secret and its store, and so the token that it holds. A new deployer gets a new secret,
- * and holds no token. A deployer from before the store held the token (it has no such secret) is replaced by a new
- * one. The result: the deployer's name; `kept`: it was there, and keeps what it held; `replaced`: it was there, from
- * before, and the new one holds nothing of it (its token is gone). The instance must be there: its Worker, bound to
- * its database.
+ * and holds no token. The result: the deployer's name and whether it was already there (`kept`). The instance must be
+ * there: its Worker, bound to its database.
  */
 export async function installDeployer(
   cf: Cloudflare,
   target: Pick<CloudflareTarget, "account" | "worker">
-): Promise<{ name: string; kept: boolean; replaced: boolean }> {
+): Promise<{ name: string; kept: boolean }> {
   const acc = `/accounts/${target.account}`;
   const name = deployerName(target.worker);
   if (name.length > 63)
@@ -72,8 +68,7 @@ export async function installDeployer(
     throw new DeployError({
       message: `Your account has a Worker ${name} that Erga did not make. Erga does not replace it: rename it or delete it, then set up again.`,
     });
-  const keeps = !!there && (await keepsToken(cf, target));
-  if (there && !keeps) await removeDeployer(cf, target);
+  const kept = !!there;
 
   // A deployer that is there keeps the secret that it holds.
   // Its code is this checkout's: it says this checkout's commit, as a release names its own.
@@ -83,7 +78,7 @@ export async function installDeployer(
     target.account,
     target.worker,
     database,
-    keeps ? undefined : randomBytes(32).toString("hex")
+    kept ? undefined : randomBytes(32).toString("hex")
   );
   await cf.call("PUT", `${acc}/workers/scripts/${name}`, "upload the deployer", form);
   // No address: only the instance's binding reaches the deployer. (A new Worker's workers.dev address can be on.)
@@ -92,7 +87,7 @@ export async function installDeployer(
     previews_enabled: false,
   });
   await setSchedule(cf, acc, name);
-  return { name, kept: keeps, replaced: !!there && !keeps };
+  return { name, kept };
 }
 
 /**
@@ -107,10 +102,7 @@ export async function updateDeployer(
 ): Promise<string | null> {
   if (!(await hasDeployer(cf, target))) return null;
   const name = deployerName(target.worker);
-  if (!release.deployer)
-    return `The deployer ${name} keeps its code: release ${release.version} is from before a release carried the deployer's code.`;
-  if (!(await keepsToken(cf, target)))
-    return `The deployer ${name} keeps its code: it is from before the deployer kept its own token. Run the setup command again: it replaces it.`;
+  if (!release.deployer) return `The deployer ${name} keeps its code: release ${release.version} does not carry the deployer module.`;
   const acc = `/accounts/${target.account}`;
   const database = await boundDatabase(cf, acc, target.worker);
   if (!database) return `The deployer ${name} keeps its code: the Worker ${target.worker} has no database.`;
@@ -121,19 +113,6 @@ export async function updateDeployer(
     deployerForm(release.deployer, target.account, target.worker, database)
   );
   return `The deployer ${name} has the code of release ${release.version} now. It holds what it held.`;
-}
-
-/**
- * Whether the deployer that is there keeps what it holds through an install: it has its own secret, which seals the
- * token in its store. A deployer from before that (its token was a secret of the Worker) is replaced by a new one.
- */
-export async function keepsToken(cf: Cloudflare, target: Pick<CloudflareTarget, "account" | "worker">): Promise<boolean> {
-  const settings = await cf.call<{ bindings?: { type: string; name: string }[] }>(
-    "GET",
-    `/accounts/${target.account}/workers/scripts/${deployerName(target.worker)}/settings`,
-    "read the deployer's settings"
-  );
-  return !!settings?.bindings?.some((b) => b.type == "secret_text" && b.name == KEY);
 }
 
 /**

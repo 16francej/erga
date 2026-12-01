@@ -412,18 +412,18 @@ test("the deployer's token: the Deploy page says whether the deployer holds one,
 });
 
 test("the deployer's state is one value, from whether it looked and what it says of its token", () => {
-  const holds = { ok: true as const, ready: true, head: sha(4) };
-  const none = { ok: true as const, ready: false, head: null };
+  const code = { version: "1".repeat(12), renewed: null };
+  const holds = { ok: true as const, ready: true, head: sha(4), ...code };
+  const none = { ok: true as const, ready: false, head: null, ...code };
   const silent = { ok: false as const, why: "No answer." };
   expect([deployerOf(false, null), deployerOf(true, null)]).toEqual([{ at: "none" }, { at: "ready", head: null }]);
-  // (With its answer comes what it says of its own code: nothing, from a deployer from before it said so.)
   expect([deployerOf(true, none), deployerOf(false, none)]).toEqual([
-    { at: "waits", code: {} },
-    { at: "waits", code: {} },
+    { at: "waits", code },
+    { at: "waits", code },
   ]);
   expect([deployerOf(true, holds), deployerOf(false, holds)]).toEqual([
-    { at: "ready", head: sha(4), code: {} },
-    { at: "away", code: {} },
+    { at: "ready", head: sha(4), code },
+    { at: "away", code },
   ]);
   expect([deployerOf(true, silent), deployerOf(false, silent)]).toEqual([{ at: "silent", why: "No answer." }, { at: "away" }]);
   // The controls are on only where an ask reaches a deployer that deploys; elsewhere something says why not.
@@ -471,11 +471,12 @@ test("the deployer's status: its state, its last look, its code beside the serve
   expect(says(deployerOf(true, { ...answer, version: "333333333333", renewed })).at(-1)).toBe(
     "Last self-update: 3 hours ago (requested 222222222222; now on 333333333333)"
   );
-  // A deployer from before it said its release; one that never looked; one that needs no token (it gives no answer).
-  expect(says(deployerOf(false, { ...answer, ready: false }), { ...seen, looked: null })).toEqual([
+  // One that never looked; one that needs no token (it gives no answer).
+  expect(says(deployerOf(false, { ...answer, ready: false, version: "111111111111", renewed: null }), { ...seen, looked: null })).toEqual([
     "! Status: Waiting for token",
     "! Last check: Never",
-    "! Version: Unknown (updates on next deploy)",
+    "Version: 111111111111 (server runs 222222222222)",
+    "Last self-update: Never (installed manually)",
   ]);
   expect(says(deployerOf(true, null))).toEqual([READY, "Last check: 2 minutes ago"]);
 });

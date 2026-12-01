@@ -112,7 +112,11 @@ export const DEPLOY_OPERATIONS: Operation[] = [
     off: async (caller) =>
       (await caller.dir.deploys.hasDeployer())
         ? null
-        : blocked(deployerOf(false, caller.platform?.deploy.deployer ? { ok: true, ready: true, head: null } : null).at, hostOf(caller)),
+        : blocked(
+            deployerOf(false, caller.platform?.deploy.deployer ? { ok: true, ready: true, head: null, version: "", renewed: null } : null)
+              .at,
+            hostOf(caller)
+          ),
     description: "Asks this server's deployer to deploy a commit or to roll back, or sets auto-deploy (off, releases, commits).",
     asks: (args) =>
       args.action == "auto"

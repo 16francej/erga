@@ -16,10 +16,10 @@ export interface Renewed {
   version: string;
   why: string | null;
 }
-/** What a deployer says of its own code: the release that it is of, and its last update of it. None of both: a deployer from before it said so. */
+/** What a deployer says of its own code: the release that it is of, and its last update of it. */
 export interface Code {
-  version?: string;
-  renewed?: Renewed | null;
+  version: string;
+  renewed: Renewed | null;
 }
 
 export type Deployer =
@@ -50,7 +50,7 @@ type Says = ({ ok: true; ready: boolean; head: string | null } & Code) | { ok: f
 export function deployerOf(looked: boolean, says: Says | null): Deployer {
   if (!says) return looked ? { at: "ready", head: null } : { at: "none" };
   if (!says.ok) return looked ? { at: "silent", why: says.why } : { at: "away" };
-  const code: Code = { ...(says.version ? { version: says.version } : {}), ...(says.renewed ? { renewed: says.renewed } : {}) };
+  const code: Code = { version: says.version, renewed: says.renewed };
   return { ...(!says.ready ? { at: "waits" } : looked ? { at: "ready", head: says.head } : { at: "away" }), code };
 }
 
@@ -128,29 +128,25 @@ export function status(
   // (A deployer that gave no answer, or one that needs no token: nothing says which code it runs.)
   if (!d.code) return lines;
   const { version, renewed } = d.code;
-  const same = !!version && !!o.runs && (version.startsWith(o.runs) || o.runs.startsWith(version));
-  lines.push({
-    key: "code",
-    label: "Version",
-    text: !version
-      ? "Unknown (updates on next deploy)"
-      : same
-        ? `${version} (matches server)`
-        : `${version} (server runs ${o.runs ?? "unknown"})`,
-    ...(version ? {} : { bad: true }),
-  });
-  if (!version) return lines;
-  lines.push({
-    key: "update",
-    label: "Last self-update",
-    text: !renewed
-      ? "Never (installed manually)"
-      : renewed.why
-        ? `${ago(renewed.at)}, ${renewed.version} failed: ${renewed.why}`
-        : renewed.version == version
-          ? `${ago(renewed.at)} (${renewed.version})`
-          : `${ago(renewed.at)} (requested ${renewed.version}; now on ${version})`,
-    ...(renewed?.why ? { bad: true } : {}),
-  });
+  const same = !!o.runs && (version.startsWith(o.runs) || o.runs.startsWith(version));
+  lines.push(
+    {
+      key: "code",
+      label: "Version",
+      text: same ? `${version} (matches server)` : `${version} (server runs ${o.runs ?? "unknown"})`,
+    },
+    {
+      key: "update",
+      label: "Last self-update",
+      text: !renewed
+        ? "Never (installed manually)"
+        : renewed.why
+          ? `${ago(renewed.at)}, ${renewed.version} failed: ${renewed.why}`
+          : renewed.version == version
+            ? `${ago(renewed.at)} (${renewed.version})`
+            : `${ago(renewed.at)} (requested ${renewed.version}; now on ${version})`,
+      ...(renewed?.why ? { bad: true } : {}),
+    }
+  );
   return lines;
 }

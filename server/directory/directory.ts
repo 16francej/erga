@@ -252,7 +252,7 @@ export class Directory {
     if (known) return known;
     const doc = await this.get(id);
     if (!doc) return null;
-    const route = { id: doc.id, owner: doc.owner, test: doc.test };
+    const route = { id: doc.id, owner: doc.owner };
     if (this.routes.size > 10_000) this.routes.clear();
     this.routes.set(id, route);
     return route;
@@ -315,8 +315,8 @@ export class Directory {
       await this.sql.batch([
         ["DELETE FROM slug_history WHERE owner = ?1 AND slug = ?2", owner, slug],
         [
-          `INSERT INTO documents (id, owner, slug, title, title_set, slug_set, created, modified, expires, test, pages, scratch)
-          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
+          `INSERT INTO documents (id, owner, slug, title, title_set, slug_set, created, modified, expires, pages, scratch)
+          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`,
           doc.id,
           owner,
           slug,
@@ -326,7 +326,6 @@ export class Directory {
           doc.created,
           doc.modified ?? null,
           doc.expires ?? null,
-          doc.test ? 1 : 0,
           doc.pages ?? null,
           doc.scratch ? 1 : 0,
         ],
@@ -529,7 +528,7 @@ export class Directory {
    * permission and anyone's ("*"). A document token's
    * person (`onlyDoc`) has nothing on any other document. Null: nothing at all.
    */
-  async access(who: Who | null, doc: { id: string; owner: string; test: boolean }): Promise<Role | null> {
+  async access(who: Who | null, doc: { id: string; owner: string }): Promise<Role | null> {
     if (!who || (who.onlyDoc != null && who.onlyDoc != doc.id)) return this.decide(who, doc, []);
     const rows = await this.sql.all<{ login: string; role: Role }>("SELECT login, role FROM permissions WHERE doc_id = ?1 AND login IN (?2, ?3)", doc.id, who.login.toLowerCase(), ANYONE);
     return this.decide(who, doc, rows);
@@ -540,7 +539,11 @@ export class Directory {
    * document/life/document.ts). Only the default homepage's rule may ask the database (homeRole: its users, remembered a
    * few seconds).
    */
-  async decide(who: Who | null, doc: { id: string; owner: string; test: boolean }, permissions: readonly { login: string; role: Role }[]): Promise<Role | null> {
+  async decide(
+    who: Who | null,
+    doc: { id: string; owner: string },
+    permissions: readonly { login: string; role: Role }[]
+  ): Promise<Role | null> {
     if (!who) return null;
     if (who.onlyDoc != null && who.onlyDoc != doc.id) return null;
     const login = who.login.toLowerCase();
@@ -651,13 +654,7 @@ export class Directory {
       const found = await this.lookup(provider, handle);
       if (!found) throw new NotAllowed({ message: `${providerName(provider)} has no account "${handle}": check the login.` });
       const known = await this.identities.find(provider, found.subject);
-      // One from before identities, with this login as its username, which this account claims at its first sign-in.
-      const login =
-        known?.login ??
-        ((await this.users.get(found.handle))?.created && (await this.identities.unclaimed(found.handle))
-          ? found.handle.toLowerCase()
-          : null);
-      if (login) return this.roleOfUser(by, login, role);
+      if (known) return this.roleOfUser(by, known.login, role);
       return { person: await this.people.add(by, { provider, handle: found.handle.toLowerCase(), subject: found.subject }, role) };
     }
     const [had] = await this.sql.all<{ login: string }>("SELECT login FROM emails WHERE provider = ?1 AND email = ?2", provider, handle);
@@ -731,12 +728,12 @@ export class Directory {
    */
   async isPublic(id: string): Promise<boolean> {
     if (!(await this.sharing())) return false;
-    const [row] = await this.sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM permissions p JOIN documents d ON d.id = p.doc_id WHERE p.doc_id = ?1 AND p.login = ?2 AND d.test = 0", id, ANYONE);
+    const [row] = await this.sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM permissions WHERE doc_id = ?1 AND login = ?2", id, ANYONE);
     return Number(row?.n ?? 0) > 0;
   }
 
   /** Whether someone may do something with a document: every such decision comes here (see the top of this file). */
-  async may(who: Who | null, action: Action, doc: { id: string; owner: string; test: boolean }): Promise<boolean> {
+  async may(who: Who | null, action: Action, doc: { id: string; owner: string }): Promise<boolean> {
     return roleMay(await this.access(who, doc), action);
   }
 

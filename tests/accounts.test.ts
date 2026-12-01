@@ -10,7 +10,7 @@ import { accountsOf, type Query, writeKeeps } from "../deploy/own/first.ts";
 import { memory } from "./helpers/memory-sql.ts";
 
 const ADMIN = { login: "koomen", admin: true };
-// As each provider's sign-in gives them (server/identity/providers.ts): GitHub's with its picture by id, and the login an account from before identities has.
+// As each provider's sign-in gives them (server/identity/providers.ts): GitHub's with its picture by id.
 export const github = (id: number, login: string): Vouched => ({
   provider: "github",
   subject: String(id),
@@ -19,7 +19,6 @@ export const github = (id: number, login: string): Vouched => ({
   emails: [],
   groups: null,
   picture: githubAvatar(id),
-  oldLogin: login.toLowerCase(),
 });
 export const google = (sub: string, email: string, verified = true): Vouched => ({
   provider: "google",
@@ -44,29 +43,13 @@ test("the migration gives each account with a GitHub id its identity, kept by th
 
 test("a linked identity signs in to its account by its id, whatever its GitHub login is now", async () => {
   const dir = new Directory(memory(), { admins: ["koomen"] });
-  await dir.users.add(ADMIN, "ada");
-  expect(await resolve(dir, github(7, "ada"), { join: false })).toEqual({ kind: "in", claimed: true, login: "ada" });
+  await dir.identities.createAccount("ada", github(7, "ada"), writes("ada"));
+  expect(await resolve(dir, github(7, "ada"), { join: false })).toEqual({ kind: "in", login: "ada" });
   // Ada renames herself on GitHub: still ada here. Someone else who takes the login "ada" on GitHub is not her.
   expect(await resolve(dir, github(7, "ada-lovelace"), { join: false })).toEqual({ kind: "in", login: "ada" });
   // A stranger who took the login "ada" on GitHub is refused, as anyone who may not join.
   expect(await resolve(dir, github(8, "ada"), { join: false })).toEqual({ kind: "refused" });
   expect((await dir.identities.find("github", "7"))?.handle).toBe("ada-lovelace");
-});
-
-test("an account with no identity (from before, or added by an admin) is claimed by the GitHub login it names; a bootstrap admin too", async () => {
-  const dir = new Directory(memory(), { admins: ["koomen"] });
-  await dir.users.add(ADMIN, "bo");
-  // Only an identity that says so (oldLogin: GitHub's) claims it: another provider's whose handle is that name does not.
-  expect(await resolve(dir, { provider: "proxy", subject: "s-bo", handle: "bo", name: null, emails: [] }, { join: false })).toEqual({
-    kind: "refused",
-  });
-  expect(await resolve(dir, github(20, "bo"), { join: false })).toEqual({ kind: "in", claimed: true, login: "bo" });
-  expect(await resolve(dir, github(1, "koomen"), { join: false })).toEqual({ kind: "in", claimed: true, login: "koomen" });
-  expect((await dir.users.get("koomen"))?.created).toBeGreaterThan(0);
-  // Its picture from the first sign-in on, though the bootstrap admin had no row before it.
-  expect((await dir.users.get("koomen"))?.avatar).toBe("https://avatars.githubusercontent.com/u/1?s=64");
-  // Claimed once: another GitHub account with that login later is a stranger.
-  expect(await resolve(dir, github(21, "bo"), { join: false })).toEqual({ kind: "refused" });
 });
 
 test("an account made with Google is never claimed by a GitHub login of the same name", async () => {
@@ -78,8 +61,7 @@ test("an account made with Google is never claimed by a GitHub login of the same
 
 test("a removed account's identity signs in to nothing, until an admin adds it back", async () => {
   const dir = new Directory(memory(), { admins: ["koomen"] });
-  await dir.users.add(ADMIN, "dee");
-  await resolve(dir, github(40, "dee"), { join: true });
+  await dir.identities.createAccount("dee", github(40, "dee"), writes("dee"));
   await dir.users.remove(ADMIN, "dee");
   expect(await resolve(dir, github(40, "dee"), { join: true })).toEqual({ kind: "refused", login: "dee" });
   await dir.users.add(ADMIN, "dee");
@@ -101,8 +83,10 @@ test("a username is valid for addresses, not reserved, and not a name in use any
   const ids = dir.identities;
   expect(await ids.usernameProblem("frank")).toBeNull();
   expect(await ids.usernameProblem("Frank")).toBeNull();
-  for (const bad of ["", "-frank", "frank-", "fr--ank", "fr ank", "frank!", "a".repeat(40)]) expect(await ids.usernameProblem(bad)).not.toBeNull();
-  for (const reserved of ["admin", "new", "docs", "auth", "settings", "test-frank", "erga"]) expect(await ids.usernameProblem(reserved)).toContain("reserved");
+  for (const bad of ["", "-frank", "frank-", "fr--ank", "fr ank", "frank!", "a".repeat(40)])
+    expect(await ids.usernameProblem(bad)).not.toBeNull();
+  for (const reserved of ["admin", "new", "docs", "auth", "settings", "erga"])
+    expect(await ids.usernameProblem(reserved)).toContain("reserved");
   // In use: a bootstrap admin, an account, a document's owner, a share, an old address.
   expect(await ids.usernameProblem("koomen")).toContain("taken");
   await dir.users.add({ login: "koomen", admin: true }, "gail");
@@ -123,22 +107,20 @@ test("two people who choose one username at once can't both have it; one identit
   expect((await dir.identities.of("jo")).length).toBe(1);
 });
 
-test("takeover by a login that changed hands: a row with a GitHub id never goes to another id; one without matches by login once, then keeps the id", async () => {
+test("takeover by a login that changed hands: a row with a GitHub id never goes to another id", async () => {
   const sql = memory({ at: "0210", run: (db) => {
-    // ann signed in since 0160 (her id kept); ben hasn't (no id yet).
+      // ann signed in since 0160 (her id kept); ben hasn't (no id).
     db.exec("INSERT INTO users (login, name, role, created, github_id) VALUES ('ann', 'Ann', 'user', 1, 500), ('ben', 'Ben', 'user', 2, NULL)");
   } });
   const dir = new Directory(sql);
   // ann renamed or deleted her GitHub account, and a stranger registered "ann": refused, or a new account under another name.
   expect(await resolve(dir, github(999, "ann"), { join: false })).toEqual({ kind: "refused" });
   const joined = await resolve(dir, github(999, "ann"), { join: true });
-  expect(joined).toMatchObject({ kind: "new", taken: "ann" });
+  expect(joined).toMatchObject({ kind: "new" });
   expect((joined as { suggestion: string }).suggestion).not.toBe("ann");
   expect(await resolve(dir, github(500, "ann-new-name"), { join: false })).toEqual({ kind: "in", login: "ann" });
-  // ben: his login matches one last time, which keeps his id; after that only the id does.
-  expect(await resolve(dir, github(600, "ben"), { join: false })).toEqual({ kind: "in", claimed: true, login: "ben" });
-  expect((await dir.identities.find("github", "600"))?.login).toBe("ben");
-  expect(await resolve(dir, github(601, "ben"), { join: false })).toEqual({ kind: "refused" });
+  // ben has no linked identity: a login match alone never claims an existing row.
+  expect(await resolve(dir, github(600, "ben"), { join: false })).toEqual({ kind: "refused" });
 });
 
 test("Google: the sub, never the email, after the first link", async () => {

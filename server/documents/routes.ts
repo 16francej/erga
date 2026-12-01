@@ -93,11 +93,7 @@ export const documentRoutes: HttpRoute = Effect.gen(function* () {
   }
   // By id (the editor's address), the document's host is asked straight away: it says whether there's such a document.
   const route =
-    first == "d"
-      ? ID.test(second)
-        ? { id: second, owner: "", test: false }
-        : null
-      : yield* call(() => documentRoute(platform, first, second));
+    first == "d" ? (ID.test(second) ? { id: second, owner: "" } : null) : yield* call(() => documentRoute(platform, first, second));
   if (!route) return text("No such document", 404);
   // A document's operations are the server's one API's (POST /api/tools/<name>, with "document"): the document's own
   // route for them is the server's to call (forwardedAs), never reached from outside; so is an agent's "turn done".
@@ -364,7 +360,7 @@ export async function documentRoute(platform: Pick<Platform, "directory">, first
     if (byId?.owner == owner) return byId;
   }
   const found = await platform.directory.locate(owner, second);
-  return found && { id: found.doc.id, owner: found.doc.owner, test: found.doc.test };
+  return found && { id: found.doc.id, owner: found.doc.owner };
 }
 
 // ---------------------------------------------------------------- pages

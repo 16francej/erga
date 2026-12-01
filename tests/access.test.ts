@@ -229,9 +229,7 @@ test("a document's access asks the database a few things at once, so a stall cou
     },
   };
   const cold = new Directory(slow, { admins: ["koomen"] });
-  expect(await cold.decide({ login: "kit" }, { id: "aaaaaaaa", owner: "kit", test: false }, [{ login: "kit", role: "owner" }])).toBe(
-    "owner"
-  );
+  expect(await cold.decide({ login: "kit" }, { id: "aaaaaaaa", owner: "kit" }, [{ login: "kit", role: "owner" }])).toBe("owner");
   expect(most).toBeGreaterThanOrEqual(2);
 });
 

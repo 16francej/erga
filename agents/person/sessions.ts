@@ -954,7 +954,7 @@ export class PersonAgents {
             platform: this.platform,
             auth: authOps(this.platform, info.origin),
           };
-          const route: DocRoute = { id: found.doc.id, owner: found.doc.owner, test: found.doc.test };
+          const route: DocRoute = { id: found.doc.id, owner: found.doc.owner };
           return callDocument(caller, route, "/api/turn-done", { method: "POST" }).then(
             (r) => void r.body?.cancel(),
             () => {}

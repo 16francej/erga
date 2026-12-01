@@ -253,7 +253,7 @@ export class Users {
   /** Forgets what was remembered of `login` (a row written elsewhere: a new account, server/directory/identities.ts). */
   /** Each login's picture, for a list of people (a share list): those with one; anyone ("*") has none. */
   async avatars(logins: string[]): Promise<Record<string, string>> {
-    const wanted = [...new Set(logins.map((l) => l.toLowerCase()).filter((l) => l != "*" && !l.startsWith("test-")))];
+    const wanted = [...new Set(logins.map((l) => l.toLowerCase()).filter((l) => l != "*"))];
     // D1 binds at most 100 values to a statement.
     const rows: { login: string; avatar: string | null }[] = [];
     for (let i = 0; i < wanted.length; i += 90) {
