@@ -191,13 +191,28 @@ test("an admin's ask is the deployer's job: asked, taken, run, done; the page an
   expect(await runTool(s, "deploys", { job: 9 })).toMatchObject({ status: 404, error: "There's no job 9: deploys lists them." });
 });
 
+test("a commit with no release an hour after it: the page, the read and an ask say that its release failed", async () => {
+  const { s, sql, page } = await world();
+  // The deployer's look says only "none": on 2026-12-01 three such commits said "no release yet" for a day.
+  await run(writeLook(sql, { head: sha(4), error: null, commits: [{ ...COMMITS[0], at: NOW - 2 * 3_600_000 }, ...COMMITS.slice(1)] }));
+  const failed =
+    "GitHub has no release of this commit, an hour after it: its tests or its build failed. Auto-deploy waits for a commit with a release.";
+  expect(await page()).toContain(`<span class="deps" title="${failed}"><span class="dep wait bad">release failed</span>`);
+  const read = (await runTool(s, "deploys")).result as { commits: { release: string }[] };
+  expect(read.commits.map((c) => c.release)).toEqual(["failed", "released", "released", "refused"]);
+  expect(await runTool(s, "deploy", { action: "deploy" })).toMatchObject({
+    status: 409,
+    error: failed.replace("this commit", "444444444444"),
+  });
+});
+
 test("what an ask refuses, a rollback, an ask in the place of one that waits, and the Auto-deploy switch", async () => {
   const { s, sql, page } = await world();
   const deploy = (commit?: string) => runTool(s, "deploy", { action: "deploy", ...(commit ? { commit } : {}) });
   // No commit: the head, which GitHub has no release of yet.
   expect(await deploy()).toMatchObject({
     status: 409,
-    error: "GitHub has no release of 444444444444 yet: its tests and its build run, or they failed.",
+    error: "GitHub has no release of 444444444444 yet: its tests and its build run.",
   });
   expect(await deploy(sha(1))).toMatchObject({
     status: 409,

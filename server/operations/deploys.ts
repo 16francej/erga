@@ -9,6 +9,7 @@
 
 import * as Schema from "effect/Schema";
 import { blocked, deployerOf, status } from "../../shared/deployer.ts";
+import { RELEASE_FAILED, releaseFailed } from "../../shared/ops-view.ts";
 import { deployerNow, machineAuto } from "../admin/index.ts";
 import type { DeployJob, DeployState } from "../directory/index.ts";
 import { type Caller, iso, type Operation, OperationError, said } from "./operation.ts";
@@ -90,12 +91,12 @@ export const DEPLOY_OPERATIONS: Operation[] = [
           commit: c.sha,
           title: c.title,
           at: iso(c.at),
-          release: c.release,
+          release: releaseFailed(c, Date.now()) ? "failed" : c.release,
           ...(c.tag ? { tag: c.tag } : {}),
           ...(runs && c.sha.startsWith(runs) ? { live: true } : {}),
         })),
         jobs: state.jobs.map(jobOf),
-        note: "commits: the last ones of the branch, newest first, as the deployer saw them at its last look. release: released (deploy takes it), none (GitHub has no release of it yet) or refused. autoDeploy: off, releases (tagged vX.Y.Z releases only) or commits (every commit): the saved mode. deployer.blocked: why the deployer deploys nothing now, and takes no ask. deployerStatus: its state, its last look, the release that its own code is of (code), and how its last update of that code went (update). An ask starts within a minute, as a job.",
+        note: "commits: the last ones of the branch, newest first, as the deployer saw them at its last look. release: released (deploy takes it), none (GitHub has no release of it yet), failed (none an hour after the commit: its tests or its build failed on GitHub, and auto-deploy waits for a commit with a release) or refused. autoDeploy: off, releases (tagged vX.Y.Z releases only) or commits (every commit): the saved mode. deployer.blocked: why the deployer deploys nothing now, and takes no ask. deployerStatus: its state, its last look, the release that its own code is of (code), and how its last update of that code went (update). An ask starts within a minute, as a job.",
       };
     },
   },
@@ -180,7 +181,8 @@ export const DEPLOY_OPERATIONS: Operation[] = [
       const short = commit.sha.slice(0, 12);
       const runs = caller.platform?.deploy.version;
       if (runs && commit.sha.startsWith(runs)) throw no(`${hostOf(caller)} runs ${short} already.`);
-      if (commit.release == "none") throw no(`GitHub has no release of ${short} yet: its tests and its build run, or they failed.`);
+      if ("at" in commit && releaseFailed(commit, Date.now())) throw no(RELEASE_FAILED.replace("this commit", short));
+      if (commit.release == "none") throw no(`GitHub has no release of ${short} yet: its tests and its build run.`);
       if (commit.release == "refused") throw no(`GitHub's release of ${short} is not one release of Erga's: the deployer refuses it.`);
       await dir.deploys.ask(who, { kind: "deploy", sha: commit.sha });
       return { asked: `deploy ${short}`, commit: commit.sha, title: commit.title, message: soon };

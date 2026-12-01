@@ -62,6 +62,16 @@ branch, and auto-deploy mode configured via `bun erga track`.
    moved), it runs the tests itself, one time. It refuses a branch whose tests failed, and
    names the failed tests. No flag skips the gate. Then it pushes
    main and deletes the merged branches on GitHub. It deploys nothing.
+   Then it watches what comes of the commit, 7 to 10 minutes: GitHub's
+   run of it, which makes its release, and each instance that deploys
+   every commit, until it runs the commit, healthy. Wait for its last
+   line. `PASS  ... run <commit>, healthy` says that the commit is
+   live. `FAIL` with exit code 1 says that GitHub has no release of the
+   commit, with the tests that failed there and the run's address, or
+   that an instance does not run it: no instance deploys a commit with
+   no release, so tell your manager, and repair the test on a new
+   branch. The merge stays on main in both cases, and no flag skips the
+   watch.
    A branch that
    conflicts stays out: rebase it on `origin/main`, push it again, and
    merge it again. When the tests fail on many branches, it merges them
@@ -115,9 +125,15 @@ branch, and auto-deploy mode configured via `bun erga track`.
 - `bun erga status`: each instance in `.erga/config.json` with the
   repository and branch that it tracks, its upstream with how far its
   branch is ahead of it and behind it, its commit, how many commits it is
-  behind that branch, and its health, the feature branches (ahead, behind, conflicts, and the
+  behind that branch and why (its branch's commits have no release, a
+  release runs, its deploy failed, or its auto-deploy mode), and its
+  health, the feature branches (ahead, behind, conflicts, and the
   state of the tests on its merge, with each failed test) and the
-  commits on main that are in no release yet. It only reads: no fetch. An
+  commits on main that are in no release yet. When an instance is behind
+  its branch, the first lines are `FAIL  GitHub has no release of ...`:
+  the branch's commits whose run failed on GitHub, each with the tests
+  that failed and the run's address (GitHub's registry, and `gh` with
+  this machine's login). It only reads: no fetch. An
   instance's commit comes from its platform, with this machine's login: on
   Cloudflare, the Worker's deployment (its API); on AWS, a parameter that
   each deploy and rollback writes. Its health is the row that the server

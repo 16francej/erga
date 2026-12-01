@@ -1,9 +1,22 @@
 // What `bun erga` reads of git (the checkout's view of GitHub). What an instance runs, and its health, come from its
 // platform (running.ts). Each call says what it saw; nothing here decides (flow.ts).
 
+import * as Effect from "effect/Effect";
 import { type Config, type Entry, remoteOf, repoName } from "./config";
-import { type Commit, type Instance, latestTag, PROTECTED, type State, stateOf } from "./flow";
+import {
+  type Commit,
+  type DeployRecord,
+  failedTests,
+  type Instance,
+  latestTag,
+  PROTECTED,
+  type ReleaseRun,
+  type State,
+  stateOf,
+  type Unreleased,
+} from "./flow";
 import type { Ask } from "./running";
+import { releaseState } from "../deployer/registry";
 import { parseRefs, type ReleaseTag } from "../deployer/tags";
 import { git, ROOT, sh } from "../root";
 
@@ -108,9 +121,12 @@ export async function githubHeads(cwd = ROOT): Promise<Set<string> | null> {
 }
 
 /** git, for the ops page: it does not block, and stops after 30 seconds. */
-async function gitAsync(cwd: string, args: string[]): Promise<{ ok: boolean; out: string; err: string }> {
+const gitAsync = (cwd: string, args: string[]) => spawned(["git", ...args], cwd);
+
+/** A command that does not block, and stops after 30 seconds: what it printed. */
+async function spawned(cmd: string[], cwd: string): Promise<{ ok: boolean; out: string; err: string }> {
   try {
-    const p = Bun.spawn(["git", ...args], {
+    const p = Bun.spawn(cmd, {
       cwd,
       stdin: "ignore",
       stdout: "pipe",
@@ -121,10 +137,93 @@ async function gitAsync(cwd: string, args: string[]): Promise<{ ok: boolean; out
     const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
     return { ok: (await p.exited) == 0, out: out.trim(), err: err.trim() };
   } catch (e) {
-    // The clone went away (a test's), or git is not there.
+    // The clone went away (a test's), or the command is not there.
     return { ok: false, out: "", err: (e as Error).message };
   }
 }
+
+// ------------------------------------------------------------------ a commit's release, and GitHub's run of it
+
+/** Whether GitHub's registry has the release of a commit of `branch` on `repo`: the deployer's own question, with no login. */
+export const releasedAt = (repo: string, branch: string) => (sha: string) =>
+  Effect.runPromise(
+    Effect.match(releaseState(globalThis.fetch.bind(globalThis), { repo, branch }, sha), {
+      onSuccess: (state): { released: boolean } | { why: string } => ({ released: state == "released" }),
+      onFailure: (e) => ({ why: e.message }),
+    })
+  ).then((r) => {
+    if ("why" in r) throw new Error(r.why);
+    return r.released;
+  });
+
+/**
+ * GitHub's run of the release workflow for a commit of `repo` (host/owner/name), as `gh` reads it with this machine's
+ * login (`bun erga try` asks the same): the newest run for the commit, and for a run that failed, the tests that
+ * failed, from the log of its failed steps.
+ */
+export const ghRun =
+  (repo: string, cwd = ROOT) =>
+  async (sha: string): Promise<ReleaseRun> => {
+    const name = /^github\.com\/(.+)$/.exec(repoName(repo))?.[1];
+    if (!name) return { at: "unknown", why: `${repo} is not on GitHub` };
+    const r = await spawned(
+      [
+        "gh",
+        "api",
+        `repos/${name}/actions/runs?head_sha=${sha}`,
+        "--jq",
+        ".workflow_runs[0] // empty | {id, status, conclusion, url: .html_url, started: .run_started_at, ended: .updated_at}",
+      ],
+      cwd
+    );
+    if (!r.ok) return { at: "unknown", why: `gh: ${(r.err || r.out).split("\n")[0] || "no answer"}` };
+    if (!r.out) return { at: "none" };
+    type Run = { id: number; status: string; conclusion: string | null; url: string; started: string; ended: string };
+    let run: Run;
+    try {
+      run = JSON.parse(r.out) as Run;
+    } catch {
+      return { at: "unknown", why: "gh gave an answer that is not a run" };
+    }
+    const times = { url: run.url, started: Date.parse(run.started), ended: Date.parse(run.ended) };
+    if (run.status != "completed") return { at: "running", url: run.url, started: times.started };
+    if (run.conclusion == "success") return { at: "passed", ...times };
+    const log = await spawned(["gh", "run", "view", String(run.id), "-R", name, "--log-failed"], cwd);
+    return { at: "failed", ...times, conclusion: run.conclusion ?? "failure", tests: log.ok ? failedTests(log.out) : [] };
+  };
+
+/**
+ * The commits of a branch that GitHub has no release of: `commits` (the branch's last ones, newest first) down to the
+ * first one that has its release, each with its run (`runOf`; none: no run is asked for). A commit after that one is
+ * asked nothing: an instance deploys the newest release.
+ */
+export async function unreleasedOf(o: {
+  repo: string;
+  branch: string;
+  commits: string[];
+  released: (sha: string) => Promise<boolean>;
+  runOf?: (sha: string) => Promise<ReleaseRun>;
+}): Promise<Unreleased> {
+  const { repo, branch } = o;
+  const waiting: string[] = [];
+  let released: string | null = null;
+  try {
+    for (const sha of o.commits) {
+      if (await o.released(sha)) {
+        released = sha;
+        break;
+      }
+      waiting.push(sha);
+    }
+  } catch (e) {
+    return { repo, branch, waiting: [], released: null, error: (e as Error).message };
+  }
+  const runs = await Promise.all(waiting.map((sha) => o.runOf?.(sha) ?? ({ at: "none" } as const)));
+  return { repo, branch, waiting: waiting.map((sha, i) => ({ sha, run: runs[i] })), released };
+}
+
+/** How many of a branch's last commits `bun erga status` and `bun erga merge` ask the registry about, at most. */
+export const ASKED = 10;
 
 /** The clone's own ref for a branch of a repository that an instance tracks: it keeps the branch's commits in the clone, and no push sends it. */
 export const trackedRef = (repo: string, branch: string) =>
@@ -275,15 +374,44 @@ const instancesOf = (config: Config, ask: Ask): Promise<Instance[]> =>
     })
   );
 
-/** Everything `bun erga status` shows. It only reads: no fetch; GitHub's branch list leaves out the ones it deleted. */
-export async function readState(config: Config, ask: Ask): Promise<State> {
+/** What status reads more for an instance that is behind its branch: its record of its deploys, the registry, and GitHub's runs. */
+export interface BehindReads {
+  record: (e: Entry) => Promise<DeployRecord>;
+  released: typeof releasedAt;
+  runOf: typeof ghRun;
+}
+
+/**
+ * Everything `bun erga status` shows. It only reads: no fetch; GitHub's branch list leaves out the ones it deleted.
+ * With `more`, an instance that is behind its branch gets its deploy record, and its branch the commits that have no
+ * release; an instance at its branch's head costs no call more.
+ */
+export async function readState(config: Config, ask: Ask, more?: BehindReads): Promise<State> {
   const live = await githubHeads();
   const tags = tagsOf();
   const last = latestTag(tags.map((t) => t.name));
+  let instances = await instancesOf(config, ask);
+  const behind = more ? instances.filter((i) => i.behind) : [];
+  const [records, unreleased] = await Promise.all([
+    Promise.all(behind.map((i) => more!.record(config.instances.find((e) => e.host == i.host)!).catch(() => null))),
+    Promise.all(
+      [...new Map(behind.map((i) => [`${i.repo} ${i.branch}`, i])).values()].map(({ repo, branch }) =>
+        unreleasedOf({
+          repo,
+          branch,
+          commits: commitsOf("-n", String(ASKED), `origin/${branch}`).map((c) => c.sha),
+          released: more!.released(repo, branch),
+          runOf: more!.runOf(repo),
+        })
+      )
+    ),
+  ]);
+  instances = instances.map((i) => (behind.includes(i) ? { ...i, deploys: records[behind.indexOf(i)] } : i));
   return stateOf({
     github: live != null,
     main: headOf("origin/main"),
-    instances: await instancesOf(config, ask),
+    instances,
+    unreleased,
     branches: branchesOf(live),
     waiting: commitsOf(...(last ? [`${last}..origin/main`] : ["-n", "50", "origin/main"])),
     log: commitsOf("-n", "20", "origin/main"),

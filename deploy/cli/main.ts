@@ -23,11 +23,15 @@
 //                                       before and after at desktop and phone width, the tests' result, the files
 //   bun erga status                     each registered instance's branch, commit and health, the feature branches, each
 //                                       with its tests' state (in the queue, running, passed, failed with the tests'
-//                                       names), and the commits, as text; it only reads (no fetch)
+//                                       names), and the commits, as text; it only reads (no fetch); for an instance
+//                                       that is behind its branch it says why, and it starts with the branch's commits
+//                                       that GitHub has no release of, each with its run and the tests that failed
 //   bun erga merge <branch>... [-m text]
 //                                       each branch onto main as one commit, then the gate (the tests, bun run
 //                                       test, passed on the result: it runs them if no run has), and the push of
-//                                       main; it deploys nothing; -m is for the branch before it
+//                                       main; it deploys nothing; -m is for the branch before it; then it watches
+//                                       GitHub's run of the commit (its release) and each instance that deploys every
+//                                       commit, and ends with PASS or FAIL: a failed release is exit code 1
 //   bun erga try <branch>               the branch's merge with main onto the branch verify on GitHub, one try at a
 //                                       time (a lock on GitHub, free after 30 minutes): GitHub's workflow tests it,
 //                                       builds it and publishes its release to the package <repository>-verify; it
@@ -88,7 +92,7 @@ import { dirname, join } from "node:path";
 import { flagsOf, refusalOf } from "./flags";
 import { mergeArgs, mergeProblem, statusText } from "./flow";
 import { gateRefusal } from "./gate";
-import { headOf, readState, repoOf } from "./observe";
+import { ghRun, headOf, readState, releasedAt, repoOf } from "./observe";
 import { isAutoMode } from "../deployer/tags";
 import { fail, pass, ROOT, say, sh } from "../root";
 
@@ -176,9 +180,45 @@ async function merge(args: string[]) {
   if (!merges.length) fail("Name the branch: bun erga merge <branch>.");
   const { ergaDir } = await import("./config");
   const { mergeBranches } = await import("./merge");
-  const r = await mergeBranches({ dir: ergaDir(), merges, from: fromOf() }).catch((e: Error) => fail(e.message));
-  // Some branches merged, and some stay out: the output names them.
-  if (r.left.length) process.exit(1);
+  const dir = ergaDir();
+  const r = await mergeBranches({ dir, merges, from: fromOf() }).catch((e: Error) => fail(e.message));
+  // What comes of the commit, with main's lock free again: its release on GitHub, and the instances that deploy it.
+  const { readConfig, repoName } = await import("./config");
+  const { watchRelease } = await import("./merge");
+  const { ASKED, commitsOf, ghRun, releasedAt, unreleasedOf } = await import("./observe");
+  const { instanceReader, recordReader } = await import("./running");
+  const repo = `github.com/${needRepo()}`;
+  const sha = r.merged.at(-1)!.sha;
+  const entries = readConfig(dir).instances.filter((e) => e.branch == "main" && repoName(e.repo) == repo);
+  const record = recordReader();
+  const ask = instanceReader();
+  const ok = await watchRelease({
+    sha,
+    branch: "main",
+    instances: await Promise.all(
+      entries.map(async (e) => ({
+        host: e.host,
+        mode: await record(e).then(
+          (d) => d.mode,
+          () => null
+        ),
+      }))
+    ),
+    runOf: ghRun(repo),
+    ask: (host) => ask(entries.find((e) => e.host == host)!),
+    waiting: async () =>
+      (
+        await unreleasedOf({
+          repo,
+          branch: "main",
+          commits: commitsOf("-n", String(ASKED), sha).map((c) => c.sha),
+          released: releasedAt(repo, "main"),
+        })
+      ).waiting.length,
+    log: say,
+  });
+  // A release that failed, an instance that does not run the commit, or a branch that stays out: the output names it.
+  if (!ok || r.left.length) process.exit(1);
 }
 
 // ------------------------------------------------------------------ test
@@ -456,8 +496,8 @@ export async function main(argv: string[]) {
       const { ergaDir, readConfig } = await import("./config");
       const { readRuns } = await import("./test-run");
       const { testOf, testText } = await import("./gate");
-      const { instanceReader } = await import("./running");
-      const s = await readState(readConfig(ergaDir()), instanceReader());
+      const { instanceReader, recordReader } = await import("./running");
+      const s = await readState(readConfig(ergaDir()), instanceReader(), { record: recordReader(), released: releasedAt, runOf: ghRun });
       const runs = readRuns(ergaDir());
       s.branches = s.branches.map((b) => {
         const t = testOf({ name: b.name, tree: b.tree ?? null }, runs);

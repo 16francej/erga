@@ -44,6 +44,41 @@ export interface Instance extends Answer {
    * clone knows both (observe.ts, upstreamOf). Null: the clone does not have both branches.
    */
   upstream?: { repo: string; branch: string; ahead: number | null; behind: number | null };
+  /** Its own record of its deploys, read when it is behind its branch. Null: the record gave no answer. */
+  deploys?: DeployRecord | null;
+}
+
+/**
+ * What an instance's own database says of its deploys (running.ts, recordReader): its auto-deploy mode, its last job
+ * (`sha`: the commit it deployed), and the newest release tag that its deployer saw.
+ */
+export interface DeployRecord {
+  mode: "off" | "releases" | "commits";
+  last: { sha: string | null; at: "running" | "done" | "failed"; why?: string } | null;
+  latest: { tag: string; sha: string } | null;
+}
+
+/** GitHub's run of the release workflow for a commit (observe.ts, ghRun). `started`, `ended`: in ms. `tests`: what failed. */
+export type ReleaseRun =
+  /** GitHub started no run for the commit. */
+  | { at: "none" }
+  | { at: "running"; url: string; started: number }
+  | { at: "passed"; url: string; started: number; ended: number }
+  | { at: "failed"; url: string; started: number; ended: number; conclusion: string; tests: string[] }
+  /** gh gave no answer: `why`. */
+  | { at: "unknown"; why: string };
+
+/**
+ * The commits of a branch that GitHub has no release of, newest first (`waiting`, each with its run), down to the newest
+ * one that has its release (`released`; null: none of the commits that were asked for). No instance deploys a commit
+ * with no release. `error`: the registry gave no answer.
+ */
+export interface Unreleased {
+  repo: string;
+  branch: string;
+  waiting: { sha: string; run: ReleaseRun }[];
+  released: string | null;
+  error?: string;
 }
 
 export interface Branch {
@@ -188,6 +223,8 @@ export interface State {
   /** main's recent commits, and the release tag of each that has one. */
   log: (Commit & { tag?: string })[];
   latestRelease: string | null;
+  /** For each branch that an instance is behind: its commits with no release (observe.ts, unreleasedOf). */
+  unreleased: Unreleased[];
 }
 
 /** The state from what was read: the branches newest first, and main's log with its tags. */
@@ -199,6 +236,7 @@ export function stateOf(o: {
   waiting: Commit[];
   log: Commit[];
   tags: { name: string; sha: string }[];
+  unreleased?: Unreleased[];
 }): State {
   const tagOf = new Map(o.tags.map((t) => [t.sha, t.name]));
   return {
@@ -209,7 +247,132 @@ export function stateOf(o: {
     waiting: o.waiting,
     log: o.log.map((c) => (tagOf.has(c.sha) ? { ...c, tag: tagOf.get(c.sha)! } : c)),
     latestRelease: latestTag(o.tags.map((t) => t.name)),
+    unreleased: o.unreleased ?? [],
   };
+}
+
+// ------------------------------------------------------------------ a release that failed
+
+const sha7 = (sha: string) => sha.slice(0, 7);
+/** "a", "a and b", "a, b and c". */
+export const listOf = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+/** A length of time in one unit: "40 s", "4 min", "8 h", "3 d". */
+const span = (ms: number) => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s < 60
+    ? `${s} s`
+    : s < 3600
+      ? `${Math.round(s / 60)} min`
+      : s < 48 * 3600
+        ? `${Math.round(s / 3600)} h`
+        : `${Math.round(s / 86400)} d`;
+};
+/** How long a run took: "9 min 55 s". */
+export const tookOf = (run: { started: number; ended: number }) => {
+  const s = Math.max(0, Math.round((run.ended - run.started) / 1000));
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+};
+/** A test's name in one line of a terminal: its first 100 characters, to a whole word. */
+const cut = (text: string) => (text.length <= 100 ? text : `${text.slice(0, 101).replace(/\s+\S*$/, "")} …`);
+
+/**
+ * The tests that failed in GitHub's run, from the log of its failed steps (`gh run view --log-failed`: each line is the
+ * job, the step and the output, with the colours as escapes, or as gh writes them: ^[[31m). A journey: its file and its
+ * title. A unit test: its title. No test's name: the step of the suite that failed, or else the job.
+ */
+export function failedTests(log: string): string[] {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: the colours of the suite's output.
+  const lines = log.split("\n").map((l) => l.replace(/(?:\x1b|\^\[)\[[0-9;]*m/g, ""));
+  const found = (all: (string | undefined)[]) => [...new Set(all.flatMap((x) => (x ? [cut(x.trim())] : [])))];
+  const tests = found(
+    lines.map((l) => {
+      const journey = /\sFAIL\s+(?:\S+\s+)?(\S+\.ts) > (.+)$/.exec(l);
+      return journey ? `${journey[1]} > ${journey[2].split(" > ").at(-1)}` : /\(fail\) (.+?)(?: \[[\d.]+m?s\])?$/.exec(l)?.[1];
+    })
+  );
+  if (tests.length) return tests;
+  const steps = found(lines.map((l) => /== (.+): FAILED/.exec(l)?.[1])).map((s) => `${s} failed`);
+  return steps.length ? steps : found(lines.map((l) => /^([^\t]+)\t[^\t]*\t/.exec(l)?.[1])).map((j) => `the job ${j} failed`);
+}
+
+/** "main's last commit", "main's last 3 commits". */
+const lastOf = (branch: string, n: number) => `${branch}'s last ${n == 1 ? "commit" : `${n} commits`}`;
+
+/** The hosts, by what each one runs: "a, b and c stay on 0123456789ab". */
+export const stayText = (hosts: { host: string; version: string | null }[]) =>
+  [...new Set(hosts.map((h) => h.version))]
+    .map((v) => {
+      const names = hosts.filter((h) => h.version == v).map((h) => h.host);
+      return `${listOf(names)} ${names.length == 1 ? "stays" : "stay"} on ${v ?? "what they run"}`;
+    })
+    .join("; ");
+
+/** The instances that deploy every commit of the branch, and are behind it: a commit with no release keeps them where they are. */
+const waitFor = (u: Unreleased, instances: Instance[]) =>
+  instances.filter((i) => i.repo == u.repo && i.branch == u.branch && !!i.behind && i.deploys?.mode == "commits");
+
+/**
+ * What `bun erga status` says first of a branch whose last commits have no release: FAIL, the instances that stay
+ * where they are, each commit with its run (the failed tests, the run's address), and the newest commit with a
+ * release. A head whose run still runs is a note. Nothing: the head has its release.
+ */
+export function releaseBlock(u: Unreleased, instances: Instance[], now: number): string[] {
+  if (u.error) return [`NOTE  GitHub's registry did not say which of ${u.branch}'s commits have a release: ${u.error}`, ""];
+  const n = u.waiting.length;
+  if (!n) return [];
+  const last = lastOf(u.branch, n);
+  const all = u.waiting.every((w) => w.run.at == "failed" && w.run.conclusion == "failure");
+  const out =
+    u.waiting[0].run.at == "running"
+      ? [`NOTE  GitHub has no release of ${last} yet: its run still runs.`]
+      : [`FAIL  GitHub has no release of ${last}${all ? `: its run failed${n == 1 ? "" : " on each one"}.` : "."}`];
+  const stay = waitFor(u, instances);
+  if (stay.length) out.push(`      ${stayText(stay)}.`);
+  for (const { sha, run } of u.waiting) {
+    if (run.at == "failed") {
+      const how = run.conclusion == "failure" ? "" : ` (${run.conclusion})`;
+      out.push(
+        `      ${sha7(sha)} release FAILED${how} ${span(now - run.ended)} ago: ${run.url}`,
+        ...run.tests.map((t) => `          ${t}`)
+      );
+    } else if (run.at == "running") out.push(`      ${sha7(sha)} release runs (${span(now - run.started)}): ${run.url}`);
+    else if (run.at == "passed") out.push(`      ${sha7(sha)} no release, and its run passed: ${run.url}`);
+    else out.push(`      ${sha7(sha)} no release${run.at == "none" ? ": GitHub started no run for it." : ` (${run.why})`}`);
+  }
+  out.push(
+    u.released ? `      ${sha7(u.released)} released: the newest commit with a release.` : `      None of ${last} has a release.`,
+    ""
+  );
+  return out;
+}
+
+/**
+ * Why an instance is behind its branch, as ": <the reason>" after the count; "": nothing says why. Its auto-deploy
+ * mode first: an instance that deploys no commit by itself is behind for that. Then the releases: its branch's newer
+ * commits have none (the block above says why), or one has, and the instance's last job says what became of it.
+ */
+function behindWhy(i: Instance, u: Unreleased | undefined, now: number): string {
+  const d = i.deploys;
+  if (d?.mode == "off") return `: auto-deploy is off (bun erga deploy ${i.host})`;
+  if (d?.mode == "releases") {
+    const runs = d.latest && i.version && d.latest.sha.startsWith(i.version);
+    return `: it deploys tagged releases only${d.latest ? `, and ${runs ? "runs" : "does not run"} the newest, ${d.latest.tag}` : ""}`;
+  }
+  if (!u || u.error || !i.version) return "";
+  const head = u.waiting[0];
+  if (!u.released || u.released.startsWith(i.version)) {
+    if (!head) return "";
+    if (head.run.at == "running") return `: the release of ${sha7(head.sha)} still runs (${span(now - head.run.started)})`;
+    return `: ${i.behind == 1 ? "it has no release" : "none of them has a release"} (FAIL above)`;
+  }
+  const mine = d?.last?.sha && d.last.sha.length >= 12 && u.released.startsWith(d.last.sha) ? d.last : null;
+  const what =
+    mine?.at == "failed"
+      ? `the instance's deploy of it failed: ${mine.why ?? "its job says why"}`
+      : mine?.at == "running"
+        ? "the instance's deploy of it runs"
+        : "the instance has not deployed it";
+  return `: ${sha7(u.released)} has its release, and ${what}`;
 }
 
 /** Where an instance's commit is on the branch it tracks, as the clone knows the branch. */
@@ -227,14 +390,23 @@ const upstreamText = (i: Instance) => {
   return `upstream ${name}: ${u.ahead == null || u.behind == null ? "not compared (this clone does not have both branches)" : `${u.ahead} ahead, ${u.behind} behind`}; `;
 };
 
-/** `bun erga status` as text. `has`: whether the clone has a commit. */
-export function statusText(s: State, has: (sha: string) => boolean = () => true): string {
-  const out: string[] = [`main ${s.main?.slice(0, 12) ?? "?"} (as this clone knows it)`, ""];
+/** `bun erga status` as text. `has`: whether the clone has a commit. A branch whose last commits have no release comes first. */
+export function statusText(s: State, has: (sha: string) => boolean = () => true, now = Date.now()): string {
+  const out: string[] = s.unreleased.flatMap((u) => releaseBlock(u, s.instances, now));
+  out.push(`main ${s.main?.slice(0, 12) ?? "?"} (as this clone knows it)`, "");
   out.push("Instances (.erga/config.json):");
   if (!s.instances.length) out.push("- none: bun erga register <host>");
+  const why = (i: Instance) =>
+    i.behind
+      ? behindWhy(
+          i,
+          s.unreleased.find((u) => u.repo == i.repo && u.branch == i.branch),
+          now
+        )
+      : "";
   for (const i of s.instances)
     out.push(
-      `- ${i.host}: tracks ${i.repo} ${i.branch}; ${upstreamText(i)}${i.version ? `runs ${i.version}, ${placeOf(i, has)}` : (i.error ?? "no answer")}; health ${i.healthy == null ? "unknown" : i.healthy ? "ok" : "FAIL"}${i.health && !i.healthy ? ` (${i.health})` : ""}`
+      `- ${i.host}: tracks ${i.repo} ${i.branch}; ${upstreamText(i)}${i.version ? `runs ${i.version}, ${placeOf(i, has)}${why(i)}` : (i.error ?? "no answer")}; health ${i.healthy == null ? "unknown" : i.healthy ? "ok" : "FAIL"}${i.health && !i.healthy ? ` (${i.health})` : ""}`
     );
   out.push("", "Feature branches:");
   if (!s.github) out.push("(GitHub did not answer git ls-remote: the list is as this clone last saw it, deleted branches too.)");

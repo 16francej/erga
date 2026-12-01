@@ -20,7 +20,7 @@ import { holds, type Job, readJobs, readLog, type Sql } from "../deployer/instan
 import type { AutoMode } from "../deployer/tags";
 import { AwsFacts, CloudflareFacts, DEFAULT_BRANCH, DEFAULT_REPO, type Entry, isAws } from "./config";
 import { mocked, netOf } from "./deploy";
-import type { Answer } from "./flow";
+import type { Answer, DeployRecord } from "./flow";
 import { entryFrom, reachOf, specOn, sqlOf } from "./instance";
 import type { JobRecord } from "./ops-view";
 
@@ -155,6 +155,37 @@ function clientOf(o: ReaderOptions) {
       return client.made;
     },
     drop: () => void (client = null),
+  };
+}
+
+/**
+ * A reader of an instance's own record of its deploys, for `bun erga status` and `bun erga merge`: its auto-deploy
+ * mode, its last job, and the newest release tag that its deployer saw. An instance with no table for them yet
+ * deploys nothing by itself.
+ */
+export function recordReader(o: ReaderOptions = {}): (e: Entry) => Promise<DeployRecord> {
+  const client = clientOf(o);
+  return async (e) => {
+    const sql = await sqlOf(e, { cf: isAws(e) ? new Cloudflare("", globalThis.fetch) : await client.get(), aws: o.aws });
+    const none: DeployRecord = { mode: "off", last: null, latest: null };
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        const control = yield* readControl(sql);
+        const [job] = yield* readJobs(sql, 1);
+        const latest = control?.latestRelease;
+        // A job that runs and wrote nothing for a long time stopped with no end.
+        const at = job?.state.at == "running" && !holds(job, Date.now()) ? "failed" : job?.state.at;
+        const why = job?.state.at == "failed" ? job.state.why : "its job stopped with no end";
+        return {
+          mode: control?.autoMode ?? "off",
+          last: job && at ? { sha: job.sha, at, ...(at == "failed" ? { why } : {}) } : null,
+          latest: latest ? { tag: latest.tag, sha: latest.sha } : null,
+        } satisfies DeployRecord;
+      }).pipe(Effect.catchTag("NoTable", () => Effect.succeed(none)))
+    ).catch((err) => {
+      client.drop();
+      throw new Error(err instanceof Error ? err.message : String(err));
+    });
   };
 }
 

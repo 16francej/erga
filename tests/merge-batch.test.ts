@@ -93,10 +93,7 @@ test("many branches: one commit for each, one test run, one push of main, and no
   expect(subjects(tip)).toEqual(["a: its first commit", "B does its task", "c: its first commit"]);
   expect([tests, pushed()]).toEqual([1, tip]);
   // main takes only a commit whose tree has a passed run, and the merged branches leave GitHub. The merge deploys
-  // nothing: it names the instance that tracks main, and its job is main's.
-  expect(lines).toContain(
-    "NOTE  staging.example.com tracks main. Its auto-deploy mode says when it gets the commit: at once, or with the next release."
-  );
+  // nothing, and its job is main's. (What comes of the commit is the watch's, after it: tests/release-status.test.ts.)
   expect(lines.some((l) => l.startsWith("Deploy"))).toBe(false);
   expect(readdirSync(join(dir, "jobs")).filter((f) => f.endsWith(".jsonl") && f.includes("-main-")).length).toBe(1);
   expect(readRuns(dir).map((x) => [x.tree, x.state, x.what])).toEqual([

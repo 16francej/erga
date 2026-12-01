@@ -120,6 +120,7 @@
 .ops-view .dep.live { background: color-mix(in srgb, var(--ok) 11%, transparent); color: var(--ok); font-weight: 600; }
 .ops-view .dep .at { font-size: 11.5px; color: color-mix(in srgb, var(--ok) 70%, var(--soft)); font-variant-numeric: tabular-nums; }
 .ops-view .dep.wait { display: block; padding: 0; color: var(--soft); line-height: 22px; overflow: hidden; text-overflow: ellipsis; }
+.ops-view .dep.wait.bad { color: var(--bad); }
 .ops-view .grid > .none { grid-column: 1 / -1; padding: 18px 4px; margin: 0; }
 @container (max-width: 680px) {
   .ops-view .grid { grid-template-columns: 22px minmax(0, 1fr) 104px; }

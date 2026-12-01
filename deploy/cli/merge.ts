@@ -1,7 +1,10 @@
 // `bun erga merge <branch>... [-m text]`:
 // each branch onto main as one commit, in a worktree of its own, then the gate (gate.ts) on the result, and the push
 // of main. It deploys nothing: an instance that tracks main gets the commit by its auto-deploy mode (every commit, or
-// the next release), or from `bun erga deploy <host>`. The gate: the tests (bun run test) must have passed on the last commit's tree. A
+// the next release), or from `bun erga deploy <host>`. After the push, with the lock free again, the command watches
+// what comes of the commit (watchRelease): GitHub's run of it, which makes its release, and each instance that deploys
+// every commit. It ends with PASS or FAIL: on 2026-12-01 the run had failed on three merges in a row, the instances
+// stayed on the commit before them for a day, and each merge had ended with PASS. The gate: the tests (bun run test) must have passed on the last commit's tree. A
 // tree with a record (.erga/tests/, test-run.ts: the ops page ran it for the branch's row) runs no test here; a tree with
 // none runs them now. A branch that conflicts stays out. When the tests fail on several branches, they go one by
 // one, each with its own gate, and a branch that fails stays out. No flag skips the gate. It holds the lock
@@ -11,9 +14,8 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readConfig } from "./config";
 import { isAncestor, pushTo, remoteHead } from "./deploy";
-import { type Merge, mergeRefusal, squashMessage } from "./flow";
+import { type Answer, type DeployRecord, listOf, type Merge, mergeRefusal, type ReleaseRun, squashMessage, stayText, tookOf } from "./flow";
 import { testRun, type Suite } from "./test-run";
 import { gateRefusal } from "./gate";
 import { type From, startJob, takeLock } from "./jobs";
@@ -155,8 +157,6 @@ export async function mergeBranches(o: {
         log(`NOTE  The local branch ${branch} is still here. Delete it when you are done with it: git branch -D ${branch}`);
     }
     for (const l of result.left) log(`FAIL  ${l.branch} is not merged: ${l.why.split("\n")[0]}`);
-    for (const e of readConfig(o.dir).instances.filter((x) => x.branch == "main"))
-      log(`NOTE  ${e.host} tracks main. Its auto-deploy mode says when it gets the commit: at once, or with the next release.`);
     job.end("ok");
     return result;
   } catch (e) {
@@ -165,5 +165,98 @@ export async function mergeBranches(o: {
   } finally {
     if (dir) git("worktree", "remove", "--force", dir);
     free();
+  }
+}
+
+/** The time between two looks at GitHub's run, or at the instances. */
+const LOOK_MS = 15_000;
+/** How long GitHub has to start the run of a commit that was pushed. */
+const START_MS = 10 * 60_000;
+/** How long a run has: the workflow's own limits end it in 40 minutes (.github/workflows/release.yml). */
+const RUN_MS = 60 * 60_000;
+/** How long an instance that deploys every commit has to run a commit, after its release: its deployer looks each minute. */
+const DEPLOY_MS = 5 * 60_000;
+/** How many looks in a row may give no answer about the run. */
+const SILENT = 4;
+
+/**
+ * What comes of a commit that a merge pushed: GitHub's run of it, to its end, and then each instance that deploys
+ * every commit, until it runs the commit, healthy. Each step ends with a PASS or a FAIL line. false: the commit has no
+ * release (the lines name the failed tests, and the instances that stay where they are), or an instance does not run
+ * it 5 minutes after its release. The merge stays as it is in both cases. `now` and `pause` are for the tests.
+ */
+export async function watchRelease(o: {
+  sha: string;
+  branch: string;
+  /** The instances that track the branch, each with its auto-deploy mode (null: its record gave none). */
+  instances: { host: string; mode: DeployRecord["mode"] | null }[];
+  runOf: (sha: string) => Promise<ReleaseRun>;
+  /** What an instance runs now, and its health. */
+  ask: (host: string) => Promise<Answer>;
+  /** How many of the branch's last commits have no release. */
+  waiting: () => Promise<number>;
+  log: (line: string) => void;
+  now?: () => number;
+  pause?: (ms: number) => Promise<void>;
+}): Promise<boolean> {
+  const { log } = o;
+  const now = o.now ?? Date.now;
+  const pause = o.pause ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms)));
+  const short = o.sha.slice(0, 12);
+  const unknown = (why: string) => (log(`FAIL  ${why}: its release is not known.`), false);
+  const auto = o.instances.filter((i) => i.mode == "commits");
+  const answers = () => Promise.all(auto.map(async ({ host }) => ({ host, ...(await o.ask(host)) })));
+
+  // GitHub's run, until its end.
+  let run: ReleaseRun = { at: "none" };
+  for (let since = now(), said = false, silent = 0; ; await pause(LOOK_MS)) {
+    run = await o.runOf(o.sha);
+    if ("url" in run && !said) log(`      GitHub tests and builds ${short}: ${run.url}`);
+    said ||= "url" in run;
+    if (run.at == "passed" || run.at == "failed") break;
+    silent = run.at == "unknown" ? silent + 1 : 0;
+    if (run.at == "unknown" && silent >= SILENT) return unknown(`GitHub's run of ${short} can't be read (${run.why})`);
+    if (run.at == "none" && now() - since >= START_MS) return unknown(`GitHub started no run for ${short} in ${START_MS / 60_000} minutes`);
+    if (run.at == "running" && now() - run.started >= RUN_MS)
+      return unknown(`GitHub's run of ${short} did not end in an hour (${run.url})`);
+  }
+
+  if (run.at == "failed") {
+    const how = run.conclusion == "failure" ? "failed" : `ended with ${run.conclusion}`;
+    log(`FAIL  GitHub has no release of ${short}: its run ${how} after ${tookOf(run)}.`);
+    for (const t of run.tests) log(`          ${t}`);
+    if (auto.length) {
+      // The commit itself is one of them, whatever the registry says of the others, or when it gives no answer.
+      const n = Math.max(1, await o.waiting().catch(() => 1));
+      const last = n == 1 ? "commit has" : `${n} commits have`;
+      log(`FAIL  ${stayText(await answers())}: ${o.branch}'s last ${last} no release.`);
+    }
+    log(`      The merge stays on ${o.branch}. Fix the test on a new branch: the next merge whose release passes deploys all of it.`);
+    return false;
+  }
+
+  log(`PASS  GitHub released ${short} in ${tookOf(run)}.`);
+  for (const { host, mode } of o.instances) {
+    if (mode == "releases") log(`NOTE  ${host} deploys tagged releases only: it gets the commit with the next release (bun erga release).`);
+    else if (mode == "off") log(`NOTE  ${host} has auto-deploy off: bun erga deploy ${host}`);
+    else if (!mode) log(`NOTE  ${host} gave no record of its deploys: bun erga status says what it runs.`);
+  }
+  if (!auto.length) return true;
+  // Each instance that deploys every commit, until it runs this one.
+  for (let since = now(); ; await pause(LOOK_MS)) {
+    const all = await answers();
+    const on = all.filter((a) => a.version && o.sha.startsWith(a.version) && a.healthy);
+    const late = now() - since >= DEPLOY_MS;
+    if (on.length < all.length && !late) continue;
+    if (on.length) log(`PASS  ${listOf(on.map((a) => a.host))} ${on.length == 1 ? "runs" : "run"} ${short}, healthy.`);
+    for (const a of all.filter((x) => !on.includes(x))) {
+      const said = !a.version
+        ? (a.error ?? "it gave no answer")
+        : !o.sha.startsWith(a.version)
+          ? `it runs ${a.version}`
+          : `it is not healthy${a.health ? ` (${a.health})` : ""}`;
+      log(`FAIL  ${a.host} does not run ${short}, ${DEPLOY_MS / 60_000} minutes after its release: ${said}. bun erga status says why.`);
+    }
+    return on.length == all.length;
   }
 }

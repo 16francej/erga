@@ -68,6 +68,12 @@ test("a commit takes a deploy only when GitHub has its release; the live one has
   expect(rowOf(html, 2)).toContain('<span class="w">live</span><span class="at">59m</span>');
   expect(rowOf(html, 2)).toContain("data-rollback");
   expect(rowOf(html, 1)).toContain('<span class="dep wait">refused</span>');
+  // An hour after the commit, a release that is not there failed: the deployer can't say more, so the commit's age does.
+  const old = view({ commits: [{ sha: sha(4), subject: "Change 4", at: NOW - 3_600_001, release: "none" }] });
+  expect(rowOf(instanceHtml(old, "deploys", "", NOW), 4)).toContain(
+    '<span class="deps" title="GitHub has no release of this commit, an hour after it: its tests or its build failed. Auto-deploy waits for a commit with a release."><span class="dep wait bad">release failed</span>'
+  );
+  expect(rowOf(instanceHtml(old, "deploys", "", NOW), 4)).not.toContain("<button");
   expect(rowOf(html, 1)).not.toContain("<button");
   // A commit with no author has an empty cell for it.
   expect(rowOf(html, 3)).toContain('<span class="who"></span>');
