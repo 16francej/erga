@@ -1,12 +1,15 @@
 // `bun erga merge a b c` (deploy/cli/merge.ts), on a real origin and clone, with a fake suite: one commit for each
 // branch, one run of the tests and one push of main for all, and no deploy; a branch that conflicts stays out; when the
 // tests fail, the branches go one by one and the one that fails stays out; a tree that the tests ran on before (the
-// ops page's run for the branch's row) runs no test, and a failed run refuses the merge with the tests' names.
+// ops page's run for the branch's row) runs no test, and a failed run refuses the merge with the tests' names. The
+// gate's run is the suite's one run for a change: under the tests' lock, on the tree that the push puts on main.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeConfig } from "../deploy/cli/config";
+import { TAKES } from "../deploy/cli/flags";
+import { lockPath } from "../deploy/cli/jobs";
 import { testRun, readRuns, type Suite, treeOf } from "../deploy/cli/test-run";
 import { mergeTree } from "../deploy/cli/observe";
 import { mergeBranches } from "../deploy/cli/merge";
@@ -164,4 +167,27 @@ test("the gate before the merge: a branch whose merge passed before merges with 
   branch("c", { "c.txt": "c\n" });
   expect((await merge("c")).merged.length).toBe(1);
   expect(tests).toBe(3);
+});
+
+test("the gate runs the suite one time, under the tests' lock, on the tree that the push puts on main; nothing skips it", async () => {
+  branch("a", { "a.txt": "a\n" });
+  const seen: string[] = [];
+  const watched: Suite = (at, log) => {
+    seen.push(`${existsSync(lockPath(dir, "tests"))} ${sh(at, "git", "rev-parse", "HEAD^{tree}")}`);
+    return suite(at, log);
+  };
+  const r = await mergeBranches({ dir, clone, merges: [{ branch: "a" }], print: (l) => void lines.push(l), suite: watched });
+  expect(pushed()).toBe(r.merged[0].sha);
+  expect(seen).toEqual([`true ${treeOf(clone, pushed())}`]);
+  expect(existsSync(lockPath(dir, "tests"))).toBe(false);
+  // main has only a commit whose tree has a passed record, and no argument of the command leaves the gate out.
+  expect(readRuns(dir).map((x) => [x.tree, x.state])).toEqual([[treeOf(clone, pushed())!, "passed"]]);
+  expect(TAKES.merge).toEqual({ options: ["-m"], many: ["-m"], words: Infinity });
+  // A run that does not end with a pass, whatever it says: no record that passed, and no push.
+  branch("b", { "b.txt": "b\n" });
+  const silent: Suite = (_, log) => (writeFileSync(log, ""), null);
+  await expect(mergeBranches({ dir, clone, merges: [{ branch: "b" }], print: () => {}, suite: silent })).rejects.toThrow(
+    "The tests failed on b on main"
+  );
+  expect(pushed()).toBe(r.merged[0].sha);
 });

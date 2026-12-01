@@ -78,7 +78,7 @@ test("a commit takes a deploy only when GitHub has its release; the live one has
   // An hour after the commit, a release that is not there failed: the deployer can't say more, so the commit's age does.
   const old = view({ commits: [{ sha: sha(4), subject: "Change 4", at: NOW - 3_600_001, release: "none" }] });
   expect(rowOf(instanceHtml(old, "deploys", "", NOW), 4)).toContain(
-    '<span class="deps" title="GitHub has no release of this commit, an hour after it: its tests or its build failed. Auto-deploy waits for a commit with a release."><a class="dep wait bad" href='
+    '<span class="deps" title="GitHub has no release of this commit, an hour after it: its build failed. Auto-deploy waits for a commit with a release."><a class="dep wait bad" href='
   );
   expect(rowOf(instanceHtml(old, "deploys", "", NOW), 4)).not.toContain("<button");
   expect(rowOf(html, 1)).not.toContain("<button");

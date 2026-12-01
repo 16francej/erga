@@ -2,11 +2,15 @@
 // each branch onto main as one commit, in a worktree of its own, then the gate (gate.ts) on the result, and the push
 // of main. It deploys nothing: an instance that tracks main gets the commit by its auto-deploy mode (every commit, or
 // the next release), or from `bun erga deploy <host>`. After the push, with the lock free again, the command watches
-// what comes of the commit (watchRelease): GitHub's run of it, which makes its release, and each instance that deploys
-// every commit. It ends with PASS or FAIL: on 2026-12-01 the run had failed on three merges in a row, the instances
-// stayed on the commit before them for a day, and each merge had ended with PASS. The gate: the tests (bun run test) must have passed on the last commit's tree. A
-// tree with a record (.erga/tests/, test-run.ts: the ops page ran it for the branch's row) runs no test here; a tree with
-// none runs them now. A branch that conflicts stays out. When the tests fail on several branches, they go one by
+// what comes of the commit (watchRelease): GitHub's run of it, which builds and publishes its release, and each
+// instance that deploys every commit. It ends with PASS or FAIL: on 2026-12-01 the run had failed on three merges in a
+// row, the instances stayed on the commit before them for a day, and each merge had ended with PASS.
+//
+// The gate is the one run of the suite for a change (bun run test), on this machine, under the tests' lock: it must
+// have passed on the tree of the last commit, which is the tree that the push puts on main. No push runs the suite, and
+// GitHub runs no test. A tree with a record (.erga/tests/, test-run.ts: `bun erga test <branch>`, or the ops page's run
+// for the branch's row) runs no test here; a tree with none (main moved since, or many branches) runs them now. A
+// branch that conflicts stays out. When the tests fail on several branches, they go one by
 // one, each with its own gate, and a branch that fails stays out. No flag skips the gate. It holds the lock
 // .erga/jobs/main.lock, and writes its job record (jobs.ts, startJob) under "main", so the ops page shows its
 // output as it comes.
@@ -172,7 +176,7 @@ export async function mergeBranches(o: {
 const LOOK_MS = 15_000;
 /** How long GitHub has to start the run of a commit that was pushed. */
 const START_MS = 10 * 60_000;
-/** How long a run has: the workflow's own limits end it in 40 minutes (.github/workflows/release.yml). */
+/** How long a run has: the workflow's own limits end it in 25 minutes (.github/workflows/release.yml). */
 const RUN_MS = 60 * 60_000;
 /** How long an instance that deploys every commit has to run a commit, after its release: its deployer looks each minute. */
 const DEPLOY_MS = 5 * 60_000;
@@ -182,7 +186,7 @@ const SILENT = 4;
 /**
  * What comes of a commit that a merge pushed: GitHub's run of it, to its end, and then each instance that deploys
  * every commit, until it runs the commit, healthy. Each step ends with a PASS or a FAIL line. false: the commit has no
- * release (the lines name the failed tests, and the instances that stay where they are), or an instance does not run
+ * release (the lines name the job that failed, and the instances that stay where they are), or an instance does not run
  * it 5 minutes after its release. The merge stays as it is in both cases. `now` and `pause` are for the tests.
  */
 export async function watchRelease(o: {
@@ -211,7 +215,7 @@ export async function watchRelease(o: {
   let run: ReleaseRun = { at: "none" };
   for (let since = now(), said = false, silent = 0; ; await pause(LOOK_MS)) {
     run = await o.runOf(o.sha);
-    if ("url" in run && !said) log(`      GitHub tests and builds ${short}: ${run.url}`);
+    if ("url" in run && !said) log(`      GitHub builds ${short}: ${run.url}`);
     said ||= "url" in run;
     if (run.at == "passed" || run.at == "failed") break;
     silent = run.at == "unknown" ? silent + 1 : 0;
@@ -224,14 +228,14 @@ export async function watchRelease(o: {
   if (run.at == "failed") {
     const how = run.conclusion == "failure" ? "failed" : `ended with ${run.conclusion}`;
     log(`FAIL  GitHub has no release of ${short}: its run ${how} after ${tookOf(run)}.`);
-    for (const t of run.tests) log(`          ${t}`);
+    for (const t of run.steps) log(`          ${t}`);
     if (auto.length) {
       // The commit itself is one of them, whatever the registry says of the others, or when it gives no answer.
       const n = Math.max(1, await o.waiting().catch(() => 1));
       const last = n == 1 ? "commit has" : `${n} commits have`;
       log(`FAIL  ${stayText(await answers())}: ${o.branch}'s last ${last} no release.`);
     }
-    log(`      The merge stays on ${o.branch}. Fix the test on a new branch: the next merge whose release passes deploys all of it.`);
+    log(`      The merge stays on ${o.branch}. Fix the build on a new branch: the next merge whose release passes deploys all of it.`);
     return false;
   }
 

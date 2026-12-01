@@ -148,7 +148,7 @@ export function still(r: Painted, want: Spot, what: string) {
 /**
  * What the tab painted while something ran: how many frames, those with another view of the document, those without
  * it. `kept`: where the pictures of those frames are, with the picture before (in the journeys' artifacts, which a
- * failed run keeps: some of these fail only on GitHub's machine).
+ * failed run keeps).
  */
 export type Views = { frames: number; moved: number[]; empty: number; kept?: string };
 

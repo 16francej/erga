@@ -29,22 +29,13 @@ asked for its build less than 3 s before: client/live/release-state.ts, MIN_GAP_
 3. Each unit file built the inline code again, 0.17 s for each of the 233. Now only the run does (ERGA_BUILT).
 4. The gate's install ran the packages' scripts, 3 s (workerd's check of its binary). Now it runs none.
 
-GitHub runs the same suite for each commit of main (.github/workflows/release.yml), on Linux with 4 cores.
-There the suite must pass, and that is all: the 60 seconds and the budgets are the Mac Studio's. A machine with fewer
-than 16 cores has no time limit (e2e/run.ts), and a journey over its budget is named, never failed. A journey holds on
-Linux too: it presses the system's own keys (Control where a Mac has ⌘ or Option), and it waits for the state its
-next step needs. Measured there with two journeys at a time (2026-11-19, 5 runs): one run took 167 s, with no failure
-on time; four took 233 to 253 s, and three of those failed 2 or 3 journeys on time, never the same ones (an upload
-that took over a second, a frame without the page, a typed letter that did not arrive). So there one journey runs at a
-time (TEST_JOBS=1 in the workflow): its first run took 271 s, with 2 journeys over their budget, not 15 to 23, and one
-failed journey. The unit tests ran beside the journeys then, and they grew (1575 tests, 109 s there): in 13 runs
-(2026-11-20) the suite took 247 to 371 s, and journeys still failed on time, each a different one. So there the
-journeys run first, alone, and the other steps after them (`bun run test --journeys-first`): 2 runs took 294 and 288 s
-(the journeys 234 and 230 s, the unit tests 55 and 54 s), with no failure and 3 journeys over their budget, by 3 s at
-most. Of the next 6 runs, 2 failed again, each on a 5 s wait of a different journey (the pointer on the page, the keys
-in the agent's box): the runner is slow in bursts with one journey on it. So a machine with fewer than 16 cores has
-the largest time factor for every wait and limit (3: e2e/helpers/cores.ts, timeFactor): 2 runs then passed, in 292 and
-287 s. A failed run keeps what each failed journey showed (the run's artifact failed-journeys).
+The suite runs on this machine only, one time for a change: the gate's run, on the tree that the merge puts on main
+(`bun erga test <branch>`, deploy/cli/test-run.ts). No push runs it, and GitHub runs no test (its workflow builds and
+publishes the release). Until 2026-12-01 GitHub ran the suite again for each commit of main, on Linux with 4 cores, one
+journey at a time, in about 290 s: 8 of its last 40 runs failed (2026-11-28 to 2026-12-01), each one in the suite's
+step and none in the build or the publish, and a failed run left main's commit with no release. A machine with fewer than 16 cores still has no time limit (e2e/run.ts) and the largest time factor for
+every wait (e2e/helpers/cores.ts, timeFactor), and a journey holds on Linux too: it presses the system's own keys
+(Control where a Mac has ⌘ or Option), and it waits for the state its next step needs.
 
 The browser has a process for each site, as a person's browser has (e2e/helpers/engine.ts). Measured beside the same
 suite without it (2026-11-13, 4 runs of each in turn, on a busy machine): 216 s of test time with it and 208 s

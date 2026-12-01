@@ -195,8 +195,7 @@ test("a commit with no release an hour after it: the page, the read and an ask s
   const { s, sql, page } = await world();
   // The deployer's look says only "none": on 2026-12-01 three such commits said "no release yet" for a day.
   await run(writeLook(sql, { head: sha(4), error: null, commits: [{ ...COMMITS[0], at: NOW - 2 * 3_600_000 }, ...COMMITS.slice(1)] }));
-  const failed =
-    "GitHub has no release of this commit, an hour after it: its tests or its build failed. Auto-deploy waits for a commit with a release.";
+  const failed = "GitHub has no release of this commit, an hour after it: its build failed. Auto-deploy waits for a commit with a release.";
   // Its words link to the commit's checks at GitHub, and the read names that page.
   const checks = `https://github.com/example/erga/commit/${sha(4)}/checks`;
   expect(await page()).toContain(`<span class="deps" title="${failed}"><a class="dep wait bad" href="${checks}"`);
@@ -215,7 +214,7 @@ test("what an ask refuses, a rollback, an ask in the place of one that waits, an
   // No commit: the head, which GitHub has no release of yet.
   expect(await deploy()).toMatchObject({
     status: 409,
-    error: "GitHub has no release of 444444444444 yet: its tests and its build run.",
+    error: "GitHub has no release of 444444444444 yet: its build runs.",
   });
   expect(await deploy(sha(1))).toMatchObject({
     status: 409,

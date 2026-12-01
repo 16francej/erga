@@ -12,10 +12,13 @@
 
 import { esc } from "./html";
 
-/** The jobs of the release's workflow (.github/workflows/release.yml), in its order: only publish makes the release. */
-export const RELEASE_JOBS = ["test", "build", "publish"];
+/**
+ * The jobs of the release's workflow (.github/workflows/release.yml), in its order: only publish makes the release. It
+ * runs no test: the suite ran before the merge (deploy/cli/gate.ts).
+ */
+export const RELEASE_JOBS = ["build", "publish"];
 
-/** How long GitHub's run of a commit has, at most: the workflow's own limits end it in 40 minutes. */
+/** How long GitHub's run of a commit has, at most: the workflow's own limits end it in 25 minutes. */
 const RUN_MS = 60 * 60_000;
 const MINUTE = 60_000;
 
@@ -30,7 +33,7 @@ export const releaseFailed = (c: { release?: string; at: number }, now: number) 
 
 /** What a commit whose release failed says, on the page and in the operations. */
 export const RELEASE_FAILED =
-  "GitHub has no release of this commit, an hour after it: its tests or its build failed. Auto-deploy waits for a commit with a release.";
+  "GitHub has no release of this commit, an hour after it: its build failed. Auto-deploy waits for a commit with a release.";
 
 /** "example/erga" of "github.com/example/erga"; null: the repository is at another host. */
 export const githubRepo = (repo: string) => /^github\.com\/([\w.-]+\/[\w.-]+)$/.exec(repo)?.[1] ?? null;
@@ -52,8 +55,8 @@ const text = (v: unknown) => (typeof v == "string" ? v : "");
 
 /**
  * What GitHub's answer says (the body of checksApi: the newest job of each name); null: it is no such answer. A job
- * that failed says so at once, since publish needs test and build. Before publish ends well the release still runs:
- * GitHub lists publish only when test and build have ended.
+ * that failed says so at once, since publish needs build. Before publish ends well the release still runs: GitHub
+ * lists publish only when build has ended.
  */
 export function runOf(body: unknown): CommitRun | null {
   const list = (body as { check_runs?: unknown } | null)?.check_runs;
@@ -94,7 +97,7 @@ export const runSays = (run: CommitRun, now: number): Says =>
   run.at == "running"
     ? {
         text: `release running${ran(now - run.since)}`,
-        tip: "GitHub tests and builds this commit: its release is not there yet.",
+        tip: "GitHub builds this commit: its release is not there yet.",
         spin: true,
         href: run.url,
       }
@@ -113,7 +116,7 @@ export const runSays = (run: CommitRun, now: number): Says =>
 export const releaseSays = (c: { at: number }, now: number): Says =>
   releaseFailed({ release: "none", at: c.at }, now)
     ? { text: "release failed", tip: RELEASE_FAILED, bad: true }
-    : { text: "no release yet", tip: "GitHub has no release of this commit yet: its tests and its build run." };
+    : { text: "no release yet", tip: "GitHub has no release of this commit yet: its build runs." };
 
 /**
  * The cell of a commit that no deploy takes. `ask`: its repository at GitHub ("example/erga"), its name and its time.

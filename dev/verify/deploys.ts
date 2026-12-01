@@ -220,7 +220,7 @@ export async function deployFirst(): Promise<void> {
     dir,
     host: setting().shell,
     commit: sha,
-    // (GitHub ran the tests of this commit before it built the release.)
+    // (verify's commit is a branch's build for the suite's own accounts: the gate's tests are the merge's.)
     noTests: true,
     command: "bun erga verify deploys (the first deploy)",
     net,

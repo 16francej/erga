@@ -2,15 +2,20 @@
 // each picture before and after at both widths, the tests' result and the changed files; the ops page serves it.
 
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { serveOpsPage } from "../deploy/cli/ops-page";
+import { mergeTree } from "../deploy/cli/observe";
 import { type Look, lookArgs, makeProof, proofDir, proofRefusal } from "../deploy/cli/proof";
+import { runPath } from "../deploy/cli/test-run";
 import { commit, gitWorld, sh } from "./helpers/git-world.ts";
+import { runOf } from "./helpers/pass.ts";
 
 /** A clone on the branch `task`, one commit ahead of origin/main, pushed or not. */
 function world(pushed = true) {
   const root = gitWorld("erga-proof-test-").clone;
+  // (.erga is the main clone's, and git ignores it there.)
+  writeFileSync(join(root, ".git/info/exclude"), ".erga\n");
   const base = commit(root, "page.txt", "old page");
   sh(root, "git", "push", "--quiet", "origin", "main");
   sh(root, "git", "switch", "--quiet", "-c", "task");
@@ -45,6 +50,10 @@ test("the refusals, and a look's arguments from one text", () => {
 test("a proof: the sentence, before and after at both widths, the tests' result, the files", () => {
   const w = world();
   looks.length = 0;
+  // The gate's run of the branch's merge onto main: the one run of the suite for the change.
+  const tree = mergeTree("origin/main", "origin/task", w.root).tree!;
+  mkdirSync(join(w.dir, "tests"), { recursive: true });
+  writeFileSync(runPath(w.dir, tree), JSON.stringify(runOf(tree)));
   const p = makeProof({
     dir: w.dir,
     root: w.root,
@@ -54,7 +63,7 @@ test("a proof: the sentence, before and after at both widths, the tests' result,
     look,
   });
   expect([p.branch, p.sha, p.files]).toEqual(["task", w.head, ["page.txt"]]);
-  expect(p.tests).toContain("all passing");
+  expect(p.tests).toBe("Tests passed in 24 s, on this commit's merge onto main.");
   // Before is the commit the branch started from; after is the branch.
   const out = proofDir(w.dir, "task");
   expect(
@@ -74,7 +83,7 @@ test("a proof: the sentence, before and after at both widths, the tests' result,
     'src="1-phone-after.png"',
     "No picture: the button is not there",
     "<code>page.txt</code>",
-    "all passing",
+    "Tests passed in 24 s",
   ])
     expect(html).toContain(text);
   expect(JSON.parse(readFileSync(join(out, "proof.json"), "utf8"))).toMatchObject({ branch: "task", sha: w.head, at: p.at });
@@ -82,11 +91,13 @@ test("a proof: the sentence, before and after at both widths, the tests' result,
   expect(sh(w.root, "git", "worktree", "list").split("\n").length).toBe(1);
 });
 
-test("a commit that is not pushed has no test result; no picture at all is an error; a project with nothing to show names its tests", () => {
+test("a commit that is not pushed, or whose merge the gate did not run, has no test result; no picture at all is an error; a project with nothing to show names its tests", () => {
   const w = world(false);
-  expect(makeProof({ dir: w.dir, root: w.root, sentence: "x", looks: ["--path /"], log: () => {}, look }).tests).toContain(
-    "not pushed yet"
-  );
+  const tests = () => makeProof({ dir: w.dir, root: w.root, sentence: "x", looks: ["--path /"], log: () => {}, look }).tests;
+  expect(tests()).toContain("not pushed yet");
+  // A push runs no suite: a pushed commit says so until the gate's run.
+  sh(w.root, "git", "push", "--quiet", "origin", "task");
+  expect(tests()).toBe("not run on this commit's merge onto main yet (bun erga test task).");
   expect(() => makeProof({ dir: w.dir, root: w.root, sentence: "x", looks: ["--fails"], log: () => {}, look })).toThrow(
     "No picture of the change"
   );

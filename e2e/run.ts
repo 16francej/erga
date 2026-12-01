@@ -3,10 +3,8 @@
 //
 //   bun run test               the suite, all at once: the format check and lint, the typecheck, the unit tests (a process
 //                              for each file, dev/unit.ts) and the browser tests (e2e/COVERAGE.md has the map). One run
-//                              at a time on this machine (dev/turn.ts): a second run waits for its turn.
-//   bun run test --journeys-first   the same suite, on a small machine: the browser tests alone, then the rest.
-//                              GitHub's runner has 4 cores (.github/workflows/release.yml), and there the unit tests
-//                              beside the journeys made journeys fail on time (e2e/COVERAGE.md).
+//                              at a time on this machine (dev/turn.ts): a second run waits for its turn. A change
+//                              runs it one time: the gate's run, on its merge onto main (deploy/cli/test-run.ts).
 //   bun run test:e2e [ARGS]    browser tests only, with no turn; ARGS go to `e2e run`: files or folders, --grep,
 //                              --workers 2, --headed, --trace on ...; with no files, the suite's
 //
@@ -38,7 +36,6 @@ const LIMIT_S = Number(process.env.ERGA_TEST_LIMIT_S) || (availableParallelism()
 const args = process.argv.slice(2);
 const flag = (name: string) => { const i = args.indexOf(name); if (i < 0) return false; args.splice(i, 1); return true; };
 const e2eOnly = flag("--e2e");
-const journeysFirst = flag("--journeys-first");
 const named = args.filter((a) => !a.startsWith("-") && /^e2e\//.test(a));
 const flags = args.filter((a) => !named.includes(a));
 const mark = `run-${process.pid}-${Date.now()}`;
@@ -197,7 +194,7 @@ const others = (): Promise<Step>[] =>
         fast(step("typecheck", tsc, VITE_CONFIG)),
         unit(),
       ];
-const steps = journeysFirst ? [await browserTests(), ...(await Promise.all(others()))] : await Promise.all([browserTests(), ...others()]);
+const steps = await Promise.all([browserTests(), ...others()]);
 // The browser tests' output is above: their end first, then the other steps, the failed ones last.
 steps.sort((a, b) => Number(!a.ok) - Number(!b.ok));
 for (const s of steps) {

@@ -154,7 +154,7 @@ test("bun erga status: each instance with what it tracks and where its commit is
   expect(text).toContain("- 4444444 [v0.1.0] On main");
 });
 
-test("GitHub runs one workflow, the release: main and verify only, no secret but its own token, each action at a commit", () => {
+test("GitHub runs one workflow, the release: main and verify only, no test, no secret but its own token, each action at a commit", () => {
   const dir = new URL("../.github/workflows/", import.meta.url);
   // (Not the Finder's .DS_Store.)
   const names = (folder: URL) => readdirSync(folder).filter((name) => !name.startsWith("."));
@@ -163,15 +163,16 @@ test("GitHub runs one workflow, the release: main and verify only, no secret but
   const text = readFileSync(new URL("release.yml", dir), "utf8");
   const flow = Bun.YAML.parse(text) as Flow;
   expect(flow.on).toEqual({ push: { branches: ["main", "verify"], tags: ["v*.*.*"] } });
-  // Only publish may write, and only packages: it waits for the tests, and runs nothing of the repository's.
+  // It builds and publishes, and no more. Only publish may write, and only packages: it runs nothing of the repository's.
   expect(flow.permissions).toEqual({});
   expect(Object.fromEntries(Object.entries(flow.jobs).map(([name, job]) => [name, job.permissions]))).toEqual({
-    test: { contents: "read" },
     build: { contents: "read" },
     publish: { packages: "write" },
   });
-  expect(flow.jobs.publish.needs).toEqual(["test", "build"]);
+  expect(flow.jobs.publish.needs).toEqual(["build"]);
   const steps = Object.values(flow.jobs).flatMap((job) => job.steps);
+  // No test runs on GitHub: the suite ran one time before the merge, at the gate (deploy/cli/gate.ts).
+  expect(steps.flatMap((step) => (/\btest\b|e2e/.test(step.run ?? "") ? [step.run] : []))).toEqual([]);
   const uses = steps.flatMap((step) => (step.uses ? [step.uses] : []));
   expect(flow.jobs.publish.steps.filter((step) => step.uses).map((step) => step.uses!.split("@")[0])).toEqual([
     "actions/download-artifact",

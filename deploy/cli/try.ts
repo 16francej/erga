@@ -1,7 +1,7 @@
 // `bun erga try <branch>`: the branch's merge with main, as one commit, onto the branch `verify` on GitHub. So
-// GitHub's workflow (.github/workflows/release.yml) tests that commit, builds it and publishes its release, before
-// the merge: to the package <repository>-verify, which no instance of main reads. It merges nothing and
-// deploys nothing.
+// GitHub's workflow (.github/workflows/release.yml) builds that commit and publishes its release, before the merge:
+// to the package <repository>-verify, which no instance of main reads. It runs no test (the gate does, gate.ts): the
+// verify suite deploys that release (dev/verify/). It merges nothing and deploys nothing.
 //
 // One try at a time, on every machine: the lock is the ref refs/erga/verify-lock on GitHub, a commit with no file whose
 // message names the try (not the machine: the repository may be public). git makes the ref only when it is not there (a push with a lease on "no ref"), and GitHub
@@ -42,7 +42,7 @@ export function lockStep(held: Held | null, now: number): { take: string } | { w
 export interface Run {
   /** "completed" at its end. */
   status: string;
-  /** "success" when every job passed. */
+  /** "success" when the build and the publish passed. */
   conclusion: string | null;
   url: string;
 }
@@ -175,7 +175,7 @@ export async function tryBranch(o: {
     }
     if (run.conclusion != "success") throw new Error(`GitHub's run of ${sha.slice(0, 12)} ended with ${run.conclusion}: ${run.url}`);
     const release = `ghcr.io/${repo.toLowerCase()}-verify:${sha}`;
-    o.log(`PASS  GitHub tested and built ${sha.slice(0, 12)}. Its release: ${release}`);
+    o.log(`PASS  GitHub built ${sha.slice(0, 12)}. Its release: ${release}`);
     if (o.keep) {
       // A new lock in the place of its own: 30 minutes from now. Another try took it meanwhile: nothing is kept.
       const again = take(mine);

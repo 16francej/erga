@@ -13,8 +13,11 @@ with requests.
    editor, press real keys and look at the screenshot:
    `bun run look 'type:- Milk' Enter Tab`. A passing test alone is not
    proof.
-2. One suite, `bun run test`: under 60 seconds (`e2e/COVERAGE.md`). While
-   you work: `bun run check` (5 seconds, loose).
+2. One suite, `bun run test`: under 60 seconds (`e2e/COVERAGE.md`). It
+   runs one time for a change, on this machine: the gate
+   (`bun erga test <branch>`), on the branch's merge onto main. No push
+   and no GitHub run has it. While you work, and at each push:
+   `bun run check` (5 seconds, loose).
 3. A reported bug becomes a failing test first, with the person's exact
    keys. It stays only as a step of a journey or as a unit test, inside
    the budget; else delete it before the push.
@@ -78,7 +81,7 @@ A trap does not go in this file: it stays under 1,300 words
 (`tests/file-size.test.ts`). When a mistake costs a loop:
 
 1. Make a script or a test refuse it. `dev/guard.ts` refuses an agent's
-   shell command before it runs. `bun erga push` and `bun run test`
+   shell command before it runs. `bun erga push` and the gate
    refuse the rest (`tests/test-habits.test.ts`).
 2. If no script can, write it in the comment at the top of the file that
    it is about, with the word "Trap:". Read that comment before you change

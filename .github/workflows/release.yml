@@ -1,5 +1,6 @@
-# The release: each commit of main, tested and built one time on GitHub, then published on GitHub's
-# registry as one file, which every instance's deploy fetches.
+# The release: each commit of main, built one time on GitHub, then published on GitHub's registry as one file, which
+# every instance's deploy fetches. GitHub runs no test: the suite ran before the merge, one time, on the tree that the
+# merge put on main (deploy/cli/gate.ts: `bun erga merge` pushes main only with that run's pass).
 #
 #   ghcr.io/<owner>/<repository>:<the commit's full SHA>
 #
@@ -12,12 +13,12 @@
 # It is an OCI image manifest with one layer: the bundle that deploy/pipeline/build.ts packs ({index, files}), as it
 # is. The layer's digest is the SHA-256 of the bundle. A deploy fetches the manifest by its tag, then the layer, and
 # checks the layer's bytes against that digest. The release holds no instance's name, setting or secret
-# (tests/deploy.test.ts). No pass of the tests, no release.
+# (tests/deploy.test.ts).
 #
 # A commit's release is made one time: publish leaves a tag that exists as it is (a release's tag, vX.Y.Z, names a
 # commit of main, which has its release already).
 #
-# The only secret is GITHUB_TOKEN. The test and build jobs may only read the repository. Only the publish job may
+# The only secret is GITHUB_TOKEN. The build job may only read the repository. Only the publish job may
 # write packages: it runs on a machine of its own, with the bundle and oras, and with no code or package of the
 # repository.
 #
@@ -45,45 +46,6 @@ env:
   RELEASE_TYPE: application/vnd.erga.release.v1+json
 
 jobs:
-  test:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.2
-          no-cache: true
-      # Vite, the typecheck and cf build run under Node: the machines' version, not the runner's own.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26.10.0
-          package-manager-cache: false
-      - run: bun install --frozen-lockfile
-      # The browser only (7 s). Not its system packages (--with-deps): the runner has every library that it needs, and
-      # apt took 130 to 240 s more for fonts that no journey needs. If a later runner lacks a library, the browser
-      # says which, at its start.
-      - run: bun run test:browsers
-      # One journey at a time, and the unit tests and the typecheck after the journeys, so that each step of a
-      # journey has the machine: with more at once, its slow runs failed journeys on time (e2e/COVERAGE.md).
-      - run: bun run test --journeys-first
-        env:
-          TEST_JOBS: "1"
-      # What each failed journey showed (its screen, as text and as a picture): this machine is the only place where
-      # some of them fail. (publish takes the artifact named bundle, and runs only when no journey failed.)
-      - if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: failed-journeys
-          path: .e2e/artifacts
-          include-hidden-files: true
-          if-no-files-found: ignore
-          retention-days: 7
-
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -112,7 +74,7 @@ jobs:
           retention-days: 1
 
   publish:
-    needs: [test, build]
+    needs: [build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

@@ -4,6 +4,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { failureOf } from "../deploy/cli/flow";
 import { takeLock } from "../deploy/cli/jobs";
 import { mergeTree } from "../deploy/cli/observe";
 import { failedOf, readRuns, runPath, type Suite, testRun, treeOf } from "../deploy/cli/test-run";
@@ -113,4 +114,12 @@ test("a run with no end whose process is gone is no record: its tree waits again
   writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), state: "running", ended: undefined }));
   expect(readRuns(w.dir, () => true).map((r) => r.state)).toEqual(["running"]);
   expect(readRuns(w.dir, () => false)).toEqual([]);
+});
+
+test("the failure shown is the failed step's part of the test run, its last lines", () => {
+  const out =
+    "\n== format and lint\n== format and lint: passed (1 s)\n\n== unit tests\nexpected 1, got 2\n== unit tests: FAILED (1 s)\n\nFAILED (2 s)\n";
+  expect(failureOf(out)).toEqual(["== unit tests", "expected 1, got 2", "== unit tests: FAILED (1 s)", "", "FAILED (2 s)"]);
+  expect(failureOf(out, 2)).toEqual(["", "FAILED (2 s)"]);
+  expect(failureOf("bun: not found")).toEqual(["bun: not found"]);
 });

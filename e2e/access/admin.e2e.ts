@@ -476,16 +476,16 @@ journey("an admin on the admin pages", () => {
       at: at - (4 - n) * 3_600_000,
       release: "released" as const,
     }));
-    // A newer commit has no release yet: GitHub (a pretend one, for the tab's life) tests it since 3 minutes.
+    // A newer commit has no release yet: GitHub (a pretend one, for the tab's life) builds it since 3 minutes.
     const commits = [{ sha: sha(4), title: "Change 4", at: at - 240_000, release: "none" as const }, ...released];
-    const testJob = {
-      name: "test",
+    const buildJob = {
+      name: "build",
       status: "in_progress",
       conclusion: null,
       started_at: new Date(at - 200_000).toISOString(),
       html_url: "https://github.com/example/erga/actions/runs/7/job/8",
     };
-    const jobsOf = (url: string) => (url.includes(`/example/erga/commits/${sha(4)}/check-runs`) ? [testJob] : []);
+    const jobsOf = (url: string) => (url.includes(`/example/erga/commits/${sha(4)}/check-runs`) ? [buildJob] : []);
     await page.route(/^https:\/\/api\.github\.com\//, (r) => r.fulfill({ json: { check_runs: jobsOf(r.request().url()) } }));
     await run(writeLook(sql, { head: sha(4), error: null, commits }));
     // (Auto-deploy for every commit, as a machine sets it: bun erga track --auto-deploy commits.)

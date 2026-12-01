@@ -1,9 +1,10 @@
 // A failed release is said (deploy/cli/flow.ts, observe.ts, merge.ts). On 2026-12-01, GitHub's release run had failed
 // on main's last three commits, the three instances stayed on b18e82a for a day, and `bun erga status` said only
-// "3 commits behind main; health ok". The first cases are that day's, with its commits, runs and failed tests.
+// "3 commits behind main; health ok". The first cases are that day's commits and runs. (GitHub ran the suite then, and
+// the tests failed there. Now its run builds and publishes only: what fails is a job.)
 
 import { expect, test } from "bun:test";
-import { failedTests, type Instance, type ReleaseRun, stateOf, statusText, type Unreleased } from "../deploy/cli/flow";
+import { failedSteps, type Instance, type ReleaseRun, stateOf, statusText, type Unreleased } from "../deploy/cli/flow";
 import { watchRelease } from "../deploy/cli/merge";
 import { unreleasedOf } from "../deploy/cli/observe";
 
@@ -14,19 +15,19 @@ const HEAD = "39954c7e69b06222da7cb453f29ab1f4c2d0fd68";
 const SECOND = "45e6d82ce122e6b0c021b7427e2944d1c2efce97";
 const THIRD = "be11de41d860dbb9d60cffb46f3bd3809f4ac63c";
 const GOOD = "b18e82a54a3e5ad7c31580dd8b0c0e773663aa63";
-const LIVE = "e2e/viewer/live.e2e.ts > viewing, a drag of the agent pane's inner edge resizes it, and the document …";
-const ROLLBACKS = "rollbacks > an unhealthy release fails at the live step and says what failed; a rollback puts the …";
-const TURN = "e2e/agent/turn.e2e.ts > no key: panel off; local bridge opens terminal, switches space, auto-expands …";
+const BUILD = "the job build failed: bun deploy/pipeline/build.ts bundle.json";
+const INSTALL = "the job build failed: bun install --frozen-lockfile";
+const PUBLISH = "the job publish failed: publish";
 
-const failed = (id: number, started: string, ended: string, tests: string[]): Extract<ReleaseRun, { at: "failed" }> => ({
+const failed = (id: number, started: string, ended: string, steps: string[]): Extract<ReleaseRun, { at: "failed" }> => ({
   at: "failed",
   url: `${RUNS}/${id}`,
   started: Date.parse(started),
   ended: Date.parse(ended),
   conclusion: "failure",
-  tests,
+  steps,
 });
-const HEAD_RUN = failed(46597308802, "2026-12-01T07:18:42Z", "2026-12-01T07:28:37Z", [LIVE, ROLLBACKS]);
+const HEAD_RUN = failed(46597308802, "2026-12-01T07:18:42Z", "2026-12-01T07:28:37Z", [INSTALL, BUILD]);
 const GOOD_RUN: ReleaseRun = {
   at: "passed",
   url: `${RUNS}/46396521521`,
@@ -39,8 +40,8 @@ const TODAY: Unreleased = {
   branch: "main",
   waiting: [
     { sha: HEAD, run: HEAD_RUN },
-    { sha: SECOND, run: failed(46558008610, "2026-12-01T02:02:20Z", "2026-12-01T02:10:09Z", [LIVE]) },
-    { sha: THIRD, run: failed(46484049052, "2026-11-30T18:25:04Z", "2026-11-30T18:34:48Z", [TURN]) },
+    { sha: SECOND, run: failed(46558008610, "2026-12-01T02:02:20Z", "2026-12-01T02:10:09Z", [BUILD]) },
+    { sha: THIRD, run: failed(46484049052, "2026-11-30T18:25:04Z", "2026-11-30T18:34:48Z", [PUBLISH]) },
   ],
   released: GOOD,
 };
@@ -71,37 +72,20 @@ const status = (instances: Instance[], unreleased: Unreleased[]) =>
     NOW
   );
 
-test("the failed tests of GitHub's run, from its log: a journey by its file and its title, a unit test by its title", () => {
-  const at = (line: string) => `test\tUNKNOWN STEP\t2026-12-01T07:25:23.9151420Z ${line}`;
+test("what failed in GitHub's run, from its log: each job, with its step where gh names one", () => {
   const log = [
-    at(
-      " ^[[31m❯^[[39m ^[[30m^[[103m web ^[[49m^[[39m e2e/viewer/live.e2e.ts ^[[2m(^[[22m^[[2m14 tests^[[22m^[[2m | ^[[22m^[[31m1 failed^[[39m^[[2m)^[[22m"
-    ),
-    at(
-      "^[[1m^[[41m FAIL ^[[49m^[[22m ^[[30m^[[103m web ^[[49m^[[39m e2e/viewer/live.e2e.ts^[[2m > ^[[22ma document's page loads one time, for a reader and in the editor > viewing, a drag of the agent pane's inner edge resizes it, and the document and the bars move with it on every frame; a reload and the editor keep the width, and the document stays where it is"
-    ),
-    at("== browser tests: FAILED (372 s)"),
-    at(
-      "(fail) rollbacks > an unhealthy release fails at the live step and says what failed; a rollback puts the version before it back, in one call [5093.90ms]"
-    ),
-    at("== unit tests: FAILED (188 s)"),
+    "build\tRun bun install --frozen-lockfile\t2026-12-01T07:19:00Z error: lockfile had changes, but lockfile is frozen",
+    "build\tRun bun install --frozen-lockfile\t2026-12-01T07:19:00Z ##[error]Process completed with exit code 1.",
+    "build\tRun bun deploy/pipeline/build.ts bundle.json\t2026-12-01T07:19:04Z error: no such file",
   ].join("\n");
-  expect(failedTests(log)).toEqual([LIVE, ROLLBACKS]);
-  // The escapes as they are, and a journey with no group around it.
-  expect(
-    failedTests(
-      "\x1b[1m\x1b[41m FAIL \x1b[49m\x1b[22m \x1b[30m web \x1b[39m e2e/agent/turn.e2e.ts\x1b[2m > \x1b[22mno key: panel off; local bridge opens terminal, switches space, auto-expands on blocked, syncs edits"
-    )
-  ).toEqual([TURN]);
-  // No test's name: the step that failed. Nothing at all: the job.
-  expect(failedTests(at("== typecheck: FAILED (40 s)"))).toEqual(["typecheck failed"]);
-  expect(failedTests("build\tRun bun deploy/pipeline/build.ts bundle.json\t2026-12-01T07:19:00Z error: no such file")).toEqual([
-    "the job build failed",
-  ]);
-  expect(failedTests("")).toEqual([]);
+  expect(failedSteps(log)).toEqual([INSTALL, BUILD]);
+  expect(failedSteps("publish\tpublish\t2026-12-01T07:19:00Z Error: unauthorized")).toEqual([PUBLISH]);
+  // gh does not always name the step: the job alone.
+  expect(failedSteps("publish\tUNKNOWN STEP\t2026-12-01T07:19:00Z Error: unauthorized")).toEqual(["the job publish failed"]);
+  expect(failedSteps("")).toEqual([]);
 });
 
-test("status on 2026-12-01: it opens with the three failed releases, their tests and their runs, and each instance says why it is behind", () => {
+test("status on 2026-12-01: it opens with the three failed releases, their failed jobs and their runs, and each instance says why it is behind", () => {
   const text = status(
     HOSTS.map((h) => on(h, GOOD, 3)),
     [TODAY]
@@ -110,12 +94,12 @@ test("status on 2026-12-01: it opens with the three failed releases, their tests
     "FAIL  GitHub has no release of main's last 3 commits: its run failed on each one.",
     "      example.com, notes.example.com and staging.example.com stay on b18e82a54a3e.",
     `      39954c7 release FAILED 8 h ago: ${RUNS}/46597308802`,
-    `          ${LIVE}`,
-    `          ${ROLLBACKS}`,
+    `          ${INSTALL}`,
+    `          ${BUILD}`,
     `      45e6d82 release FAILED 13 h ago: ${RUNS}/46558008610`,
-    `          ${LIVE}`,
+    `          ${BUILD}`,
     `      be11de4 release FAILED 21 h ago: ${RUNS}/46484049052`,
-    `          ${TURN}`,
+    `          ${PUBLISH}`,
     "      b18e82a released: the newest commit with a release.",
     "",
     "main 39954c7e69b0 (as this clone knows it)",
@@ -199,7 +183,7 @@ test("status names each other reason that an instance is behind its branch", () 
     ...TODAY,
     waiting: [
       { sha: HEAD, run: { at: "none" } },
-      { sha: SECOND, run: { ...HEAD_RUN, conclusion: "cancelled", tests: [] } as ReleaseRun },
+      { sha: SECOND, run: { ...HEAD_RUN, conclusion: "cancelled", steps: [] } as ReleaseRun },
       { sha: THIRD, run: { at: "unknown", why: "gh: not signed in" } },
     ],
     released: null,
@@ -272,7 +256,7 @@ async function watch(
   return { said, ok };
 }
 
-test("merge on 2026-12-01: the watch of GitHub's run ends with FAIL, the failed tests, and the instances that stay", async () => {
+test("merge on 2026-12-01: the watch of GitHub's run ends with FAIL, the failed jobs, and the instances that stay", async () => {
   const looks: ReleaseRun[] = [{ at: "none" }, { at: "running", url: HEAD_RUN.url, started: HEAD_RUN.started }, HEAD_RUN];
   const r = await watch(
     {
@@ -285,12 +269,12 @@ test("merge on 2026-12-01: the watch of GitHub's run ends with FAIL, the failed 
   );
   expect(r.ok).toBe(false);
   expect(r.said).toEqual([
-    `      GitHub tests and builds 39954c7e69b0: ${RUNS}/46597308802`,
+    `      GitHub builds 39954c7e69b0: ${RUNS}/46597308802`,
     "FAIL  GitHub has no release of 39954c7e69b0: its run failed after 9 min 55 s.",
-    `          ${LIVE}`,
-    `          ${ROLLBACKS}`,
+    `          ${INSTALL}`,
+    `          ${BUILD}`,
     "FAIL  example.com, notes.example.com and staging.example.com stay on b18e82a54a3e: main's last 3 commits have no release.",
-    "      The merge stays on main. Fix the test on a new branch: the next merge whose release passes deploys all of it.",
+    "      The merge stays on main. Fix the build on a new branch: the next merge whose release passes deploys all of it.",
   ]);
 });
 
@@ -323,7 +307,7 @@ test("merge with a release that passes: PASS for the release, and PASS when each
   });
   expect(r.ok).toBe(true);
   expect(r.said).toEqual([
-    `      GitHub tests and builds b18e82a54a3e: ${RUNS}/46396521521`,
+    `      GitHub builds b18e82a54a3e: ${RUNS}/46396521521`,
     "PASS  GitHub released b18e82a54a3e in 8 min 14 s.",
     "NOTE  tagged.example.com deploys tagged releases only: it gets the commit with the next release (bun erga release).",
     "NOTE  hand.example.com has auto-deploy off: bun erga deploy hand.example.com",

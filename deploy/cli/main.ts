@@ -17,7 +17,8 @@
 //   bun erga clean [--yes]              lists the work folders and local branches whose project is merged into
 //                                       main, and removes them after a yes
 //   bun erga push                       before each push: formats the changed lines, builds the inline code's file, runs
-//                                       the tests, and pushes this branch only when they end with "all passing"
+//                                       the quick check (bun run check), and pushes this branch only when it passes;
+//                                       it runs no browser test: the suite runs one time, at the gate (bun erga test)
 //   bun erga proof "<sentence>" [--look "<bun run look arguments>"]... [--no-picture "<the tests that prove it>"]
 //                                       the branch's proof page, for Pete before the merge: what changed, a picture
 //                                       before and after at desktop and phone width, the tests' result, the files
@@ -25,20 +26,22 @@
 //                                       with its tests' state (in the queue, running, passed, failed with the tests'
 //                                       names), and the commits, as text; it only reads (no fetch); for an instance
 //                                       that is behind its branch it says why, and it starts with the branch's commits
-//                                       that GitHub has no release of, each with its run and the tests that failed
+//                                       that GitHub has no release of, each with its run and the job that failed
 //   bun erga merge <branch>... [-m text]
-//                                       each branch onto main as one commit, then the gate (the tests, bun run
-//                                       test, passed on the result: it runs them if no run has), and the push of
-//                                       main; it deploys nothing; -m is for the branch before it; then it watches
-//                                       GitHub's run of the commit (its release) and each instance that deploys every
-//                                       commit, and ends with PASS or FAIL: a failed release is exit code 1
+//                                       each branch onto main as one commit, then the gate (the suite, bun run
+//                                       test, passed on the result's tree: it runs it if no run has; no flag skips
+//                                       it), and the push of main; it deploys nothing; -m is for the branch before
+//                                       it; then it watches GitHub's run of the commit (the build and the publish of
+//                                       its release, no test) and each instance that deploys every commit, and ends
+//                                       with PASS or FAIL: a failed release is exit code 1
 //   bun erga try <branch>               the branch's merge with main onto the branch verify on GitHub, one try at a
-//                                       time (a lock on GitHub, free after 30 minutes): GitHub's workflow tests it,
-//                                       builds it and publishes its release to the package <repository>-verify; it
-//                                       waits for that run and says its result; it merges and deploys nothing
-//   bun erga test [<branch>|<commit>]   the gate's run: bun run test on a branch's merge onto main, or on a commit
-//                                       (default: main's head), in a scratch folder; a tree that ran before runs
-//                                       no more; the ops page runs it for each pushed branch
+//                                       time (a lock on GitHub, free after 30 minutes): GitHub's workflow builds it
+//                                       and publishes its release to the package <repository>-verify, with no test;
+//                                       it waits for that run and says its result; it merges and deploys nothing
+//   bun erga test [<branch>|<commit>]   the gate's run, the suite's one run for a change: bun run test on a branch's
+//                                       merge onto main, or on a commit (default: main's head), in a scratch folder,
+//                                       one run at a time; a tree that ran before runs no more; the ops page runs it
+//                                       for each pushed branch
 //   bun erga release [vX.Y.Z|major|minor|patch] [--dry-run]   tags main and makes a GitHub release, when the tests
 //                                       passed on main's head and each instance that deploys every commit of main
 //                                       runs it, healthy

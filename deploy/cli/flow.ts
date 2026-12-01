@@ -58,13 +58,13 @@ export interface DeployRecord {
   latest: { tag: string; sha: string } | null;
 }
 
-/** GitHub's run of the release workflow for a commit (observe.ts, ghRun). `started`, `ended`: in ms. `tests`: what failed. */
+/** GitHub's run of the release workflow for a commit (observe.ts, ghRun). `started`, `ended`: in ms. `steps`: what failed. */
 export type ReleaseRun =
   /** GitHub started no run for the commit. */
   | { at: "none" }
   | { at: "running"; url: string; started: number }
   | { at: "passed"; url: string; started: number; ended: number }
-  | { at: "failed"; url: string; started: number; ended: number; conclusion: string; tests: string[] }
+  | { at: "failed"; url: string; started: number; ended: number; conclusion: string; steps: string[] }
   /** gh gave no answer: `why`. */
   | { at: "unknown"; why: string };
 
@@ -272,27 +272,17 @@ export const tookOf = (run: { started: number; ended: number }) => {
   const s = Math.max(0, Math.round((run.ended - run.started) / 1000));
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
 };
-/** A test's name in one line of a terminal: its first 100 characters, to a whole word. */
-const cut = (text: string) => (text.length <= 100 ? text : `${text.slice(0, 101).replace(/\s+\S*$/, "")} …`);
-
 /**
- * The tests that failed in GitHub's run, from the log of its failed steps (`gh run view --log-failed`: each line is the
- * job, the step and the output, with the colours as escapes, or as gh writes them: ^[[31m). A journey: its file and its
- * title. A unit test: its title. No test's name: the step of the suite that failed, or else the job.
+ * What failed in GitHub's run, from the log of its failed steps (`gh run view --log-failed`: each line is the job, the
+ * step and the output): each job, with its step where gh names one. The run builds and publishes (release.yml): it
+ * runs no test.
  */
-export function failedTests(log: string): string[] {
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: the colours of the suite's output.
-  const lines = log.split("\n").map((l) => l.replace(/(?:\x1b|\^\[)\[[0-9;]*m/g, ""));
-  const found = (all: (string | undefined)[]) => [...new Set(all.flatMap((x) => (x ? [cut(x.trim())] : [])))];
-  const tests = found(
-    lines.map((l) => {
-      const journey = /\sFAIL\s+(?:\S+\s+)?(\S+\.ts) > (.+)$/.exec(l);
-      return journey ? `${journey[1]} > ${journey[2].split(" > ").at(-1)}` : /\(fail\) (.+?)(?: \[[\d.]+m?s\])?$/.exec(l)?.[1];
-    })
-  );
-  if (tests.length) return tests;
-  const steps = found(lines.map((l) => /== (.+): FAILED/.exec(l)?.[1])).map((s) => `${s} failed`);
-  return steps.length ? steps : found(lines.map((l) => /^([^\t]+)\t[^\t]*\t/.exec(l)?.[1])).map((j) => `the job ${j} failed`);
+export function failedSteps(log: string): string[] {
+  const steps = log.split("\n").flatMap((l) => {
+    const m = /^([^\t]+)\t([^\t]*)\t/.exec(l);
+    return m ? [`the job ${m[1]} failed${m[2] && m[2] != "UNKNOWN STEP" ? `: ${m[2].replace(/^Run /, "")}` : ""}`] : [];
+  });
+  return [...new Set(steps)];
 }
 
 /** "main's last commit", "main's last 3 commits". */
@@ -313,7 +303,7 @@ const waitFor = (u: Unreleased, instances: Instance[]) =>
 
 /**
  * What `bun erga status` says first of a branch whose last commits have no release: FAIL, the instances that stay
- * where they are, each commit with its run (the failed tests, the run's address), and the newest commit with a
+ * where they are, each commit with its run (the job that failed, the run's address), and the newest commit with a
  * release. A head whose run still runs is a note. Nothing: the head has its release.
  */
 export function releaseBlock(u: Unreleased, instances: Instance[], now: number): string[] {
@@ -333,7 +323,7 @@ export function releaseBlock(u: Unreleased, instances: Instance[], now: number):
       const how = run.conclusion == "failure" ? "" : ` (${run.conclusion})`;
       out.push(
         `      ${sha7(sha)} release FAILED${how} ${span(now - run.ended)} ago: ${run.url}`,
-        ...run.tests.map((t) => `          ${t}`)
+        ...run.steps.map((t) => `          ${t}`)
       );
     } else if (run.at == "running") out.push(`      ${sha7(sha)} release runs (${span(now - run.started)}): ${run.url}`);
     else if (run.at == "passed") out.push(`      ${sha7(sha)} no release, and its run passed: ${run.url}`);

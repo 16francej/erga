@@ -14,6 +14,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { esc } from "../../shared/html";
 import { branchRefusal } from "./flow";
+import { testOf, testText } from "./gate";
+import { mergeTree } from "./observe";
+import { readRuns } from "./test-run";
 import { sh } from "../root";
 
 export const WIDTHS = [
@@ -30,7 +33,7 @@ export interface Proof {
   at: string;
   /** What changed, in one sentence. */
   sentence: string;
-  /** The tests' result for this commit, in words. */
+  /** The gate's run of the suite on this commit's merge onto main, in words. */
   tests: string;
   files: string[];
   /** Each `--look`: its arguments, and its pictures at each width. */
@@ -140,14 +143,17 @@ export function makeProof(o: {
   const sha = at("rev-parse", "HEAD").out;
   const base = at("merge-base", "HEAD", "origin/main").out;
   if (!base) throw new Error("This branch has no commit in common with origin/main. git fetch origin main");
-  // bun erga push pushes only a commit whose tests passed: a pushed head is a tested one.
+  // The suite runs one time, at the gate (gate.ts): its record of the tree that this commit's merge puts on main.
   const pushed = at("rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`).out == sha;
   const dirty = at("status", "--porcelain").out != "";
+  const gate = testOf({ name: branch!, tree: mergeTree("origin/main", sha, o.root).tree }, readRuns(o.dir));
   const tests = dirty
     ? "not known: the folder has changes that no commit has."
-    : pushed
-      ? "all passing. bun erga push tested this commit, and pushed it."
-      : "not known: this commit is not pushed yet (bun erga push).";
+    : !pushed
+      ? "not known: this commit is not pushed yet (bun erga push)."
+      : gate.at == "none" || gate.at == "waiting"
+        ? `not run on this commit's merge onto main yet (bun erga test ${branch}).`
+        : `${testText(gate, Date.now())}, on this commit's merge onto main.`;
   const out = proofDir(o.dir, branch!);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });

@@ -98,7 +98,7 @@ export async function awsDeployChecks(report: Report, deployed: AwsRun): Promise
     dir,
     host,
     commit: head,
-    // (GitHub ran the tests of this commit before it built the release.)
+    // (verify's commit is a branch's build for the suite's own accounts: the gate's tests are the merge's.)
     noTests: true,
     command: "bun erga verify celld",
     print,

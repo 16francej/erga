@@ -22,25 +22,36 @@ branch, and auto-deploy mode configured via `bun erga track`.
        bun erga push
 
    It formats the lines you changed, builds `.build/inline-code.ts`
-   again, runs `bun run test` and pushes the branch only when the tests
-   end with `all passing`. `bun run test` is the one suite: format, lint,
-   typecheck, unit tests and browser tests, all at once, in under one
-   minute. One run at a time on this machine: a second run waits for its
-   turn, and says its place.
-   When a step fails, it prints the failure and pushes nothing. It stops
-   before the tests when a file has a change that no commit has (the
-   formatter's too): commit it, and run the command again. It replaces
-   your own earlier push of the branch (after an amend or a rebase), but
-   never commits on GitHub that this checkout has not seen.
+   again, runs the quick check (`bun run check`) and pushes the branch
+   only when the check passes. It runs no browser test, and not the
+   suite. When a step fails, it prints the failure and pushes nothing. It
+   stops before the check when a file has a change that no commit has
+   (the formatter's too): commit it, and run the command again. It
+   replaces your own earlier push of the branch (after an amend or a
+   rebase), but never commits on GitHub that this checkout has not seen.
 
-   While you work, run the quick check, not the suite:
+   The quick check is also the check while you work:
 
        bun run check
 
    In under 5 seconds it checks the format, the lint and the types, and
-   runs the unit tests that your change reaches. It is loose: it runs no
-   browser test, and it says what it did not run. For one journey of the
-   suite: `bun run test:e2e e2e/editor/typing.e2e.ts`.
+   runs the unit tests that your change reaches, with the tests of the
+   repository's rules. It is loose: it runs no browser test, and it says
+   what it did not run. For one journey of the suite:
+   `bun run test:e2e e2e/editor/typing.e2e.ts`. Run the journeys that
+   your change touches this way before the push.
+
+   The suite (`bun run test`: format, lint, typecheck, unit tests and
+   browser tests, all at once, in under one minute) runs one time for a
+   change, on this machine: the gate's run, on the tree that the merge
+   puts on main. After the push:
+
+       bun erga test <branch>
+
+   One run at a time on this machine: a second run waits. Do not run
+   `bun run test` in your folder before a push, and no test runs on
+   GitHub. When the gate's run fails, repair the branch, push it, and
+   run the command again.
 
    The suite is designed (`e2e/COVERAGE.md`): each journey has a budget,
    and the run fails over 60 seconds. A test that you write to reproduce
@@ -56,22 +67,24 @@ branch, and auto-deploy mode configured via `bun erga track`.
    is the subject of the branch's first commit.
 
    It squashes each branch into one commit, in the order given. Then the
-   gate: the tests (`bun run test`) must have passed on the last commit.
-   A merge of one green branch runs no test: the row's run was on the
-   same code. With no result for that code (many branches, or main
-   moved), it runs the tests itself, one time. It refuses a branch whose tests failed, and
-   names the failed tests. No flag skips the gate. Then it pushes
-   main and deletes the merged branches on GitHub. It deploys nothing.
-   Then it watches what comes of the commit, 7 to 10 minutes: GitHub's
-   run of it, which makes its release, and each instance that deploys
-   every commit, until it runs the commit, healthy. Wait for its last
-   line. `PASS  ... run <commit>, healthy` says that the commit is
-   live. `FAIL` with exit code 1 says that GitHub has no release of the
-   commit, with the tests that failed there and the run's address, or
-   that an instance does not run it: no instance deploys a commit with
-   no release, so tell your manager, and repair the test on a new
-   branch. The merge stays on main in both cases, and no flag skips the
-   watch.
+   gate: the suite (`bun run test`) must have passed on the last commit's
+   tree, which is the tree that the push puts on main. A merge of one
+   branch whose `bun erga test <branch>` passed runs no test: that run
+   was on the same tree. With no result for that tree (many branches, or
+   main moved), it runs the suite itself, one time. It refuses a branch
+   whose tests failed, and names the failed tests. No flag skips the
+   gate. Then it pushes main and deletes the merged branches on GitHub.
+   It deploys nothing.
+   Then it watches what comes of the commit, a few minutes: GitHub's
+   run of it, which builds and publishes its release (it runs no test),
+   and each instance that deploys every commit, until it runs the commit,
+   healthy. Wait for its last line. `PASS  ... run <commit>, healthy`
+   says that the commit is live. `FAIL` with exit code 1 says that GitHub
+   has no release of the commit, with the job that failed there and the
+   run's address, or that an instance does not run it: no instance
+   deploys a commit with no release, so tell your manager, and repair
+   the build on a new branch. The merge stays on main in both cases, and
+   no flag skips the watch.
    A branch that
    conflicts stays out: rebase it on `origin/main`, push it again, and
    merge it again. When the tests fail on many branches, it merges them
@@ -101,17 +114,17 @@ branch, and auto-deploy mode configured via `bun erga track`.
 
 ## The other commands
 
-- `bun erga test [<branch>|<commit>]`: the gate's run. `bun run test` on
-  a branch's merge onto main, or on a commit (default: main's
-  head), in a scratch folder: what the ops page runs for each branch. Its
-  record is `.erga/tests/<tree>.json`, under the git tree it tested: code
-  that ran before runs no more. One run at a time on this machine: a
-  second run waits.
-- `bun erga try <branch>`: GitHub's own check of a pushed branch, before
+- `bun erga test [<branch>|<commit>]`: the gate's run, the suite's one
+  run for a change. `bun run test` on a branch's merge onto main, or on a
+  commit (default: main's head), in a scratch folder: what the ops page
+  runs for each branch. Its record is `.erga/tests/<tree>.json`, under
+  the git tree it tested: code that ran before runs no more. One run at
+  a time on this machine: a second run waits.
+- `bun erga try <branch>`: GitHub's release of a pushed branch, before
   the merge. It puts the branch's merge with main, as one commit, on
   the branch `verify` on GitHub, and waits for GitHub's workflow there:
-  the tests, the build and the release, in the package
-  `<repository>-verify`. It says the run's result and address. One try at
+  the build and the release, in the package `<repository>-verify`. It
+  runs no test. It says the run's result and address. One try at
   a time on every machine: its lock is the ref `refs/erga/verify-lock`
   on GitHub, and a second try waits. A try frees its lock at its end; a
   lock is free after 30 minutes in any case. It merges and deploys
@@ -131,7 +144,7 @@ branch, and auto-deploy mode configured via `bun erga track`.
   state of the tests on its merge, with each failed test) and the
   commits on main that are in no release yet. When an instance is behind
   its branch, the first lines are `FAIL  GitHub has no release of ...`:
-  the branch's commits whose run failed on GitHub, each with the tests
+  the branch's commits whose run failed on GitHub, each with the job
   that failed and the run's address (GitHub's registry, and `gh` with
   this machine's login). It only reads: no fetch. An
   instance's commit comes from its platform, with this machine's login: on
@@ -308,8 +321,8 @@ branch, and auto-deploy mode configured via `bun erga track`.
   `CLOUDFLARE_API_TOKEN`, else the cf CLI's login (`bunx cf auth login`).
   GitHub has no cloud credential and deploys nothing. It runs one workflow
   (`.github/workflows/release.yml`): on a push to `main` or
-  `verify`, it tests and builds the commit, and publishes its release on
-  GitHub's registry (`ghcr.io/<owner>/<repository>:<commit>`; `verify`'s
+  `verify`, it builds the commit and publishes its release on GitHub's
+  registry, with no test: the suite ran before the merge (`ghcr.io/<owner>/<repository>:<commit>`; `verify`'s
   in `<repository>-verify`, which keeps 7 days of them).
 - A deploy fetches that release of its commit, with no login, and checks
   its bytes against the digest that the registry names. It builds the

@@ -1,5 +1,6 @@
 // The gate before main and each instance: the tests (bun run test: the one suite, about a minute) must pass on the tree
-// that a merge would make, before the merge. Pure: test-run.ts runs the suite and keeps each run's record,
+// that a merge would make, before the merge. It is the suite's one run for a change: no push runs it (push.ts), and
+// GitHub runs no test (.github/workflows/release.yml). Pure: test-run.ts runs the suite and keeps each run's record,
 // .erga/tests/<tree>.json, under the git tree it tested, so the same code never runs twice (a branch's row, its merge
 // and the deploy of its commit share one run). A test's state is one value, and "waiting" is the queue: a tree with no
 // record. The ops page's server works the queue (stepQueue), one run at a time; `bun erga merge` and `bun erga deploy`

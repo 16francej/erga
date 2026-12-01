@@ -1,10 +1,10 @@
 // `bun erga push` (deploy/cli/push.ts), in a clone of a bare origin, with the steps' commands faked: it formats, builds
-// and tests, and pushes the tested commit only when the tests end with "all passing"; else it says why and pushes nothing.
+// and runs the quick check, and pushes the checked commit only when the check passes; else it says why and pushes
+// nothing. It never runs the suite: that is the gate's, one time (tests/merge-batch.test.ts, tests/test-run.test.ts).
 
 import { expect, test } from "bun:test";
 import { symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { failureOf } from "../deploy/cli/flow";
 import { pushBranch, type Run } from "../deploy/cli/push";
 import { commit, gitWorld, sh } from "./helpers/git-world.ts";
 
@@ -22,17 +22,17 @@ function clone(branch = "task") {
   return { root, head: sh(root, "git", "rev-parse", "HEAD"), onOrigin };
 }
 
-const PASSING = "\n== unit tests\n12 pass\n== unit tests: passed (1 s)\n\nall passing (1 s)\n";
-const FAILING =
-  "\n== format and lint\n== format and lint: passed (1 s)\n\n== unit tests\nexpected 1, got 2\n== unit tests: FAILED (1 s)\n\nFAILED (2 s)\n";
+const PASSING = "PASS  unit tests: 3 of 240 files, 12 tests (900 ms)\nnot run: the browser tests.\nquick check passed (1.2 s)";
+const FAILING = "FAIL  unit tests: 3 of 240 files, 11 tests (900 ms)\nexpected 1, got 2\nquick check FAILED (1.2 s)";
+const STEPS = ["bun dev/format.ts --write", "bun client/build.ts --inline", "bun dev/check.ts --no-limit"];
 
-/** The steps' commands, faked: each is recorded, and `tests` gives the test run's output. */
-function steps(tests: string, also: (cmd: string) => void = () => {}) {
+/** The steps' commands, faked: each is recorded, and `check` is the quick check's output. */
+function steps(check: string, also: (cmd: string) => void = () => {}) {
   const ran: string[] = [];
   const run: Run = (cmd) => {
     ran.push(cmd.join(" "));
     also(cmd.join(" "));
-    return cmd.includes("e2e/run.ts") ? { ok: /^all passing/m.test(tests), out: tests } : { ok: true, out: "" };
+    return cmd.includes("dev/check.ts") ? { ok: check == PASSING, out: check } : { ok: true, out: "" };
   };
   return { ran, run };
 }
@@ -47,13 +47,15 @@ const push = (root: string, run: Run) => {
   return said.join("\n");
 };
 
-test("formats, builds and tests, in that order, then pushes the tested commit", () => {
+test("formats, builds and runs the quick check, in that order, then pushes the checked commit; it never runs the suite", () => {
   const c = clone();
   const s = steps(PASSING);
   const said = push(c.root, s.run);
-  expect(s.ran).toEqual(["bun dev/format.ts --write", "bun client/build.ts --inline", "bun e2e/run.ts"]);
+  // The quick check and no more: no `bun run test` (e2e/run.ts), and no browser test.
+  expect(s.ran).toEqual(STEPS);
   expect(c.onOrigin()).toBe(c.head);
   expect(said).toContain(`PASS  Pushed task at ${c.head.slice(0, 12)}`);
+  expect(said.split("\n").at(-1)).toBe("NEXT  The suite runs one time, on the branch's merge onto main: bun erga test task");
 
   // An amended commit replaces the branch's earlier push.
   sh(c.root, "git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "--amend", "-m", "two, again");
@@ -62,35 +64,41 @@ test("formats, builds and tests, in that order, then pushes the tested commit", 
   expect(c.onOrigin()).toBe(amended);
 });
 
-test("tests that fail: the failed step's output, and no push", () => {
+test("the push's own steps name no command of the suite", async () => {
+  const text = await Bun.file(new URL("../deploy/cli/push.ts", import.meta.url)).text();
+  const commands = [...text.matchAll(/^const [A-Z]+ = (\[.*\]);$/gm)].map((m) => (JSON.parse(m[1]) as string[]).join(" "));
+  expect(commands).toEqual(STEPS);
+});
+
+test("a check that fails: its output, and no push", () => {
   const c = clone();
   const said = push(c.root, steps(FAILING).run);
   expect(c.onOrigin()).toBe("");
   expect(said).toContain("expected 1, got 2");
-  expect(said).toContain('did not end with "all passing"');
+  expect(said).toContain("The quick check failed. Nothing is pushed.");
   expect(said).not.toContain("PASS  Pushed");
 });
 
-test("a change that no commit has (the formatter's too) stops it before the tests", () => {
+test("a change that no commit has (the formatter's too) stops it before the check", () => {
   const c = clone();
   const s = steps(PASSING, (cmd) => {
     if (cmd.includes("format.ts")) writeFileSync(join(c.root, "a.ts"), "formatted");
   });
   const said = push(c.root, s.run);
-  expect(s.ran).not.toContain("bun e2e/run.ts");
+  expect(s.ran).toEqual(STEPS.slice(0, 2));
   expect(c.onOrigin()).toBe("");
   expect(said).toContain("a.ts");
   expect(said).toContain("Commit");
 });
 
-test("a commit with a link to the installed packages stops it before the tests", () => {
+test("a commit with a link to the installed packages stops it before the check", () => {
   const c = clone();
   symlinkSync("../elsewhere/node_modules", join(c.root, "node_modules"));
   sh(c.root, "git", "add", "-A");
   sh(c.root, "git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "three");
   const s = steps(PASSING);
   const said = push(c.root, s.run);
-  expect(s.ran).not.toContain("bun e2e/run.ts");
+  expect(s.ran).toEqual(STEPS.slice(0, 2));
   expect(c.onOrigin()).toBe("");
   expect(said).toContain("a link to the installed packages (node_modules)");
 });
@@ -100,10 +108,4 @@ test("main is not pushed, and no step runs", () => {
   const s = steps(PASSING);
   expect(push(c.root, s.run)).toContain("main is not a feature branch");
   expect(s.ran).toEqual([]);
-});
-
-test("the failure shown is the failed step's part of the test run, its last lines", () => {
-  expect(failureOf(FAILING)).toEqual(["== unit tests", "expected 1, got 2", "== unit tests: FAILED (1 s)", "", "FAILED (2 s)"]);
-  expect(failureOf(FAILING, 2)).toEqual(["", "FAILED (2 s)"]);
-  expect(failureOf("bun: not found")).toEqual(["bun: not found"]);
 });

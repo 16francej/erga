@@ -6,7 +6,7 @@ import { type Config, type Entry, remoteOf, repoName } from "./config";
 import {
   type Commit,
   type DeployRecord,
-  failedTests,
+  failedSteps,
   type Instance,
   latestTag,
   PROTECTED,
@@ -158,7 +158,7 @@ export const releasedAt = (repo: string, branch: string) => (sha: string) =>
 
 /**
  * GitHub's run of the release workflow for a commit of `repo` (host/owner/name), as `gh` reads it with this machine's
- * login (`bun erga try` asks the same): the newest run for the commit, and for a run that failed, the tests that
+ * login (`bun erga try` asks the same): the newest run for the commit, and for a run that failed, the jobs that
  * failed, from the log of its failed steps.
  */
 export const ghRun =
@@ -189,7 +189,7 @@ export const ghRun =
     if (run.status != "completed") return { at: "running", url: run.url, started: times.started };
     if (run.conclusion == "success") return { at: "passed", ...times };
     const log = await spawned(["gh", "run", "view", String(run.id), "-R", name, "--log-failed"], cwd);
-    return { at: "failed", ...times, conclusion: run.conclusion ?? "failure", tests: log.ok ? failedTests(log.out) : [] };
+    return { at: "failed", ...times, conclusion: run.conclusion ?? "failure", steps: log.ok ? failedSteps(log.out) : [] };
   };
 
 /**

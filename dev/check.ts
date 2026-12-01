@@ -1,13 +1,16 @@
 #!/usr/bin/env bun
-// The quick check: a loose check of a change while you work, in under 5 seconds. Not a gate: `bun run test` is.
+// The quick check: a loose check of a change while you work, in under 5 seconds, and `bun erga push`'s check of a
+// commit (deploy/cli/push.ts). Not the gate: that is the suite, one time, on the branch's merge (`bun erga test <branch>`).
 //
 //   bun run check             the change since the merge base with origin/main, with the files no commit has
 //   bun run check a.ts b.ts   as if only these files changed
+//   bun run check --no-limit  the unit tests run to their end: `bun erga push` checks a commit this way
 //
 // All at once: the formatter on the changed lines (dev/format.ts), the linter on the changed files, the typecheck of
 // the three projects, and the unit tests that the changed files reach through the import graph (dev/graph.ts), with
 // the tests of the repository's rules (RULES), which read every file. It runs no browser test. It ends with what it
-// did not run. The unit tests stop at the time limit (LIMIT_MS): a file that did not end is named as not run.
+// did not run. The unit tests stop at the time limit (LIMIT_MS): a file that did not end is named as not run. On
+// 2026-12-01 the limit stopped 74 of 112 files of one change, the rules' tests among them: so a push has no limit.
 
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -53,7 +56,8 @@ const lines = (...args: string[]) =>
     .out.split("\n")
     .filter(Boolean);
 
-const named = process.argv.slice(2);
+const noLimit = process.argv.includes("--no-limit");
+const named = process.argv.slice(2).filter((a) => a != "--no-limit");
 const base = changeBase();
 const changed = named.length
   ? named
@@ -108,7 +112,7 @@ await Promise.all([
     };
   }),
   step("unit tests", async () => {
-    const r = await runUnit([...hit.keys()], { limitMs: LIMIT_MS - since() });
+    const r = await runUnit([...hit.keys()], noLimit ? {} : { limitMs: LIMIT_MS - since() });
     if (r.unfinished.length)
       notRun.push(`${r.unfinished.length} unit test files that the time limit stopped (bun test ${r.unfinished.join(" ")})`);
     const done = hit.size - r.unfinished.length;
@@ -123,7 +127,7 @@ await Promise.all([
 if (tests.length > hit.size) notRun.push(`${tests.length - hit.size} unit test files that the change does not reach`);
 if (!viteLoaded) notRun.push("the load of Vite's configuration");
 notRun.push("the browser tests");
-console.log(`not run: ${notRun.join("; ")}. Before a push: bun run test`);
+console.log(`not run: ${notRun.join("; ")}. The gate runs the suite, one time: bun erga test <branch>`);
 console.log(`quick check ${ok ? "passed" : "FAILED"} (${(since() / 1000).toFixed(1)} s)`);
 rmSync(tmp, { recursive: true, force: true });
 process.exit(ok ? 0 : 1);

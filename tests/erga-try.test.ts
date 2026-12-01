@@ -84,7 +84,7 @@ test("a try puts the branch's merge with main on verify as one commit, holds the
   expect(sh(w.origin, "git", "ls-tree", "--name-only", "refs/heads/verify").split("\n")).toEqual(["a.txt", "b.txt", "c.txt"]);
   // The package is verify's own, in small letters, at the commit.
   expect(r.release).toBe(`ghcr.io/example/erga-verify:${r.sha}`);
-  expect(r.said).toContain(`PASS  GitHub tested and built ${r.sha.slice(0, 12)}`);
+  expect(r.said).toContain(`PASS  GitHub built ${r.sha.slice(0, 12)}`);
   expect(r.said).toContain(DONE.url);
   expect(w.at(LOCK)).toBe("");
   // The branches stay where they were.
