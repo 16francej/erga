@@ -448,7 +448,7 @@ journey("an admin on the admin pages", () => {
     expect(await stayed()).toBe(true);
   });
 
-  test("Deploy: with no token the row waits for one and each control is off; with one, Deploy on a commit asks the server's deployer; its job shows as it runs and when it ends, with its log; the deployer's status says its state, its code and its last update of it; the switch sets auto-deploy, and the row and the token's section say the same; About has the repository, the branch, the commit and its release", async () => {
+  test("Deploy: a commit whose release runs at GitHub says so, with a link to its run; with no token the row waits for one and each control is off; with one, Deploy on a commit asks the server's deployer; its job shows as it runs and when it ends, with its log; the deployer's status says its state, its code and its last update of it; the switch sets auto-deploy, and the row and the token's section say the same; About has the repository, the branch, the commit and its release", async () => {
     const sql = deployerSql(own!);
     const run = Effect.runPromise;
     const sha = (n: number) => String(n).repeat(40);
@@ -470,17 +470,31 @@ journey("an admin on the admin pages", () => {
       })
     );
     const at = Date.now();
-    const commits = [3, 2, 1].map((n) => ({
+    const released = [3, 2, 1].map((n) => ({
       sha: sha(n),
       title: `Change ${n}`,
       at: at - (4 - n) * 3_600_000,
       release: "released" as const,
     }));
-    await run(writeLook(sql, { head: sha(3), error: null, commits }));
+    // A newer commit has no release yet: GitHub (a pretend one, for the tab's life) tests it since 3 minutes.
+    const commits = [{ sha: sha(4), title: "Change 4", at: at - 240_000, release: "none" as const }, ...released];
+    const testJob = {
+      name: "test",
+      status: "in_progress",
+      conclusion: null,
+      started_at: new Date(at - 200_000).toISOString(),
+      html_url: "https://github.com/example/erga/actions/runs/7/job/8",
+    };
+    const jobsOf = (url: string) => (url.includes(`/example/erga/commits/${sha(4)}/check-runs`) ? [testJob] : []);
+    await page.route(/^https:\/\/api\.github\.com\//, (r) => r.fulfill({ json: { check_runs: jobsOf(r.request().url()) } }));
+    await run(writeLook(sql, { head: sha(4), error: null, commits }));
     // (Auto-deploy for every commit, as a machine sets it: bun erga track --auto-deploy commits.)
     await run(sql("UPDATE deploy_control SET auto = 1, auto_mode = 'commits' WHERE id = 1", []));
     await go("/admin/deploy", `.ops-view .row[data-sha="${sha(3)}"]`);
     const text = (selector: string) => page.evaluate((s) => document.querySelector<HTMLElement>(s)?.innerText ?? "", selector);
+    // The page asked GitHub from the browser: the row says that the release runs, and links to its run.
+    await soon(() => text(`.row[data-sha="${sha(4)}"] .deps`)).toBe("release running 3m");
+    expect(await page.getAttribute(`.row[data-sha="${sha(4)}"] .deps a`, "href")).toBe("https://github.com/example/erga/actions/runs/7");
     // The deployer holds no token yet. The page says one thing: the row waits for a token, with the saved mode still
     // marked, and its control, Deploy and Roll back are off. The token's section says what a token starts.
     const row = () =>

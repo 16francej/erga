@@ -9,7 +9,7 @@
 
 import * as Schema from "effect/Schema";
 import { blocked, deployerOf, status } from "../../shared/deployer.ts";
-import { RELEASE_FAILED, releaseFailed } from "../../shared/ops-view.ts";
+import { checksUrl, githubRepo, RELEASE_FAILED, releaseFailed } from "../../shared/release-run.ts";
 import { deployerNow, machineAuto } from "../admin/index.ts";
 import type { DeployJob, DeployState } from "../directory/index.ts";
 import { type Caller, iso, type Operation, OperationError, said } from "./operation.ts";
@@ -59,6 +59,7 @@ export const DEPLOY_OPERATIONS: Operation[] = [
       const { at } = deployer;
       const why = blocked(at, hostOf(caller));
       const looked = { looked: state.looked?.at ?? null, error: state.looked?.error ?? null };
+      const github = state.tracks ? githubRepo(state.tracks.repo) : null;
       return {
         runs,
         tracks: state.tracks,
@@ -92,11 +93,12 @@ export const DEPLOY_OPERATIONS: Operation[] = [
           title: c.title,
           at: iso(c.at),
           release: releaseFailed(c, Date.now()) ? "failed" : c.release,
+          ...(c.release == "none" && github ? { run: checksUrl(github, c.sha) } : {}),
           ...(c.tag ? { tag: c.tag } : {}),
           ...(runs && c.sha.startsWith(runs) ? { live: true } : {}),
         })),
         jobs: state.jobs.map(jobOf),
-        note: "commits: the last ones of the branch, newest first, as the deployer saw them at its last look. release: released (deploy takes it), none (GitHub has no release of it yet), failed (none an hour after the commit: its tests or its build failed on GitHub, and auto-deploy waits for a commit with a release) or refused. autoDeploy: off, releases (tagged vX.Y.Z releases only) or commits (every commit): the saved mode. deployer.blocked: why the deployer deploys nothing now, and takes no ask. deployerStatus: its state, its last look, the release that its own code is of (code), and how its last update of that code went (update). An ask starts within a minute, as a job.",
+        note: "commits: the last ones of the branch, newest first, as the deployer saw them at its last look. release: released (deploy takes it), none (GitHub has no release of it yet), failed (none an hour after the commit: its tests or its build failed on GitHub, and auto-deploy waits for a commit with a release) or refused. run: where GitHub shows the run of a commit with no release. autoDeploy: off, releases (tagged vX.Y.Z releases only) or commits (every commit): the saved mode. deployer.blocked: why the deployer deploys nothing now, and takes no ask. deployerStatus: its state, its last look, the release that its own code is of (code), and how its last update of that code went (update). An ask starts within a minute, as a job.",
       };
     },
   },

@@ -197,9 +197,12 @@ test("a commit with no release an hour after it: the page, the read and an ask s
   await run(writeLook(sql, { head: sha(4), error: null, commits: [{ ...COMMITS[0], at: NOW - 2 * 3_600_000 }, ...COMMITS.slice(1)] }));
   const failed =
     "GitHub has no release of this commit, an hour after it: its tests or its build failed. Auto-deploy waits for a commit with a release.";
-  expect(await page()).toContain(`<span class="deps" title="${failed}"><span class="dep wait bad">release failed</span>`);
-  const read = (await runTool(s, "deploys")).result as { commits: { release: string }[] };
+  // Its words link to the commit's checks at GitHub, and the read names that page.
+  const checks = `https://github.com/example/erga/commit/${sha(4)}/checks`;
+  expect(await page()).toContain(`<span class="deps" title="${failed}"><a class="dep wait bad" href="${checks}"`);
+  const read = (await runTool(s, "deploys")).result as { commits: { release: string; run?: string }[] };
   expect(read.commits.map((c) => c.release)).toEqual(["failed", "released", "released", "refused"]);
+  expect(read.commits.map((c) => c.run)).toEqual([checks, undefined, undefined, undefined]);
   expect(await runTool(s, "deploy", { action: "deploy" })).toMatchObject({
     status: 409,
     error: failed.replace("this commit", "444444444444"),

@@ -96,7 +96,7 @@
 .ops-view .dot.off { background: var(--bg); border: 2px solid var(--off); }
 .ops-view .dot.muted { background: var(--bg); border: 2px solid var(--chrome); }
 .ops-view .dot.on { background: var(--ok); border: 2px solid var(--ok); }
-.ops-view .grid { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto auto 104px 124px; align-items: center; }
+.ops-view .grid { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto auto 104px 140px; align-items: center; }
 .ops-view .row { display: contents; }
 .ops-view .row > * { height: var(--row); display: flex; align-items: center; }
 .ops-view .row:hover > * { background: color-mix(in srgb, var(--chrome) 8%, transparent); }
@@ -121,9 +121,13 @@
 .ops-view .dep .at { font-size: 11.5px; color: color-mix(in srgb, var(--ok) 70%, var(--soft)); font-variant-numeric: tabular-nums; }
 .ops-view .dep.wait { display: block; padding: 0; color: var(--soft); line-height: 22px; overflow: hidden; text-overflow: ellipsis; }
 .ops-view .dep.wait.bad { color: var(--bad); }
+/* A commit with no release: its words link to its run at GitHub; a run that runs has the small spinner. */
+.ops-view a.dep.wait { text-decoration: none; }
+.ops-view a.dep.wait:hover, .ops-view a.dep.wait:focus-visible { text-decoration: underline; }
+.ops-view .dep.wait .spin { margin-right: 5px; }
 .ops-view .grid > .none { grid-column: 1 / -1; padding: 18px 4px; margin: 0; }
 @container (max-width: 680px) {
-  .ops-view .grid { grid-template-columns: 22px minmax(0, 1fr) 104px; }
+  .ops-view .grid { grid-template-columns: 22px minmax(0, 1fr) 140px; }
   .ops-view .grid .who, .ops-view .grid .sha, .ops-view .grid .time, .ops-view .grid time { display: none !important; }
 }
 

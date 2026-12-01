@@ -11,6 +11,7 @@
 // with data-host, data-sha, data-ask and data-note), and the page's script asks the question and sends it.
 
 import { esc } from "./html";
+import { githubRepo, releaseCell, releaseSays } from "./release-run";
 import { plural, timeAgo } from "./time";
 
 /** A commit of the instance's branch. `release`: GitHub's release of it, where the page knows (none yet, or refused: no deploy). `tag`: its vX.Y.Z release tag. */
@@ -186,27 +187,13 @@ function deployButton(v: InstanceView, c: ViewCommit, deploying: boolean, show: 
   return `<span class="deps here${show ? " show" : ""}">${button("Deploy", data, v.off ?? (v.busy ? BUSY : null))}</span>`;
 }
 
-/** How long GitHub's run of a commit has, at most: the workflow's own limits end it in 40 minutes (.github/workflows/release.yml). */
-const RUN_MS = 60 * 60_000;
-
-/**
- * GitHub's run of a commit failed, as far as its age says: no release, an hour after the commit. The deployer asks
- * GitHub's API nothing (deploy/deployer/github.ts), so it records only that there is none. On 2026-12-01 three
- * commits said "no release yet" for a day, and nothing said that their runs had failed.
- */
-export const releaseFailed = (c: { release?: string; at: number }, now: number) => c.release == "none" && now - c.at > RUN_MS;
-
-/** What a commit whose release failed says, on the page and in the operations. */
-export const RELEASE_FAILED =
-  "GitHub has no release of this commit, an hour after it: its tests or its build failed. Auto-deploy waits for a commit with a release.";
-
-/** The cell of a commit that no deploy takes: GitHub has no release of it (yet, or its run failed), or one that the deployer refuses. */
-const noRelease = (c: ViewCommit, now: number) =>
-  c.release == "refused"
-    ? `<span class="deps" title="GitHub's release of this commit is not one release of Erga's: the deployer refuses it."><span class="dep wait">refused</span></span>`
-    : releaseFailed(c, now)
-      ? `<span class="deps" title="${esc(RELEASE_FAILED)}"><span class="dep wait bad">release failed</span></span>`
-      : `<span class="deps" title="GitHub has no release of this commit yet: its tests and its build run."><span class="dep wait">no release yet</span></span>`;
+/** The cell of a commit that no deploy takes: GitHub has no release of it (shared/release-run.ts), or one that the deployer refuses. */
+function noRelease(v: InstanceView, c: ViewCommit, now: number): string {
+  if (c.release == "refused")
+    return releaseCell({ text: "refused", tip: "GitHub's release of this commit is not one release of Erga's: the deployer refuses it." });
+  const repo = githubRepo(v.repo);
+  return releaseCell(releaseSays(c, now), repo ? { repo, sha: c.sha, at: c.at } : undefined);
+}
 
 /**
  * The live row's cell: the "live" mark with the time of its deploy, and the Roll back button, which takes the mark's
@@ -291,7 +278,7 @@ function commits(v: InstanceView, now: number): string {
       const cell =
         !live || deploying
           ? c.release && c.release != "released" && !deploying
-            ? noRelease(c, now)
+            ? noRelease(v, c, now)
             : deployButton(v, c, deploying, i == first)
           : liveCell(v, at ? short(at, now) : "");
       const tip =

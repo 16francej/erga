@@ -10,8 +10,12 @@
 // Deploy on a commit's row and Roll back on the live row ask a question first; then they are the operation deploy
 // (POST /api/tools/deploy), as the Auto-deploy switch is. The deployer in the cloud starts an ask at its next look.
 // (The ops page of a machine has the same view, with its own script: deploy/cli/ops-page.js.)
+//
+// A commit with no release says where its release is at GitHub (shared/release-run.ts): the script asks GitHub for
+// the commit's jobs, from the browser, and draws the row's cell with the answer after each draw of the server's.
 
 import { type AutoMode, autoText, type DeployerAt, tokenText } from "../../shared/deployer";
+import { ASKED, askAgain, checksApi, type CommitRun, releaseCell, runOf, runSays } from "../../shared/release-run";
 import { runTool, say } from "../common/admin-post";
 import { saveMark } from "../common/admin-save";
 import { asUser } from "../common/tools";
@@ -42,11 +46,37 @@ export default function adminDeploy(): void {
     ask.showPopover();
   }
 
+  /** GitHub's last answer about a commit with no release, and when the page asks again (Infinity: it asks now). */
+  const runs = new Map<string, { run: CommitRun | null; again: number }>();
+  /** Each of the newest rows with no release says GitHub's answer, and asks GitHub where one is due. */
+  function releases() {
+    const now = Date.now();
+    for (const cell of [...live.querySelectorAll<HTMLElement>("[data-release]")].slice(0, ASKED)) {
+      const ask = { repo: cell.dataset.release!, sha: cell.dataset.sha!, at: Number(cell.dataset.at) };
+      const known = runs.get(ask.sha);
+      const says = known?.run ? runSays(known.run, now) : null;
+      // (Only a cell whose words change is drawn again: a link under the mouse stays as it is.)
+      if (says && cell.textContent != says.text) cell.parentElement!.outerHTML = releaseCell(says, ask);
+      if (known && known.again > now) continue;
+      runs.set(ask.sha, { run: known?.run ?? null, again: Infinity });
+      void fetch(checksApi(ask.repo, ask.sha), { headers: { Accept: "application/vnd.github+json" } })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null)
+        .then((body) => {
+          // With no answer the row keeps the last one, or the server's words.
+          const run = runOf(body);
+          runs.set(ask.sha, { run: run ?? known?.run ?? null, again: Date.now() + askAgain(run, Date.now() - ask.at) });
+          if (!view.signal.aborted) releases();
+        });
+    }
+  }
+
   async function draw() {
     const n = ++asked;
     try {
       await drawNow(n);
     } finally {
+      releases();
       if (n == asked) next();
     }
   }
@@ -145,6 +175,7 @@ export default function adminDeploy(): void {
     const wait = Number(live.querySelector<HTMLElement>("#ops")?.dataset.wait) || 10_000;
     timer = window.setTimeout(() => void (document.hidden ? next() : draw()), wait);
   }
+  releases();
   next();
   view.onLeave(() => clearTimeout(timer));
   document.addEventListener("visibilitychange", () => void (document.hidden || draw()), { signal: view.signal });

@@ -59,7 +59,14 @@ test("a page with its own heading: no heading here, and each tab and job at the 
 test("a commit takes a deploy only when GitHub has its release; the live one has Roll back", () => {
   const html = instanceHtml(view(), "deploys", "", NOW);
   // The head: GitHub has no release of it yet, so it has no button, and its subject is escaped.
-  expect(rowOf(html, 4)).toContain('<span class="dep wait">no release yet</span>');
+  // Its words link to the commit's checks at GitHub, where its release runs (shared/release-run.ts).
+  expect(rowOf(html, 4)).toContain(
+    `<a class="dep wait" href="https://github.com/example/erga/commit/${sha(4)}/checks" target="_blank" rel="noopener" data-release="example/erga" data-sha="${sha(4)}" data-at="${NOW - 60_000}">no release yet</a>`
+  );
+  // A repository at another host has the words alone.
+  expect(rowOf(instanceHtml(view({ repo: "git.example.com/example/erga" }), "deploys", "", NOW), 4)).toContain(
+    '<span class="dep wait">no release yet</span>'
+  );
   expect(rowOf(html, 4)).toContain("Change 4 &lt;b&gt;");
   expect(rowOf(html, 4)).not.toContain("<button");
   expect(rowOf(html, 3)).toContain(`data-deploy data-host="erga.example.com" data-sha="${sha(3)}"`);
@@ -71,7 +78,7 @@ test("a commit takes a deploy only when GitHub has its release; the live one has
   // An hour after the commit, a release that is not there failed: the deployer can't say more, so the commit's age does.
   const old = view({ commits: [{ sha: sha(4), subject: "Change 4", at: NOW - 3_600_001, release: "none" }] });
   expect(rowOf(instanceHtml(old, "deploys", "", NOW), 4)).toContain(
-    '<span class="deps" title="GitHub has no release of this commit, an hour after it: its tests or its build failed. Auto-deploy waits for a commit with a release."><span class="dep wait bad">release failed</span>'
+    '<span class="deps" title="GitHub has no release of this commit, an hour after it: its tests or its build failed. Auto-deploy waits for a commit with a release."><a class="dep wait bad" href='
   );
   expect(rowOf(instanceHtml(old, "deploys", "", NOW), 4)).not.toContain("<button");
   expect(rowOf(html, 1)).not.toContain("<button");
