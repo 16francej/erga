@@ -78,6 +78,8 @@ const PRESSES: Record<string, number> = {
   "e2e/templates/templates.e2e.ts": 3,
   "e2e/templates/templates.ts": 2,
   "e2e/versions/versions.e2e.ts": 1,
+  // (A drag of the agent pane's grip, held while the pointer moves: the step waits until the page says it resizes.)
+  "e2e/viewer/live.e2e.ts": 1,
   "e2e/viewer/reader.e2e.ts": 3,
 };
 const PAUSES: Record<string, number> = {

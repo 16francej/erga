@@ -553,7 +553,17 @@ journey("a reader opens a document with several pages", () => {
   });
 
   test("every app page has Connect an agent in its bar: on Documents its MCP prompt opens Documents, and its token is for the person's documents", async () => {
+    // (The agent's pane on a page outside a document: at the left with the person's width, whichever side a document
+    // has it on, and with its grip.)
+    await page.evaluate(() => localStorage.setItem("erga:layout:v1", JSON.stringify({ order: ["doc", "agent"], agentWidth: 440 })));
     await page.goto(`${s.root}/documents`);
+    expect(
+      await page.evaluate(() => {
+        localStorage.removeItem("erga:layout:v1");
+        return [document.documentElement.style.getPropertyValue("--agent-w"), document.body.classList.contains("agent-right")];
+      })
+    ).toEqual(["440px", false]);
+    await expect.poll(() => page.locator(".agent-resize").count()).toBe(1);
     await clickOn(page, ".erga-agent-share");
     await way("mcp").locator(".head").click();
     await way("mcp").locator(".copy").click();

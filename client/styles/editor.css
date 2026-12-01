@@ -115,19 +115,7 @@ body.erga-editing .erga-view-buttons.erga-bar.chrome-top { transition: opacity v
 body.erga-editing.chrome-hidden .erga-view-buttons.erga-bar.chrome-top { transition-duration: var(--hide-ms), var(--agent-ms); }
 /* The agent's circle and panel (#agent) are client/style.css's: every page has them. */
 
-/* Resizing and docking (layout.ts; the grip, the ghost and the drag's look are style.css's): the editor's parts. */
-body.layout-narrow .agent-resize { display: none; }
-body.layout-resizing :is(#frame, .erga-canvas, .agent, .chrome-nav, .chrome-top, .chrome-bottom) { transition: none !important; }
-body.layout-resizing #frame, body.layout-dragging #frame { pointer-events: none; }
-
-/* Docking: a panel dragged by its head (the agent's, the steps list's) follows the pointer, lifted; the ghost shows the slot
-   it will land in, and the page and the other panel slide aside to make room. Let go, it eases into the ghost's place. */
-body:not(.layout-narrow) .agent-head { cursor: grab; touch-action: none; }
-.agent.layout-dragged .agent-glass { box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.07), var(--glass-edge), 0 24px 48px rgba(0, 0, 0, 0.2), 0 2px 6px rgba(0, 0, 0, 0.08); transform: scale(0.985); transition: transform 200ms var(--agent-ease) !important; }
-.dock-ghost {
-  top: max(var(--agent-inset), env(safe-area-inset-top));
-  bottom: max(var(--agent-inset), env(safe-area-inset-bottom), calc(var(--kb, 0px) + var(--agent-inset)));
-}
+/* (Resizing and docking the agent are every page's: client/styles/agent.css.) */
 
 
 @media (prefers-reduced-motion: reduce) {

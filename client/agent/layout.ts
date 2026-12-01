@@ -1,13 +1,13 @@
 /**
- * The editor's side panel: the agent, docked left or right of the document.
- * The user drags it by its head to the other side (the sides are magnets,
- * with hysteresis, and a ghost shows where it lands), and drags its inner
- * edge to make it wider or narrower. The side and the width are kept in this
- * browser (localStorage, KEY). A presentation's list of steps is the page's
- * own (libs/steps), over the page: it takes no room here.
+ * The agent's panel beside the page, on every page that has it (client/agent/person-agent.ts mounts it), viewing and
+ * editing alike. On a document's page it is docked left or right of the document: the user drags it by its head to
+ * the other side (the sides are magnets, with hysteresis, and a ghost shows where it lands). On every page they drag
+ * its inner edge to make it wider or narrower. The side and the width are kept in this browser (localStorage, KEY):
+ * one width for every page; on a page outside a document the panel is always at the left (client/inline/app.css).
+ * A presentation's list of steps is the page's own (libs/steps), over the page: it takes no room here.
  *
- * The first half is the layout's state and geometry, pure;
- * mountLayout puts it on the page, as CSS variables client/styles/editor.css's rules read.
+ * The first half is the layout's state and geometry, pure; mountLayout puts it on the page, as CSS variables that
+ * the pages' rules read (client/inline/viewer-band.css, client/styles/editor.css, client/inline/app.css).
  */
 
 export type Panel = "agent";
@@ -31,6 +31,12 @@ export const KEY = "erga:layout:v1";
 export const AGENT_DEFAULT = 380, AGENT_MIN = 300, AGENT_MAX = 760;
 /** The narrowest the document gets while the agent is resized. */
 export const DOC_MIN = 360;
+/**
+ * The narrowest a page outside a document gets beside the agent, wider than its default: these pages lay themselves
+ * out for the window, not for the room beside the agent, and narrower their rows run out of the window (the room that
+ * they have beside the default agent in a 1100px window).
+ */
+export const OWN_MIN = 704;
 /** The gap between the window's edge, the panel and the document. */
 export const INSET = 16;
 export const NARROW = 760;
@@ -57,15 +63,21 @@ export function sideOf(order: Item[], panel: Panel): Side {
   return order.indexOf(panel) < order.indexOf("doc") ? "left" : "right";
 }
 
-/** The agent's widest, in this window: the document keeps DOC_MIN. */
-export function agentMax(view: View): number {
-  const room = view.width - view.safeL - view.safeR - DOC_MIN - 2 * INSET;
-  return Math.max(AGENT_MIN, Math.min(AGENT_MAX, room));
+/**
+ * The agent's widest, in this window. Beside a document (`dock`), the document keeps DOC_MIN. A page outside a
+ * document (Documents, Admin) keeps OWN_MIN, and starts at the agent's edge; but the agent may always have its
+ * default width there, as it had before it could be resized.
+ */
+export function agentMax(view: View, dock = true): number {
+  const free = view.width - view.safeL - view.safeR;
+  const room = dock ? free - DOC_MIN - 2 * INSET : free - OWN_MIN - INSET;
+  return Math.max(dock ? AGENT_MIN : AGENT_DEFAULT, Math.min(AGENT_MAX, room));
 }
 
-export function agentWidth(layout: Layout, view: View): number {
+/** The kept width as this window shows it: the same on every page, as far as the page beside it has room (agentMax). */
+export function agentWidth(layout: Layout, view: View, dock = true): number {
   if (view.width < NARROW) return Math.max(0, Math.min(layout.agentWidth, view.width - 2 * INSET));
-  return clamp(layout.agentWidth, AGENT_MIN, agentMax(view));
+  return clamp(layout.agentWidth, AGENT_MIN, agentMax(view, dock));
 }
 
 /**
@@ -136,6 +148,25 @@ const FAB = 44;
 const DRAG_START = 5;
 const px = (n: number) => Math.round(n) + "px";
 const localStore = () => { try { return localStorage; } catch { return null; } };
+
+/** The window as CSS has it: its width, and the notch's insets (before the stylesheet's --safe-l and --safe-r are in, the same values). */
+export function windowView(): View {
+  const probe = document.createElement("div");
+  probe.style.cssText =
+    "position: fixed; visibility: hidden; pointer-events: none; padding-left: var(--safe-l, env(safe-area-inset-left, 0px)); padding-right: var(--safe-r, env(safe-area-inset-right, 0px))";
+  document.body.append(probe);
+  const s = getComputedStyle(probe);
+  const view = {
+    width: document.documentElement.clientWidth || innerWidth,
+    safeL: parseFloat(s.paddingLeft) || 0,
+    safeR: parseFloat(s.paddingRight) || 0,
+  };
+  probe.remove();
+  return view;
+}
+
+/** The agent's width on a page outside a document, as kept: before the page paints (client/inline/agent-toggle.ts), then mountLayout's. */
+export const keptWidth = () => px(agentWidth(load(localStore()), windowView(), false));
 
 export interface GripOptions {
   /** The width and the side when a resize starts; null when the panel can't be resized now (a narrow window). */
@@ -281,7 +312,16 @@ export function dragToDock(e: PointerEvent, o: DockOptions) {
   addEventListener("keydown", key, true);
 }
 
-export interface LayoutHandle { refresh(): void; get layout(): Layout }
+export interface LayoutHandle {
+  /** The editor's: told how far the agent's button, closed, reaches into each bottom corner of the document. */
+  corners(tell: (left: number, right: number) => void): void;
+}
+declare global {
+  interface Window {
+    /** The page's layout, once mounted: one for the page, whichever script comes first. */
+    ergaLayout?: LayoutHandle;
+  }
+}
 
 /**
  * The CSS variables mountLayout puts on <html> for this layout, window and panels shown, in px (server/pages/viewer.ts,
@@ -303,39 +343,44 @@ export function layoutVars(layout: Layout, view: View, shown: Shown): Record<str
 }
 
 /**
- * Puts the layout on the editor's page: CSS variables on <html> (--agent-x,
- * --agent-w, --fab-x, --frame-l, --frame-r, --cb-l, --cb-r), and
- * body.agent-right when the agent is right of the document. Follows the
- * agent opening and closing and the window.
+ * Puts the layout on the page, one time (a second call gets the first's handle): the grip on the agent's inner edge
+ * and, with `dock` (a document's page), its head as a handle to the other side; CSS variables on <html> (--agent-x,
+ * --agent-w, --fab-x, --frame-l, --frame-r, --cb-l, --cb-r), body.agent-right when the agent is right of the document
+ * and body.layout-narrow in a narrow window. Without `dock` (a page outside a document), --agent-w alone: the agent
+ * stays at the left, where the page's own rules put it. Follows the agent opening and closing and the window.
  */
-export function mountLayout(agent: HTMLElement, agentHead: HTMLElement, corners: (left: number, right: number) => void): LayoutHandle {
+export function mountLayout(agent: HTMLElement, dock: boolean): LayoutHandle {
+  if (window.ergaLayout) return window.ergaLayout;
   const root = document.documentElement, body = document.body;
-  body.dataset.ergaLayout = "1";
   const storage = localStore();
   let layout = load(storage);
-  const narrow = () => body.classList.contains("layout-narrow");
-
-  // The notch's insets, as CSS has them.
-  const probe = document.createElement("div");
-  probe.style.cssText = "position: fixed; visibility: hidden; pointer-events: none; padding-left: var(--safe-l, 0px); padding-right: var(--safe-r, 0px)";
-  body.append(probe);
-  const view = (): View => {
-    const s = getComputedStyle(probe);
-    return { width: root.clientWidth || innerWidth, safeL: parseFloat(s.paddingLeft) || 0, safeR: parseFloat(s.paddingRight) || 0 };
-  };
+  let corners = (_left: number, _right: number) => {};
   const shown = (): Shown => ({ agent: body.classList.contains("agent-open") });
 
-  // The inner edge's handle, and the ghost where a dragged panel will land.
+  const side = (l: Layout): Side => (dock ? sideOf(l.order, "agent") : "left");
+
+  // The inner edge's handle: none in a narrow window, where the agent covers the page.
   const grip = mountGrip(agent, {
-    start: () => (narrow() ? null : { width: agentWidth(layout, view()), side: sideOf(layout.order, "agent") }),
-    max: () => agentMax(view()),
+    start: () => {
+      const v = windowView();
+      return v.width < NARROW ? null : { width: agentWidth(layout, v, dock), side: side(layout) };
+    },
+    max: () => agentMax(windowView(), dock),
     set: (agentWidth) => { layout = { ...layout, agentWidth }; apply(); },
     done: () => save(storage, layout),
   });
-  const ghost = mountGhost();
 
   function apply(l: Layout = layout, s: Shown = shown()) {
-    const v = view(), g = geometry(l, v, s), agentSide = sideOf(l.order, "agent");
+    const v = windowView(),
+      g = geometry(l, v, s),
+      agentSide = side(l);
+    grip.show(agentSide, agentWidth(l, v, dock), agentMax(v, dock));
+    grip.el.hidden = v.width < NARROW;
+    if (!dock) {
+      // Outside a document, its width alone: the page's own rules put it at the left (client/inline/app.css).
+      root.style.setProperty("--agent-w", px(agentWidth(l, v, false)));
+      return g;
+    }
     const vars = layoutVars(l, v, s);
     for (const [k, n] of Object.entries(vars)) root.style.setProperty(k, px(n));
     // The agent's button, while the panel is closed, is over one bottom corner of the document: how far it reaches in.
@@ -343,40 +388,44 @@ export function mountLayout(agent: HTMLElement, agentHead: HTMLElement, corners:
     corners(agentSide == "left" ? fab : 0, agentSide == "right" ? fab : 0);
     body.classList.toggle("agent-right", agentSide == "right");
     body.classList.toggle("layout-narrow", g.narrow);
-    grip.show(agentSide, g.agent.w, agentMax(v));
     return g;
   }
 
   // ---- docking: the agent dragged by its head
-  agentHead.addEventListener("pointerdown", (e) => {
-    if (narrow()) return;
-    const from = layout, s = shown();
-    dragToDock(e, {
-      el: agent,
-      handle: agentHead,
-      ghost,
-      marks: magnets(view()),
-      slot: from.order.indexOf("agent"),
-      preview: (slot) => apply({ ...from, order: insertAt(from.order, "agent", slot) }, s).agent,
-      drop: (slot) => {
-        layout = slot == null ? from : { ...from, order: insertAt(from.order, "agent", slot) };
-        apply();
-        save(storage, layout);
-      },
+  if (dock) {
+    const agentHead = agent.querySelector<HTMLElement>(".agent-head")!,
+      ghost = mountGhost();
+    agent.classList.add("agent-docks");
+    agentHead.addEventListener("pointerdown", (e) => {
+      if (body.classList.contains("layout-narrow")) return;
+      const from = layout, s = shown();
+      dragToDock(e, {
+        el: agent,
+        handle: agentHead,
+        ghost,
+        marks: magnets(windowView()),
+        slot: from.order.indexOf("agent"),
+        preview: (slot) => apply({ ...from, order: insertAt(from.order, "agent", slot) }, s).agent,
+        drop: (slot) => {
+          layout = slot == null ? from : { ...from, order: insertAt(from.order, "agent", slot) };
+          apply();
+          save(storage, layout);
+        },
+      });
     });
-  });
+  }
 
   // Follow everything that moves the panel.
   const refresh = () => { if (!body.classList.contains("layout-dragging")) apply(); };
   new MutationObserver(refresh).observe(body, { attributes: true, attributeFilter: ["class"] });
   addEventListener("resize", refresh);
   apply();
-  return {
-    refresh,
-    get layout() {
-      return layout;
+  return (window.ergaLayout = {
+    corners(tell) {
+      corners = tell;
+      refresh();
     },
-  };
+  });
 }
 
 /** Slides `el` from where it was (`from`) to where it is now. */

@@ -510,4 +510,71 @@ journey("a document's page loads one time, for a reader and in the editor", () =
     expect(r.scales.length, "the frame showed").toBeGreaterThan(0);
     expect([...new Set(r.scales)], "the frame's scale").toEqual([1.5]);
   });
+
+  // The grip was the editor's alone: viewing, the pane's edge took no drag. (And without the rule for a drag in
+  // client/styles/agent.css, the pane, the document and the bars ease 560 ms behind the pointer.)
+  test("viewing, a drag of the agent pane's inner edge resizes it, and the document and the bars move with it on every frame; a reload and the editor keep the width, and the document stays where it is", async () => {
+    await page.evaluate(
+      (doc) => {
+        localStorage.setItem(`erga:agent:v1:${doc}`, "open");
+        localStorage.setItem("erga:layout:v1", JSON.stringify({ order: ["agent", "doc"], agentWidth: 380 }));
+      },
+      await idOf(url)
+    );
+    // (Away from the pencil: the pointer on it starts the editor, out of sight.)
+    await page.mouse.move(WIDTH / 2, 400);
+    await page.goto(url);
+    await expect.poll(() => viewing(page)).toBe(true);
+    await expect.poll(() => page.locator(".agent-resize").count()).toBe(1);
+    // The pane's inner edge, the document's frame and the breadcrumbs' bar, on every frame of a drag by 120px.
+    const x = 16 + 380 + 3;
+    await page.mouse.move(x, 400);
+    await page.mouse.down();
+    await expect.poll(() => page.evaluate(() => document.body.classList.contains("layout-resizing"))).toBe(true);
+    await page.evaluate(() => {
+      const w = window as any;
+      w.__edges = [];
+      (function log() {
+        if (!w.__edges) return;
+        const left = (sel: string, side: "left" | "right" = "left") =>
+          Math.round(document.querySelector(sel)!.getBoundingClientRect()[side]);
+        w.__edges.push([left("#agent .agent-glass", "right"), left("#frame"), left(".erga-crumbs.erga-bar")]);
+        requestAnimationFrame(log);
+      })();
+    });
+    for (let i = 1; i <= 12; i++) {
+      await page.mouse.move(x + i * 10, 400);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(r)));
+    }
+    const edges = await page.evaluate(() => {
+      const w = window as any,
+        e = w.__edges as number[][];
+      w.__edges = null;
+      return e;
+    });
+    await page.mouse.up();
+    expect(new Set(edges.map((e) => e[0])).size, "the frames of the drag show the pane at more than 5 widths").toBeGreaterThan(5);
+    expect(
+      edges.filter(([pane, frame, crumbs]) => frame != pane + 16 || crumbs != pane + 14),
+      "frames where the document is not 16px, or the breadcrumbs' bar not 14px, from the pane's edge"
+    ).toEqual([]);
+    const want = { l: 16 + 500 + 16, r: WIDTH };
+    const kept = () => page.evaluate(() => JSON.parse(localStorage.getItem("erga:layout:v1")!).agentWidth);
+    await expect.poll(kept).toBe(500);
+    // Loaded again: the same width from the first frame.
+    still(
+      await painted(page, want, async () => {
+        await page.reload();
+        await expect.poll(() => viewing(page)).toBe(true);
+      }),
+      want,
+      "viewing, loaded again"
+    );
+    // Into the editor: the pane as wide, with its one grip, and the document where it was.
+    await page.locator(".erga-edit-button").click();
+    await up();
+    expect(await page.evaluate(() => document.getElementById("agent")!.getBoundingClientRect().width), "the pane, editing").toBe(500);
+    expect(await page.locator(".agent-resize").count(), "one grip").toBe(1);
+    expect(await moved(page, want), "the document's frame moved on the way into the editor").toEqual([]);
+  });
 });

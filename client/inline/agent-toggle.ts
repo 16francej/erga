@@ -3,6 +3,7 @@
 // its button, the round one, Esc in the panel and ⌘J open and close it. On a phone, that is kept nowhere. It grows
 // out of its circle and shrinks back into it (client/style.css, .agent).
 
+import { keptWidth } from "../agent/layout";
 import { pageDoc, panelVisit, restorePanel, savePanel, shouldAutoFocusAgent, type Drawn } from "../common/agent-panel";
 
 declare global {
@@ -55,6 +56,9 @@ export default function agentToggle(): void {
     else fab.focus();
   };
   window.ergaAgent = { show, open: () => body.classList.contains("agent-open") };
+  // Outside a document the panel is at the left, as wide as the person made it on any page (a document's page has its
+  // side too, as its body starts: viewer-layout-early.ts). client/agent/layout.ts follows the window from here.
+  if (!doc) document.documentElement.style.setProperty("--agent-w", keptWidth());
   // Its first state, with no motion (a page that opens with it open shows it open).
   body.classList.add("no-motion");
   const kept = restorePanel(doc);

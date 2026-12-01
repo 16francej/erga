@@ -1,15 +1,24 @@
-/* Resizing and docking an agent panel: the editor's and the admin pages'. The grip on the
-   edge that faces the page shows its line on hover and while dragged; a panel dragged by its head is lifted,
-   and the ghost shows the slot it will land in. Where each panel sits is the page's own. */
+/* Resizing and docking the agent's panel, on every page that has it, viewing and editing (client/agent/layout.ts).
+   The grip on the edge that faces the page shows its line on hover and while dragged; on a document's page
+   (.agent-docks) the panel dragged by its head follows the pointer, lifted, the ghost shows the slot it will land in,
+   and the page and the bars slide aside to make room; let go, it eases into the ghost's place.
+   While the edge is dragged nothing eases: the panel, the page and the bars beside it are where the pointer puts them
+   on every frame (a bar with a transition of its own came 560ms behind the panel). */
 .agent-resize { position: absolute; top: 18px; bottom: 18px; right: -9px; width: 12px; cursor: col-resize; touch-action: none; z-index: 1; }
 .agent-resize[data-side="right"] { right: auto; left: -9px; }
 .agent-resize::after { content: ""; position: absolute; top: 0; bottom: 0; left: 5px; width: 2px; border-radius: 1px; background: var(--caret); opacity: 0; transform: scaleY(0.6); transition: opacity 160ms ease, transform 260ms cubic-bezier(0.45, 0, 0.15, 1); }
 .agent-resize:hover::after, body.layout-resizing .agent-resize::after { opacity: 0.7; transform: none; transition-delay: 80ms; }
-body.layout-resizing, body.layout-resizing * { cursor: col-resize !important; user-select: none; }
+body.layout-resizing, body.layout-resizing * { cursor: col-resize !important; user-select: none; transition: none !important; }
+/* (The page's frame is another process: over it, it would take the pointer.) */
+body.layout-resizing #frame, body.layout-dragging #frame { pointer-events: none; }
+body:not(.layout-narrow) .agent-docks .agent-head { cursor: grab; touch-action: none; }
 body.layout-dragging, body.layout-dragging * { cursor: grabbing !important; user-select: none; }
 .layout-dragged { z-index: 40 !important; transition: none !important; }
+.agent.layout-dragged .agent-glass { box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.07), var(--glass-edge), 0 24px 48px rgba(0, 0, 0, 0.2), 0 2px 6px rgba(0, 0, 0, 0.08); transform: scale(0.985); transition: transform 200ms var(--agent-ease) !important; }
 .dock-ghost {
   position: fixed; z-index: 19;
+  top: max(var(--agent-inset), env(safe-area-inset-top));
+  bottom: max(var(--agent-inset), env(safe-area-inset-bottom), calc(var(--kb, 0px) + var(--agent-inset)));
   border: 2px dashed color-mix(in srgb, var(--caret) 55%, transparent); border-radius: 18px; box-sizing: border-box;
   background: color-mix(in srgb, var(--caret) 9%, transparent); pointer-events: none;
   transition: left 320ms cubic-bezier(0.45, 0, 0.15, 1), width 320ms cubic-bezier(0.45, 0, 0.15, 1), opacity 160ms ease;

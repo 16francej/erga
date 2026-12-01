@@ -67,6 +67,9 @@ loads of the LaTeX engine).
 T7's budget of 2 comes from Y3 (3), E4 (4.5) and X1 (5.5) (2026-11-29): T7 took 0.9 s alone (three steps: a new
 spreadsheet in the editor, a reader's load, the page on a plain server) and 1.9 s in a whole run on a busy machine, where
 Y3 took 2.2 s, E4 3.2 s and X1 3.9 s.
+V2's budget is 12 since its step for the agent pane's grip in the viewer (2026-11-30): a drag of its edge with the
+places of the pane, the document and the breadcrumbs' bar on every frame, a load again, and the way into the editor
+(0.75 s alone). The second comes from D1 (11), which took 8.9 s of its 12 in a whole run on a busy machine.
 
 The rules:
 
@@ -95,7 +98,7 @@ The rules:
 | G1 | `e2e/agent/turn.e2e.ts` | The agent's turn is not shown, cannot be undone, or acts without the person's Approve. A sent message shows nothing until the model's first word. An answer's Markdown shows as written, a heading is larger than the text, or an address that is no web page is a link. A document's panel shows another page's thread, or opens or closes because of another page. A connected local agent bridge fails to enable the panel, route prompts and approvals, or sync edits. The panel's menu cannot disconnect a connected agent, or the agent comes back by itself; Connect an agent does not open from the panel, or stays open when the agent connects. | 16 |
 | G2 | `e2e/agent/tools.e2e.ts` | An agent tool edits the wrong file, shows a wrong picture, or works on a document it may not open. | 16 |
 | V1 | `e2e/viewer/reader.e2e.ts` | A reader gets a blank or wrong page, links leave the viewer, or the bars hide the text. Connect an agent copies no prompt, or its token reaches more than the document open. | 9 |
-| V2 | `e2e/viewer/live.e2e.ts` | A reader sees an old page; the page's scripts run twice; a page that loads again shows its start, or loses its view. | 11 |
+| V2 | `e2e/viewer/live.e2e.ts` | A reader sees an old page; the page's scripts run twice; a page that loads again shows its start, or loses its view. Viewing, the agent pane has no grip, or the bars come behind it; its width is not kept. | 12 |
 | T1 | `e2e/templates/templates.e2e.ts` | A template makes a broken document; a new Document is not empty with the caret in its title, or has another look on a plain server; a deck does not step or leaves full screen in a bad state; an image dropped on a deck lands away from the pointer, or covers the text; a presentation does not run on a plain server. | 7.5 |
 | T2 | `e2e/templates/canvas.e2e.ts` | A canvas loses a box, an arrow or a move made by hand or by an agent; a dropped image lands away from the pointer; a reader gets the tools, or cannot move the camera; the canvas does not run on a plain server; the canvas loads Erga's text editor. | 2 |
 | T3 | `e2e/templates/slides.e2e.ts` | A new deck does not open in its editor with boxes to type in; a slide cannot be added; Present does not take the window, or does not come back; the list of slides shows old words; an image dropped on a slide lands away from the pointer; the deck does not get Erga's text editor beside its own. | 1.5 |
@@ -103,7 +106,7 @@ The rules:
 | T5 | `e2e/templates/talk.e2e.ts` | A talk on a canvas does not move its camera to a stop, or leaves it away from one; the strip, a drag or an agent's edit changes the wrong stop, or the source keeps no trace of it; the talk does not get Erga's text editor beside its own. | 4 |
 | T6 | `e2e/templates/latex.e2e.ts` | A LaTeX paper is not typeset; a key in it does not reach its file, a new last block lands after `\end{document}`, or an agent's edit does not show; its PDF does not download; a reader's page has no words; the paper does not run on a plain server; the paper loads Erga's text editor. | 2.5 |
 | T7 | `e2e/templates/spreadsheet.e2e.ts` | A spreadsheet shows a wrong result, saves a result or loses a typed cell, misses an agent's edit, lets a reader edit, does not run on a plain server, or loads Erga's text editor. | 2 |
-| D1 | `e2e/documents/list.e2e.ts` | A person cannot make, find, archive or delete a document, or find and save a scratch one; the list shows old rows. | 12 |
+| D1 | `e2e/documents/list.e2e.ts` | A person cannot make, find, archive or delete a document, or find and save a scratch one; the list shows old rows. | 11 |
 | D2 | `e2e/documents/tree.e2e.ts` | A page or folder cannot be made, renamed, moved or deleted; the tree shows old rows; files dragged onto the tree go nowhere. | 13 |
 | A1 | `e2e/access/sign-in.e2e.ts` | A person cannot sign in, or a person who may not, can. A new server's setup page does not open its rows, or does not take its GitHub app. | 10 |
 | A2 | `e2e/access/share.e2e.ts` | A person without access reads or edits; access taken away stays; a share does not arrive. | 9 |

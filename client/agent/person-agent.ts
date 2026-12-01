@@ -45,6 +45,7 @@ import {
   type PanelPhase,
 } from "../common/agent-panel";
 import { watchViewport } from "../common/viewport";
+import { mountLayout } from "./layout";
 import { mountPicker, type PickerOption } from "./agent-picker";
 import { mountTurn, type TurnFacts } from "./turn-summary";
 import { mountVoice, type VoiceControl } from "./voice";
@@ -64,6 +65,9 @@ const $ = (id: string) => document.getElementById(id)!;
 watchViewport();
 /** The document the page has open, if any: its thread is the panel's, and its document tools' own when the agent names none. */
 const DOC = pageDoc();
+// Where the panel sits and how wide: its inner edge is a grip on every page; on a document's page its head docks it
+// at the other side (layout.ts).
+mountLayout($("agent"), !!DOC);
 /** A path of the agent's API, for this page's thread. */
 const inThread = (path: string) => (DOC ? `${path}${path.includes("?") ? "&" : "?"}doc=${encodeURIComponent(DOC)}` : path);
 /** A request to the agent's API about this page's thread, as whoever this tab is. */

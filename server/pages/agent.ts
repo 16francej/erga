@@ -2,8 +2,9 @@
 // grows into the panel and shrinks back into it (client/style.css, .agent). The same element on every page, the
 // editor's too; client/inline/agent-toggle.ts opens and closes it, and client/agent/person-agent.ts runs it.
 //
-// Its circle and panel are outside `#erga-editor`, and stay as they are when the editor opens or closes: the editor
-// only places it (client/agent/layout.ts). Its conversation is the person's (`/api/agent`, which takes only the app's
+// Its circle and panel are outside `#erga-editor`, and stay as they are when the editor opens or closes. Its own
+// script places it on every page, viewing and editing (client/agent/layout.ts: the grip on its inner edge, and on a
+// document's page its head, which docks it at the other side). Its conversation is the person's (`/api/agent`, which takes only the app's
 // own origin), not the document's: on a document's page it is the person's thread for that document, and a test
 // reads it at `${root}/api/agent/conversation?doc=<id>`, never at the document's `/d/<id>/api/agent`. In the viewer, everyone signed in who may open the document has it. A published site never
 // has it.

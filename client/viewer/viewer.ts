@@ -76,7 +76,8 @@ const docId = document.querySelector<HTMLMetaElement>('meta[name="erga-doc"]')?.
 newDocPicker(document);
 watchViewport();
 addEventListener("resize", () => {
-  if (!document.body.dataset.ergaLayout) window.ergaLayoutEarly?.();
+  // (Until the agent's script has the layout, client/agent/layout.ts; a page without that script, for good.)
+  if (!window.ergaLayout) window.ergaLayoutEarly?.();
 });
 mountViewerBars();
 mountSelect();

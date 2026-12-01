@@ -70,7 +70,9 @@
   .heading { display: flex; align-items: baseline; gap: 12px; }
   .other-list { font-size: 13px; font-weight: 500; color: var(--soft); text-decoration: none; transition: color 120ms ease; }
   .other-list:hover { color: var(--link); }
-  .make { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+  /* (Beside a wide agent pane the heading's row has no room for both: the buttons go under the heading, at the right.) */
+  header { flex-wrap: wrap; }
+  .make { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; margin-left: auto; }
   .make-buttons { display: flex; gap: 8px; }
   /* Find as you type (client/common/find-rows.ts): a row that doesn't match hides, and its pages with it. */
   .find { width: 220px; }

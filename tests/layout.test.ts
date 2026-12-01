@@ -10,7 +10,9 @@ import {
   DEFAULT,
   DOC_MIN,
   INSET,
+  OWN_MIN,
   KEY,
+  agentMax,
   agentWidth,
   geometry,
   insertAt,
@@ -167,6 +169,35 @@ test("kept in storage, and read back", () => {
   const broken = { getItem: () => { throw new Error("denied"); }, setItem: () => { throw new Error("full"); } };
   expect(load(broken)).toEqual(DEFAULT);
   expect(() => save(broken, DEFAULT)).not.toThrow();
+});
+
+test("one width for every page: a drag's width, within its limits, is kept and read back the same viewing, editing and outside a document", () => {
+  const box = new Map<string, string>();
+  const storage = { getItem: (k: string) => box.get(k) ?? null, setItem: (k: string, v: string) => void box.set(k, v) };
+  const small = { width: 1058, safeL: 0, safeR: 0 };
+  // Dragged as far as it goes in a 1058px window: the page keeps DOC_MIN, 360px.
+  const widest = resized(AGENT_DEFAULT, 2000, "left", small);
+  expect(widest).toBe(666);
+  expect(1058 - geometry(L("agent doc", widest), small, open).frameL).toBe(DOC_MIN);
+  expect(resized(widest, -2000, "left", small)).toBe(AGENT_MIN);
+  expect(resized(AGENT_DEFAULT, 2000, "left", { width: 2000, safeL: 0, safeR: 0 })).toBe(AGENT_MAX);
+  // Kept, and read back: the same width after a reload, viewing and editing (one key, one layout), in a wider window too.
+  save(storage, { ...load(storage), agentWidth: widest });
+  expect(agentWidth(load(storage), small)).toBe(666);
+  expect(agentWidth(load(storage), view)).toBe(666);
+  // ... and in a narrower window as much of it as leaves the page 360px; the kept width stays for a wide window.
+  expect(agentWidth(load(storage), { width: 900, safeL: 0, safeR: 0 })).toBe(900 - DOC_MIN - 2 * INSET);
+  expect(load(storage).agentWidth).toBe(666);
+  // Outside a document (Documents, Admin) the same kept width, as far as the page keeps OWN_MIN, 704px: these pages
+  // start at the agent's edge. The agent may always have its default width there.
+  expect(agentWidth(load(storage), { width: 1500, safeL: 0, safeR: 0 }, false)).toBe(666);
+  expect(agentWidth(load(storage), { width: 1300, safeL: 0, safeR: 0 }, false)).toBe(1300 - OWN_MIN - INSET);
+  expect(agentMax({ width: 1100, safeL: 0, safeR: 0 }, false)).toBe(AGENT_DEFAULT);
+  expect(agentMax({ width: 900, safeL: 0, safeR: 0 }, false)).toBe(AGENT_DEFAULT);
+  expect(agentMax({ width: 2000, safeL: 0, safeR: 0 }, false)).toBe(AGENT_MAX);
+  expect(agentWidth(L("agent doc", 300), { width: 900, safeL: 0, safeR: 0 }, false)).toBe(AGENT_MIN);
+  // ... and what it shows narrower there stays kept as it was, for a document's page.
+  expect(load(storage).agentWidth).toBe(666);
 });
 
 test("the editor's early layout puts on what mountLayout will (the document doesn't move once main.ts runs)", async () => {
