@@ -364,17 +364,33 @@ journey("versions in the editor's settings", () => {
     expect(await front(s)).toContain("Draft E");
   });
 
-  test("Publish with an edit that no version has yet publishes the document as it is, at once", async () => {
+  // Was a bug (a release run on GitHub): the settings read the document again as a publish began, and the answer, which
+  // was from before it, said "Published" while the publish still ran: the site was the one before.
+  test("Publish with an edit that no version has yet publishes the document as it is, at once; a read of the document that answers while the publish runs changes nothing", async ({
+    tab,
+  }) => {
+    // A read that the tab asks before the publish (another publish, by the tool, tells it to), and that waits.
+    const reads = await hold(tab.page, { url: /\/api\/tools\/ls\b/ });
+    expect((await runTool(s.root, "publish_document", { document: id })).error).toBeUndefined();
+    await until(async () => (await reads.waiting()) > 0, 5_000, "the settings read the document again");
+    const before = (await runTool(s.root, "ls", { document: id })).result;
     await typeDraft("F");
     await st.open();
     await st.watchStatus();
+    // The publish begins, and waits too: the read's answer comes first, with what held before.
+    const publishes = await hold(tab.page, { url: /\/api\/tools\/publish_document\b/ });
     await st.clickOn("#ds-publish");
+    await until(async () => (await publishes.waiting()) > 0, 5_000, "the publish is asked");
+    while (await reads.waiting()) await reads.answer(200, { ok: true, result: before });
+    await reads.end();
+    await publishes.end();
     await until(
       async () => (await st.seen()).length >= 2 && (await st.text("#ds-status")).startsWith("Published "),
       5_000,
       "the publish is done",
       st.seen
     );
+    expect(await st.publishedWhenDone(), `no "Published" while the publish ran: ${(await st.seen()).join(", ")}`).toBe(true);
     expect(await front(s)).toContain("Draft F");
   });
 

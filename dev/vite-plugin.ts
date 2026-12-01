@@ -560,7 +560,8 @@ function watchEditor(log: (line: string) => void, built: () => void): () => void
  * (net::ERR_INVALID_HTTP_RESPONSE, for a file or a socket's handshake).
  */
 function alsoOnV6(http: import("node:http").Server, port: number) {
-  const six = createServer((socket) => http.emit("connection", socket));
+  // (Its sockets as the server's own: http.Server sets both.)
+  const six = createServer({ allowHalfOpen: true, noDelay: true }, (socket) => http.emit("connection", socket));
   six.on("error", (e: NodeJS.ErrnoException) => {
     // A machine with no ::1: its browsers don't try it. Taken: a browser would ask the other program.
     if (e.code != "EADDRINUSE") return;

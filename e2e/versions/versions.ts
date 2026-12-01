@@ -192,6 +192,12 @@ export function settings(p: Page) {
         new MutationObserver(note).observe(el, { childList: true, subtree: true, characterData: true });
       }),
     seen: () => p.evaluate(() => ((window as any).__seen as string[]) ?? []),
+    /** No status line said "Published" while a publish ran (the button locked). */
+    publishedWhenDone: () =>
+      p.evaluate(() => {
+        const w = window as any;
+        return w.__seen.every((t: string, i: number) => !t.startsWith("Published") || !w.__locked[i]);
+      }),
     lockedWhilePublishing: () =>
       p.evaluate(() => {
         const w = window as any;

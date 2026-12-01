@@ -314,6 +314,9 @@ export function publishingSection(host: PublishingHost): PublishingSection {
 
   return {
     set(next) {
+      // Not while a change of this tab's own runs: its answer says what holds. (Was a bug: a read that was asked before
+      // a publish, or as it began, answered with the state before it, and the line said "Published" while it ran.)
+      if (pubBusy) return;
       pub = next;
       renderPub();
     },
