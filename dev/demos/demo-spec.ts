@@ -1,6 +1,6 @@
 // Declarative specification and pure lifecycle state machine for verified
 // architecture demos. Human and agent authors choose zoom level, layout, and
-// story; the verification harness (dev/verify-demo.ts) checks every structural
+// story; the verification harness (dev/demos/verify-demo.ts) checks every structural
 // binding, auth gate outcome, wire frame, state transition, lifecycle
 // precondition, and execution trace against Erga's real codebase.
 

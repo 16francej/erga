@@ -1,8 +1,8 @@
 // Permanent verified architecture specification for Erga's unified Auth Gate +
 // Chat-Native ACP Agent Bridge demo. Guarded on every commit by tests/demos.test.ts
-// and `bun run verify-demo demos/chat-native-bridge.spec.ts`.
+// and `bun run verify-demo dev/demos/chat-native-bridge.spec.ts`.
 
-import { defineDemo } from "../shared/demo-spec.ts";
+import { defineDemo } from "./demo-spec.ts";
 
 export default defineDemo({
   id: "chat-native-bridge",

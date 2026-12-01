@@ -3,7 +3,7 @@
 // pattern as cloudflare/timing.ts so production code pays zero overhead.
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { DemoScene, ElidedEvent, HopStep, ParallelStep, StateStep } from "../shared/demo-spec.ts";
+import type { DemoScene, ElidedEvent, HopStep, ParallelStep, StateStep } from "./demo-spec.ts";
 
 export interface TraceEvent {
   readonly seq: number;

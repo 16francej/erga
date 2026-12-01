@@ -2,7 +2,7 @@
 //
 // Compares shared Erga chrome rendered inside a demo page (breadcrumbs, quick-bar,
 // agent-pane, style-bar, account-menu, connect-dialog, pages-tree) against Erga's
-// REAL unmodified stylesheets and markup (`dev/ui-ref.ts`) rendered in the same
+// REAL unmodified stylesheets and markup (`dev/demos/ui-ref.ts`) rendered in the same
 // Chromium browser at the exact matching container width and color scheme.
 //
 // Three checks:
@@ -14,14 +14,14 @@
 
 import { resolve } from "node:path";
 import type { Browser, ElementHandle, Page } from "playwright-core";
-import type { DemoStatus, VerificationIssue } from "../shared/demo-spec.ts";
+import type { DemoStatus, VerificationIssue } from "./demo-spec.ts";
 import { computeUiSourceHash } from "./build-demo-ui.ts";
 import { decodePng, diffRgba } from "./png-diff.ts";
 import { buildLiveReferenceDoc, startUiRefServer, type ComponentKind, type DemoScanComponent, type RefServer } from "./ui-ref.ts";
 
 export { startUiRefServer, type RefServer };
 
-const ROOT = resolve(import.meta.dir, "..");
+const ROOT = resolve(import.meta.dir, "../..");
 export const GEOM_TOL_PX = 0.75;
 export const PIXEL_DIFF_LIMIT = 0.005;
 export const CHANNEL_TOL = 4;

@@ -13,10 +13,10 @@
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { MARK, WORDMARK } from "../assets/logo/logo.ts";
-import { ICONS as TREE_ICONS, STYLE as TREE_STYLE } from "../client/pages/pages-tree-style.ts";
+import { MARK, WORDMARK } from "../../assets/logo/logo.ts";
+import { ICONS as TREE_ICONS, STYLE as TREE_STYLE } from "../../client/pages/pages-tree-style.ts";
 
-const ROOT = resolve(import.meta.dir, "..");
+const ROOT = resolve(import.meta.dir, "../..");
 export const DEMO_UI_OUT_DIR = join(ROOT, ".build", "demo-ui");
 
 /** Live Erga UI source files whose contents define the demo UI kit hash. */

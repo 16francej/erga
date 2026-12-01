@@ -1,10 +1,10 @@
 #!/usr/bin/env bun
 // Deterministic architecture & UI fidelity demo verifier CLI (Layers 1-6):
 //
-//   bun run verify-demo demos/chat-native-bridge.spec.ts
-//   bun run verify-demo demos/chat-native-bridge.spec.ts --html path/to/index.html
+//   bun run verify-demo dev/demos/chat-native-bridge.spec.ts
+//   bun run verify-demo dev/demos/chat-native-bridge.spec.ts --html path/to/index.html
 //   bun run verify-demo --html path/to/index.html [--status proposal|verified]
-//   bun run verify-demo demos/chat-native-bridge.spec.ts --no-trace --no-ui --json
+//   bun run verify-demo dev/demos/chat-native-bridge.spec.ts --no-trace --no-ui --json
 //
 // Runs L1 Static Grounding, L2 Executable Oracles (gate(), bridge-schema.ts, *Step()),
 // L3 Lifecycle Typestate across all toggle combos, L4 Real Execution Traces,
@@ -15,7 +15,7 @@
 import { existsSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { chromium, type Browser } from "playwright-core";
-import { encodeLedger, type DemoSpec, type DemoStatus, type VerificationIssue, type VerificationLedger } from "../shared/demo-spec.ts";
+import { encodeLedger, type DemoSpec, type DemoStatus, type VerificationIssue, type VerificationLedger } from "./demo-spec.ts";
 import { auditDemoUiFidelity, startUiRefServer } from "./ui-oracle.ts";
 
 const MIME: Record<string, string> = {

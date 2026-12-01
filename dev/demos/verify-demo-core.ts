@@ -9,10 +9,10 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import * as Context from "effect/Context";
 import { HttpApi } from "effect/http-api";
-import { bridgeStep, EMPTY_BRIDGES, type BridgeEvent, type BridgeState } from "../agents/person/bridge.ts";
-import { updateStep, type UpdateEvent, type UpdateState } from "../bridge/core/updater.ts";
-import { blockedStep, threadEventStep, type BlockedEvent, type BlockedState } from "../client/common/agent-panel.ts";
-import { ACTIONS as DOCUMENT_ACTIONS, Api, Audited } from "../document/api/api.ts";
+import { bridgeStep, EMPTY_BRIDGES, type BridgeEvent, type BridgeState } from "../../agents/person/bridge.ts";
+import { updateStep, type UpdateEvent, type UpdateState } from "../../bridge/core/updater.ts";
+import { blockedStep, threadEventStep, type BlockedEvent, type BlockedState } from "../../client/common/agent-panel.ts";
+import { ACTIONS as DOCUMENT_ACTIONS, Api, Audited } from "../../document/api/api.ts";
 import {
   ACCESS_OPEN,
   CALLBACK,
@@ -33,10 +33,10 @@ import {
   type Config as GateConfig,
   type Port as GatePort,
   type Req as GateReq,
-} from "../gate/core.ts";
-import { GRANT_DAYS } from "../server/identity/grants.ts";
-import { OPERATIONS } from "../server/operations/index.ts";
-import { parseFromBridge, parseToBridge } from "../shared/bridge-schema.ts";
+} from "../../gate/core.ts";
+import { GRANT_DAYS } from "../../server/identity/grants.ts";
+import { OPERATIONS } from "../../server/operations/index.ts";
+import { parseFromBridge, parseToBridge } from "../../shared/bridge-schema.ts";
 import {
   expandMatrix,
   initialLifecycle,
@@ -51,12 +51,12 @@ import {
   type StateStep,
   type VerificationIssue,
   type VerificationLedger,
-} from "../shared/demo-spec.ts";
-import { pathPattern, type Action } from "../shared/routes.ts";
+} from "./demo-spec.ts";
+import { pathPattern, type Action } from "../../shared/routes.ts";
 import { checkTraceConformance } from "./trace.ts";
 import { captureErgaTrace } from "./trace-scenarios.ts";
 
-const ROOT = resolve(import.meta.dir, "..");
+const ROOT = resolve(import.meta.dir, "../..");
 
 const ROUTE_FILES = [
   "server/app.ts",

@@ -1,12 +1,12 @@
 // Live unmodified Erga HTML/CSS reference renderer for Layer 6 UI fidelity checks.
 // Serves Erga's real Inter woff2 fonts locally and builds canonical HTML using Erga's
-// raw unmodified stylesheets so `dev/ui-oracle.ts` compares demos directly against live Erga.
+// raw unmodified stylesheets so `dev/demos/ui-oracle.ts` compares demos directly against live Erga.
 
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { extractComponentStyles, extractErgaIcons } from "./build-demo-ui.ts";
 
-const ROOT = resolve(import.meta.dir, "..");
+const ROOT = resolve(import.meta.dir, "../..");
 
 export type ComponentKind = "breadcrumbs" | "quick-bar" | "agent-pane" | "style-bar" | "account-menu" | "connect-dialog" | "pages-tree";
 

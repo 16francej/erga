@@ -19,8 +19,8 @@
     "test:browsers": "bunx @e2e-dev/web install chromium",
     "bench": "bun e2e/bench/run.ts",
     "look": "bun e2e/look.ts",
-    "build:demo-ui": "bun dev/build-demo-ui.ts",
-    "verify-demo": "bun dev/verify-demo.ts"
+    "build:demo-ui": "bun dev/demos/build-demo-ui.ts",
+    "verify-demo": "bun dev/demos/verify-demo.ts"
   },
   "dependencies": {
     "@codemirror/state": "6.7.6",

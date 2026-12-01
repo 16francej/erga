@@ -1,5 +1,5 @@
-// Repo rule & unit tests for verified architecture demos (demos/*.spec.ts):
-// 1. Every permanent architecture spec in demos/ passes Layers 1-4 (static
+// Repo rule & unit tests for verified architecture demos (dev/demos/*.spec.ts):
+// 1. Every permanent architecture spec in dev/demos/ passes Layers 1-4 (static
 //    grounding, live gate() + schema + *Step() oracles, lifecycle typestate,
 //    and real execution trace conformance).
 // 2. Negative tests prove the harness catches every bug class audited in
@@ -13,17 +13,17 @@ import { readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { deflateSync } from "node:zlib";
 import { MARK, WORDMARK } from "../assets/logo/logo.ts";
-import chatNativeBridge from "../demos/chat-native-bridge.spec.ts";
-import { adaptErgaCssForViewport, buildAdaptedViewportCss, computeUiSourceHash, generateDemoUiScript } from "../dev/build-demo-ui.ts";
-import { decodePng, diffRgba } from "../dev/png-diff.ts";
-import { evaluateComponentParity, evaluateKitAndPlanned } from "../dev/ui-oracle.ts";
-import { buildLiveReferenceDoc, type DemoScanComponent } from "../dev/ui-ref.ts";
-import { verifyDemoSpec } from "../dev/verify-demo-core.ts";
-import { defineDemo, type DemoSpec } from "../shared/demo-spec.ts";
+import chatNativeBridge from "../dev/demos/chat-native-bridge.spec.ts";
+import { adaptErgaCssForViewport, buildAdaptedViewportCss, computeUiSourceHash, generateDemoUiScript } from "../dev/demos/build-demo-ui.ts";
+import { decodePng, diffRgba } from "../dev/demos/png-diff.ts";
+import { evaluateComponentParity, evaluateKitAndPlanned } from "../dev/demos/ui-oracle.ts";
+import { buildLiveReferenceDoc, type DemoScanComponent } from "../dev/demos/ui-ref.ts";
+import { verifyDemoSpec } from "../dev/demos/verify-demo-core.ts";
+import { defineDemo, type DemoSpec } from "../dev/demos/demo-spec.ts";
 
-const DEMOS_DIR = resolve(import.meta.dir, "../demos");
+const DEMOS_DIR = resolve(import.meta.dir, "../dev/demos");
 
-test("every permanent architecture demo spec in demos/ passes all 4 verification layers", async () => {
+test("every permanent architecture demo spec in dev/demos/ passes all 4 verification layers", async () => {
   const specFiles = readdirSync(DEMOS_DIR).filter((f) => f.endsWith(".spec.ts"));
   expect(specFiles.length).toBeGreaterThan(0);
 
