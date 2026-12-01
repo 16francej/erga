@@ -114,6 +114,31 @@ test("the event log is cut at its size: the log so far becomes bridge.log.1, and
 
 // ---------------------------------------------------------------- 1. Bridge state machine & per-session thread isolation
 
+// Was a flake of e2e/agent/turn.e2e.ts (the pane's log was empty for a moment): a bridge that comes back says hello
+// with no document, and binds its documents after. Between the two, each of its documents was on a new, empty thread.
+test("a bridge that comes back with no document in its hello keeps each document's thread", () => {
+  const hello = {
+    id: "agy-local",
+    agent: "antigravity",
+    label: "Antigravity",
+    version: "v",
+    grantId: "g1",
+    onlyDoc: null,
+    sessionId: null,
+    cwd: null,
+  };
+  let st = bridgeStep(EMPTY_BRIDGES, { on: "connect", fallbackThreadId: "conn-1", bridge: { ...hello, connectedAt: 1 } }).state;
+  st = bridgeStep(st, { on: "bind", id: "agy-local", doc: "doc1", sessionId: "conv-1", fallbackThreadId: "fb-1" }).state;
+  st = bridgeStep(st, { on: "disconnect", id: "agy-local", now: 2 }).state;
+  expect(selectedThreadKey(st, "doc1")).toBe("local:agy-local:conv-1");
+  st = bridgeStep(st, { on: "connect", fallbackThreadId: "conn-2", reconnect: true, bridge: { ...hello, connectedAt: 3 } }).state;
+  expect(disconnectedBridge(st, "doc1")).toBeNull();
+  expect(threadKeyFor(activeBridge(st, "doc1"), "doc1")).toBe("local:agy-local:conv-1");
+  // Its bind names the same session: the same thread.
+  st = bridgeStep(st, { on: "bind", id: "agy-local", doc: "doc1", sessionId: "conv-1", fallbackThreadId: "fb-2", reconnect: true }).state;
+  expect(threadKeyFor(activeBridge(st, "doc1"), "doc1")).toBe("local:agy-local:conv-1");
+});
+
 test("bridgeStep isolates per-session and per-doc threads, handles embedded fallback, and preserves threadId on reconnect", () => {
   const embedded = [{ id: "sonnet", label: "Claude Sonnet", key: "server" as const }];
   let st = EMPTY_BRIDGES;

@@ -29,8 +29,8 @@
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { watch, type FSWatcher } from "node:fs";
-import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { readFileSync, watch, type FSWatcher } from "node:fs";
+import { mkdir, readdir, readFile, realpath, rm, stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { homedir } from "node:os";
@@ -42,6 +42,7 @@ import { mockGithub } from "./github-mock.ts";
 import type { FromDisk, ToDisk } from "../document/store/disk.ts";
 import { liveReload, type LiveReload } from "./reload.ts";
 import { delayRooms, latencyOf } from "./latency.ts";
+import { writeAtomic } from "./write-atomic.ts";
 import { sleep } from "../shared/time.ts";
 import { localBrowser, stopLocalBrowser } from "./browser.ts";
 import { ROOT } from "../deploy/root.ts";
@@ -421,21 +422,28 @@ class Mirror {
       return { b64: bytes ? bytes.toString("base64") : null };
     }
     // A change on disk that the document hasn't heard of yet (the watcher's moment, longer on a busy machine) is never
-    // written over: the document hears of it first, merges it in, and writes again.
-    const known = this.disk.get(rel),
-      there = known == null ? null : await readFile(full).catch(() => null);
-    if (there && digest(there) != known) {
-      this.changed.add(rel);
-      this.timer ??= setTimeout(() => {
-        this.timer = undefined;
-        this.take().catch(() => {});
-      }, 0);
-      return { error: `${rel} changed on disk: the document reads it first` };
-    }
+    // written over: the document hears of it first, merges it in, and writes again. (The look is writeAtomic's last
+    // step before the file is in place: nothing comes between the two.)
+    const known = this.disk.get(rel);
     const bytes = m.b64 != null ? Buffer.from(m.b64, "base64") : new TextEncoder().encode(m.text ?? "");
-    this.disk.set(rel, digest(bytes));
-    await writeAtomic(full, bytes);
-    return {};
+    const asKnown = () => {
+      let there: Buffer | null = null;
+      try {
+        if (known != null) there = readFileSync(full);
+      } catch {
+        // Gone: nothing to write over.
+      }
+      if (there && digest(there) != known) return false;
+      this.disk.set(rel, digest(bytes));
+      return true;
+    };
+    if (await writeAtomic(full, bytes, asKnown)) return {};
+    this.changed.add(rel);
+    this.timer ??= setTimeout(() => {
+      this.timer = undefined;
+      this.take().catch(() => {});
+    }, 0);
+    return { error: `${rel} changed on disk: the document reads it first` };
   }
 
   /** Changes on disk, from anything (an editor, git): the document hears of each once it's settled for a moment. */
@@ -633,13 +641,4 @@ async function listDirs(root: string, rel = ""): Promise<string[]> {
     out.push(path, ...(await listDirs(root, path)));
   }
   return out;
-}
-
-let writes = 0;
-/** Writes a file whole or not at all (a temporary dotfile renamed over it), making its folder if need be. */
-async function writeAtomic(file: string, data: string | Uint8Array): Promise<void> {
-  await mkdir(dirname(file), { recursive: true });
-  const tmp = join(dirname(file), `.${basename(file)}.erga-${process.pid}-${++writes}.tmp`);
-  await writeFile(tmp, data);
-  await rename(tmp, file);
 }

@@ -260,6 +260,9 @@ export function bridgeStep(state: BridgeState, ev: BridgeEvent): BridgeStepResul
         return { state: { bridges, picks, disconnected, dismissed }, notify: docs, ok: true };
       }
       for (const [k, d] of Object.entries(disconnected)) {
+        // Back by itself, with no document in its hello: each document that it left keeps its thread (its bind may
+        // name it after). Was a bug: until the bind, the document's pane was on a new thread, with an empty log.
+        if (ev.reconnect && d.id == bridge.id && k && k != "*") docThreads[k] ??= d.threadId;
         if (d.id == bridge.id || !ev.reconnect) delete disconnected[k];
       }
       if (!ev.reconnect) {

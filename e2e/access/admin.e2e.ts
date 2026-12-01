@@ -572,6 +572,9 @@ journey("an admin on the admin pages", () => {
     await page.evaluate(() => void ((window as unknown as { stayed: boolean }).stayed = true));
     expect(await text(`.row[data-sha="${sha(2)}"] .dep.live`)).toContain("live");
     // The head's Deploy asks first; its answer goes to the deployer, which has no address: the page says that it waits.
+    // (The press comes after the page's script is up: the row says GitHub's answer again. Before that, Deploy does
+    // nothing. The script came some 5 ms before the press: on a busy machine the press was first, 4 gate runs in a day.)
+    await soon(() => text(`.row[data-sha="${sha(4)}"] .deps`)).toBe("release running 3m");
     await clickOn(page, `.row[data-sha="${sha(3)}"] [data-deploy]`);
     await soon(() => text(".confirm:popover-open")).toContain("Deploy 3333333 Change 3 to");
     await clickOn(page, ".confirm [data-go]");
