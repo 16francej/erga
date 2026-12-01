@@ -64,10 +64,10 @@ test("a machine's deploy puts a large shared file in the bucket one time; a file
   expect(await up([FILE])).toMatchObject({ _tag: "Success", success: "1 large shared file in the bucket erga-files (0 new)" });
   expect(calls).toEqual([`GET ${at} (first byte)`]);
   // A file that the bucket lacks, in a deploy that has no bytes of it: refused, in words for a person.
-  const other = { ...FILE, sha256: "6".repeat(64), source: "templates/shared/latex/engine.wasm" };
+  const other = { ...FILE, sha256: "6".repeat(64), source: "templates/shared/typst/renderer.wasm" };
   const refused = await up([other]);
   expect(refused._tag == "Failure" && refused.failure.message).toMatch(
-    /templates\/shared\/latex\/engine\.wasm \(28\.4 MB\).*no bytes of it.*bun erga deploy/
+    /templates\/shared\/typst\/renderer\.wasm \(28\.4 MB\).*no bytes of it.*bun erga deploy/
   );
 });
 

@@ -360,7 +360,7 @@ editor and also wants Erga's text editor in its text (a deck's boxes) says
 `register({ text: true })`. A page that registers nothing has the text
 editor. For a part of a page, use `data-erga-noedit` (rule 4).
 
-A page whose source is a text file beside it (a Typst or LaTeX paper's
+A page whose source is a text file beside it (a Typst paper's
 `main.typ`, a table's `data.csv`) edits that file key by key:
 `ergaEditor.file(path)` answers a Promise of `{ text, replace(from, to,
 insert), subscribe(listener) }`, or `null` outside the editor. Each

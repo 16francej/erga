@@ -864,7 +864,7 @@ async function mount(host) {
     }
     if (mode() != "line") return;
     if (t.closest(".tail")) {
-      // (A new last block goes where the engine says that the text ends: before LaTeX's \end{document}.)
+      // (A new last block goes where the engine says that the text ends.)
       const stop = engine?.end?.(st.src) ?? st.src.length,
         end = st.src.slice(0, stop).replace(/\s+$/, "").length,
         rest = st.src.slice(stop);

@@ -92,7 +92,6 @@ test("the New menu's templates are the folders of templates/ that say what they 
     ["project", "project"],
     ["spreadsheet", "spreadsheet"],
     ["typst", "typst"],
-    ["latex", "latex"],
   ]);
   expect(TEMPLATES).toEqual(templates());
 });

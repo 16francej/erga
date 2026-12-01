@@ -62,8 +62,6 @@ then one turn of the agent (0.5 s). A3's budget is 9 since its step for `bun erg
 loads the approval page three times (0.5 s).
 T4's budget of 2.5 comes from G2, which is 18.5 since the Typst template (2026-11-29): G2 took 13.8 s in a whole
 run on a busy machine, and T4 took 1.7 s alone and 2.7 s in that run (three loads of the Typst engine).
-T6's budget of 2.5 comes from G2 too, which is 16 since the LaTeX template (2026-11-29): T6 took 1.7 s alone (three
-loads of the LaTeX engine).
 T7's budget of 2 comes from Y3 (3), E4 (4.5) and X1 (5.5) (2026-11-29): T7 took 0.9 s alone (three steps: a new
 spreadsheet in the editor, a reader's load, the page on a plain server) and 1.9 s in a whole run on a busy machine, where
 Y3 took 2.2 s, E4 3.2 s and X1 3.9 s.
@@ -104,7 +102,6 @@ The rules:
 | T3 | `e2e/templates/slides.e2e.ts` | A new deck does not open in its editor with boxes to type in; a slide cannot be added; Present does not take the window, or does not come back; the list of slides shows old words; an image dropped on a slide lands away from the pointer; the deck does not get Erga's text editor beside its own. | 1.5 |
 | T4 | `e2e/templates/typst.e2e.ts` | A Typst paper is not typeset; a key in it does not reach its file, or an agent's edit does not show; its PDF does not download; a reader gets the pencil; the paper does not run on a plain server; the paper loads Erga's text editor. | 2.5 |
 | T5 | `e2e/templates/talk.e2e.ts` | A talk on a canvas does not move its camera to a stop, or leaves it away from one; the strip, a drag or an agent's edit changes the wrong stop, or the source keeps no trace of it; the talk does not get Erga's text editor beside its own. | 4 |
-| T6 | `e2e/templates/latex.e2e.ts` | A LaTeX paper is not typeset; a key in it does not reach its file, a new last block lands after `\end{document}`, or an agent's edit does not show; its PDF does not download; a reader's page has no words; the paper does not run on a plain server; the paper loads Erga's text editor. | 2.5 |
 | T7 | `e2e/templates/spreadsheet.e2e.ts` | A spreadsheet shows a wrong result, saves a result or loses a typed cell, misses an agent's edit, lets a reader edit, does not run on a plain server, or loads Erga's text editor. | 2 |
 | D1 | `e2e/documents/list.e2e.ts` | A person cannot make, find, archive or delete a document, or find and save a scratch one; the list shows old rows. | 11 |
 | D2 | `e2e/documents/tree.e2e.ts` | A page or folder cannot be made, renamed, moved or deleted; the tree shows old rows; files dragged onto the tree go nowhere. | 13 |
