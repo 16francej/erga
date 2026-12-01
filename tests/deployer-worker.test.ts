@@ -14,7 +14,8 @@ import { readControl } from "../deploy/deployer/control";
 import { type D1, statementsOf } from "../deploy/deployer/d1-binding";
 import { readJobs, readLog, type Sql, writeSpec } from "../deploy/deployer/instance";
 import { decodeSpec, type Spec } from "../deploy/deployer/spec";
-import { CALLS, deployer, HEALTH_MS, LOCK_MS, type State, specOf } from "../deploy/deployer/worker";
+import { HEALTH_EACH_MS, startWait, stepWait, type Health } from "../deploy/deployer/health-wait";
+import { CALLS, deployer, HEALTH_MS, LOCK_MS, PROPAGATE_MS, type State, specOf } from "../deploy/deployer/worker";
 import { deployerModule } from "../deploy/pipeline/deployer";
 import { FLEET_ACCOUNT } from "../dev/mock-cloudflare";
 import { seal } from "../deploy/deployer/token";
@@ -31,7 +32,7 @@ const files = readdirSync(MIGRATIONS)
 const AT = `main on github.com/example/erga is at ${short(SHA2)}`;
 
 /** The Workers runtime, with databases that the tests take one by one. */
-const NAMES = Array.from({ length: 24 }, (_, i) => `DB${i}`);
+const NAMES = Array.from({ length: 32 }, (_, i) => `DB${i}`);
 let runtime: Miniflare;
 let next = 0;
 
@@ -193,7 +194,7 @@ describe("a run of the deployer", () => {
     state.stale = 1;
     await asks(sql, `deploy ${SHA2}`);
     expect(await once()).toMatch(
-      /The deploy that ada asked for failed: Release 222222222222 is deployed to erga-next, but it is not healthy after 30 seconds: documents: a document didn't open\. It is rolled back to [0-9a-f-]{36}, which ran before\./
+      /The deploy that ada asked for failed: Release 222222222222 is deployed to erga-next, but it is not healthy after 35 seconds: documents: a document didn't open\. It is rolled back to [0-9a-f-]{36}, which ran before\./
     );
     expect(runs()).toBe(short(SHA2));
     mock.state.unhealthy = [];
@@ -210,6 +211,72 @@ describe("a run of the deployer", () => {
     expect(await once()).toContain("The deploy that ada asked for is done.");
     expect(state.now - from).toBe(25_000);
     expect(runs()).toBe(short(SHA2));
+  }, 30_000);
+
+  test("slow edge propagation: when the old release keeps answering for 100 s, the deployer waits and passes without rolling back", async () => {
+    const { sql, state, once, runs } = await instance();
+    state.staleMs = 100_000;
+    const from = state.now;
+    const line = await once();
+    expect(line).toMatch(new RegExp(`^${AT}\\. Its deploy is done\\. \\((\\d+) calls\\)$`));
+    expect(Number(/\((\d+) calls\)/.exec(line)![1])).toBeLessThan(CALLS);
+    expect(runs()).toBe(short(SHA2));
+    expect(state.now - from).toBeGreaterThanOrEqual(105_000);
+    const [job] = await run(readJobs(sql));
+    expect(job.state).toEqual({ at: "done" });
+  }, 30_000);
+
+  test("slow propagation of an unhealthy release still rolls back 30 s after the bad release answers, and is not retried", async () => {
+    const { mock, sql, state, once, runs } = await instance();
+    state.staleMs = 45_000;
+    mock.state.unhealthy = [short(SHA2)];
+    const from = state.now;
+    const line = await once();
+    expect(line).toMatch(
+      /Its deploy failed: Release 222222222222 is deployed to erga-next, but it is not healthy after 85 seconds: documents: a document didn't open\. It is rolled back to [0-9a-f-]{36}, which ran before\./
+    );
+    expect(line).not.toContain("It will try once more.");
+    expect(state.now - from).toBe(85_000);
+    expect(runs()).toBe(short(SHA1));
+    expect(await once()).toBe(`${AT}. Its deploy failed: the deployer waits for a new commit, or for an admin's ask. (1 calls)`);
+    expect(await run(readJobs(sql))).toHaveLength(1);
+  }, 30_000);
+
+  test("propagation timeout past PROPAGATE_MS rolls back and retries auto-deploy once, then passes or stops", async () => {
+    // Recovery on the automatic second try.
+    const recovers = await instance();
+    recovers.state.staleMs = PROPAGATE_MS + 60_000;
+    const first = await recovers.once();
+    expect(first).toMatch(
+      /not healthy after 180 seconds: release 111111111111 answers, not 222222222222\. It is rolled back to [0-9a-f-]{36}, which ran before\. It will try once more\./
+    );
+    expect(Number(/\((\d+) calls\)/.exec(first)![1])).toBeLessThan(CALLS);
+    expect(recovers.runs()).toBe(short(SHA1));
+    recovers.state.staleMs = 45_000;
+    expect(await recovers.once()).toContain("Its deploy is done.");
+    expect(recovers.runs()).toBe(short(SHA2));
+    expect((await run(readJobs(recovers.sql))).map((j) => j.state.at)).toEqual(["done", "failed"]);
+
+    // Still stuck on the second try: rolls back and waits for a new commit or an admin's ask.
+    const stuck = await instance();
+    stuck.state.staleMs = PROPAGATE_MS + 60_000;
+    expect(await stuck.once()).toContain("It will try once more.");
+    const second = await stuck.once();
+    expect(second).toContain("not healthy after 180 seconds: release 111111111111 answers, not 222222222222.");
+    expect(second).not.toContain("It will try once more.");
+    expect(stuck.runs()).toBe(short(SHA1));
+    expect(await stuck.once()).toBe(`${AT}. Its deploy failed: the deployer waits for a new commit, or for an admin's ask. (1 calls)`);
+    expect(await run(readJobs(stuck.sql))).toHaveLength(2);
+  }, 30_000);
+
+  test("a rollback also waits through slow edge propagation before declaring the rollback failed", async () => {
+    const { sql, state, once, runs } = await instance();
+    expect(await once()).toContain("Its deploy is done.");
+    expect(runs()).toBe(short(SHA2));
+    state.staleMs = 60_000;
+    await asks(sql, "rollback");
+    expect(await once()).toContain("The rollback that ada asked for is done.");
+    expect(runs()).toBe(short(SHA1));
   }, 30_000);
 
   test("a release that fails as it starts gives no report: it goes back too. Behind Cloudflare Access, the instance's Worker answers", async () => {
@@ -536,6 +603,63 @@ describe("the deployer's size", () => {
     expect(source.length).toBeLessThan(720);
     // Cloudflare's free plan stops a run at 50 calls.
     expect(CALLS).toBeLessThan(50);
+    // The lock outlives a worst-case wait (propagation + unhealthy) so a second tick never rolls back a running deploy.
+    expect(LOCK_MS).toBeGreaterThan(PROPAGATE_MS + HEALTH_MS);
+  });
+});
+
+describe("the health wait state machine", () => {
+  const ok: Health = { at: "ok", why: "db ok" };
+  const stale: Health = { at: "stale", why: "old answers" };
+  const bad: Health = { at: "bad", why: "documents: failed" };
+  const feed = (answers: (Health | { h: Health; more: boolean })[]) => {
+    let s = startWait();
+    const times: number[] = [];
+    for (const item of answers) {
+      if (s.at != "wait") break;
+      const h = "h" in item ? item.h : item;
+      const more = "h" in item ? item.more : true;
+      times.push(s.waited + s.sleep);
+      s = stepWait(s, h, more);
+    }
+    return { state: s, times };
+  };
+
+  test("backs off while stale up to PROPAGATE_MS in 10 polls, confirms an answer at 180 s, and handles flaps and call limits", () => {
+    // Happy path: two healthy answers at 5 s and 10 s.
+    expect(feed([ok, ok])).toEqual({ state: { at: "done", health: ok, waited: 10_000 }, times: [5000, 10_000] });
+
+    // Stale for the full 180 s: backs off to 10 polls total.
+    const timedOut = feed(Array(20).fill(stale));
+    expect(timedOut.times).toEqual([5000, 10_000, 15_000, 20_000, 30_000, 60_000, 90_000, 120_000, 150_000, 180_000]);
+    expect(timedOut.state).toEqual({ at: "done", health: stale, waited: PROPAGATE_MS });
+
+    // First healthy answer arrives right at 180 s: gets its +5 s confirmation poll and passes at 185 s.
+    const lateOk = feed([...Array(9).fill(stale), ok, ok]);
+    expect(lateOk.state).toEqual({ at: "done", health: ok, waited: PROPAGATE_MS + HEALTH_EACH_MS });
+    // If the confirmation poll at 185 s reverts to stale, it fails stale immediately.
+    const lateFlap = feed([...Array(9).fill(stale), ok, stale]);
+    expect(lateFlap.state).toEqual({ at: "done", health: stale, waited: PROPAGATE_MS + HEALTH_EACH_MS });
+
+    // PoP flaps ok -> stale -> ok -> ok during propagation: resets good and passes once settled.
+    const flapped = feed([stale, stale, ok, stale, ok, ok]);
+    expect(flapped.state).toEqual({ at: "done", health: ok, waited: 30_000 });
+
+    // Broken release flapping ok -> bad never stalls: stops once total bad wait hits HEALTH_MS (30 s).
+    const badFlap = feed(Array.from({ length: 20 }, (_, i) => (i % 2 == 0 ? ok : bad)));
+    expect(badFlap.state).toEqual({ at: "done", health: bad, waited: 60_000 });
+    expect(badFlap.times).toHaveLength(12);
+
+    // Out of call budget after a single healthy answer: never passes on one answer.
+    const budgetOk = feed([{ h: ok, more: false }]);
+    expect(budgetOk.state).toEqual({
+      at: "done",
+      health: { at: "bad", why: "it answered healthy one time only, at the end of the wait", version: undefined },
+      waited: 5000,
+    });
+    // Out of call budget while stale: preserves stale so auto-deploy can still retry once.
+    const budgetStale = feed([{ h: stale, more: false }]);
+    expect(budgetStale.state).toEqual({ at: "done", health: stale, waited: 5000 });
   });
 });
 

@@ -90,25 +90,49 @@ export async function instanceOn(d1: D1, made?: ReturnType<typeof mockCloudflare
   const hub = github();
   hub.state.releases.set(SHA2, builtBundle(SHA2));
   const from = mock.state.calls.length;
-  const state = { now: Date.parse("2026-11-20T10:00:00Z"), access: false, asked: [] as string[], stale: 0, serves: [] as string[] };
-  /** The names of the uploads that answered, in order. */
-  const uploads: string[] = [];
+  const state = {
+    now: Date.parse("2026-11-20T10:00:00Z"),
+    access: false,
+    asked: [] as string[],
+    stale: 0,
+    /** How long after an upload or rollback the previous release keeps answering, healthy (Cloudflare edge propagation). */
+    staleMs: 0,
+    serves: [] as string[],
+  };
+  const current = () => {
+    const b = bindingsOf(mock.state, "erga-next");
+    return { version: b.ERGA_VERSION.text as string, upload: (b.ERGA_UPLOAD?.text as string | undefined) ?? null };
+  };
+  /** The previous release/upload, and when the latest upload or rollback ran. */
+  let prev: { version: string; upload: string | null } | null = null;
+  let changedAt = -Infinity;
   /** The server's own report, for the release that the mock serves: ok, unless the test says that the release is unhealthy, or fails as it starts. */
   const server = () => {
-    const version = bindingsOf(mock.state, "erga-next").ERGA_VERSION.text as string;
-    if (mock.state.silent?.includes(version)) return new Response("error code: 1101", { status: 500 });
-    // The version before still answers, healthy, for the first asks after an upload: Cloudflare's machines get a new version in some seconds.
-    const stale = state.stale-- > 0;
-    const bad = stale ? false : !!mock.state.unhealthy?.includes(version);
+    const now = current();
+    // The version before still answers, healthy, while Cloudflare gives the new deployment to its edge locations.
+    const stale = (state.staleMs > 0 && prev != null && state.now - changedAt < state.staleMs) || state.stale-- > 0;
+    const shown = stale && prev ? prev : now;
+    if (!stale && mock.state.silent?.includes(now.version)) return new Response("error code: 1101", { status: 500 });
+    const bad = stale ? false : !!mock.state.unhealthy?.includes(shown.version);
     const documents = bad ? { ok: false, error: "a document didn't open" } : { ok: true, ms: 2 };
-    // Which upload answers: the one that the mock serves, or (stale) the one before it, still healthy.
-    const now = (bindingsOf(mock.state, "erga-next").ERGA_UPLOAD?.text as string | undefined) ?? null;
-    if (now && uploads.at(-1) != now) uploads.push(now);
-    const upload = stale ? (uploads.at(-2) ?? null) : now;
-    return Response.json({ ok: !bad, version, upload, checks: { db: { ok: true, ms: 1 }, documents } }, { status: bad ? 503 : 200 });
+    return Response.json(
+      { ok: !bad, version: shown.version, upload: shown.upload, checks: { db: { ok: true, ms: 1 }, documents } },
+      { status: bad ? 503 : 200 }
+    );
   };
   const fetch: Fetch = async (url, init) => {
-    if (url.startsWith("https://api.cloudflare.com/")) return mock.fetch(url, init);
+    if (url.startsWith("https://api.cloudflare.com/")) {
+      const deploying =
+        (init?.method == "PUT" && /\/workers\/scripts\/erga-next(\?|$)/.test(url)) ||
+        (init?.method == "POST" && /\/workers\/scripts\/erga-next\/deployments(\?|$)/.test(url));
+      const was = deploying ? current() : null;
+      const r = await mock.fetch(url, init);
+      if (was && r.ok) {
+        prev = was;
+        changedAt = state.now;
+      }
+      return r;
+    }
     if (url != "https://next.example.com/api/health") return hub.fetch(url, init);
     state.asked.push("public");
     // Cloudflare Access in front of the instance: its sign-in, never the server.

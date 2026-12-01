@@ -8,7 +8,8 @@
 //   3. Reads GitHub: the branch's head, its last commits, and whether each has a release.
 //   4. Deploys, when an admin asked or auto-deploy has a new commit: the release from GitHub's registry (checked
 //      against its digest), its new migrations, the static files, the Worker. Then the instance's own /api/health
-//      must answer healthy two times in a row within HEALTH_MS; else one call puts the version before back.
+//      must answer healthy two times in a row (up to PROPAGATE_MS while the old release still answers, HEALTH_MS once
+//      the new release answers unhealthy); else one call puts the version before back (a propagation timeout tries once more).
 //   5. Writes its look and the job into the instance's rows (deploy_control, deploy_jobs), where /admin/deploy reads
 //      them. The job's row is also the lock that a deploy from a machine takes (instance.ts).
 //   6. After a healthy deploy, uploads the release's deployer code as its own (renew).
@@ -26,7 +27,7 @@
 //
 // No Effect here, by Pete's word (2026-11-20): "the deployer as compact and dead simple as possible, so a bad Erga
 // deploy can't take it down". Plain TypeScript, and only the plain files of this folder (worker-form.ts, bindings.ts,
-// d1-binding.ts, store.ts, tags.ts, token.ts). A test holds its size, its lines and its calls
+// d1-binding.ts, health-wait.ts, store.ts, tags.ts, token.ts). A test holds its size, its lines and its calls
 // (tests/deployer-worker.test.ts).
 //
 // Trap: its fetch handler takes a token to check, and nothing else (token.ts): it starts no deploy.
@@ -37,6 +38,7 @@
 
 import { bindingsProblem } from "./bindings";
 import { type D1, statementsOf } from "./d1-binding";
+import { type Health, startWait, stepWait, type WaitState } from "./health-wait";
 import { megabytes } from "./large";
 import type { Release, ReleaseIndex } from "./release-format";
 import type { CloudflareTarget, Spec } from "./spec";
@@ -45,13 +47,11 @@ import * as tags from "./tags";
 import { answer, open } from "./token";
 import { DEPLOYER_MODULE, deployerForm, deployerName, HEADERS_FILE, toHex, typeOf, workerMetadata } from "./worker-form";
 
+export { HEALTH_MS, PROPAGATE_MS } from "./health-wait";
 export { DeployerState, LOCK_MS } from "./store";
-/** How long a deploy waits for the new release's healthy answer, and how often it asks. */
-export const HEALTH_MS = 30_000;
-const HEALTH_EACH_MS = 5000;
 /** The most calls out of one run, and how many the Worker's upload leaves room for: the upload, the health checks, a rollback, its own code. */
 export const CALLS = 45;
-const RESERVE = 12;
+const RESERVE = 20;
 /** One call's time limit. */
 const CALL_MS = 20_000;
 /** How long a job of the instance holds the instance's lock after its last write (instance.ts, LEASE_MS). */
@@ -364,11 +364,6 @@ async function uploadFiles(c: Run, files: Record<string, string>): Promise<strin
 
 // ------------------------------------------------------------------ health
 
-interface Health {
-  ok: boolean;
-  why: string;
-  version?: string;
-}
 type Report = {
   ok?: boolean;
   version?: string;
@@ -377,16 +372,14 @@ type Report = {
 } | null;
 
 /**
- * One ask of the instance's own /api/health: whether the release `want` (null: any) answers that it is healthy.
- * `upload`: the name of the upload that must answer (ERGA_UPLOAD: the server says which upload it is; a release from
- * before 2026-11-20 does not). The public address first. An answer there that is not the server's (Cloudflare Access's,
- * or Cloudflare's own for an address that a Worker may not call) goes to the instance's Worker itself, for the rest of
- * the run: the same request.
+ * One ask of the instance's own /api/health: "ok", "stale" (the release/upload before still answers), or "bad".
+ * Public address first; a non-report (Access, or Cloudflare's refusal) switches to the instance's Worker for the run.
  */
 async function healthNow(c: Run, want: string | null, upload?: string): Promise<Health> {
   const url = `https://${hostOf(c.spec.target)}/api/health`;
+  const out = (at: Health["at"], why: string, version?: string): Health => ({ at, why, version });
   try {
-    let r = c.direct ? null : await net(c, url, { redirect: "manual" });
+    let r = c.direct ? null : await net(c, url, { redirect: "manual", headers: { "cache-control": "no-cache" } });
     let h = r && ((await r.json().catch(() => null)) as Report);
     if (typeof h?.ok != "boolean") {
       c.direct = true;
@@ -395,40 +388,31 @@ async function healthNow(c: Run, want: string | null, upload?: string): Promise<
     }
     const checks = Object.entries(h?.checks ?? {});
     const version = h?.version;
-    if (typeof h?.ok != "boolean") return { ok: false, why: `it answered ${r!.status}, and not the server's own report` };
-    if (want && version != want) return { ok: false, why: `release ${version ?? "?"} answers, not ${want}`, version };
-    if (upload && h.upload != null && h.upload != upload)
-      return { ok: false, why: "the version before still answers, not this upload", version };
-    if (h.ok)
-      return { ok: true, why: checks.map(([n, k]) => `${n} ok${k.ms != null ? ` ${k.ms} ms` : ""}`).join(", ") || "no checks", version };
+    if (typeof h?.ok != "boolean") return out("bad", `it answered ${r!.status}, and not the server's own report`);
+    if (want && version != want) return out("stale", `release ${version ?? "?"} answers, not ${want}`, version);
+    if (upload && h.upload != null && h.upload != upload) return out("stale", "the version before still answers, not this upload", version);
+    if (h.ok) return out("ok", checks.map(([n, k]) => `${n} ok${k.ms != null ? ` ${k.ms} ms` : ""}`).join(", ") || "no checks", version);
     const failed = checks.filter(([, k]) => !k.ok).map(([n, k]) => `${n}: ${k.error ?? "failed"}`);
-    return { ok: false, why: failed.join("; ") || "its report says not ok", version };
+    return out("bad", failed.join("; ") || "its report says not ok", version);
   } catch (e) {
-    return { ok: false, why: said(e) };
+    return out("bad", said(e));
   }
 }
 
-/**
- * After an upload or a rollback: asks each HEALTH_EACH_MS, for at most HEALTH_MS, until two answers in a row are
- * healthy. Two, and none at once: Cloudflare gives a new version to its machines in some seconds, and until then the
- * version before can answer, healthy, under the same release's name (the same commit deployed again with another
- * setting: seen on real Cloudflare, 2026-11-20).
- */
-async function settledHealth(c: Run, want: string | null, upload?: string): Promise<Health> {
-  let last: Health = { ok: false, why: "it gave no answer" };
-  for (let waited = HEALTH_EACH_MS, good = 0; waited <= HEALTH_MS; waited += HEALTH_EACH_MS) {
-    await c.io.sleep(HEALTH_EACH_MS);
-    last = await healthNow(c, want, upload);
-    good = last.ok ? good + 1 : 0;
-    if (good == 2) return last;
+/** Drives `stepWait` (health-wait.ts) until two healthy answers arrive, a timeout ends it, or only rollback/renew calls remain. */
+async function settledHealth(c: Run, want: string | null, upload?: string): Promise<Extract<WaitState, { at: "done" }>> {
+  let s = startWait();
+  while (s.at == "wait") {
+    await c.io.sleep(s.sleep);
+    s = stepWait(s, await healthNow(c, want, upload), c.calls < CALLS - 2);
   }
-  return last.ok ? { ok: false, why: "it answered healthy one time only, at the end of the wait", version: last.version } : last;
+  return s;
 }
 
 // ------------------------------------------------------------------ a deploy, and a rollback
 
 /** Deploys the release of `sha`. It fails with what stopped it; an unhealthy release goes back first. */
-async function deploy(c: Run, sha: string, log: (line: string) => void): Promise<void> {
+async function deploy(c: Run, sha: string, log: (line: string) => void, auto = false): Promise<void> {
   const W = c.env.WORKER;
   const { release, files, self } = await releaseOf(c, sha);
   const problem = bindingsProblem(release);
@@ -457,7 +441,9 @@ async function deploy(c: Run, sha: string, log: (line: string) => void): Promise
   const upload = `${release.version}-${c.io.now()}`;
   const job = c.state.job!;
   Object.assign(job, { before, upload });
-  if (c.state.tried?.sha == sha) c.state.tried.n = TRIES;
+  const tried = c.state.tried?.sha == sha ? c.state.tried : null;
+  const retryStale = auto && !!tried && tried.n < TRIES;
+  if (tried) tried.n = TRIES;
   await c.store.put(c.state);
   const form = new FormData();
   form.set("metadata", JSON.stringify(workerMetadata(release, c.spec, { dbId: c.env.DATABASE, assetsJwt, upload, deployer: true })));
@@ -465,22 +451,24 @@ async function deploy(c: Run, sha: string, log: (line: string) => void): Promise
     form.append(module, new File([new Uint8Array(bytes)], module, { type: "application/javascript+module" }));
   await cf(c, "PUT", `/scripts/${W}`, form);
   log(`Upload the Worker, with its settings: done, ${W}, release ${release.version}`);
-  const h = await settledHealth(c, release.version, upload);
-  if (h.ok) {
+  const { health: h, waited } = await settledHealth(c, release.version, upload);
+  if (h.at == "ok") {
     c.renew = { version: release.version, code: self, row: job.row };
     return log(`Wait for its health: done, release ${release.version}, healthy (${h.why})`);
   }
-  const why = `Release ${release.version} is deployed to ${W}, but it is not healthy after ${HEALTH_MS / 1000} seconds: ${h.why}.`;
+  const why = `Release ${release.version} is deployed to ${W}, but it is not healthy after ${waited / 1000} seconds: ${h.why}.`;
   // The migrations only add: the version before runs on the newer tables. A person may put the database back too.
   const restore = applied.length
     ? ` The database keeps what this deploy added (${applied.join(", ")}). To put it back as it was before the deploy, which loses what people wrote since: npx wrangler d1 time-travel restore ${c.spec.target.database} --timestamp=${Math.floor(at / 1000)}`
     : "";
   if (!before) throw new Error(`${why} There is no version before it to go back to.`);
   log(`${why} It goes back to ${before}, which ran before.`);
-  await rollbackTo(c, before, `deploy: release ${release.version} was unhealthy`).catch((e) =>
+  await rollbackTo(c, before, `deploy: release ${release.version} ${h.at == "stale" ? "did not answer" : "was unhealthy"}`).catch((e) =>
     Promise.reject(new Error(`${why} The rollback to ${before} failed too: ${said(e)}${restore}`))
   );
-  throw new Error(`${why} It is rolled back to ${before}, which ran before.${restore}`);
+  const again = h.at == "stale" && retryStale;
+  if (again) tried!.n = TRIES - 1;
+  throw new Error(`${why} It is rolled back to ${before}, which ran before.${again ? " It will try once more." : ""}${restore}`);
 }
 
 /**
@@ -519,8 +507,8 @@ async function back(c: Run, log: (line: string) => void): Promise<void> {
     `The Worker ${W} runs version ${now}. The rollback goes to the version before it: ${before}${to ? ` (release ${to})` : ""}. The database stays as it is.`
   );
   await rollbackTo(c, before, "rollback");
-  const h = await settledHealth(c, to, text("ERGA_UPLOAD"));
-  if (!h.ok) throw new Error(`The health check fails after the rollback: ${h.why}`);
+  const { health: h } = await settledHealth(c, to, text("ERGA_UPLOAD"));
+  if (h.at != "ok") throw new Error(`The health check fails after the rollback: ${h.why}`);
   log(`Release ${h.version ?? "?"} runs again, healthy (${h.why}).`);
 }
 
@@ -570,7 +558,7 @@ async function settle(c: Run) {
   if (before === undefined) failed += " Nothing that the instance runs changed.";
   else {
     const h = await healthNow(c, sha ? short(sha) : null, upload);
-    if (h.ok) failed = null;
+    if (h.at == "ok") failed = null;
     else if (!before) failed += ` The release is not healthy (${h.why}), and there is no version before it to go back to.`;
     else
       failed += await rollbackTo(c, before, "deploy: the deployer's run stopped, and the release was unhealthy").then(
@@ -688,7 +676,7 @@ async function run(c: Run): Promise<string> {
   // deploy, then a rollback). An older one is due again: the release before, when the newest tag went away.
   if (!tried) {
     const [last] = await rows(db, "SELECT sha FROM deploy_jobs WHERE sha IS NOT NULL ORDER BY id DESC LIMIT 1");
-    if (last?.sha == target.sha || (await healthNow(c, short(target.sha))).ok) {
+    if (last?.sha == target.sha || (await healthNow(c, short(target.sha))).at == "ok") {
       state.tried = { sha: target.sha, n: 0, ok: true };
       return `${c.at}. The instance has ${short(target.sha)}: nothing to deploy.`;
     }
@@ -696,7 +684,7 @@ async function run(c: Run): Promise<string> {
   const command = target.tag ? `deploy ${target.tag} (${short(target.sha)})` : `deploy ${target.sha}`;
   return job(c, "deploy", command, null, target.sha, (log) => {
     log(`${c.at}: auto-deploy deploys ${target.tag ? `release ${target.tag} (${short(target.sha)})` : "its release"}.`);
-    return deploy(c, target.sha, log);
+    return deploy(c, target.sha, log, true);
   });
 }
 
