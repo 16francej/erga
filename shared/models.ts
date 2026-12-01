@@ -1,6 +1,6 @@
 // The models each person's agent can switch between, and which of them a person can use now. Data and decisions
 // only, with no IO: the server's settings check model names against it, the admin's Agents and models page lists it, and
-// agents/models.ts runs the models (agents/pi-model.ts for the providers Effect AI has none for).
+// agents/models.ts runs the models on Effect AI.
 //
 // A model runs with a key for its provider. A person's own key always wins, and opens every model of its provider.
 // Without one, a server key opens the models the admin left on, unless the admin requires that each person brings
@@ -18,7 +18,7 @@ export const PROVIDER_LABEL: Record<Provider, string> = {
 
 export interface ModelInfo {
   readonly provider: Provider;
-  /** The provider's own name for it (Pi's catalog has the same). */
+  /** The provider's own name for it. */
   readonly id: string;
   readonly label: string;
   /** The provider's fast mode, at two times the price: Anthropic's `speed`, OpenAI's `service_tier`. */

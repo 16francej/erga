@@ -23,8 +23,7 @@ The direct dependencies (`package.json`), and their licenses:
 | Package | License | Shipped |
 | --- | --- | --- |
 | `@codemirror/state` | MIT | yes |
-| `effect`, `@effect/ai-anthropic` | MIT | yes |
-| `@earendil-works/pi-ai` (with `openai` and `@google/genai`, Apache 2.0, which it bundles) | MIT | yes |
+| `effect`, `@effect/ai-anthropic`, `@effect/ai-openai`, `@effect/ai-openrouter`, `@effect/ai-openai-compat` | MIT | yes |
 | `yjs` | MIT | yes |
 | `@cloudflare/vite-plugin`, `vite`, `@types/bun`, `@types/node` | MIT | no (development) |
 | `@babel/core`, `@babel/plugin-transform-*` (nine plugins: `gate/lower.ts`) | MIT | no (development) |
@@ -68,11 +67,6 @@ Notes:
 - The counts above are from before Babel (2026-11-18): it builds the gate's CloudFront Functions (`gate/lower.ts`),
   and Erga ships none of it. It adds 45 packages for development only: 41 MIT, and one each Apache 2.0, ISC and
   CC BY 4.0 (`caniuse-lite`, data).
-
-- The counts above are from before `@earendil-works/pi-ai` (2026-11-01). It
-  adds about 80 packages, MIT and Apache 2.0 for the most part. Of them the build
-  bundles only the OpenAI and Google SDKs: Erga does not import its other providers
-  (the AWS SDK of Bedrock, Mistral's).
 
 To list the licenses again, read the `license` field of each
 `node_modules/**/package.json`.

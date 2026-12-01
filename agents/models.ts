@@ -1,7 +1,7 @@
 // What the agents share of the model runtime: the models a person can switch between (shared/models.ts) and the
 // keys that run them, the agent's configuration (from the stored keys, the Worker's bindings and the admin's
-// settings), the model for a turn (Claude on Effect AI's Anthropic provider; the others through the Pi router,
-// agents/pi-model.ts), and the free scripted model the test suites run on (ERGA_AGENT_MODEL=script).
+// settings), the model for a turn (each provider on Effect AI: Anthropic, OpenAI, OpenRouter, and Google through
+// OpenAI-compatible Chat Completions), and the free scripted model the test suites run on (ERGA_AGENT_MODEL=script).
 
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -13,6 +13,9 @@ import * as Stream from "effect/Stream";
 import { AiError, LanguageModel, type Prompt, type Response } from "effect/ai";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import type { AnthropicLanguageModel } from "@effect/ai-anthropic";
+import type { OpenAiLanguageModel } from "@effect/ai-openai";
+import type { OpenAiLanguageModel as CompatLanguageModel } from "@effect/ai-openai-compat";
+import type { OpenRouterLanguageModel } from "@effect/ai-openrouter";
 import { CREDENTIALS, type Credentials, type PersonKeys } from "../server/directory/index.ts";
 import {
   DEFAULT_MODEL,
@@ -27,7 +30,6 @@ import {
   type Usable,
 } from "../shared/models.ts";
 import { base64PictureSize, PICTURES, tooLarge } from "../shared/picture.ts";
-import type { piLanguageModel } from "./pi-model.ts";
 
 export { DEFAULT_MODEL, isModelChoice, MODELS, type ModelChoice } from "../shared/models.ts";
 
@@ -178,7 +180,8 @@ const failing = (why: string): Layer.Layer<LanguageModel.LanguageModel> => {
  * The model behind a conversation, for one turn, with the key and effort as they are now; or the scripted model.
  * Claude runs on Effect AI's Anthropic provider: adaptive thinking with summaries (so the panel can show them), the
  * effort, and fast mode (`speed: "fast"`: Opus 5.5 and Fable 5.2 take it with no beta header); tools go as plain JSON
- * Schema, not strict. The other providers' models run through the Pi router (agents/pi-model.ts).
+ * Schema, not strict. OpenAI runs on `@effect/ai-openai` (Responses API), OpenRouter on `@effect/ai-openrouter`, and
+ * Google Gemini on `@effect/ai-openai-compat` through Google's OpenAI-compatible address.
  *
  * Anthropic refuses a request for a thinking block made under another system prompt, tool list or earlier messages
  * ("bound to a different conversation"). The loop sends no such block that it knows of (thinkingFrom, fitPictures);
@@ -189,7 +192,14 @@ export function languageModel(cfg: AgentConfig, choice: ModelChoice | null): Lay
   const m: (typeof MODELS)[ModelChoice] & { fast?: boolean } = MODELS[choice];
   const apiKey = keyFor(cfg, choice);
   if (!apiKey) return failing(`${m.label} has no key to run it now`);
-  if (m.provider != "anthropic") return pi({ provider: m.provider, id: m.id, apiKey, effort: cfg.effort, fast: m.fast });
+  if (m.provider == "openai")
+    return openai(
+      m.id,
+      { store: false, strictJsonSchema: false, reasoning: { effort: effortOf(cfg.effort) }, ...(m.fast ? { service_tier: "fast" } : {}) },
+      apiKey
+    );
+  if (m.provider == "openrouter") return openrouter(m.id, { strictJsonSchema: false, reasoning: { effort: effortOf(cfg.effort) } }, apiKey);
+  if (m.provider == "google") return google(m.id, { strictJsonSchema: false, reasoning_effort: googleEffort(m.id, cfg.effort) }, apiKey);
   const config = {
     max_tokens: 64_000,
     thinking: { type: "adaptive", display: "summarized", block_binding: { prefix_mismatch_behavior: "drop_block" } },
@@ -202,9 +212,26 @@ export function languageModel(cfg: AgentConfig, choice: ModelChoice | null): Lay
 
 /** The value of the anthropic-beta header that lets a request set `thinking.block_binding`. */
 const BINDING = "thinking-binding-controls-2026-08-01";
+/** Google's OpenAI-compatible Gemini endpoint: supports `reasoning_effort` and `extra_content.google.thought_signature`. */
+const GEMINI_API = "https://generativelanguage.googleapis.com/v1beta/openai";
+/** Gemini 4 models that accept `xhigh` thinking; the other Gemini models top out at `high`. */
+const GEMINI_XHIGH = new Set(["gemini-4-neon", "gemini-4-hydrogen"]);
+/** OpenAI models that refuse `reasoning.effort: "none"`. */
+const OPENAI_NO_NONE = new Set(["gpt-6.2-sol", "gpt-6.2-astra"]);
 
-// The providers' code is large (the Anthropic API's schemas, Pi's catalog of models), and only a turn needs it: each
-// loads at its first use, in a module of its own, so the Worker starts without it (tests/worker-start.test.ts).
+type Effort = (typeof EFFORTS)[number];
+const effortOf = (effort: string): Exclude<Effort, "max"> =>
+  effort == "max" ? "xhigh" : EFFORTS.includes(effort as Effort) ? (effort as Exclude<Effort, "max">) : "medium";
+const googleEffort = (id: string, effort: string | null): string =>
+  effort == null ? "low" : effort == "max" || effort == "xhigh" ? (GEMINI_XHIGH.has(id) ? "xhigh" : "high") : effortOf(effort);
+
+/** The fetch of the moment: Effect's default is the first one it saw (a test's stub, say). */
+const fetchLayer = FetchHttpClient.layer.pipe(
+  Layer.provide(Layer.succeed(FetchHttpClient.Fetch, ((input, init) => globalThis.fetch(input, init)) as typeof fetch))
+);
+
+// The providers' code is large (the APIs' generated schemas), and only a turn needs it: each loads at its first use,
+// in a module of its own, so the Worker starts without it (tests/worker-start.test.ts).
 
 /** Claude on Effect AI's Anthropic provider; `beta`: one more value of each request's anthropic-beta header. */
 const anthropic = (
@@ -227,31 +254,80 @@ const anthropic = (
               ),
             })
           ),
-          Layer.provide(FetchHttpClient.layer),
-          // The fetch of the moment: Effect's default is the first one it saw (a test's stub, say).
-          Layer.provide(Layer.succeed(FetchHttpClient.Fetch, ((input, init) => globalThis.fetch(input, init)) as typeof fetch))
+          Layer.provide(fetchLayer)
         )
       )
     )
   );
 
-/** Another provider's model, through the Pi router (agents/pi-model.ts). */
-const pi = (options: Parameters<typeof piLanguageModel>[0]): Layer.Layer<LanguageModel.LanguageModel> =>
-  Layer.unwrap(Effect.promise(() => import("./pi-model.ts")).pipe(Effect.map((m) => m.piLanguageModel(options))));
+/** OpenAI on Effect AI's Responses API provider. */
+const openai = (model: string, config: OpenAiConfig, apiKey: Redacted.Redacted<string>): Layer.Layer<LanguageModel.LanguageModel> =>
+  Layer.unwrap(
+    Effect.promise(() => import("@effect/ai-openai")).pipe(
+      Effect.map(({ OpenAiClient, OpenAiLanguageModel }) =>
+        OpenAiLanguageModel.layer({ model, config }).pipe(Layer.provide(OpenAiClient.layer({ apiKey })), Layer.provide(fetchLayer))
+      )
+    )
+  );
+
+/** OpenRouter on Effect AI's OpenRouter provider. */
+const openrouter = (model: string, config: OpenRouterConfig, apiKey: Redacted.Redacted<string>): Layer.Layer<LanguageModel.LanguageModel> =>
+  Layer.unwrap(
+    Effect.promise(() => import("@effect/ai-openrouter")).pipe(
+      Effect.map(({ OpenRouterClient, OpenRouterLanguageModel }) =>
+        OpenRouterLanguageModel.layer({ model, config }).pipe(Layer.provide(OpenRouterClient.layer({ apiKey })), Layer.provide(fetchLayer))
+      )
+    )
+  );
+
+/** Google Gemini on Effect AI's OpenAI-compatible Chat Completions provider. */
+const google = (model: string, config: CompatConfig, apiKey: Redacted.Redacted<string>): Layer.Layer<LanguageModel.LanguageModel> =>
+  Layer.unwrap(
+    Effect.promise(() => import("@effect/ai-openai-compat")).pipe(
+      Effect.map(({ OpenAiClient, OpenAiLanguageModel }) =>
+        OpenAiLanguageModel.layer({ model, config }).pipe(
+          Layer.provide(OpenAiClient.layer({ apiKey, apiUrl: GEMINI_API })),
+          Layer.provide(fetchLayer)
+        )
+      )
+    )
+  );
 
 /**
  * The model a document's page calls as its visitor (agents/page-llm.ts), with the server's key, by one rule for every
  * model: at most `maxTokens` tokens out, no tools, the least thinking the model has (none, where it can be off; a
- * model that always thinks spends a part of `maxTokens` on it), and fast mode if `choice` is a fast one. Claude runs
- * on Effect AI's Anthropic provider, the others through Pi; or the scripted model. Null: no server key runs `choice`
- * now (pageLlmChoices).
+ * model that always thinks spends a part of `maxTokens` on it), and fast mode if `choice` is a fast one; or the
+ * scripted model. Null: no server key runs `choice` now (pageLlmChoices).
  */
 export function pageModel(cfg: AgentConfig, choice: ModelChoice, maxTokens: number): Layer.Layer<LanguageModel.LanguageModel> | null {
   if (isScript(cfg)) return scriptModel(MODELS[choice].label);
   const m: (typeof MODELS)[ModelChoice] & { fast?: boolean } = MODELS[choice];
   const apiKey = pageLlmChoices(keySetup(cfg), []).includes(choice) ? cfg.server[m.provider] : undefined;
   if (!apiKey) return null;
-  if (m.provider != "anthropic") return pi({ provider: m.provider, id: m.id, apiKey, effort: null, maxTokens, fast: m.fast });
+  if (m.provider == "openai")
+    return openai(
+      m.id,
+      {
+        store: false,
+        strictJsonSchema: false,
+        max_output_tokens: maxTokens,
+        ...(OPENAI_NO_NONE.has(m.id) ? {} : { reasoning: { effort: "none" } }),
+        ...(m.fast ? { service_tier: "fast" } : {}),
+      },
+      apiKey
+    );
+  if (m.provider == "openrouter")
+    return openrouter(
+      m.id,
+      {
+        strictJsonSchema: false,
+        max_completion_tokens: maxTokens,
+        ...(m.id == "~x-ai/grok-latest" ? {} : { reasoning: { effort: "none" } }),
+      },
+      apiKey
+    );
+  if (m.provider == "google")
+    return google(m.id, { strictJsonSchema: false, max_output_tokens: maxTokens, reasoning_effort: googleEffort(m.id, null) }, apiKey);
   const config = { max_tokens: maxTokens, structuredOutputs: false, ...(m.fast ? { speed: "fast" } : {}) } as unknown as AnthropicConfig;
   return anthropic(m.id, config, apiKey);
 }
@@ -260,8 +336,15 @@ type Sent = {
   type?: string;
   id?: string;
   text?: string;
+  mediaType?: string;
+  data?: unknown;
   modelOutput?: readonly Sent[];
-  options?: { anthropic?: { info?: unknown }; pi?: { provider?: string; model?: string; sig?: string } };
+  options?: {
+    anthropic?: { info?: unknown };
+    openai?: { itemId?: string | null };
+    "openai-compat"?: { reasoningField?: string | null; extraContent?: unknown };
+    openrouter?: unknown;
+  };
 };
 
 /**
@@ -269,11 +352,13 @@ type Sent = {
  * API refuses a request for one part that it doesn't take.
  *
  * - A text with no words goes (Claude's before a tool call, a tool's empty result): Anthropic refuses the request
- *   for it. Gemini's stays for the Gemini model that made it: it carries a thought signature that the model wants back.
- * - Thinking after a turn's last words or call goes: Anthropic and OpenAI refuse it there. For Claude, another
- *   provider's thinking goes too (Pi does the same for the providers it calls). A turn with nothing left goes.
+ *   for it.
+ * - Each provider keeps only its own thinking blocks, and thinking after a turn's last words or call goes (Anthropic
+ *   and OpenAI refuse it there). A turn with nothing left goes.
  * - Anthropic takes a tool call's id only in letters, digits, _ and -, 64 at most; another provider's (OpenAI's
- *   "call_…|fc_…") is rewritten the same way in the call and its result. Pi does the same for the providers it calls.
+ *   "call_…|fc_…") is rewritten the same way in the call and its result.
+ * - OpenRouter expects a `data:` URL on image parts; Chat Completions providers (Google, OpenRouter) cannot carry
+ *   images inside `role: "tool"`, so tool-result images follow as a user message.
  */
 export function messagesFor<M extends { role: string; content: unknown }>(
   choice: ModelChoice | null,
@@ -282,12 +367,24 @@ export function messagesFor<M extends { role: string; content: unknown }>(
   if (!choice) return messages;
   const to = MODELS[choice];
   const claude = to.provider == "anthropic";
-  const takes = (p: Sent, role: string): boolean => {
-    if (p.type == "reasoning") return !claude || p.options?.anthropic?.info != null;
-    if (p.type != "text" || p.text?.trim()) return true;
-    const pi = p.options?.pi;
-    return role == "assistant" && to.provider == "google" && !!pi?.sig && pi.provider == to.provider && pi.model == to.id;
-  };
+  const chat = to.provider == "google" || to.provider == "openrouter";
+  const ownReasoning = (p: Sent): boolean =>
+    to.provider == "anthropic"
+      ? p.options?.anthropic?.info != null
+      : to.provider == "openai"
+        ? p.options?.openai?.itemId != null
+        : to.provider == "google"
+          ? p.options?.["openai-compat"]?.reasoningField != null
+          : p.options?.openrouter != null;
+  const takes = (p: Sent): boolean => (p.type == "reasoning" ? ownReasoning(p) : p.type != "text" || !!p.text?.trim());
+  const filePart = (p: Sent): Sent =>
+    to.provider == "openrouter" &&
+    p.type == "file" &&
+    typeof p.data == "string" &&
+    p.mediaType?.startsWith("image/") &&
+    !/^(data:|https?:\/\/)/i.test(p.data)
+      ? { ...p, data: `data:${p.mediaType};base64,${p.data}` }
+      : p;
   const id = (p: Sent): Sent =>
     claude && p.id && (p.type == "tool-call" || p.type == "tool-result")
       ? { ...p, id: p.id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) }
@@ -295,10 +392,24 @@ export function messagesFor<M extends { role: string; content: unknown }>(
   return messages.flatMap((m) => {
     if (!Array.isArray(m.content)) return [m];
     const content = (m.content as Sent[])
-      .filter((p) => takes(p, m.role))
-      .map((p) => id(p.modelOutput ? { ...p, modelOutput: p.modelOutput.filter((o) => takes(o, m.role)) } : p));
+      .filter(takes)
+      .map((p) => id(filePart(p.modelOutput ? { ...p, modelOutput: p.modelOutput.filter(takes).map(filePart) } : p)));
     if (m.role == "assistant") while (content.at(-1)?.type == "reasoning") content.pop();
-    return content.length ? [{ ...m, content }] : [];
+    if (!content.length) return [];
+    const images =
+      chat && m.role == "tool"
+        ? content.flatMap((p) =>
+            p.type == "tool-result" && p.modelOutput
+              ? p.modelOutput.filter((o) => o.type == "file" && o.mediaType?.startsWith("image/"))
+              : []
+          )
+        : [];
+    return images.length
+      ? [
+          { ...m, content },
+          { role: "user", content: [{ type: "text", text: "Attached image(s) from the tool result above:" }, ...images] } as unknown as M,
+        ]
+      : [{ ...m, content }];
   });
 }
 
@@ -315,6 +426,9 @@ export const thinkingFrom = <M extends { role: string; content: unknown }>(messa
   );
 
 type AnthropicConfig = NonNullable<Parameters<typeof AnthropicLanguageModel.layer>[0]["config"]>;
+type OpenAiConfig = NonNullable<Parameters<typeof OpenAiLanguageModel.layer>[0]["config"]>;
+type OpenRouterConfig = NonNullable<Parameters<typeof OpenRouterLanguageModel.layer>[0]["config"]>;
+type CompatConfig = NonNullable<Parameters<typeof CompatLanguageModel.layer>[0]["config"]>;
 type Piece = { type?: string; mediaType?: string; data?: unknown; modelOutput?: readonly Piece[] };
 const isPicture = (p: Piece) => p.type == "file" && typeof p.mediaType == "string" && p.mediaType.startsWith("image/");
 /** The pictures of a message: a person's, and those in a tool's result. */

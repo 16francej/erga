@@ -1,8 +1,8 @@
-// A person switches models in the middle of a conversation (agents/models.ts, messagesFor; agents/pi-model.ts): a
+// A person switches models in the middle of a conversation (agents/models.ts, messagesFor): a
 // conversation made with each provider (Anthropic, Google, OpenAI) on the real path, with fetch answering in each API's
 // place, goes on with each of the three. Each answer has what only its own provider reads back: thinking with a
-// signature, an empty text (Claude's before a tool call, Gemini's with a thought signature), a turn of thinking alone,
-// a tool's result with no text. The stub refuses a request as the API would, and no request is refused.
+// signature, an empty text (Claude's before a tool call), a tool call's Gemini thought_signature, a turn of thinking
+// alone, a tool's result with no text. The stub refuses a request as the API would, and no request is refused.
 
 import { afterAll, expect, test } from "bun:test";
 import * as Redacted from "effect/Redacted";
@@ -72,23 +72,23 @@ function claude(blocks: Json[], stop = "end_turn") {
   ]);
 }
 
-/** A streamed answer of Google's Gemini API: its parts, then the stop. */
-const gemini = (parts: Json[]) =>
-  sse(
-    [
-      {
-        candidates: [{ index: 0, content: { role: "model", parts }, finishReason: "STOP" }],
-        usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 3, totalTokenCount: 13 },
-      },
-    ],
-    false
+/** A streamed answer of Google's OpenAI-compatible Gemini API: its delta, then the stop. */
+function gemini(delta: Json, finish = "stop") {
+  const chunk = (d: object, f: string | null, usage?: object) =>
+    `data: ${JSON.stringify({ id: "chatcmpl-g1", object: "chat.completion.chunk", created: 0, model: "gemini-4-hydrogen", choices: [{ index: 0, delta: d, finish_reason: f }], ...(usage ? { usage } : {}) })}\n\n`;
+  return new Response(
+    chunk({ role: "assistant", ...delta }, null) +
+      chunk({}, finish, { prompt_tokens: 10, completion_tokens: 3, total_tokens: 13 }) +
+      "data: [DONE]\n\n",
+    { headers: { "content-type": "text/event-stream" } }
   );
+}
 
 /** A streamed answer of OpenAI's Responses API: its output items (reasoning, a function call, a message). */
 function gpt(items: Json[]) {
   const done: Json[] = items.map((item) => ({ ...item, status: "completed" }));
   return sse([
-    { type: "response.created", response: { id: "resp_1", status: "in_progress", output: [] } },
+    { type: "response.created", response: { id: "resp_1", model: "gpt-6.2-sol", created_at: 0, status: "in_progress", output: [] } },
     ...done.flatMap((item, output_index) => [
       {
         type: "response.output_item.added",
@@ -102,7 +102,14 @@ function gpt(items: Json[]) {
     ]),
     {
       type: "response.completed",
-      response: { id: "resp_1", status: "completed", output: done, usage: { input_tokens: 12, output_tokens: 4, total_tokens: 16 } },
+      response: {
+        id: "resp_1",
+        model: "gpt-6.2-sol",
+        created_at: 0,
+        status: "completed",
+        output: done,
+        usage: { input_tokens: 12, output_tokens: 4, total_tokens: 16 },
+      },
     },
   ]);
 }
@@ -115,7 +122,7 @@ const said = (text: string) => ({
 
 const SAYS: Record<Api, (text: string) => Response> = {
   anthropic: (text) => claude([{ type: "text", text }]),
-  google: (text) => gemini([{ text }]),
+  google: (text) => gemini({ content: text }),
   openai: (text) => gpt([said(text)]),
 };
 
@@ -160,19 +167,32 @@ const REFUSES: Record<Api, (body: Json) => Json | null> = {
   },
   google(body) {
     const no = (message: string) => ({ error: { code: 400, message, status: "INVALID_ARGUMENT" } });
-    const contents = body.contents as { role: string; parts?: Json[] }[];
-    for (const [i, c] of contents.entries()) {
-      if (!c.parts?.length) return no(`contents[${i}].parts: contents.parts must not be empty`);
-      for (const p of c.parts) {
-        if ("text" in p && blank(p.text) && !p.thoughtSignature)
-          return no("Unable to submit request because it has an empty text parameter. Add a value to the parameter and try again.");
-        if (p.thoughtSignature && !GEMINI_SIGNATURES.includes(p.thoughtSignature)) return no("Corrupted thought signature.");
+    const messages = body.messages as {
+      role: string;
+      content?: string | Json[] | null;
+      reasoning_content?: string;
+      tool_calls?: Json[];
+      tool_call_id?: string;
+    }[];
+    for (const [i, m] of messages.entries()) {
+      if (m.role == "assistant") {
+        if (m.content == null && !m.tool_calls?.length) return no(`messages[${i}]: assistant message must have content or tool_calls`);
+        if (typeof m.content == "string" && blank(m.content) && !m.tool_calls?.length)
+          return no("Unable to submit request because it has an empty text parameter.");
+        for (const tc of m.tool_calls ?? []) {
+          const sig = tc.extra_content?.google?.thought_signature;
+          if (sig && !GEMINI_SIGNATURES.includes(sig)) return no("Corrupted thought signature.");
+        }
+        const ids = (m.tool_calls ?? []).map((tc) => tc.id as string);
+        const replies = messages
+          .slice(i + 1, i + 1 + ids.length)
+          .filter((x) => x.role == "tool")
+          .map((x) => x.tool_call_id);
+        if (ids.length != replies.length || ids.some((id) => !replies.includes(id)))
+          return no("Please ensure that the number of function response parts is equal to the number of function call parts.");
       }
-      const calls = c.parts.filter((p) => p.functionCall).length;
-      if (calls != (c.role == "model" ? (contents[i + 1]?.parts ?? []).filter((p) => p.functionResponse).length : 0))
-        return no(
-          "Please ensure that the number of function response parts is equal to the number of function call parts of the function call turn."
-        );
+      if (m.role == "user" && typeof m.content == "string" && blank(m.content))
+        return no("Unable to submit request because it has an empty text parameter.");
     }
     return null;
   },
@@ -233,15 +253,30 @@ const MADE: Record<Api, { choice: ModelChoice; turns: (() => Response[])[] }> = 
     choice: "gemini-4-hydrogen",
     turns: [
       () => [
-        gemini([
-          { thought: true, text: "Gemini thinks." },
-          { functionCall: { name: "read", args: { path: "a.txt" } }, thoughtSignature: GEMINI_SIGNATURES[0] },
-          { functionCall: { name: "read", args: { path: "b.txt" } } },
-          { text: "", thoughtSignature: GEMINI_SIGNATURES[1] },
-        ]),
-        gemini([{ text: "It says hello." }]),
+        gemini(
+          {
+            reasoning_content: "Gemini thinks.",
+            tool_calls: [
+              {
+                index: 0,
+                id: "call_g1",
+                type: "function",
+                function: { name: "read", arguments: '{"path":"a.txt"}' },
+                extra_content: { google: { thought_signature: GEMINI_SIGNATURES[0] } },
+              },
+              {
+                index: 1,
+                id: "call_g2",
+                type: "function",
+                function: { name: "read", arguments: '{"path":"b.txt"}' },
+              },
+            ],
+          },
+          "tool_calls"
+        ),
+        gemini({ content: "It says hello." }),
       ],
-      () => [gemini([{ thought: true, text: "Nothing more.", thoughtSignature: GEMINI_SIGNATURES[2] }])],
+      () => [gemini({ reasoning_content: "Nothing more." })],
     ],
   },
   openai: {
@@ -313,7 +348,7 @@ const APIS: Api[] = ["anthropic", "google", "openai"];
 /** What a request to an API has of that API's own earlier answer: its thinking and signatures. */
 const OWN: Record<Api, string[]> = {
   anthropic: [CLAUDE_SIGNATURE, "Claude thinks."],
-  google: [...GEMINI_SIGNATURES.slice(0, 2), "Gemini thinks."],
+  google: [GEMINI_SIGNATURES[0], "Gemini thinks."],
   openai: [GPT_REASONING, "rs_1"],
 };
 

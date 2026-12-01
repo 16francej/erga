@@ -1,6 +1,6 @@
 // The model a document's script calls (the Document LLM API: agents/models.ts, pageModel): which models its author may
 // choose (the ones a server key runs for the agents, and that the admin left on for documents), and a model of each
-// provider Pi calls on the real path, with fetch answering in the provider's place: the request it sends (the model,
+// provider on the real path, with fetch answering in the provider's place: the request it sends (the model,
 // the key, the cap on tokens, the least thinking the model has) and the text.
 
 import { afterAll, expect, test } from "bun:test";
@@ -57,7 +57,7 @@ function responses() {
   const item = { type: "message", id: "msg_1", role: "assistant", status: "in_progress", content: [] };
   const done = { ...item, status: "completed", content: [{ type: "output_text", text: "Hello from Luna.", annotations: [] }] };
   return [
-    ev({ type: "response.created", response: { id: "resp_1", status: "in_progress", output: [] } }),
+    ev({ type: "response.created", response: { id: "resp_1", model: "gpt-6-luna", created_at: 0, status: "in_progress", output: [] } }),
     ev({ type: "response.output_item.added", output_index: 0, item }),
     ev({
       type: "response.content_part.added",
@@ -72,6 +72,8 @@ function responses() {
       type: "response.completed",
       response: {
         id: "resp_1",
+        model: "gpt-6-luna",
+        created_at: 0,
         status: "completed",
         output: [done],
         usage: { input_tokens: 12, output_tokens: 4, total_tokens: 16, input_tokens_details: { cached_tokens: 0 } },
@@ -79,12 +81,16 @@ function responses() {
     }),
   ].join("");
 }
-/** One of Google's Gemini API: a text, with the tokens of its thinking beside the answer's. */
-const gemini = () =>
-  `data: ${JSON.stringify({
-    candidates: [{ index: 0, content: { role: "model", parts: [{ text: "Hello from Gemini." }] }, finishReason: "STOP" }],
-    usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, thoughtsTokenCount: 40, totalTokenCount: 55 },
-  })}\r\n\r\n`;
+/** One of Google's OpenAI-compatible Gemini API: a text, with the tokens of its thinking in completion_tokens. */
+function gemini() {
+  const chunk = (delta: object, finish: string | null, usage?: object) =>
+    `data: ${JSON.stringify({ id: "chatcmpl-g1", object: "chat.completion.chunk", created: 0, model: "gemini", choices: [{ index: 0, delta, finish_reason: finish }], ...(usage ? { usage } : {}) })}\n\n`;
+  return (
+    chunk({ role: "assistant", content: "Hello from Gemini." }, null) +
+    chunk({}, "stop", { prompt_tokens: 10, completion_tokens: 45, completion_tokens_details: { reasoning_tokens: 40 }, total_tokens: 55 }) +
+    "data: [DONE]\n\n"
+  );
+}
 /** One of OpenRouter's chat completions. */
 function completions() {
   const chunk = (delta: object, finish: string | null, usage?: object) =>
@@ -175,12 +181,10 @@ async function ask(choice: ModelChoice, provider: Provider) {
 test("each Gemini model for a page, by the same rule: the server's key, the cap on tokens, its lowest thinking level, and the text; its thinking counts as output", async () => {
   for (const choice of ["gemini-3.8-flash", "gemini-4-argon", "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"] as const) {
     expect(await ask(choice, "google")).toEqual({ text: "Hello from Gemini.", output: 45 });
-    expect(requests.map((r) => r.url)).toEqual([
-      `https://generativelanguage.googleapis.com/v1beta/models/${choice}:streamGenerateContent?alt=sse`,
-    ]);
-    expect(requests[0].headers.get("x-goog-api-key")).toBe("server-key");
-    // (Gemini's thinking has no off: Pi asks for the lowest level.)
-    expect(requests[0].body.generationConfig).toMatchObject({ maxOutputTokens: 300, thinkingConfig: { thinkingLevel: "LOW" } });
+    expect(requests.map((r) => r.url)).toEqual(["https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"]);
+    expect(requests[0].headers.get("authorization")).toBe("Bearer server-key");
+    // (Gemini's thinking has no off: ask for the lowest level.)
+    expect(requests[0].body).toMatchObject({ model: choice, max_tokens: 300, reasoning_effort: "low", stream: true });
     expect(requests[0].body.tools).toBeUndefined();
   }
 });
@@ -207,7 +211,6 @@ test("the admin's cap on an answer's tokens (document_llm_max_tokens): the model
   ]);
   // The whole route, with OpenAI's answer faked: what the request to the provider carries.
   const s = server();
-  // (Trap: Pi sends no cap with an OpenAI key that doesn't start with "sk-": it takes it for a ChatGPT sign-in.)
   s.platform.agentSettings = async () => cfg({ server: { openai: Redacted.make("sk-proj-server") } });
   const { config } = s.platform.directory,
     root = { login: "tester", admin: true };

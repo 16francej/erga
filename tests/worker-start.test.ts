@@ -45,13 +45,7 @@ test("the Worker starts without the model providers' code and the landing projec
   // The walk works: it reaches the agents' loop and the document.
   expect(start.has("agents/models.ts")).toBe(true);
   expect(start.has("document/history/versions.ts")).toBe(true);
-  const late = [...start].filter(
-    (m) =>
-      m.startsWith("@effect/ai-") ||
-      m.startsWith("@earendil-works/pi-ai") ||
-      m == "agents/pi-model.ts" ||
-      m == "cloudflare/landing-files.ts"
-  );
+  const late = [...start].filter((m) => m.startsWith("@effect/ai-") || m == "cloudflare/landing-files.ts");
   expect(late).toEqual([]);
 });
 

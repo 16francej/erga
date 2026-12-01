@@ -193,7 +193,7 @@ export default defineDemo({
     model: {
       title: "Model API",
       zone: "out",
-      bindsTo: { files: ["agents/models.ts", "shared/models.ts", "agents/pi-model.ts"] },
+      bindsTo: { files: ["agents/models.ts", "shared/models.ts"] },
     },
     d1: {
       title: "D1",

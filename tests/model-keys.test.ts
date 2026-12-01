@@ -1,7 +1,7 @@
 // The models a person can use for each key setup (shared/models.ts), the key that runs each (agents/models.ts), and
-// a conversation that goes from a model on the Pi router (OpenRouter's Kimi K3) to Claude, with fetch answering in
-// both APIs' place: the request each sends, the key each carries, and the tool call's id that Anthropic takes. Then
-// a turn on each Gemini 4 model, with fetch in the place of Google's API.
+// a conversation that goes from OpenRouter (Kimi K3) to Claude, with fetch answering in both APIs' place: the
+// request each sends, the key each carries, and the tool call's id that Anthropic takes. Then a turn on each
+// Gemini 4 model, with fetch in the place of Google's OpenAI-compatible API.
 
 import { afterAll, expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
@@ -9,21 +9,10 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { LanguageModel, Prompt } from "effect/ai";
-import {
-  fitModel,
-  isModelChoice,
-  MODELS,
-  MODELS_OFF_AT_FIRST,
-  usableModels,
-  type KeySetup,
-  type ModelChoice,
-} from "../shared/models";
+import { fitModel, isModelChoice, MODELS_OFF_AT_FIRST, usableModels, type KeySetup } from "../shared/models";
 import { Directory } from "../server/directory/index.ts";
 import { memory } from "./helpers/memory-sql";
 import { keyFor, pageModel, type AgentConfig } from "../agents/models";
-import { googleProvider } from "@earendil-works/pi-ai/providers/google";
-import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
-import { piModel } from "../agents/pi-model";
 import { startLoop, type AgentTool } from "../agents/run";
 import type { LogEvent } from "../shared/agent-log";
 import { until } from "./helpers/until";
@@ -149,18 +138,7 @@ test("the key that runs a model: the person's own wins; a server key only as the
   expect(keyFor(cfg({ server }), "kimi-k3")).toBeNull();
 });
 
-test("every model of the short list that Pi runs is in Pi's catalog", () => {
-  for (const [choice, m] of Object.entries(MODELS) as [ModelChoice, (typeof MODELS)[ModelChoice]][])
-    if (m.provider != "anthropic") expect(piModel(m.provider, m.id)?.id, choice).toBe(m.id);
-});
-
-test("Pi's own catalog lacks five models of the short list: when it has one, delete Erga's record of it (agents/pi-model.ts)", () => {
-  const theirs = [...googleProvider().getModels(), ...openaiProvider().getModels()].map((m) => m.id);
-  expect(theirs.filter((id) => id.startsWith("gemini-4-"))).toEqual(["gemini-4-argon"]);
-  expect(theirs.filter((id) => id.startsWith("gpt-6.2-"))).toEqual([]);
-});
-
-// -- a conversation from OpenRouter (through Pi) to Anthropic, with fetch answering for both
+// -- a conversation from OpenRouter to Anthropic, with fetch answering for both
 
 const real = globalThis.fetch;
 const requests: { url: string; headers: Headers; body: Record<string, unknown> }[] = [];
@@ -210,7 +188,7 @@ function messages(text: string) {
   return new Response(body, { headers: { "content-type": "text/event-stream" } });
 }
 
-test("a turn on Kimi K3 through Pi, with a tool call; then Sonnet goes on with the same conversation", async () => {
+test("a turn on Kimi K3 on OpenRouter, with a tool call; then Sonnet goes on with the same conversation", async () => {
   const read: AgentTool = {
     name: "read",
     description: "Reads a file.",
@@ -274,24 +252,31 @@ test("a turn on Kimi K3 through Pi, with a tool call; then Sonnet goes on with t
   expect(loop.messages.length).toBeGreaterThan(4);
 });
 
-/** A streamed answer of Google's Gemini API: one part (text, or a function call), then the stop. */
-function gemini(part: object) {
-  const chunk = {
-    candidates: [{ index: 0, content: { role: "model", parts: [part] }, finishReason: "STOP" }],
-    usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 3, totalTokenCount: 13 },
-  };
-  return new Response(`data: ${JSON.stringify(chunk)}\r\n\r\n`, { headers: { "content-type": "text/event-stream" } });
+/** A streamed answer of Google's OpenAI-compatible Gemini endpoint: text or a tool call with `extra_content`. */
+function gemini(model: string, delta: object, finish: string) {
+  const chunk = (d: object, f: string | null, usage?: object) =>
+    `data: ${JSON.stringify({ id: "chatcmpl-1", object: "chat.completion.chunk", created: 0, model, choices: [{ index: 0, delta: d, finish_reason: f }], ...(usage ? { usage } : {}) })}\n\n`;
+  const body =
+    chunk({ role: "assistant", ...delta }, null) +
+    chunk({}, finish, { prompt_tokens: 10, completion_tokens: 3, total_tokens: 13 }) +
+    "data: [DONE]\n\n";
+  return new Response(body, { headers: { "content-type": "text/event-stream" } });
 }
 
-test("a turn on each Gemini 4 model through Pi, with a tool call: Google gets the key, the model, the tool and its result", async () => {
+test("a turn on each Gemini 4 model, with a tool call: Google gets the key, the model, the tool, its thinking level, and echoes thought_signature", async () => {
   const read: AgentTool = {
     name: "read",
     description: "Reads a file.",
     parameters: Schema.Struct({ path: Schema.String }),
     execute: async (_id, p) => ({ content: [{ type: "text", text: `${p.path}: hello` }] }),
   };
-  for (const choice of ["gemini-4-argon", "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"] as const) {
-    // The highest effort: Pi sends each model's highest level that it knows.
+  for (const [choice, expectedEffort] of [
+    ["gemini-4-argon", "high"],
+    ["gemini-4-hydrogen", "xhigh"],
+    ["gemini-4-neon", "xhigh"],
+    ["gemini-4-carbon", "high"],
+  ] as const) {
+    // The highest effort: Neon and Hydrogen get xhigh; Argon and Carbon cap at high.
     const keys = cfg({ own: { google: Redacted.make("AIza-own-key") }, model: choice, effort: "max" });
     const events: LogEvent[] = [];
     const loop = startLoop({ cfg: keys, stored: null, store: null, meta: {}, tag: "page", hooks: { about: () => null } });
@@ -300,21 +285,33 @@ test("a turn on each Gemini 4 model through Pi, with a tool call: Google gets th
     expect(loop.modelChoice).toBe(choice);
     requests.length = 0;
     answers.push(
-      gemini({ functionCall: { name: "read", args: { path: "a.txt" } }, thoughtSignature: "c2lnbmF0dXJl" }),
-      gemini({ text: "It says hello." })
+      gemini(
+        choice,
+        {
+          tool_calls: [
+            {
+              index: 0,
+              id: "call_g1",
+              type: "function",
+              function: { name: "read", arguments: '{"path":"a.txt"}' },
+              extra_content: { google: { thought_signature: "c2lnbmF0dXJl" } },
+            },
+          ],
+        },
+        "tool_calls"
+      ),
+      gemini(choice, { content: "It says hello." }, "stop")
     );
     loop.prompt("What's in a.txt?", null, []);
     await until(() => events.some((e) => e.t == "busy" && !e.busy));
     expect(events.filter((e) => e.t == "error")).toEqual([]);
-    expect(requests.map((r) => r.url)).toEqual(
-      Array(2).fill(`https://generativelanguage.googleapis.com/v1beta/models/${choice}:streamGenerateContent?alt=sse`)
-    );
-    expect(requests[0].headers.get("x-goog-api-key")).toBe("AIza-own-key");
+    expect(requests.map((r) => r.url)).toEqual(Array(2).fill("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"));
+    expect(requests[0].headers.get("authorization")).toBe("Bearer AIza-own-key");
+    expect(requests[0].body).toMatchObject({ model: choice, reasoning_effort: expectedEffort, stream: true });
     expect(JSON.stringify(requests[0].body.tools)).toContain('"read"');
-    expect(requests[0].body.generationConfig).toMatchObject({ thinkingConfig: { thinkingLevel: "HIGH" } });
-    // The second request has the call with the signature Google gave it, and the tool's result.
-    const sent = JSON.stringify(requests[1].body.contents);
-    expect(sent).toContain('"thoughtSignature":"c2lnbmF0dXJl"');
+    // The second request echoes extra_content.google.thought_signature and carries the tool's result.
+    const sent = JSON.stringify(requests[1].body.messages);
+    expect(sent).toContain('"thought_signature":"c2lnbmF0dXJl"');
     expect(sent).toContain("a.txt: hello");
     expect(
       events
@@ -367,7 +364,7 @@ function responses(text: string) {
   const item = { type: "message", id: "msg_1", role: "assistant", status: "in_progress", content: [] };
   const done = { ...item, status: "completed", content: [{ type: "output_text", text, annotations: [] }] };
   const body =
-    ev({ type: "response.created", response: { id: "resp_1", status: "in_progress", output: [] } }) +
+    ev({ type: "response.created", response: { id: "resp_1", model: "gpt-6.2-sol", created_at: 0, status: "in_progress", output: [] } }) +
     ev({ type: "response.output_item.added", output_index: 0, item }) +
     ev({
       type: "response.content_part.added",
@@ -382,6 +379,8 @@ function responses(text: string) {
       type: "response.completed",
       response: {
         id: "resp_1",
+        model: "gpt-6.2-sol",
+        created_at: 0,
         status: "completed",
         service_tier: "fast",
         output: [done],
@@ -391,7 +390,7 @@ function responses(text: string) {
   return new Response(body, { headers: { "content-type": "text/event-stream" } });
 }
 
-test("a turn on each GPT model in its fast mode through Pi: OpenAI gets the model's own id and the service tier fast; the model alone gets no tier", async () => {
+test("a turn on each GPT model in its fast mode: OpenAI gets the model's own id and the service tier fast; the model alone gets no tier", async () => {
   for (const [choice, id, tier] of [
     ["gpt-6-luna-fast", "gpt-6-luna", "fast"],
     ["gpt-6.1-terra-fast", "gpt-6.1-terra", "fast"],
@@ -440,7 +439,7 @@ test("Claude's fast modes for a page: the request has the speed; the model alone
   }
 });
 
-test("a key that Google refuses: the panel has Google's words, not its JSON", async () => {
+test("a key that Google refuses: the panel has Google's words, not its JSON; a 429 rate limit retries and succeeds", async () => {
   const keys = cfg({ own: { google: Redacted.make("AIza-wrong-key") }, model: "gemini-4-neon" });
   const events: LogEvent[] = [];
   const loop = startLoop({ cfg: keys, stored: null, store: null, meta: {}, tag: "page", hooks: { about: () => null } });
@@ -451,9 +450,28 @@ test("a key that Google refuses: the panel has Google's words, not its JSON", as
   answers.push(new Response(JSON.stringify(refusal, null, 2), { status: 400, headers: { "content-type": "application/json" } }));
   loop.prompt("Hello", null, []);
   await until(() => events.some((e) => e.t == "busy" && !e.busy));
-  expect(events.filter((e) => e.t == "error").map((e) => (e as { text: string }).text)).toEqual([
-    'API key not valid. Please pass a valid API key. Say "go on" to try again.',
-  ]);
+  const errs = events.filter((e) => e.t == "error").map((e) => (e as { text: string }).text);
+  expect(errs.length).toBe(1);
+  expect(errs[0]).toContain("API key not valid. Please pass a valid API key.");
+  expect(errs[0]).not.toContain('"INVALID_ARGUMENT"');
+
+  // A 429 rate limit on Google/OpenAI/OpenRouter is retryable through Effect AI: the loop retries and finishes with no error.
+  events.length = 0;
+  requests.length = 0;
+  answers.push(
+    Response.json({ error: { code: 429, message: "Rate limited" } }, { status: 429 }),
+    gemini("gemini-4-neon", { content: "Back after retry." }, "stop")
+  );
+  loop.prompt("Try again", null, []);
+  await until(() => events.some((e) => e.t == "busy" && !e.busy));
+  expect(events.filter((e) => e.t == "error")).toEqual([]);
+  expect(requests.length).toBe(2);
+  expect(
+    events
+      .filter((e) => e.t == "text")
+      .map((e) => (e as { delta: string }).delta)
+      .join("")
+  ).toBe("Back after retry.");
 });
 
 test("on a model whose key went: the next turn never runs it, says so, and goes on with one that can be used", async () => {
