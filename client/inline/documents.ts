@@ -2,6 +2,7 @@
 // document picker, a question before deleting, Archive (Unarchive on /documents/archived, Save on /documents/scratch), the share dialog, and each
 // document's pages beneath its row.
 
+import { forgetDrafts } from "../common/agent-panel";
 import { fastClick } from "../common/fast-click";
 import { findRows } from "../common/find-rows";
 import { liveList } from "../common/live-rows";
@@ -51,6 +52,8 @@ export default function docs(c: DocsConfig): void {
     counted();
     try {
       await runTool(op, { document: id });
+      // (With the document go the messages half typed to the agent on it.)
+      if (op == "delete_document" && id) forgetDrafts(id);
       going.delete(key);
       const now = rowOf(key);
       if (now) removing(now);

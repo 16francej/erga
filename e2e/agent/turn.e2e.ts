@@ -16,6 +16,7 @@ import {
   button,
   calls,
   edit,
+  halfInSecondTab,
   paneOpen,
   readerLoadsAgain,
   say,
@@ -25,6 +26,7 @@ import {
   steps,
   times,
   turnLine,
+  typed,
   watchAnswer,
   watchSteps,
   watchTail,
@@ -745,8 +747,11 @@ journey("the agent on the documents' list", () => {
       "the server has the message"
     );
     const kept = `${s.root}/api/agent/conversation?doc=${await page.evaluate(() => document.querySelector<HTMLMetaElement>('meta[name="erga-doc"]')!.content)}&user=${LISA}`;
+    // A message half typed in A is A's: B's box is empty, and has its own (panel.ts).
+    await page.keyboard.type("half for A");
     await open(`${b.address}?user=${LISA}`);
     expect(await shown()).toEqual([]);
+    await halfInSecondTab(page);
     // The turn ends in A's thread. B's panel shows nothing of it, and does not say that the agent works.
     await until(
       async () => ((await (await fetch(kept)).json()) as { log: { busy: boolean } }).log.busy == false,
@@ -760,8 +765,11 @@ journey("the agent on the documents' list", () => {
     // Back in A: its thread, with the answer that came while the person was away. The list: its own.
     await open(`${a.address}?user=${LISA}`);
     expect(await shown()).toEqual([inA, "Answer in A.", slow, "Late answer in A."]);
+    // A's half message waited; the list's box has nothing of it.
+    expect(await typed(page)).toBe("half for A");
     await open(docs());
     expect(await page.locator("#agent-log > *").count()).toBe(listed);
+    expect(await typed(page)).toBe("");
   });
 
   // Was: one value for every page ("whether the agent is expanded or collapsed should be remembered on a document by

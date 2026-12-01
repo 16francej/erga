@@ -32,6 +32,10 @@ import { asUser } from "../common/tools";
 import {
   blockedStep,
   connectionStep,
+  draftScope,
+  draftStep,
+  draftThreads,
+  endedThreads,
   IDLE_BLOCKED,
   IDLE_CONNECTION,
   isLocalChoiceId,
@@ -40,6 +44,8 @@ import {
   savePanel,
   threadEventStep,
   type BlockedState,
+  type DraftEvent,
+  type DraftState,
   type ConnectionEvent,
   type ConnectionState,
   type PanelPhase,
@@ -422,7 +428,7 @@ function sendPrompt(text: string, clearInput = false): boolean {
     voice?.manualSend();
     input.value = "";
   }
-  store.set(DRAFT, clearInput ? null : input.value || null);
+  draft({ t: "typed", text: input.value });
   att.clear();
   if (clearInput) sizeInput();
   ask(text, context(), files);
@@ -456,8 +462,8 @@ voice = mountVoice({
   send: (text) => {
     sendPrompt(text);
   },
-  onInput: (draft) => {
-    store.set(DRAFT, draft);
+  onInput: (committed) => {
+    draft({ t: "typed", text: committed ?? "" });
     sizeInput();
   },
   hint: (text, sticky, error) => {
@@ -478,16 +484,31 @@ new ResizeObserver(() =>
   })
 ).observe(input);
 
-// An unsent message survives a reload (kept in this browser only).
-const DRAFT = "erga:factory-agent-draft:v1"; // its old name, so a draft from before survives
-const draft = store.get(DRAFT);
-if (draft) { input.value = draft; sizeInput(); }
+// A message half typed is its session's own: this person's thread with one agent, on this document (draftStep,
+// client/common/agent-panel.ts). The box shows the one of the thread that the panel is on (onThread).
+const DRAFTS = draftScope(DOC, $("agent").dataset.person ?? "");
+let drafted: DraftState = null;
+function draft(ev: DraftEvent) {
+  const r = draftStep(drafted, ev);
+  drafted = r.state;
+  for (const e of r.effects) {
+    if (e.t == "keep") store.set(e.key, e.text);
+    else {
+      input.value = e.text;
+      sizeInput();
+      voice?.inputEdited(e.text);
+    }
+  }
+}
 input.addEventListener("input", () => {
   if (voice?.writing) return;
   if (!hint.classList.contains("sticky")) hideHint();
   sizeInput();
-  store.set(DRAFT, input.value || null);
+  draft({ t: "typed", text: input.value });
   voice?.inputEdited(input.value);
+});
+window.addEventListener("storage", (e) => {
+  if (e.storageArea == localStorage && e.key) draft({ t: "kept", key: e.key, text: e.newValue });
 });
 input.addEventListener("keydown", (e) => { if (e.key == "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendNow(); } });
 $("agent-form").addEventListener("submit", (e) => {
@@ -518,7 +539,21 @@ window.addEventListener("erga:agent-shown", (e) => {
   window.ergaAlerts?.end(TURN_FAILED);
 });
 
-let activeThread: string | null = $("agent").dataset.thread || null;
+let activeThread: string | null = null;
+/** The panel is on `thread` (null: not known yet): its box shows what was typed for it. */
+function onThread(thread: string | null) {
+  activeThread = thread;
+  if (!thread) return;
+  $("agent").dataset.thread = thread;
+  draft({ t: "session", key: DRAFTS + thread, box: input.value, kept: store.get(DRAFTS + thread) });
+}
+// (The thread of the tab's last page, until the server says: client/inline/agent-toggle.ts.)
+onThread($("agent").dataset.thread || null);
+/** Forgets what was typed for the threads that ended, by the menu that the server answered with. */
+function sweepDrafts(options: readonly PickerOption[]) {
+  const agents = options.filter((o) => o.group == "local").map((o) => o.id);
+  for (const t of endedThreads(draftThreads(DRAFTS), activeThread ?? "", agents)) draft({ t: "ended", key: DRAFTS + t });
+}
 
 function swapLog(l: Log) {
   log.items = l.items;
@@ -547,8 +582,7 @@ function applyThreadState(
   const target = nextThread ?? activeThread ?? "embedded";
   const res = threadEventStep(activeThread, { t: "sync", thread: target });
   const switched = res.effect.action == "swap" && res.effect.switched;
-  activeThread = res.thread;
-  if (activeThread) $("agent").dataset.thread = activeThread;
+  onThread(res.thread);
   if (switched) {
     blocked = IDLE_BLOCKED;
     talk.clearPending();
@@ -607,6 +641,7 @@ function applyState(m: Partial<AgentState>) {
     disconnected: on && !!m.disconnected,
   });
   applyThreadState(on ? m.thread : "embedded", m.log, on ? m.choice : null, on ? m.model : null, on && !!m.disconnected);
+  if (!on || m.models) sweepDrafts(on ? m.models! : []);
   window.dispatchEvent(new Event("erga:agent-state"));
   renderBusy();
 }
@@ -672,6 +707,8 @@ async function load(tries = 0, fresh = false): Promise<void> {
     disconnected: !!a.disconnected,
   });
   applyThreadState(a.thread, l, a.enabled ? a.choice : null, a.enabled ? a.model : null, !!a.disconnected);
+  // (Off may be the server out of reach: only its own menu says that an agent left.)
+  if (a.enabled && a.models) sweepDrafts(a.models);
   phase = panelStep(phase, { t: "loaded" }).state;
   renderBusy();
 }
@@ -700,20 +737,21 @@ const events = liveSocket({
         void load();
         return;
       }
-      activeThread = step.thread;
-      if (activeThread) $("agent").dataset.thread = activeThread;
+      onThread(step.thread);
       swapLog(m.log);
       renderBusy();
     }
     if (m.type == "agent" && m.ev) {
       heard++;
+      // A new conversation: what was typed for the old one goes with it.
+      const ended = m.thread ?? activeThread;
+      if (m.ev.t == "reset" && ended) draft({ t: "ended", key: DRAFTS + ended });
       const step = threadEventStep(activeThread, { t: "agent", thread: m.thread });
       if (step.effect.action == "resync") {
         void load();
         return;
       }
-      activeThread = step.thread;
-      if (activeThread) $("agent").dataset.thread = activeThread;
+      onThread(step.thread);
       talk.apply(m.ev);
       renderBusy();
       // The agent stopped on an error, with its panel closed: in the editor, an alert says so (client/shell/alerts.ts).

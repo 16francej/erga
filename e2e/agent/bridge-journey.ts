@@ -35,7 +35,8 @@ export async function runLocalBridgeChecks(tab: Tab, off: Server): Promise<void>
   st = await state();
   expect(st.hidden).toBe(false);
   expect(st.hint).toBe(offHint);
-  expect(await ed.eval<string>(`document.getElementById("agent-input").value`)).toBe("hello");
+  const typed = () => ed.eval<string>(`document.getElementById("agent-input").value`);
+  expect(await typed()).toBe("hello");
 
   // The panel's menu, with no agent and no key: Connected agents, with Connect your agent… alone. It opens Connect an
   // agent, in the middle of the page; the bridge's row has the installer's line and this document's address.
@@ -149,7 +150,8 @@ export async function runLocalBridgeChecks(tab: Tab, off: Server): Promise<void>
     expect(await ed.eval<boolean>(`document.getElementById("agent-menu").hidden && document.body.classList.contains("agent-open")`)).toBe(
       true
     );
-    await tab.page.fill("#agent-input", "");
+    // "hello" was typed for Erga's own agent: the connected agent's box is empty.
+    expect(await typed()).toBe("");
     await say(tab.page, "Update the heading");
     const card = tab.page.locator("#agent-log .msg-tool.asking");
     const allow = card.getByRole("button", { name: "Allow all (session)" });
@@ -203,6 +205,9 @@ export async function runLocalBridgeChecks(tab: Tab, off: Server): Promise<void>
     bridge.sendEvent(docId, { ...ask2, status: "done" });
 
     await tab.page.click("#agent-fab");
+    // A message half typed for the agent's first thread is not in its second one.
+    await tab.page.focus("#agent-input");
+    await tab.page.keyboard.type("for the first thread");
     bridge.bind(docId, { label: 'Antigravity ("repo")', sessionId: "e2e-s2" });
     await until(
       () =>
@@ -215,6 +220,8 @@ export async function runLocalBridgeChecks(tab: Tab, off: Server): Promise<void>
     bridge.sendEvent(docId, { t: "text", delta: "Fresh thread." });
     await answered(tab.page, "Fresh thread.", 5_000);
     expect(await answers(tab.page)).toEqual(["Fresh thread."]);
+    expect(await typed()).toBe("");
+    await tab.page.keyboard.type("for the second thread");
 
     // Disconnect: must stay on the disconnected local agent (never auto-switch), keep its transcript,
     // show #agent-banner.disconnected directly above #agent-form, and disable Send.
@@ -308,6 +315,11 @@ export async function runLocalBridgeChecks(tab: Tab, off: Server): Promise<void>
       await page.click("#agent-model-btn");
       expect(await menu()).toEqual(["Erga Agent (off)", "# Connected agents", "Connect your agent…"]);
       await page.click("#agent-model-btn");
+      // Back on Erga's own agent: its half message. The agent that left took what was typed for its threads.
+      expect(await typed()).toBe("hello");
+      expect(
+        await ed.eval<string[]>(`Object.keys(localStorage).filter((k) => k.includes("draft")).map((k) => localStorage.getItem(k))`)
+      ).toEqual(["hello"]);
     } finally {
       bridge2.stop();
     }

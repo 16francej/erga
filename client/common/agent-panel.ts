@@ -1,5 +1,6 @@
-// The person's agent panel as the browser keeps it, in one place: open or closed, and the panel as this tab's last
-// page drew it (this tab's, so the next page of the same thread shows the same conversation from its first paint).
+// The person's agent panel as the browser keeps it, in one place: open or closed, the panel as this tab's last
+// page drew it (this tab's, so the next page of the same thread shows the same conversation from its first paint),
+// and the message half typed in its box, one for each session (draftStep, at the end).
 // Open or closed is kept as the threads are (agents/person/sessions.ts): one value for each document (OPEN and its
 // id, as the zoom's), and one for every page outside a document (erga:settings:v1). A document with none of its own
 // takes the last document's (LAST: the one the person was on last, or opened or closed it on). In this browser's localStorage, for all its tabs: the page reads it before its first paint
@@ -262,4 +263,76 @@ export function connectionStep(
     state: { at: "connected", choice: ev.choice, label },
     effect: s.at == "reconnected" ? { t: "cancel-clear" } : null,
   };
+}
+
+/**
+ * A message half typed in the panel's box belongs to one session: one person's thread with one agent ("embedded", or a
+ * connected agent's thread), on one document or outside one. This browser's localStorage keeps one for each session:
+ * it is there after a reload, after a look at another session, and in a second tab on the same session, which follows
+ * it as it is typed (the storage event). It goes when it is sent, and with its session: a new conversation, an agent
+ * that left the menu (endedThreads), the document deleted on the list, a sign-out (forgetDrafts).
+ */
+const DRAFT = "erga:agent-draft:";
+/** The start of the keys of `person`'s sessions on `doc` (null: outside a document): a session's key is this and its thread. */
+export const draftScope = (doc: string | null, person: string): string => `${DRAFT}${doc ?? ""}:${person}:`;
+
+/** The key of the session whose half message the box holds; null until the panel knows its thread. */
+export type DraftState = string | null;
+export type DraftEvent =
+  /** The panel shows this session now: `box` is the box's text, `kept` what is kept for the session. */
+  | { readonly t: "session"; readonly key: string; readonly box: string; readonly kept: string | null }
+  /** The box's text changed in this tab: typed, dictated, or sent. */
+  | { readonly t: "typed"; readonly text: string }
+  /** Another tab changed what is kept for a session (null: nothing now). */
+  | { readonly t: "kept"; readonly key: string; readonly text: string | null }
+  /** A session ended. */
+  | { readonly t: "ended"; readonly key: string };
+export type DraftEffect =
+  | { readonly t: "keep"; readonly key: string; readonly text: string | null }
+  | { readonly t: "show"; readonly text: string };
+
+export function draftStep(s: DraftState, ev: DraftEvent): { state: DraftState; effects: DraftEffect[] } {
+  switch (ev.t) {
+    case "session":
+      if (ev.key == s) return { state: s, effects: [] };
+      // Typed before the panel knew its thread: for this session.
+      if (s == null && ev.box) return { state: ev.key, effects: [{ t: "keep", key: ev.key, text: ev.box }] };
+      return { state: ev.key, effects: (ev.kept ?? "") == ev.box ? [] : [{ t: "show", text: ev.kept ?? "" }] };
+    case "typed":
+      return { state: s, effects: s ? [{ t: "keep", key: s, text: ev.text || null }] : [] };
+    case "kept":
+      return { state: s, effects: ev.key == s ? [{ t: "show", text: ev.text ?? "" }] : [] };
+    case "ended":
+      return { state: s, effects: [{ t: "keep", key: ev.key, text: null }, ...(ev.key == s ? [{ t: "show" as const, text: "" }] : [])] };
+  }
+}
+
+/**
+ * Of `threads`, the ones that ended: a connected agent's thread whose agent left the menu (`agents`: its connected
+ * agents' ids), and an older thread of the agent that `thread`, the one in use, is of.
+ */
+export const endedThreads = (threads: readonly string[], thread: string, agents: readonly string[]): string[] =>
+  threads.filter((t) => {
+    if (!isLocalChoiceId(t)) return false;
+    const agent = agents.find((a) => t.startsWith(a + ":"));
+    return !agent || (thread.startsWith(agent + ":") && t != thread);
+  });
+
+/** The threads with a half message kept, of the sessions whose keys start with `scope` (draftScope). */
+export function draftThreads(scope: string): string[] {
+  try {
+    return Object.keys(localStorage).flatMap((k) => (k.startsWith(scope) ? [k.slice(scope.length)] : []));
+  } catch {
+    return [];
+  }
+}
+
+/** Forgets the half messages of `doc`'s sessions, or everyone's with no `doc`. */
+export function forgetDrafts(doc?: string): void {
+  try {
+    const start = doc ? `${DRAFT}${doc}:` : DRAFT;
+    for (const k of Object.keys(localStorage)) if (k.startsWith(start)) localStorage.removeItem(k);
+  } catch {
+    /* no storage */
+  }
 }

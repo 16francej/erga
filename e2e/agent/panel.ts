@@ -141,6 +141,44 @@ export const agentOn = (page: Page) =>
     "the agent is on"
   );
 
+/** What is typed in the agent's box. */
+export const typed = (page: Page) => page.inputValue("#agent-input");
+
+/**
+ * A step of turn.e2e.ts. Pete's report (erga.dev, 1 December): "When I have a partially typed message to the embedded
+ * agent, it seems to persist across tabs, between different agent sessions. That doesn't make any sense. It should
+ * persist only in the session it was typed in." (One value in the browser's storage, for every thread.)
+ *
+ * `page` has come to a document, with a message half typed on the last one: its box is empty, and takes its own. A
+ * second tab on the same thread, a phone's: the same message, as it is typed in either tab. Sent there, it leaves both
+ * boxes; a new conversation ends the thread, and what was typed for it. In the end only the last document's is kept.
+ */
+export async function halfInSecondTab(page: Page) {
+  const half = "half for B";
+  expect(await typed(page)).toBe("");
+  await page.click("#agent-input");
+  await page.keyboard.type(half);
+  const phone = await page.context().newPage();
+  await phone.setViewportSize({ width: 390, height: 844 });
+  await phone.goto(page.url());
+  await phone.click("#agent-fab");
+  await agentOn(phone);
+  expect(await typed(phone)).toBe(half);
+  await phone.click("#agent-input");
+  await phone.keyboard.type(", and more");
+  await expect.poll(() => typed(page)).toBe(`${half}, and more`);
+  await phone.keyboard.press("Enter");
+  await answered(phone, "(no script)");
+  expect([await typed(phone), await typed(page)]).toEqual(["", ""]);
+  await page.keyboard.type("for a thread that ends");
+  await expect.poll(() => typed(phone)).toBe("for a thread that ends");
+  await phone.click("#agent-reset");
+  await expect.poll(() => typed(page)).toBe("");
+  expect(await typed(phone)).toBe("");
+  expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.includes("draft")).length)).toBe(1);
+  await phone.close();
+}
+
 /** Whether the agent's pane is open, and a person can use it. */
 export const paneOpen = (page: Page) =>
   page.evaluate(() => document.body.classList.contains("agent-open") && !document.getElementById("agent")!.inert);

@@ -10,6 +10,10 @@ import {
   blockedStep,
   CLOSED_PICKER,
   connectionStep,
+  draftScope,
+  draftStep,
+  endedThreads,
+  forgetDrafts,
   IDLE_BLOCKED,
   IDLE_CONNECTION,
   isLocalChoiceId,
@@ -20,6 +24,8 @@ import {
   savePanel,
   shouldAutoFocusAgent,
   threadEventStep,
+  type DraftEvent,
+  type DraftState,
   type Drawn,
 } from "../client/common/agent-panel";
 import { bridgePrompt, CONNECT_CLOSED, connectStep, tokenPrompt } from "../client/common/connect-dialog";
@@ -271,4 +277,70 @@ test("the head's title names the agent in use: a connected agent with its dot, a
   // No option in use: the server's own word ("off"), or none.
   expect(view(null, [], "off")).toBe("<b>Erga Agent</b> (off)");
   expect(view(null, [])).toBe("<b>Erga Agent</b>");
+});
+
+// Pete's report: "When I have a partially typed message to the embedded agent, it seems to persist across tabs,
+// between different agent sessions. ... It should persist only in the session it was typed in."
+test("a message half typed is its session's own: another session's box shows that session's; a sent one and an ended session clear only their own", () => {
+  const [A, B] = [draftScope("doc-a", "ada") + "embedded", draftScope("doc-a", "ada") + "local:x:1"];
+  /** The effects of the events, in order: "keep <key>=<text>" and "show <text>". */
+  const run = (from: DraftState, ...events: DraftEvent[]) => {
+    const out: string[] = [];
+    const state = events.reduce((s, ev) => {
+      const r = draftStep(s, ev);
+      out.push(...r.effects.map((e) => (e.t == "keep" ? `keep ${e.key}=${e.text}` : `show ${e.text}`)));
+      return r.state;
+    }, from);
+    return { state, out };
+  };
+  expect(
+    new Set([A, B, draftScope("doc-b", "ada") + "embedded", draftScope(null, "ada") + "embedded", draftScope("doc-a", "bo") + "embedded"])
+      .size
+  ).toBe(5);
+  // The first session a page knows: its kept message shows; what was typed before the page knew is the session's.
+  expect(run(null, { t: "typed", text: "early" })).toEqual({ state: null, out: [] });
+  expect(run(null, { t: "session", key: A, box: "", kept: "kept" })).toEqual({ state: A, out: ["show kept"] });
+  expect(run(null, { t: "session", key: A, box: "early", kept: "kept" })).toEqual({ state: A, out: [`keep ${A}=early`] });
+  // Typing keeps it for the session in view; the other session shows its own (nothing, or what was typed for it).
+  expect(
+    run(
+      A,
+      { t: "typed", text: "for A" },
+      { t: "session", key: B, box: "for A", kept: null },
+      { t: "typed", text: "for B" },
+      { t: "session", key: A, box: "for B", kept: "for A" }
+    )
+  ).toEqual({ state: A, out: [`keep ${A}=for A`, "show ", `keep ${B}=for B`, "show for A"] });
+  expect(run(A, { t: "session", key: A, box: "for A", kept: "older" })).toEqual({ state: A, out: [] });
+  expect(run(A, { t: "session", key: B, box: "", kept: null })).toEqual({ state: B, out: [] });
+  // Sent: the box is empty, and nothing is kept for its session.
+  expect(run(A, { t: "typed", text: "" })).toEqual({ state: A, out: [`keep ${A}=null`] });
+  // Another tab: the same session follows; another one does not.
+  expect(run(A, { t: "kept", key: A, text: "from a tab" }, { t: "kept", key: A, text: null }, { t: "kept", key: B, text: "B's" })).toEqual({
+    state: A,
+    out: ["show from a tab", "show "],
+  });
+  // A session ended: its message goes, from the box too when it is the one in view.
+  expect(run(A, { t: "ended", key: B }, { t: "ended", key: A })).toEqual({ state: A, out: [`keep ${B}=null`, `keep ${A}=null`, "show "] });
+
+  // The threads that ended, by the menu: an agent that left, and an older thread of the agent in use.
+  const threads = ["embedded", "local:x:1", "local:x:2", "local:y:1", "local:gone:1"];
+  expect(endedThreads(threads, "local:x:2", ["local:x", "local:y"])).toEqual(["local:x:1", "local:gone:1"]);
+  expect(endedThreads(threads, "embedded", ["local:x", "local:y"])).toEqual(["local:gone:1"]);
+  expect(endedThreads(threads, "embedded", [])).toEqual(["local:x:1", "local:x:2", "local:y:1", "local:gone:1"]);
+
+  // A deleted document's go; a sign-out's all go.
+  const g = globalThis as { localStorage?: unknown },
+    was = g.localStorage,
+    kept: Record<string, string> = {};
+  g.localStorage = Object.defineProperty(kept, "removeItem", { value: (k: string) => void delete kept[k] });
+  try {
+    for (const k of [A, draftScope("doc-b", "ada") + "embedded", draftScope(null, "ada") + "embedded", "erga:agent:v1"]) kept[k] = "x";
+    forgetDrafts("doc-a");
+    expect(Object.keys(kept)).toEqual([draftScope("doc-b", "ada") + "embedded", draftScope(null, "ada") + "embedded", "erga:agent:v1"]);
+    forgetDrafts();
+    expect(Object.keys(kept)).toEqual(["erga:agent:v1"]);
+  } finally {
+    g.localStorage = was;
+  }
 });
