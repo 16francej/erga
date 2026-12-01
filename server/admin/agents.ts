@@ -25,7 +25,8 @@ const modelsOf = (name: string) => (Object.keys(MODELS) as ModelChoice[]).filter
  * A provider's row: its name and the key's state. A key that is set shows as its last 4 characters ("•••• abcd": the
  * page never has the key), with Replace, which opens the box to paste another, and Remove. With no key, the box to
  * paste one shows at once. A pasted key saves by itself (client/inline/admin-agents.ts). Once the server has a key
- * (stored, or the deploy's), its models, each ticked if available.
+ * (stored, or the deploy's), its models, each ticked if available. data-off: the provider's models that are off, for
+ * a row with no box (no key): a save keeps them off (client/inline/admin-agents.ts).
  */
 export function credentialRow(c: CredentialEntry, session: Session, place: number, off: readonly string[]): string {
   const id = `key-${c.name}`;
@@ -37,8 +38,9 @@ export function credentialRow(c: CredentialEntry, session: Session, place: numbe
       : c.fallback
         ? `<span class="on">Using the deploy's</span> <code>${esc(c.env)}</code>`
         : "No key";
+  const mine = modelsOf(c.name);
   const models = has
-    ? `<div class="models" role="group" aria-label="${esc(c.service)} models available"><span class="label">Models</span>${modelsOf(c.name)
+    ? `<div class="models" role="group" aria-label="${esc(c.service)} models available"><span class="label">Models</span>${mine
         .map((m) => `<label><input type="checkbox" value="${esc(m)}"${off.includes(m) ? "" : " checked"}> ${esc(MODELS[m].label)}</label>`)
         .join("")}</div>`
     : "";
@@ -49,7 +51,7 @@ export function credentialRow(c: CredentialEntry, session: Session, place: numbe
     : c.set
       ? `<button type="button" class="pill clear">Remove</button>`
       : "";
-  return `  <li class="provider" data-live="apikey:${esc(c.name)}" data-sort="${place}" data-name="${esc(c.name)}" data-label="${esc(c.label)}" data-env="${esc(c.env)}"${c.fallback ? ` data-fallback="1"` : ""}>
+  return `  <li class="provider" data-live="apikey:${esc(c.name)}" data-sort="${place}" data-name="${esc(c.name)}" data-label="${esc(c.label)}" data-env="${esc(c.env)}"${c.fallback ? ` data-fallback="1"` : ""} data-off="${esc(mine.filter((m) => off.includes(m)).join(" "))}">
     <div class="about"><label class="key" for="${id}">${esc(c.service)}</label><p class="state">${state}</p></div>
     <form class="value" method="post" action="${esc(link("/admin/credentials", session))}">
       ${now}
@@ -117,7 +119,7 @@ export async function agentsPage(platform: Platform, session: Session) {
       </li>
     </ol>
     <p class="empty own-note"${own ? "" : " hidden"}>Each user adds their own keys in their Settings.</p>
-    <ol class="rows providers" data-off="${esc(off.join(" "))}" data-live-kind="apikey" data-live-view="agents" data-live-order="asc" data-live-at="${Date.now()}"${own ? " hidden" : ""}>
+    <ol class="rows providers" data-live-kind="apikey" data-live-view="agents" data-live-order="asc" data-live-at="${Date.now()}"${own ? " hidden" : ""}>
 ${credentials.map((c, place) => credentialRow(c, session, place, off)).join("\n")}
     </ol>
     ${limit}

@@ -53,6 +53,7 @@ import { Lists } from "./lists.ts";
 import { Requests } from "./requests.ts";
 import { Identities, type SignInProvider, type Vouched } from "./identities.ts";
 import { providerName, SIGN_IN_PROVIDERS } from "../../shared/sign-in.ts";
+import { PROVIDERS } from "../../shared/models.ts";
 import { SLUG_MAX, slugify } from "../../document/model/pages.ts";
 import { addressOf, HOME_OWNER, HOME_SLUG, NameError, UNTITLED } from "../../document/model/names.ts";
 import type { Role } from "../../document/model/access.ts";
@@ -812,6 +813,10 @@ export class Directory {
     // (server/identity/usernames.ts): its row on the Sign-in page says so again.
     if (keys.some((k) => k.startsWith("auth:") || k.startsWith("rule:") || k == "setting:anyone_access"))
       keys = [...keys, "setting:usernames"];
+    // The models' boxes on the Agents and models page (server/admin/agents.ts): each provider's row shows the agents'
+    // models, and the Document LLM API's row has a box for each model that a key runs and the agents have on.
+    if (keys.includes("setting:agent_models_off")) keys = [...keys, ...PROVIDERS.map((p) => `apikey:${p}`)];
+    if (keys.some((k) => k.startsWith("apikey:"))) keys = [...keys, "setting:document_llm_models_off"];
     const [{ n }] = await this.sql.all<{ n: number | null }>("SELECT MAX(n) AS n FROM server_config_versions");
     const admins = keys.some((k) => k.startsWith("user:"))
       ? (await this.sql.all<{ login: string }>("SELECT login FROM users WHERE role = 'admin'")).map((r) => `user:${r.login}`)

@@ -196,4 +196,22 @@ test("the Agents and models page: the Document LLM API's section; unauthenticate
   await config.set(root, "agent_models_off", ["gemini-4-neon"]);
   await config.set(root, "document_llm_models_off", ["gemini-4-carbon", "gemini-4-neon"]);
   expect(await models()).toEqual(["gemini-3.8-flash", "gemini-4-argon", "gemini-4-hydrogen", "gemini-4-carbon:off"]);
+  // Another isolate saves a box (its own directory, on the same database): this one, which read the settings a moment
+  // ago and remembers them for some seconds, shows the change at once, in an open page's rows and in the page loaded
+  // again. Was a bug: both showed the boxes from before, so a box that was just unticked came back ticked.
+  const elsewhere = new Directory(s.sql, { admins: ["tester"] });
+  await elsewhere.config.set(root, "agent_models_off", ["gemini-4-neon", "gemini-3.8-flash"]);
+  await elsewhere.config.set(root, "document_llm_models_off", ["gemini-4-argon"]);
+  const live = async (view: string, key: string) =>
+    ((await (await s.fetch(`/api/news/rows?view=${view}&keys=${key}`)).json()) as { rows: Record<string, { html: string }> }).rows[key]
+      .html;
+  const boxes = (html: string) => [...html.matchAll(/value="([^"]+)"( checked)?>/g)].map((m) => m[1] + (m[2] ? "" : ":off"));
+  const now = ["gemini-4-argon:off", "gemini-4-hydrogen", "gemini-4-carbon"];
+  expect(boxes(await live("agents-llm-models", "setting:document_llm_models_off"))).toEqual(now);
+  const google = await live("agents", "apikey:google");
+  expect(boxes(google)).toEqual(["gemini-3.8-flash:off", "gemini-4-argon", "gemini-4-hydrogen", "gemini-4-neon:off", "gemini-4-carbon"]);
+  // (The row holds its provider's models that are off: a save from a row with no box keeps them off.)
+  expect(google).toContain(`data-off="gemini-3.8-flash gemini-4-neon"`);
+  await elsewhere.config.set(root, "document_llm_models_off", []);
+  expect(await models()).toEqual(["gemini-4-argon", "gemini-4-hydrogen", "gemini-4-carbon"]);
 });

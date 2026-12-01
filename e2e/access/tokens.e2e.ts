@@ -13,7 +13,6 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Route } from "playwright-core";
 import { agentClosed, expect, journey, servers, test, until, type Page } from "../helpers/fixtures";
 import { hold } from "../helpers/hold";
 import { agentPrompt } from "../../client/common/agent-prompt";
@@ -605,57 +604,60 @@ journey("on a server with no agent key: a token's reach, the agent's panel, and 
     await soon(() => page.isVisible("ol.providers")).toBe(true);
   });
 
-  // The answer of a save once went to the old row, and the new row said "Saving…" for good.
-  test("a model's box saves, or says the error and keeps the person's choice, though its row is drawn again as it saves", async () => {
-    const model = "gpt-6.2-astra";
-    // Another admin, in a second tab, saves a new key for the provider while this tab's save is on its way: the row
-    // is drawn again before the save's answer comes. `answer`: the server's answer as it is, or an error in its place.
+  // Were bugs: two boxes clicked one right after the other sent two saves at once, each with the whole list, and the
+  // server kept the one that came last, not the newest; a row drawn again as a box saved showed the boxes from before,
+  // and the next click sent those; a box changed in another tab never showed here, and a click here undid it.
+  test("a model's boxes save one at a time, the newest last, and their row waits meanwhile; a box changed in another tab shows here, and a click here keeps it; refused, the box keeps the person's choice", async () => {
+    const [sol, astra] = ["gpt-6.2-sol", "gpt-6.2-astra"];
     const other = await page.context().newPage();
     await other.goto(page.url());
-    const clickWhileRedrawn = async (end: string, answer: "real" | "error") => {
-      // The first save only, and the step waits for its handler. (Trap: a wait in a route's handler that is still
-      // going when its step ends fails a later test, in another file: one run in 40 on a busy machine.)
-      let handled: Promise<void> = Promise.resolve();
-      await page.route(
-        "**/api/tools/set_setting*",
-        (route) =>
-          (handled = (async () => {
-            await other.click(`${row} .replace`);
-            await other.fill("#key-openai", KEY(end));
-            await other.press("#key-openai", "Enter");
-            await soon(masked).toBe(`•••• ${end}`);
-            if (answer == "real") await route.continue();
-            else await route.fulfill({ status: 503, json: { ok: false, error: "The server is busy: try again." } });
-          })()),
-        { times: 1 }
-      );
-      const finished = page.waitForEvent("requestfinished", (r) => r.url().includes("/api/tools/set_setting"));
-      await page.click(box(model));
-      await finished;
-      await handled;
-    };
-    // The box is off (the step before). On, with the row drawn again: the gray check, and it stays on.
-    await clickWhileRedrawn("Bb02", "real");
+    /** Which of the two the server has off. */
+    const off = async () =>
+      (await runTool<{ settings: { key: string; value: string[] }[] }>(root!, "settings"))
+        .result!.settings.find((e) => e.key == "agent_models_off")!
+        .value.filter((m) => m == sol || m == astra);
+    // Astra is off (the step before). Two clicks, one right after the other: Astra on, Sol off. One save is on its
+    // way, and the newest choice waits for its answer.
+    const saves = await hold(page, { url: /\/api\/tools\/set_setting/ });
+    await page.click(box(astra));
+    await page.click(box(sol));
+    await soon(() => saves.waiting()).toBe(1);
+    expect(await saves.seen()).toBe(1);
+    // Another admin, in a second tab, replaces the provider's key meanwhile: this tab's row is drawn again only after
+    // the boxes are saved, with the person's choice.
+    await other.click(`${row} .replace`);
+    await other.fill("#key-openai", KEY("Bb02"));
+    await other.press("#key-openai", "Enter");
+    await soon(() => other.textContent(`${row} .masked`)).toBe("•••• Bb02");
+    await saves.pass();
+    await saves.pass();
+    await soon(masked).toBe("•••• Bb02");
     await soon(() => markOf(page)).toBe("saved");
     expect(await hint()).toBe("");
-    expect(await page.isChecked(box(model))).toBe(true);
+    expect([await page.isChecked(box(astra)), await page.isChecked(box(sol)), await off()]).toEqual([true, false, [sol]]);
+    // The second tab shows both boxes as they are now. A click there (Sol on again) keeps Astra on, and shows here.
+    await soon(async () => [await other.isChecked(box(astra)), await other.isChecked(box(sol))]).toEqual([true, false]);
+    await other.click(box(sol));
+    await soon(() => page.isChecked(box(sol))).toBe(true);
+    expect(await off()).toEqual([]);
+    await other.close();
     // Off, with an error in the answer's place: the red x, the row says the error, and the box keeps the person's
     // choice (off). The server still has it on: a page loaded again shows that.
-    await clickWhileRedrawn("Cc03", "error");
+    await page.click(box(astra));
+    await saves.answer(503, { ok: false, error: "The server is busy: try again." });
     await soon(hint).toBe("The server is busy: try again.");
     expect(await markOf(page)).toBe("error");
-    expect(await page.isChecked(box(model))).toBe(false);
-    await other.close();
+    expect(await page.isChecked(box(astra))).toBe(false);
     await page.reload();
     expect(await markOf(page)).toBe("saved");
     expect(await page.inputValue("#agent-keys")).toBe("server");
-    expect([await page.isChecked(box(model)), await page.isChecked(box("gpt-6.2-sol"))]).toEqual([true, true]);
+    expect([await page.isChecked(box(astra)), await page.isChecked(box(sol))]).toEqual([true, true]);
     // A plain click, with nothing else on the way: saved.
     const plain = page.waitForResponse((r) => r.url().includes("/api/tools/set_setting"));
-    await page.click(box(model));
+    await page.click(box(astra));
     await plain;
     await soon(() => markOf(page)).toBe("saved");
     await page.reload();
-    expect(await page.isChecked(box(model))).toBe(false);
+    expect(await page.isChecked(box(astra))).toBe(false);
   });
 });

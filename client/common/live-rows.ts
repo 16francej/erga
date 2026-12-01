@@ -188,14 +188,16 @@ const ahead = (el: HTMLElement, r: HTMLElement, s: number | string) => {
 
 /**
  * Puts `key`'s row in `el` as it is now, in its place; null takes it out. False: not now (someone is typing in it, and
- * it isn't the page's own change; its field holds a value that is not saved; or someone presses a row of the list).
+ * it isn't the page's own change; its field, or its list, holds a value that is not saved; or someone presses a row of
+ * the list).
  */
 function put(el: HTMLElement, o: LiveList, key: string, row: Row): boolean {
   // (A press on the list: its rows stay as they are until the release, or the click would be lost. pressed.ts.)
   if (pressedIn(el)) return false;
   const old = el.querySelector<HTMLElement>(`:scope > [data-live="${CSS.escape(key)}"]`);
-  // (A field of the row holds a value that the server does not have yet, or refused: client/common/autosave.ts.)
-  if (old?.hasAttribute("data-unsaved")) return false;
+  // (A field of the row, or of the list's rows together, holds a value that the server does not have yet, or refused:
+  // client/common/autosave.ts.)
+  if ((old ?? el).closest("[data-unsaved]")) return false;
   if (old && typing(old) && !own.has(key)) return false;
   own.delete(key);
   if (!row) {

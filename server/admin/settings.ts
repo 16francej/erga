@@ -157,8 +157,7 @@ function takesNever(platform: Platform, key: string): boolean {
 }
 
 /** The rows of the settings `keys` name, in that order, each in the control its kind needs. */
-export async function settingRows(platform: Platform, session: Session, keys: readonly string[], fresh = false) {
-  if (fresh) platform.directory.config.forget();
+export async function settingRows(platform: Platform, session: Session, keys: readonly string[]) {
   const all = await platform.directory.config.list(whoOf(session));
   return keys.flatMap((key, i) => {
     const e = all.find((x) => x.key == key);
@@ -195,6 +194,6 @@ export async function settingsSection(
 export async function settingLiveRows(platform: Platform, session: Session, keys: string[], of: readonly string[]) {
   const out: Record<string, LiveRow> = {};
   if (!keys.some((k) => of.includes(k.slice("setting:".length)))) return out;
-  for (const r of await settingRows(platform, session, of, true)) if (keys.includes(r.key)) out[r.key] = { html: r.html, sort: r.place };
+  for (const r of await settingRows(platform, session, of)) if (keys.includes(r.key)) out[r.key] = { html: r.html, sort: r.place };
   return out;
 }

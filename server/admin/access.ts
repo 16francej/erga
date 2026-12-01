@@ -151,9 +151,9 @@ export async function accessPage(platform: Platform, session: Session) {
 export const accessRows: LiveRows = async (platform, session, keys) => {
   const out: Record<string, LiveRow> = Object.fromEntries(keys.map((k) => [k, null]));
   const { rules, config } = platform.directory;
-  // As the database has them now: the change was likely made in another isolate, whose memory this one doesn't share.
+  // As the database has them now: the change was likely made in another isolate, whose memory this one doesn't share
+  // (the settings: server/news/routes.ts).
   rules.forget();
-  config.forget();
   for (const r of await rules.list(whoOf(session))) {
     const key = ruleKey(r.kind, r.value);
     if (key in out) out[key] = { html: ruleRow(r), sort: ruleSort(r) };

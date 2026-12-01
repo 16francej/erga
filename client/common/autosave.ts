@@ -88,7 +88,8 @@ export interface Autosave {
   ready?: () => boolean;
   /**
    * The field's row, where the page's rows follow the server (client/common/live-rows.ts): it has data-unsaved while the
-   * field holds a value that the server does not have, and its new state from the server waits until then.
+   * field holds a value that the server does not have, and its new state from the server waits until then. A value
+   * that boxes in many rows make together (a server's models) names their list: all its rows wait.
    */
   row?: HTMLElement;
   /** After each save: `why` is the reason it was refused, or null (saved): the field's own line says it, in place. */

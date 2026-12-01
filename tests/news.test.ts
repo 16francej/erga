@@ -67,6 +67,15 @@ test("each change on the admin pages sends its row's key to the admins, with the
   // Dee is an admin now: a change to any user sends Dee's row too, which says whether Dee is the last admin.
   await dir.users.add(admin, "eve");
   expect(take()).toEqual(["user:eve>admins", "user:dee>admins", `change:${await log()}>admins`]);
+  // The agents' models: each provider's row shows their boxes, and the Document LLM API's row has a box for each one
+  // that is on. Was a bug: only the setting's own key went out, which no row has, so a second tab kept the old boxes.
+  await dir.config.set(admin, "agent_models_off", ["opus"]);
+  expect(take()).toEqual([
+    "setting:agent_models_off>admins",
+    ...["anthropic", "openai", "google", "openrouter"].map((p) => `apikey:${p}>admins`),
+    "setting:document_llm_models_off>admins",
+    `change:${await log()}>admins`,
+  ]);
 });
 
 test("a token's key goes to its person's open /settings as its grant is made or revoked", async () => {

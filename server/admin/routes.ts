@@ -222,6 +222,9 @@ export const adminRoutes = Effect.gen(function* () {
   if (read) {
     const found = admin ? routeFor(ROUTES, "GET", url.pathname) : null;
     if (!found) return notFound();
+    // The settings as the database has them now: a page loaded again right after a change shows the change, also
+    // from an isolate that did not make it.
+    platform.directory.config.forget();
     return yield* call(async () => found.route.run({ platform, session: session!, who: who!, url }, NO_FIELDS));
   }
   if (request.method != "POST") return notFound();

@@ -211,11 +211,11 @@ export const authSettingsRows: LiveRows = async (platform, session, keys) => {
     ...(await settingLiveRows(platform, session, keys, PAGE_SETTINGS.auth)),
   };
   if (!keys.includes(USERNAMES)) return rows;
-  const { users, rules, config } = platform.directory;
+  const { users, rules } = platform.directory;
   await users.mustAdmin(whoOf(session));
-  // As the database has them now: the change was likely made in another isolate, whose memory this one doesn't share.
+  // As the database has them now: the change was likely made in another isolate, whose memory this one doesn't share
+  // (the settings: server/news/routes.ts).
   rules.forget();
-  config.forget();
   return { ...rows, [USERNAMES]: { html: await usernamesNow(platform), sort: -1 } };
 };
 

@@ -93,6 +93,9 @@ export const ROUTES: readonly RouteRow<(a: Asked) => Route>[] = [
         if (!view) return json({ error: `No such view: ${Object.keys(VIEWS).join(", ")}.` }, 400);
         const keys = [...new Set((url.searchParams.get("keys") ?? "").split(",").filter(Boolean))].slice(0, MAX_KEYS);
         if (!keys.length) return json({ rows: {} });
+        // The settings as the database has them now, for every view: a row is asked for because it just changed, likely
+        // in another isolate, and this one's memory of the settings (some seconds old) would draw it as it was before.
+        platform.directory.config.forget();
         const rows = yield* Effect.tryPromise({ try: () => view(platform, session, keys, url.origin), catch: (e) => e }).pipe(
           Effect.catchIf(
             (e): e is NotAllowed => e instanceof NotAllowed,

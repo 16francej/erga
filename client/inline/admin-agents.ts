@@ -4,15 +4,15 @@
 // key pasted in the box sets or replaces the key (the answer never holds the key, and the row is drawn again); and its
 // models' boxes (agent_models_off: every model not ticked, on every row; and the models that were off and have no box,
 // their provider with no key: they stay off); and the Document LLM API's models' boxes, in one row, saved the same
-// way (document_llm_models_off). Each saves by itself, with no Save
-// button (client/common/autosave.ts), and the save mark left of the buttons' bar says how far it is: refused, the value
-// stays, with the server's reason under it. The daily token limit's row is a setting row: admin-settings.ts saves it,
-// and it shows only when the server provides keys.
+// way (document_llm_models_off). A box changed elsewhere (another tab, an agent) shows here as it is made. Each saves
+// by itself, with no Save button (client/common/autosave.ts), and the save mark left of the buttons' bar says how far
+// it is: refused, the value stays, with the server's reason under it. The daily token limit's row is a setting row:
+// admin-settings.ts saves it, and it shows only when the server provides keys.
 
 import { post, runTool, say } from "../common/admin-post";
 import { saveMark } from "../common/admin-save";
 import { autosave } from "../common/autosave";
-import { liveList, refresh } from "../common/live-rows";
+import { changed, liveList, refresh } from "../common/live-rows";
 import times from "./times";
 
 /** The Document LLM API's models: the setting their boxes save. Its row shows the models that are ticked on the providers' rows. */
@@ -139,53 +139,64 @@ export default function adminAgents(): void {
     },
   });
   mode.addEventListener("change", () => keys.changed(true));
-  // A model's box: the setting `key` is every model not ticked in `root`, and the ones off that have no box there
-  // (data-off, on `root` or on its row: the setting as the page has it). Refused, the boxes keep the person's choice.
-  const modelBoxes = (root: HTMLElement, key: string) =>
+  // The models' boxes of one setting (`key`), in `root`'s rows: the setting is every model not ticked, and the ones off
+  // that have no box (data-off, on each row: the setting as that row has it). One save at a time, the newest choice
+  // last (autosave): of two boxes clicked one right after the other, the server ends with both. Refused, the boxes keep
+  // the person's choice.
+  //
+  // Trap: the save sends the whole list, read from the boxes. So while a choice is not saved the list has data-unsaved
+  // and its rows wait (live-rows.ts): a row drawn again then shows the boxes from before the click, and the next click
+  // would send those. And each row that comes in starts the save again from what the server has (`fresh`).
+  const modelBoxes = (root: HTMLElement, key: string) => {
+    const read = () =>
+      [...root.querySelectorAll<HTMLElement>(":scope > li[data-off]")]
+        .flatMap((li) => {
+          const boxes = [...li.querySelectorAll<HTMLInputElement>(".models input[type=checkbox]")];
+          return [
+            ...li.dataset.off!.split(" ").filter((m) => m && !boxes.some((b) => b.value == m)),
+            ...boxes.filter((b) => !b.checked).map((b) => b.value),
+          ];
+        })
+        .join(" ");
+    /** The row of the box changed last: it says why a save was refused. */
+    let at = "";
+    const arm = () =>
+      autosave({
+        mark,
+        key: `setting:${key}`,
+        label: "Models",
+        row: root,
+        read,
+        saved: read(),
+        save: (value) => runTool("set_setting", { key, value: value.split(" ").filter(Boolean) }),
+        ended(why) {
+          const hint = root.querySelector(`:scope > [data-live="${CSS.escape(at)}"] .hint`);
+          if (hint) say(hint, why ?? "", !!why);
+          // Saved: the rows that waited come in, and the Document LLM API's row as it is now (a box for each model the
+          // agents have on).
+          if (!why) void changed(`setting:${LLM_MODELS}`);
+        },
+      });
+    let auto = arm();
     root.addEventListener("change", (e) => {
       const box = e.target as HTMLInputElement;
       if (!box.matches(".models input[type=checkbox]")) return;
-      const li = box.closest("li")!,
-        live = `setting:${key}`;
-      // The row, and the box, as the page has them after the answer: a row drawn again meanwhile shows the setting
-      // from before the save.
-      const row = () => root.querySelector<HTMLElement>(`:scope > [data-live="${CSS.escape(li.dataset.live!)}"]`) ?? li;
-      const held = () => root.querySelector<HTMLElement>("[data-off]") ?? root;
-      const shown = () => row().querySelector<HTMLInputElement>(`.models input[value="${CSS.escape(box.value)}"]`) ?? box;
-      const hint = () => row().querySelector(".hint")!;
-      const wanted = box.checked;
-      const save = async () => {
-        shown().checked = wanted;
-        const boxes = [...root.querySelectorAll<HTMLInputElement>(".models input[type=checkbox]")];
-        const off = [
-          ...(held().dataset.off ?? "").split(" ").filter((m) => m && !boxes.some((b) => b.value == m)),
-          ...boxes.filter((b) => !b.checked).map((b) => b.value),
-        ];
-        mark.set(live, "saving");
-        try {
-          await runTool("set_setting", { key, value: off });
-          held().dataset.off = off.join(" ");
-          // The Document LLM API's row has a box for each model the agents have on.
-          if (key != LLM_MODELS) void refresh(`setting:${LLM_MODELS}`);
-          shown().checked = wanted;
-          say(hint(), "");
-          mark.set(live, "saved");
-        } catch (err) {
-          const why = (err as Error).message;
-          shown().checked = wanted;
-          say(hint(), why, true);
-          mark.set(live, "error", { title: "The models are not saved", detail: `${why} The boxes keep your choice.` }, save);
-        }
-      };
-      void save();
+      at = box.closest("li")!.dataset.live!;
+      auto.changed(true);
     });
+    /** A row came in as the server has it now: its boxes are what the server has. */
+    return function fresh() {
+      auto.stop();
+      auto = arm();
+    };
+  };
   // The agents' models, on the providers' rows; and the Document LLM API's, in one row.
-  modelBoxes(list, "agent_models_off");
+  const agentsFresh = modelBoxes(list, "agent_models_off");
   const llmModels = document.querySelector<HTMLElement>("ol.llm-models-list")!;
-  modelBoxes(llmModels, LLM_MODELS);
+  const llmFresh = modelBoxes(llmModels, LLM_MODELS);
   for (const li of list.querySelectorAll<HTMLElement>(":scope > li.provider")) wire(li);
   // Changes made elsewhere (another admin, an agent) show here as they're made (client/common/live-rows.ts).
-  liveList(list, { wire: (row) => (wire(row), times()) }, window.ergaView?.signal);
-  // The Document LLM API's models' row too: a key's change changes it (refresh, above), and so does the setting's.
-  liveList(llmModels, { wire: () => {} }, window.ergaView?.signal);
+  liveList(list, { wire: (row) => (wire(row), agentsFresh(), times()) }, window.ergaView?.signal);
+  // The Document LLM API's models' row too: a key's change changes it, a box above, and the setting's own.
+  liveList(llmModels, { wire: llmFresh }, window.ergaView?.signal);
 }
