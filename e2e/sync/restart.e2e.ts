@@ -6,8 +6,10 @@
 // time, also what was typed while the server was down and what was not yet stored, and every page and folder is
 // still there. After the lost history, the rooms start again from the files, and refuse a replica of the old history.
 //
-// The server's write delay is long (WRITE_MS), so that "not yet stored" holds for sure when the server stops: each
-// check reads the file on disk first.
+// Until its second stop, the server writes nothing by itself (NEVER), so "not yet stored" holds for sure when it
+// stops; each check reads the file on disk first. Trap: a room writes all that it holds a write delay after its
+// first change since its last write, not after its last one. With a delay of 1.5 s, a step's edit was stored
+// whenever the step came more than 1.5 s after an earlier change (a person who joined, a page back in the room).
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, journey, servers, test, until, withoutOutage, type Tab } from "../helpers/fixtures";
@@ -15,9 +17,11 @@ import { F, openEditor, type Editor } from "../helpers/editor";
 import { runTool, textOf, treeOp } from "../helpers/tools";
 import { converged, crowd, roomOf, secondPage, type Person, type Room } from "./room";
 
-/** How long after an edit this server writes it to storage. */
-const WRITE_MS = 1500;
-const s = await servers.of("sync-restart", { env: { ERGA_AGENT_MODEL: "script", ERGA_WRITE_DELAY_MS: String(WRITE_MS) } });
+/** A write delay that never ends in a journey: the server writes only as it stops (SIGTERM). */
+const NEVER = "3600000";
+/** How long after an edit the server writes it to storage, from its third start on. */
+const WRITE_MS = 50;
+const s = await servers.of("sync-restart", { env: { ERGA_AGENT_MODEL: "script", ERGA_WRITE_DELAY_MS: NEVER } });
 
 const PAGE = (title: string) =>
   `<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>${title}</title>\n</head>\n<body>\n<h1>${title}</h1>\n<p>A page.</p>\n</body>\n</html>\n`;
@@ -38,11 +42,11 @@ async function site(): Promise<string> {
   await tool("write", { files: { "blog/post.html": PAGE("A post"), "about.html": PAGE("About") } });
   const folder = await treeOp(s.root, id, { op: "new_folder", path: "empty" });
   if (!folder.ok) throw new Error(`new_folder: ${folder.status} ${folder.error}`);
-  // A file that the room takes after the folder: once it is stored, so is the folder.
+  // A file that the room takes after the folder: a new file is stored at once, and the folder with it.
   await tool("write", { files: { "notes.txt": "after the folder" } });
   await until(
     async () => (await (await fetch(`${s.root}/d/${id}/api/stored/notes.txt`)).text()).includes("after the folder"),
-    WRITE_MS + 5000,
+    5000,
     "the pages are stored"
   );
   return id;
@@ -147,8 +151,7 @@ journey("a restart, a kill, and a kill that loses the history", () => {
   });
 
   test("the server is killed, with edits that are not yet stored", async () => {
-    // (Ada's page is in the room again: its socket tries again on a timer of its own, up to 2.5 s after the start. Her
-    // typing must reach the room at once: later, the other edit is stored before the check below.)
+    // (Ada's page is in the room again: its socket tries again on a timer of its own, up to 2.5 s after the start.)
     await until(() => a.frame<boolean>("ergaFrame.collab.connected"), 5000, "Ada's page is in the room again");
     await a.type(", twice");
     cy.insertAfter("<h1>", "UNSAVED ");
@@ -171,7 +174,8 @@ journey("a restart, a kill, and a kill that loses the history", () => {
     timeout: START_MS,
   }, async ({ tab }) => {
     const checked = b.page.waitForResponse((r) => r.request().headers()["x-erga-check"] == "build", { timeout: START_MS });
-    await s.start();
+    // From here on the server writes soon after an edit: the next kill finds the files with all the edits.
+    await s.start({ ERGA_WRITE_DELAY_MS: String(WRITE_MS) });
     await until(() => cy.synced || cy.refused, 10_000, "the third person is back in the room, or refused");
     expect(cy.refused, "the room kept its history: it takes the person back").toBe(false);
     const text = await converged([cy, await people.join(room, "Di")], 10_000);

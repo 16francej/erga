@@ -281,7 +281,10 @@ export async function runLocalBridgeChecks(tab: Tab, off: Server): Promise<void>
       // Disconnect, from the menu. The agent is at work: the first press asks ("Stop and disconnect"), the second one
       // disconnects. Its bridge is told; the agent leaves the list; with no other agent and no key, the panel is off,
       // with no notice of a dropped agent. The bridge comes back by itself: it is told again, and stays out.
+      // (The press comes after the page shows the agent at work: before that, Disconnect asks nothing. On a slow
+      // machine the press was first, about one run in twelve on GitHub's runner.)
       bridge2.sendEvent(docId, { t: "busy", busy: true });
+      await expect.poll(async () => (await box()).working).toBe(true);
       await page.click("#agent-model-btn");
       await page.click("#agent-menu .dc");
       expect(await menu()).toEqual([

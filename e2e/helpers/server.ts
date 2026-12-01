@@ -93,8 +93,8 @@ export interface Server {
    * under 10 s), SIGKILL kills everything at once. The state and the port stay, for start().
    */
   halt(signal?: "SIGTERM" | "SIGKILL"): Promise<void>;
-  /** Starts it again after halt(), on the same port, with the same state and settings. */
-  start(): Promise<void>;
+  /** Starts it again after halt(), on the same port, with the same state and settings; `env`: settings that change from now on. */
+  start(env?: Record<string, string>): Promise<void>;
   /** Kills it at once (as a deploy cuts a Durable Object off) and starts it again, on the same port and state. */
   restart(): Promise<void>;
   dispose(): void;
@@ -224,8 +224,9 @@ export async function startServer(opts: ServerOptions = {}): Promise<Server> {
       server.stop();
       await within(10_000);
     },
-    async start() {
+    async start(more = {}) {
       if (server.alive()) throw new Error(`the dev server at ${server.root} is running`);
+      for (const to of [vars, plain, env]) Object.assign(to, more);
       await launch(port, true);
     },
     async restart() {

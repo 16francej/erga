@@ -769,14 +769,20 @@ export class Collab {
   /**
    * Whether this tab's edits are on their way to the room: connected, synced, and nothing left in the socket's buffer
    * (live.ts waits for it before a reload for a new release). False while offline: they're kept here until it's back.
+   * A socket that is opening is waited for: its first sync takes the edits. (Was a bug: the editor starts from the
+   * start's answer, before its socket is open. A page that asked to load again then (frame.ts, flush) came made from
+   * the room's text without this tab's edits, and asked again, over and over.)
    */
   async flushed(): Promise<boolean> {
     for (let i = 0; i < 60; i++) {
-      const ws = this.ws;
-      if (this.phase.at != "open" || !this.phase.ready || !ws) return false;
-      if (ws.bufferedAmount == 0) {
-        await sleep(150);
-        return this.connected;
+      const ws = this.ws,
+        p = this.phase;
+      if (p.at != "connecting" && !(p.at == "open" && !p.ready)) {
+        if (p.at != "open" || !ws) return false;
+        if (ws.bufferedAmount == 0) {
+          await sleep(150);
+          return this.connected;
+        }
       }
       await sleep(50);
     }
