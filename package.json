@@ -17,7 +17,6 @@
     "release": "bun deploy/release.ts",
     "test:e2e": "bun e2e/run.ts --e2e",
     "test:browsers": "bunx @e2e-dev/web install chromium",
-    "bench": "bun e2e/bench/run.ts",
     "look": "bun e2e/look.ts",
     "build:demo-ui": "bun dev/demos/build-demo-ui.ts",
     "verify-demo": "bun dev/demos/verify-demo.ts"

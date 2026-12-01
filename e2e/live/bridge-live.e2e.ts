@@ -2,7 +2,7 @@
 // standalone agent (`agy acp`, `claude-agent-acp`, `codex-acp`, `pi-acp`).
 // Skipped in normal `bun run test` unless ERGA_LIVE_BRIDGE=<preset> is set:
 //
-//   ERGA_LIVE_BRIDGE=antigravity bun run test:e2e e2e/bench/bridge-live.e2e.ts
+//   ERGA_LIVE_BRIDGE=antigravity bun run test:e2e e2e/live/bridge-live.e2e.ts
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";

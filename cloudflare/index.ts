@@ -19,7 +19,7 @@ import { gated } from "../server/identity/index.ts";
 import { ergaOf } from "./app";
 import type { Env } from "./env";
 import { platform } from "./platform";
-import { simulateLatency, tallied } from "./timing";
+import { tallied } from "./timing";
 
 export { DocumentObject } from "./objects/document";
 export { PersonAgent } from "./objects/person-agent";
@@ -30,7 +30,6 @@ export { NewsHub } from "./objects/news";
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const started = Date.now();
-    if (env.ERGA_REMOTE_LATENCY_MS) simulateLatency(Number(env.ERGA_REMOTE_LATENCY_MS));
     const p = platform(env, ctx);
     // The address as the browser asked it (shared/http.ts: celld behind CloudFront hears http). A socket's request too.
     const https = overHttps(request.url);
@@ -48,7 +47,7 @@ export default {
 
 /**
  * How long the Worker took over a response (Server-Timing, which the browser's
- * network panel and e2e/bench/run.ts --waterfall show): time waiting on the database, a
+ * network panel shows): time waiting on the database, a
  * document's Durable Object and the like (a Worker's clock moves only across I/O).
  */
 function timed(response: Response, entries: string[]): Response {

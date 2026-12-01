@@ -41,7 +41,6 @@ const LOCAL: Record<string, string> = {
       "ERGA_ROOM_IDLE_MS",
       "ERGA_DEPLOY",
       "ERGA_VERSION",
-      "ERGA_REMOTE_LATENCY_MS",
     ].map((k) => [k, k])
   ),
 };

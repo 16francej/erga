@@ -1,8 +1,8 @@
 // The browser tests, under e2e with its web engine. Pure unit tests stay under `bun test`. e2e/run.ts runs both, and
 // picks which browser tests with ERGA_E2E:
 //
-//   suite (the default)   the one suite (bun run test): every e2e file but e2e/bench. One worker for every 2 usable cores.
-//   all                   any file named on the command line (bun run test:e2e e2e/bench/latency.e2e.ts)
+//   suite (the default)   the one suite (bun run test): every e2e file but e2e/live. One worker for every 2 usable cores.
+//   all                   any file named on the command line (bun run test:e2e e2e/live/agent-live.e2e.ts)
 //
 // A journey (e2e/helpers/fixtures.ts) is one user path on one page, its steps in order. Each file makes its own data,
 // and all files run on one kind of server (servers.main), which a worker starts once and keeps. Every step has a time
@@ -44,7 +44,7 @@ if (hermetic()) {
 }
 
 const all = process.env.ERGA_E2E == "all";
-const TESTS = all ? ["e2e/**/*.e2e.ts"] : ["e2e/**/*.e2e.ts", "!e2e/bench/**"];
+const TESTS = all ? ["e2e/**/*.e2e.ts"] : ["e2e/**/*.e2e.ts", "!e2e/live/**"];
 /** One worker for every 2 usable cores: a worker for each core was no faster (248 s and 247 s on 16 cores). TEST_JOBS=n picks it. */
 const workers = testJobs().jobs;
 

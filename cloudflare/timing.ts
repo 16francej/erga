@@ -2,10 +2,8 @@
 // how many times it asked the database (D1) and documents' Durable Objects,
 // and how long those took, added up (calls made at once each count). On
 // a deployed instance each is a round trip from wherever the Worker runs, so the count is
-// what makes a page slow or fast; e2e/bench/run.ts --waterfall prints the requests.
+// what makes a page slow or fast.
 
-import * as Duration from "effect/Duration";
-import * as Effect from "effect/Effect";
 import { AsyncLocalStorage } from "node:async_hooks";
 
 interface Tally { db: number; dbMs: number; doc: number; docMs: number }
@@ -22,21 +20,12 @@ export async function tallied<T>(f: () => Promise<T>): Promise<{ value: T; timin
   return { value, timing };
 }
 
-/**
- * Local development only (ERGA_REMOTE_LATENCY_MS, which e2e/bench/run.ts sets):
- * how long each call to the database or a document waits first, standing in
- * for the distance between a Worker and them on a deployed instance. Never set there.
- */
-let latency = 0;
-export const simulateLatency = (ms: number) => { latency = ms > 0 ? ms : 0; };
-
 /** One call to the database or a document's Durable Object, counted against the request it's made for (if any). */
 export async function counted<T>(kind: "db" | "doc", call: () => Promise<T>): Promise<T> {
   const t = current.getStore();
   const started = Date.now();
   if (t) t[kind]++;
   try {
-    if (latency) await Effect.runPromise(Effect.sleep(Duration.millis(latency)));
     return await call();
   } finally {
     if (t) t[kind == "db" ? "dbMs" : "docMs"] += Date.now() - started;

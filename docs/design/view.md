@@ -200,7 +200,7 @@ with the page.
 
 | Key (median, frame work) | 5 KB | 200 KB | 1 MB |
 |---|---|---|---|
-| Type a letter (`e2e/bench/keystroke.e2e.ts`) | 0.3 ms | 0.5 ms | 1.5 ms |
+| Type a letter (keystroke benchmark) | 0.3 ms | 0.5 ms | 1.5 ms |
 | A letter from another tab | 0.5 ms | 0.8 ms | 1.8 ms |
 | Enter at the end of a paragraph | 1.1 ms | **17.6 ms** | **84.8 ms** |
 | Backspace that joins it back | 1.0 ms | 17.5 ms | 86.3 ms |
@@ -211,7 +211,7 @@ Where the time goes, for Enter at 200 KB: `analyze` 3.1 ms, `morph` 12.7 ms.
 At 1 MB: 15 ms and 65 ms. The page has 1,184 DOM mutations for one Enter at
 200 KB and 5,828 at 1 MB. Almost all of them are `data-erga-id` numbers that
 change on every unit below the new paragraph. A frame is 16 ms, so at 200 KB
-Enter already misses a frame. (Spike: `e2e/bench/structural.e2e.ts`,
+Enter already misses a frame. (Spike: structural benchmark,
 log in a note (not in the repository).)
 
 For the design: a parse of one `<section>` takes 0.004 ms, and an analysis of
@@ -658,8 +658,7 @@ the state on origin/staging when I finished.
    scripts and styles. Size: ~300 lines new, ~500 lines removed. Green: the 3
    `list-undo` redo tests, `robust-lists` extension `<div>`, `editing-blocks`
    extension element, `robust-tabs` join, `markdown-blocks` `- [ ] ` bullet
-   (7). Enter and Tab at 200 KB: from 17 ms to under 2 ms (target; measure
-   with `e2e/bench/structural.e2e.ts`).
+   (7). Enter and Tab at 200 KB: from 17 ms to under 2 ms (target).
 4. **Tags-only list steps, and the anonymous unit.** `indentItems`,
    `enterItem`, joins and paste as tag changes; no `<p>` in items. Green:
    `list-keys` spacing, `robust-lists` gap, `list-paste` one list,
@@ -740,7 +739,7 @@ loses the keys typed during the load (class A; step 3 fixes it).
 
 1. **Reconcile on the bench page** (step 3, by itself, behind a flag): Enter,
    Tab, a join, and redo, at 200 KB and 1 MB. Measure the frame time and the
-   DOM mutations with `e2e/bench/structural.e2e.ts`. Target: under 2 ms
+   DOM mutations. Target: under 2 ms
    and under 20 mutations at any size. Then run the list and robust e2e
    tests with the flag on.
 2. **One editing host** in a scratch page (no Erga code): `<body

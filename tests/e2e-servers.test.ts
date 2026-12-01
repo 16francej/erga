@@ -10,9 +10,8 @@ import { Glob } from "bun";
 const ROOT = resolve(import.meta.dir, "..");
 /** Files that may start their server inside the test, and why. */
 const EXEMPT: Record<string, string> = {
-  "e2e/bench/agent-live.e2e.ts": "it skips itself without a key, and must start nothing then",
-  "e2e/bench/bridge-live.e2e.ts": "it skips itself without ERGA_LIVE_BRIDGE=<agent>, and must start nothing then",
-  "e2e/bench/structural.e2e.ts": "a benchmark, not in the suite",
+  "e2e/live/agent-live.e2e.ts": "it skips itself without a key, and must start nothing then",
+  "e2e/live/bridge-live.e2e.ts": "it skips itself without ERGA_LIVE_BRIDGE=<agent>, and must start nothing then",
 };
 
 test("every e2e file that uses servers.* starts one at its top level", () => {

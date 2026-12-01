@@ -4,7 +4,7 @@
 // calls the real API, so it costs a little, and it skips itself unless asked for: the gate and `bun run test --all`
 // never run it.
 //
-//   ERGA_LIVE_AGENT=1 ANTHROPIC_API_KEY=sk-ant-... bun run test:e2e e2e/bench/agent-live.e2e.ts
+//   ERGA_LIVE_AGENT=1 ANTHROPIC_API_KEY=sk-ant-... bun run test:e2e e2e/live/agent-live.e2e.ts
 //
 // (The test environment drops every secret, e2e/helpers/env.ts; with ERGA_LIVE_AGENT=1 it keeps this key, for this file's
 // own server only.)

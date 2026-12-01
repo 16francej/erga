@@ -102,7 +102,7 @@ const files = () =>
     .stdout.toString()
     .trim()
     .split("\n")
-    .filter((f) => /\.ts$/.test(f) && !f.startsWith("e2e/fixtures/") && !f.startsWith("e2e/bench/") && f != "tests/test-habits.test.ts");
+    .filter((f) => /\.ts$/.test(f) && !f.startsWith("e2e/fixtures/") && f != "tests/test-habits.test.ts");
 
 function over(count: (text: string) => number, listed: Record<string, number>): string[] {
   const wrong: string[] = [];

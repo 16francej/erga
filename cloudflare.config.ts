@@ -110,8 +110,6 @@ export default defineConfig(({ mode }) => ({
         ERGA_DEPLOY: local(process.env.ERGA_DEPLOY ?? ""),
         // The release that a deploy would name (deploy/deployer/cloudflare.ts): tests of the Deploy page, whose live row is the commit that runs.
         ERGA_VERSION: local(process.env.ERGA_VERSION ?? ""),
-        // e2e/bench/run.ts --latency: each call to the database or a document waits this long first.
-        ERGA_REMOTE_LATENCY_MS: local(process.env.ERGA_REMOTE_LATENCY_MS ?? ""),
 
         // Sign-in's settings, for the tests: a stand-in for github.com (the dev server's pretend GitHub unless given), and the other target's server.
         ERGA_GITHUB_ORIGIN: local(

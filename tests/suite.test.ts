@@ -9,8 +9,8 @@ import { join, resolve } from "node:path";
 import { budgets, overBudget, TOTAL_S } from "../e2e/budget";
 
 const ROOT = resolve(import.meta.dir, "..");
-/** The suite's files: every e2e file but the benchmarks, which run by name only. */
-const suite = [...new Glob("e2e/**/*.e2e.ts").scanSync(ROOT)].filter((f) => !f.startsWith("e2e/bench/")).sort();
+/** The suite's files: every e2e file but the live checks, which run by name only. */
+const suite = [...new Glob("e2e/**/*.e2e.ts").scanSync(ROOT)].filter((f) => !f.startsWith("e2e/live/")).sort();
 const map = budgets(readFileSync(join(ROOT, "e2e/COVERAGE.md"), "utf8"));
 
 test("the map names each file of the suite, with a budget, and no file that is gone", () => {
