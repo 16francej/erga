@@ -621,6 +621,13 @@ journey("the band over a page whose text starts at its top edge", () => {
     page = tab.page;
     tab.strict = true;
     await band("gradient", "dark");
+    // Was a bug (a release run on GitHub): a viewer whose script comes up after the page asks the page for its state
+    // again. The page said its colour again and not its seat: its frame stayed under the controls, which covered its
+    // first line. (As that viewer: no seat yet, and its ask once the page has measured itself in its frame as it is.)
+    await page.evaluate(() => document.documentElement.classList.remove("erga-fills"));
+    await inDoc(page, `new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(1))))`);
+    await page.evaluate(() => (window as unknown as { ergaFrames: { send(m: unknown): void } }).ergaFrames.send({ type: "erga-sync" }));
+    await until(async () => layoutOk(await layout(page), "dark"), 5000, "the page says its seat again");
   });
 
   test("a light page, viewing: no control covers the text; the band is the page's colour; the controls are dark", async () => {

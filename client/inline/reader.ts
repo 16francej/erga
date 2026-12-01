@@ -990,6 +990,10 @@ export default function reader(C: ReaderConfig): void {
     // Viewer module booted after this page started: resend visual, hash, nav and head state.
     else if (type == "erga-sync") {
       band = seatSaid = zoomsSaid = scrolled = hash = null;
+      // (The seat is said with the room, which is measured only when it may have changed: so it is measured again. Was
+      // a bug: a page that fills its window, up before the viewer, was asked and did not say its seat. Its frame stayed
+      // under the bars, and they covered its first line.)
+      roomDirty = true;
       canvasSaid = headSaid = "";
       zooms(true);
       if (document.readyState != "loading") {
