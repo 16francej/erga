@@ -17,6 +17,7 @@ function directory() {
   const sql = memory();
   const dir = new Directory(sql, {
     admins: ["ada", "bo", "cy"],
+    credentialSecret: "local:secret",
     news: async (news: News[]) => {
       for (const n of news) heard.push(`${n.key}>${n.to == "admins" ? "admins" : [...n.to].sort().join(",")}`);
     },
@@ -67,15 +68,21 @@ test("each change on the admin pages sends its row's key to the admins, with the
   // Dee is an admin now: a change to any user sends Dee's row too, which says whether Dee is the last admin.
   await dir.users.add(admin, "eve");
   expect(take()).toEqual(["user:eve>admins", "user:dee>admins", `change:${await log()}>admins`]);
-  // The agents' models: each provider's row shows their boxes, and the Document LLM API's row has a box for each one
-  // that is on. Was a bug: only the setting's own key went out, which no row has, so a second tab kept the old boxes.
+  // The agents' models: each provider's row shows their boxes. Was a bug: only the setting's own key went out, which
+  // no row has, so a second tab kept the old boxes. The Document LLM API's models are a list of their own, in a row
+  // of its own.
   await dir.config.set(admin, "agent_models_off", ["opus"]);
   expect(take()).toEqual([
     "setting:agent_models_off>admins",
     ...["anthropic", "openai", "google", "openrouter"].map((p) => `apikey:${p}>admins`),
-    "setting:document_llm_models_off>admins",
     `change:${await log()}>admins`,
   ]);
+  await dir.config.set(admin, "document_llm_models", ["opus"]);
+  expect(take()).toEqual(["setting:document_llm_models>admins", `change:${await log()}>admins`]);
+  // A provider's key: its row, and the Document LLM API's models' row, which has a line of boxes for each provider
+  // with a key.
+  await dir.credentials.set(admin, "google", "AIzaSyExampleExampleExampleExampleExamp");
+  expect(take()).toEqual(["apikey:google>admins", "setting:document_llm_models>admins", `change:${await log()}>admins`]);
 });
 
 test("a token's key goes to its person's open /settings as its grant is made or revoked", async () => {

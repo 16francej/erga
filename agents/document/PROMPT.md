@@ -441,7 +441,8 @@ With the Document LLM API, a page's script may call a model as its
 signed-in viewer, when an editor of the document turns it on in Document
 settings (`share_document` with `llm_api`, and `llm_api_model`: one of the
 models the server offers). The server's API keys pay, so each viewer has an hour's limit, and
-so has the server; its admin may turn the API, or a model, off. The page's
+so has the server. Its admin turns the API on and chooses its models: a
+new server has it off, with no model. The page's
 script has `window.ergaLLM` (in the viewer, and on its published site):
 
 - `ergaLLM.status()` answers a Promise of `{ on, model, signedIn }`. Show

@@ -124,8 +124,9 @@ export const SETTINGS = {
   document_llm_api: setting<boolean>({
     label: "Enable Document LLM API",
     description: "Users can turn on the API for specific documents.",
-    values: "false: no document's script can call a model (window.ergaLLM), whatever the document's own setting says.",
-    default: true,
+    values:
+      "false, as a new server has it: no document's script can call a model (window.ergaLLM), whatever the document's own setting says. true: also choose its models (document_llm_models).",
+    default: false,
     parse: boolean,
   }),
   document_llm_guests: setting<boolean>({
@@ -155,9 +156,9 @@ export const SETTINGS = {
     default: 4096,
     parse: integer(1, 32_000),
   }),
-  document_llm_models_off: setting<string[]>({
-    label: "Models the Document LLM API doesn't offer",
-    description: `The models a document's author can't choose for the Document LLM API, of those a server key runs (agent_models_off: a model off there is off here too). A list of: ${Object.keys(MODELS).join(", ")}.`,
+  document_llm_models: setting<string[]>({
+    label: "Models of the Document LLM API",
+    description: `The models a document's author can choose for the Document LLM API: none at first. A model runs while the server has its provider's key. The agents' models are a list of their own (agent_models_off). A list of: ${Object.keys(MODELS).join(", ")}.`,
     default: [],
     parse: modelList,
   }),
@@ -230,6 +231,17 @@ export const SETTINGS = {
     default: MODELS_OFF_AT_FIRST,
     parse: modelList,
   }),
+};
+
+/**
+ * Local development's defaults (cloudflare/d1.ts, and the tests' server): users share with anyone with the link, and
+ * the Document LLM API is on, with every model. A server starts with all of these off, and no model.
+ */
+export const LOCAL_DEFAULTS = {
+  anyone_access: "public",
+  public_sharing: true,
+  document_llm_api: true,
+  document_llm_models: Object.keys(MODELS),
 };
 
 export type Settings = Record<string, Setting>;

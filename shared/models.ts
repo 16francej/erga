@@ -113,13 +113,12 @@ export function fitModel(k: KeySetup, wanted: ModelChoice | null): ModelChoice |
 export const DEFAULT_PAGE_LLM_MODEL: ModelChoice = "haiku";
 
 /**
- * The models a document's author may choose now, by one rule for every model: a server key runs it for the agents
- * (the server provides keys, it has the provider's key, and the model is on in the agent_models_off setting), and the
- * admin left it on for documents (`off`: the document_llm_models_off setting). A person's own key never pays for a
- * document.
+ * The models a document's author may choose now, by one rule for every model: the admin ticked it for documents
+ * (`on`: the document_llm_models setting), the server provides keys, and it has the provider's key. The agents' models
+ * (the agent_models_off setting) count for nothing here. A person's own key never pays for a document.
  */
-export function pageLlmChoices(k: Omit<KeySetup, "own">, off: readonly string[]): ModelChoice[] {
-  return usableModels({ ...k, own: [] })
-    .map((u) => u.choice)
-    .filter((m) => !off.includes(m));
+export function pageLlmChoices(k: Pick<KeySetup, "server" | "mode">, on: readonly string[]): ModelChoice[] {
+  return (Object.keys(MODELS) as ModelChoice[]).filter(
+    (m) => k.mode == "server" && k.server.includes((MODELS[m] as ModelInfo).provider) && on.includes(m)
+  );
 }

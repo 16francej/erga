@@ -805,10 +805,10 @@ export class Directory {
     // (server/identity/usernames.ts): its row on the Sign-in page says so again.
     if (keys.some((k) => k.startsWith("auth:") || k.startsWith("rule:") || k == "setting:anyone_access"))
       keys = [...keys, "setting:usernames"];
-    // The models' boxes on the Agents and models page (server/admin/agents.ts): each provider's row shows the agents'
-    // models, and the Document LLM API's row has a box for each model that a key runs and the agents have on.
+    // The models' boxes on the Agents and models page (server/admin/agents.ts): the Document LLM API's row has a line
+    // of boxes for each provider with a key, and each provider's row shows the agents' models.
+    if (keys.some((k) => k.startsWith("apikey:"))) keys = [...keys, "setting:document_llm_models"];
     if (keys.includes("setting:agent_models_off")) keys = [...keys, ...PROVIDERS.map((p) => `apikey:${p}`)];
-    if (keys.some((k) => k.startsWith("apikey:"))) keys = [...keys, "setting:document_llm_models_off"];
     const [{ n }] = await this.sql.all<{ n: number | null }>("SELECT MAX(n) AS n FROM server_config_versions");
     const admins = keys.some((k) => k.startsWith("user:"))
       ? (await this.sql.all<{ login: string }>("SELECT login FROM users WHERE role = 'admin'")).map((r) => `user:${r.login}`)

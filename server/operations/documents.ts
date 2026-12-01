@@ -417,7 +417,7 @@ export const DOCUMENT_OPERATIONS: Operation[] = [
       const server = llm ? await llmApiNow(caller) : null;
       if (args.llm_api === true && !server!.enabled) throw new OperationError({ message: ADMIN_OFF, status: 409 });
       if (asked != null && !server!.models.includes(asked))
-        throw new OperationError({ message: unavailable(asked, server!.off), status: 409 });
+        throw new OperationError({ message: unavailable(asked, server!.keyed), status: 409 });
       if (login) await dir.share(caller.who, doc.id, login, args.role == "none" ? null : (args.role as Grant));
       if (llm) {
         const had = await dir.pageLlm.setting(doc.id);
@@ -509,32 +509,27 @@ const named = (document: unknown) => (typeof document == "string" && document.tr
 
 /**
  * The Document LLM API as the server's admin has it now: on or not, whether viewers who aren't signed in may call it,
- * the models an author may choose (pageLlmChoices), and the ones the admin switched off (for documents, or for the
- * agents: a model the server doesn't run).
+ * the models an author may choose (pageLlmChoices), and the providers whose key the server has for it (`keyed`).
  */
 async function llmApiNow(caller: Caller) {
   const { config } = caller.dir;
-  const [cfg, enabled, guests, off] = await Promise.all([
+  const [cfg, enabled, guests, on] = await Promise.all([
     caller.platform?.agentSettings(),
     config.get("document_llm_api"),
     config.get("document_llm_guests"),
-    config.get("document_llm_models_off"),
+    config.get("document_llm_models"),
   ]);
   const keys = cfg && !("missing" in cfg) ? cfg : null;
   // (The scripted test model stands in for every provider's.)
-  const server = keys ? PROVIDERS.filter((p) => keys.model == "script" || keys.server[p]) : [];
-  const agentsOff = keys?.off ?? [];
-  return {
-    enabled,
-    guests,
-    off: [...off, ...agentsOff],
-    models: pageLlmChoices({ server, mode: keys ? keys.mode : "own", off: agentsOff }, off),
-  };
+  const keyed = keys?.mode == "server" ? PROVIDERS.filter((p) => keys.model == "script" || keys.server[p]) : [];
+  return { enabled, guests, keyed, models: pageLlmChoices({ server: keyed, mode: "server" }, on) };
 }
 
-/** Why an author can't have `model` now: the admin switched it off, or no key of the server's runs it. */
-const unavailable = (model: ModelChoice, off: readonly string[]) =>
-  off.includes(model) ? modelOff(model) : `The server has no API key that runs ${MODELS[model].label} for the Document LLM API.`;
+/** Why an author can't have `model` now: the admin has it off, or no key of the server's runs it. */
+const unavailable = (model: ModelChoice, keyed: readonly string[]) =>
+  keyed.includes(MODELS[model].provider)
+    ? modelOff(model)
+    : `The server has no API key that runs ${MODELS[model].label} for the Document LLM API.`;
 
 /**
  * The document's Document LLM API, which anyone who may edit the document may see and change, and whether anyone with
@@ -550,7 +545,7 @@ export async function viewersOf(caller: Caller, doc: DocRow) {
     : !llm.on
       ? null
       : !server.models.includes(model)
-        ? unavailable(model, server.off)
+        ? unavailable(model, server.keyed)
         : llm.who == "all" && !server.guests
           ? "On this server, viewers who aren't signed in can't use the Document LLM API: they sign in first."
           : null;

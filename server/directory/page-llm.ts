@@ -86,9 +86,9 @@ export const monthStart = (now: number) => Date.UTC(new Date(now).getUTCFullYear
 
 /** What a call, and a document's author, read while the admin has the API off. */
 export const ADMIN_OFF = "This server's admin turned the Document LLM API off.";
-/** And while the admin has the document's chosen model off. */
+/** And while the admin has the document's chosen model off (not ticked: none is, on a new server). */
 export const modelOff = (model: ModelChoice) =>
-  `This server's admin turned ${MODELS[model].label} off for the Document LLM API. The document's author can choose another model.`;
+  `This server's admin has ${MODELS[model].label} off for the Document LLM API. The document's author can choose another model.`;
 
 /** Use: calls, tokens, and the estimated cost in US dollars. */
 export interface PageLlmDayUse {

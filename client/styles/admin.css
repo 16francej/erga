@@ -141,7 +141,11 @@ ol.rows > li.sites .set { margin: 6px 0 0; font-size: 12px; color: var(--chrome)
 .secret-now[hidden], .secret-row[hidden], .server form.configure[hidden], .provider .value .input[hidden] { display: none; }
 .server .secret-row { margin: 16px 0 0; }
 :is(.provider, .llm-models) .models { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 6px; font-size: 13px; color: var(--fg); }
-.provider .models .label { font-size: 12px; color: var(--soft); }
+:is(.provider, .llm-models) .models .label { font-size: 12px; color: var(--soft); }
+/* The Document LLM API's models, a line for each provider with a key: the provider's name before its boxes. */
+.llm-models .models .label { min-width: 5.2em; }
+.llm-models .models + .models { margin-top: 2px; }
+@media (max-width: 720px) { .llm-models .models .label { flex-basis: 100%; } }
 :is(.provider, .llm-models) .models label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 :is(.provider, .llm-models) .models input { margin: 0; accent-color: var(--caret); }
 /* The Document LLM API (/admin/agents): its other settings show only while its switch is on. */

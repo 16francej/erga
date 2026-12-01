@@ -1,5 +1,5 @@
 // The model a document's script calls (the Document LLM API: agents/models.ts, pageModel): which models its author may
-// choose (the ones a server key runs for the agents, and that the admin left on for documents), and a model of each
+// choose (the ones the admin ticked for documents, of a provider with a server key), and a model of each
 // provider on the real path, with fetch answering in the provider's place: the request it sends (the model,
 // the key, the cap on tokens, the least thinking the model has) and the text.
 
@@ -8,26 +8,25 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { LanguageModel, Prompt } from "effect/ai";
-import { MODELS, MODELS_OFF_AT_FIRST, pageLlmChoices, type ModelChoice, type Provider } from "../shared/models";
+import { MODELS, pageLlmChoices, type ModelChoice, type Provider } from "../shared/models";
 import { pageModel, type AgentConfig } from "../agents/models";
 import { capped } from "../agents/page-llm";
 import { person, ROOT, runTool as overHttp, server } from "./helpers/app";
 
-const choices = (server: Provider[], o: { agentsOff?: string[]; off?: string[]; mode?: "server" | "own" } = {}): string[] =>
-  pageLlmChoices({ server, mode: o.mode ?? "server", off: o.agentsOff ?? [] }, o.off ?? []);
+const choices = (server: Provider[], o: { on?: string[]; mode?: "server" | "own" } = {}): string[] =>
+  pageLlmChoices({ server, mode: o.mode ?? "server" }, o.on ?? Object.keys(MODELS));
 const of = (p: Provider): string[] => (Object.keys(MODELS) as ModelChoice[]).filter((m) => MODELS[m].provider == p);
 
-test("the models a document's author may choose, by one rule for every model: a server key runs it for the agents, and the admin left it on for documents", () => {
+test("the models a document's author may choose, by one rule for every model: the admin ticked it for documents, and the server has its provider's key", () => {
   expect(choices([])).toEqual([]);
   // Every provider's models, in the list's own order: no provider is left out.
   expect(choices(["anthropic"])).toEqual(of("anthropic"));
   expect(choices(["openai", "google"])).toEqual([...of("openai"), ...of("google")]);
   expect(choices(["anthropic", "openai", "google", "openrouter"])).toEqual(Object.keys(MODELS));
-  // A model off for the agents (the agent_models_off setting) is not one of them; nor one off for documents (the
-  // document_llm_models_off setting).
-  expect(
-    choices(["anthropic", "google"], { agentsOff: ["sonnet", "gemini-4-neon", ...MODELS_OFF_AT_FIRST], off: ["fable", "gemini-4-carbon"] })
-  ).toEqual(["haiku", "opus", "opus-fast", "gemini-3.8-flash", "gemini-4-argon", "gemini-4-hydrogen"]);
+  // None ticked (the document_llm_models setting, as a new server has it): none.
+  expect(choices(["anthropic", "google"], { on: [] })).toEqual([]);
+  // Only the ticked ones, in the list's own order; a ticked model whose provider has no key is not one.
+  expect(choices(["anthropic", "google"], { on: ["gemini-4-carbon", "gpt-6-luna", "haiku"] })).toEqual(["haiku", "gemini-4-carbon"]);
   // Each person brings their own keys: the server's keys run nothing, for documents too. A person's key never pays for a document.
   expect(choices(["anthropic", "openai"], { mode: "own" })).toEqual([]);
 });
@@ -42,9 +41,10 @@ const cfg = (o: Partial<AgentConfig>): AgentConfig => ({
   ...o,
 });
 
-test("no key of the server's for the model's provider, or the model off for the agents: no model", () => {
+test("no key of the server's for the model's provider, or each person brings their own: no model; a model off for the agents runs", () => {
   expect(pageModel(cfg({ server: { anthropic: Redacted.make("sk-ant") } }), "gpt-6-luna", 100)).toBeNull();
-  expect(pageModel(cfg({ server: { google: Redacted.make("g") }, off: ["gemini-3.8-flash"] }), "gemini-3.8-flash", 100)).toBeNull();
+  expect(pageModel(cfg({ server: { google: Redacted.make("g") }, mode: "own" }), "gemini-3.8-flash", 100)).toBeNull();
+  expect(pageModel(cfg({ server: { google: Redacted.make("g") }, off: ["gemini-3.8-flash"] }), "gemini-3.8-flash", 100)).not.toBeNull();
   expect(pageModel(cfg({ own: { google: Redacted.make("g") } }), "gemini-3.8-flash", 100)).toBeNull();
   expect(pageModel(cfg({ server: { google: Redacted.make("g") } }), "gemini-3.8-flash", 100)).not.toBeNull();
 });

@@ -21,7 +21,7 @@ import { MemoryBlobs, MemoryStorage } from "./memory-store";
 import { type DocumentDeps } from "../../document/life/document";
 import { DocumentHost } from "../../document/api/host";
 import { app } from "../../server/app.ts";
-import { Directory, type Route } from "../../server/directory/index.ts";
+import { Directory, LOCAL_DEFAULTS, type Route } from "../../server/directory/index.ts";
 import { forgetDecisions } from "../../server/documents/index.ts";
 import { respond } from "../../server/http.ts";
 import { gated, Grants, sessionOf } from "../../server/identity/index.ts";
@@ -111,7 +111,7 @@ export function server(o: ServerOptions = {}) {
   const dir = new Directory(sql, {
     admins: ["tester"],
     local: true,
-    defaults: { anyone_access: "public", public_sharing: true },
+    defaults: LOCAL_DEFAULTS,
     credentialSecret: "local:secret",
     providers: ["github", "google"],
     // GitHub's public users API, as the pretend GitHub answers it (dev/github-mock.ts): every login is an account.

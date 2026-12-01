@@ -550,7 +550,7 @@ journey("on a server with no agent key: a token's reach, the agent's panel, and 
     expect(new URL(page.url()).pathname).toBe("/documents");
   });
 
-  test("the server's keys: a pasted key saves by itself, and shows its models under it; a box saves as it changes; own keys hide the providers", async () => {
+  test("the server's keys: a pasted key saves by itself, and shows its models under it; a box saves as it changes; the Document LLM API's models are a list of their own; own keys hide the providers", async () => {
     await page.goto(`${root}/admin/agents`);
     expect(await page.$(`${row} .models`)).toBeNull();
     // No Save button: the key saves when the paste rests, and its box is empty again (the page keeps no key).
@@ -572,10 +572,17 @@ journey("on a server with no agent key: a token's reach, the agent's panel, and 
     expect(await page.isVisible(`${row} .masked`)).toBe(true);
     expect(await page.isHidden("#key-openai")).toBe(true);
     await soon(() => markOf(page)).toBe("saved");
-    // The Document LLM API's models: a box for each model that is ticked here, in the same order.
-    const forDocuments = () =>
-      page.locator("li.llm-models .models input").evaluateAll((boxes) => boxes.map((b) => (b as HTMLInputElement).value));
-    await soon(forDocuments).toEqual(["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"]);
+    // The Document LLM API's models, a list of its own: a line for the provider with a key, with a box for each of
+    // its models, all ticked (as a local server starts: a new server has none ticked).
+    const ticked = (boxes: string) =>
+      page
+        .locator(boxes)
+        .evaluateAll((all) => all.filter((b) => (b as HTMLInputElement).checked).map((b) => (b as HTMLInputElement).value));
+    const forDocuments = () => ticked("li.llm-models .models input");
+    const openai = await page.locator(`${row} .models input`).evaluateAll((all) => all.map((b) => (b as HTMLInputElement).value));
+    expect(await page.locator(`${row} .models .label`).innerText()).toBe("Agent models");
+    await soon(forDocuments).toEqual(openai);
+    expect(await page.locator("li.llm-models .models .label").allInnerTexts()).toEqual(["OpenAI"]);
     const unticked = page.waitForResponse((r) => r.url().includes("/api/tools/set_setting"));
     await page.uncheck(box("gpt-6.2-astra"));
     // The fast modes start off, and stay off: OpenAI's, whose boxes show, and Fable's, with no box (Anthropic has no key here).
@@ -589,8 +596,21 @@ journey("on a server with no agent key: a token's reach, the agent's panel, and 
     ]);
     await soon(() => markOf(page)).toBe("saved");
     expect(await hint()).toBe("");
-    // A model that is off here has no box there.
-    await soon(forDocuments).toEqual(["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol"]);
+    // A model that is off for the agents stays on for documents. A box there, unticked: the other list (every model
+    // ticked, also the ones with no box: their provider has no key) loses that model only, and the agents' boxes stay.
+    expect(await forDocuments()).toEqual(openai);
+    const forAgents = await ticked(`${row} .models input`);
+    const saved = page.waitForResponse((r) => r.url().includes("/api/tools/set_setting"));
+    await page.uncheck(`li.llm-models input[value="gpt-6-luna"]`);
+    const sent = (await saved).request().postDataJSON() as { key: string; value: string[] };
+    expect([sent.key, sent.value.includes("gpt-6-luna"), sent.value.includes("haiku"), sent.value.includes("gpt-6.2-astra")]).toEqual([
+      "document_llm_models",
+      false,
+      true,
+      true,
+    ]);
+    await soon(() => markOf(page)).toBe("saved");
+    expect([await forDocuments(), await ticked(`${row} .models input`)]).toEqual([openai.filter((m) => m != "gpt-6-luna"), forAgents]);
 
     await page.selectOption("#agent-keys", "own");
     await soon(() => page.isHidden("ol.providers")).toBe(true);

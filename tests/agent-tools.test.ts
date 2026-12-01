@@ -5,7 +5,7 @@
 
 import { readFileSync } from "node:fs";
 import { expect, test } from "bun:test";
-import { Directory, type Who } from "../server/directory/index.ts";
+import { Directory, LOCAL_DEFAULTS, type Who } from "../server/directory/index.ts";
 import { agentTools, allTools, documentTools, documentToolsHere, jsonSchemaOf, KINDS, opsOf, runTool, toolsFor } from "../agents/tools";
 import { type Caller, OPERATIONS, OperationError } from "../server/operations/index.ts";
 import { VIA } from "../shared/attribution";
@@ -184,7 +184,7 @@ test("access: a group rule added, changed and removed, Anyone's level set, publi
 
 test("sharing: the owner sees and changes who has access; editors change the Document LLM API; the document agent defaults to its document", async () => {
   // Users can share content publicly here (anyone with the link): the Access page's switch.
-  const dir = fresh({ defaults: { anyone_access: "public", public_sharing: true }, admins: ["root"] });
+  const dir = fresh({ defaults: LOCAL_DEFAULTS, admins: ["root"] });
   // Bo and Cy may sign in here (a share goes only to someone who may).
   for (const l of ["bo", "cy"]) await dir.users.add({ login: "root", admin: true }, l);
   await dir.add({ id: "aaaaaaaa", owner: "ada", title: "Plan", created: 1 });

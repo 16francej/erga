@@ -9,8 +9,8 @@
 // visitor's cookie, for the one document they show. Each call is logged, and counted against the visitor's limits and
 // the whole server's (server/directory/page-llm.ts, PAGE_LLM_LIMITS); max_tokens is capped here, at the admin's
 // document_llm_max_tokens. All the calls of a day (UTC) together stop at the admin's spend limit (document_llm_daily_usd: "limit"; 0: "off"). The admin's other
-// settings hold here too, whatever the document's setting says: document_llm_api off gives "off"; a model in
-// document_llm_models_off gives "off", with words for the document's author; and document_llm_guests off gives every signed-out
+// settings hold here too, whatever the document's setting says: document_llm_api off gives "off"; a model not in
+// document_llm_models gives "off", with words for the document's author; and document_llm_guests off gives every signed-out
 // visitor "sign_in" (on, a published site's visitors may call it also while public sharing is off: its pages are
 // always public; a document shared with anyone opens for nobody signed out then).
 //
@@ -89,16 +89,16 @@ async function decide(
   if (!doc || !setting?.on) return { off: NOT_ON };
   const seen = live == doc.id || (session ? roleMay(await dir.access(whoOf(session), doc), "open") : await dir.isPublic(doc.id));
   if (!seen) return { off: NOT_ON, unseen: true };
-  const [enabled, budget, modelsOff] = await Promise.all([
+  const [enabled, budget, models] = await Promise.all([
     dir.config.get("document_llm_api"),
     dir.config.get("document_llm_daily_usd"),
-    dir.config.get("document_llm_models_off"),
+    dir.config.get("document_llm_models"),
   ]);
   if (!enabled || budget <= 0) return { off: ADMIN_OFF };
   const model = setting.model && isModelChoice(setting.model) ? setting.model : DEFAULT_PAGE_LLM_MODEL;
   const cfg = await p.agentSettings();
-  // Off for documents, or for the agents (a model the server doesn't run): the same words.
-  if (modelsOff.includes(model) || (!("missing" in cfg) && cfg.off.includes(model))) return { off: modelOff(model) };
+  // (The agents' models are a list of their own: a model off there may be on here.)
+  if (!models.includes(model)) return { off: modelOff(model) };
   if ("missing" in cfg || !pageModel(cfg, model, 1)) return { off: `The server has no API key that runs ${MODELS[model].label} now.` };
   return { doc, model, who: setting.who };
 }

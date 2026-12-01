@@ -1,10 +1,11 @@
 // /admin/agents, the Agents and models page (client/admin/agents.ts): everything that governs the models this
 // server runs. The users' agents: whose keys they use (the agent_keys setting); when the server provides them, one row
 // for each provider: its key (set, replace, remove: the page shows only its last 4 characters) and, once the server
-// has one, the provider's models it runs (the agent_models_off setting holds the ones not ticked); and the daily token
-// limit for each user. Then the Document LLM API, which runs on the same keys: its switch and, while it is on, whether
-// viewers who aren't signed in may call it, its daily spend limit, the most tokens for an answer, and the models a document's author may choose (a box
-// for each model that is ticked above; the document_llm_models_off setting holds the ones not ticked); and its use this month (./page-llm.ts). The setting rows
+// has one, the provider's models it runs for the agents (the agent_models_off setting holds the ones not ticked); and
+// the daily token limit for each user. Then the Document LLM API, which runs on the same keys with models of its own:
+// its switch and, while it is on, whether viewers who aren't signed in may call it, its daily spend limit, the most
+// tokens for an answer, and the models a document's author may choose (a line of boxes for each provider with a key;
+// the document_llm_models setting holds the ones ticked); and its use this month (./page-llm.ts). The setting rows
 // are ./settings.ts's, saved by client/admin/settings.ts.
 
 import type { CredentialEntry } from "../directory/index.ts";
@@ -18,6 +19,9 @@ import { pageLlmSection, pageLlmUsage } from "./page-llm.ts";
 import { PAGE_SETTINGS, settingLiveRows, settingsSection } from "./settings.ts";
 import { MODELS, type ModelChoice } from "../../shared/models.ts";
 
+/** Whether the server has the provider's key (stored, or the deploy's). */
+const keyed = (c: CredentialEntry) => (c.set && !c.unreadable) || (!c.set && !!c.fallback);
+
 /** The providers' models, by provider. */
 const modelsOf = (name: string) => (Object.keys(MODELS) as ModelChoice[]).filter((m) => MODELS[m].provider == name);
 
@@ -25,12 +29,12 @@ const modelsOf = (name: string) => (Object.keys(MODELS) as ModelChoice[]).filter
  * A provider's row: its name and the key's state. A key that is set shows as its last 4 characters ("•••• abcd": the
  * page never has the key), with Replace, which opens the box to paste another, and Remove. With no key, the box to
  * paste one shows at once. A pasted key saves by itself (client/admin/agents.ts). Once the server has a key
- * (stored, or the deploy's), its models, each ticked if available. data-off: the provider's models that are off, for
- * a row with no box (no key): a save keeps them off (client/admin/agents.ts).
+ * (stored, or the deploy's), its models, each ticked if the agents have it. data-listed: the provider's models in the
+ * setting (the ones off), for a row with no box (no key): a save keeps them off (client/admin/agents.ts).
  */
 export function credentialRow(c: CredentialEntry, session: Session, place: number, off: readonly string[]): string {
   const id = `key-${c.name}`;
-  const has = (c.set && !c.unreadable) || (!c.set && c.fallback);
+  const has = keyed(c);
   const state = c.unreadable
     ? `<span class="bad">Saved, but this server can't open it. Paste it again.</span>`
     : c.set
@@ -40,7 +44,7 @@ export function credentialRow(c: CredentialEntry, session: Session, place: numbe
         : "No key";
   const mine = modelsOf(c.name);
   const models = has
-    ? `<div class="models" role="group" aria-label="${esc(c.service)} models available"><span class="label">Models</span>${mine
+    ? `<div class="models" role="group" aria-label="${esc(c.service)} models for the agents"><span class="label">Agent models</span>${mine
         .map((m) => `<label><input type="checkbox" value="${esc(m)}"${off.includes(m) ? "" : " checked"}> ${esc(MODELS[m].label)}</label>`)
         .join("")}</div>`
     : "";
@@ -51,7 +55,7 @@ export function credentialRow(c: CredentialEntry, session: Session, place: numbe
     : c.set
       ? `<button type="button" class="pill clear">Remove</button>`
       : "";
-  return `  <li class="provider" data-live="apikey:${esc(c.name)}" data-sort="${place}" data-name="${esc(c.name)}" data-label="${esc(c.label)}" data-env="${esc(c.env)}"${c.fallback ? ` data-fallback="1"` : ""} data-off="${esc(mine.filter((m) => off.includes(m)).join(" "))}">
+  return `  <li class="provider" data-live="apikey:${esc(c.name)}" data-sort="${place}" data-name="${esc(c.name)}" data-label="${esc(c.label)}" data-env="${esc(c.env)}"${c.fallback ? ` data-fallback="1"` : ""} data-listed="${esc(mine.filter((m) => off.includes(m)).join(" "))}">
     <div class="about"><label class="key" for="${id}">${esc(c.service)}</label><p class="state">${state}</p></div>
     <form class="value" method="post" action="${esc(link("/admin/credentials", session))}">
       ${now}
@@ -63,24 +67,26 @@ export function credentialRow(c: CredentialEntry, session: Session, place: numbe
 }
 
 /** The Document LLM API's models' row, as live pages know it: its setting. */
-const LLM_MODELS = "setting:document_llm_models_off";
+const LLM_MODELS = "setting:document_llm_models";
 
 /**
- * The Document LLM API's models: a box for each model that is ticked on the providers' rows above (a provider with a
- * key, and the model on for the agents), in that order, ticked if a document's author may choose it. A save keeps the
- * others as they are (data-off: client/admin/agents.ts).
+ * The Document LLM API's models, a list of its own: for each provider with a key, a line with a box for each of its
+ * models, ticked if a document's author may choose it (none at first). The agents' boxes above change nothing here.
+ * data-listed: the setting, for a ticked model with no box (its provider has no key now): a save keeps it
+ * (client/admin/agents.ts).
  */
-function llmModelsRow(credentials: CredentialEntry[], agentsOff: readonly string[], off: readonly string[]): string {
-  const keyed = credentials.filter((c) => (c.set && !c.unreadable) || (!c.set && c.fallback)).map((c) => c.name);
-  const models = (Object.keys(MODELS) as ModelChoice[]).filter((m) => keyed.includes(MODELS[m].provider) && !agentsOff.includes(m));
-  const boxes = models.length
-    ? `<div class="models" role="group" aria-label="Document LLM API models available">${models
-        .map((m) => `<label><input type="checkbox" value="${esc(m)}"${off.includes(m) ? "" : " checked"}> ${esc(MODELS[m].label)}</label>`)
+function llmModelsRow(credentials: CredentialEntry[], on: readonly string[]): string {
+  const lines = credentials.filter(keyed).map(
+    (c) =>
+      `<div class="models" role="group" aria-label="${esc(c.service)} models for the Document LLM API"><span class="label">${esc(c.service)}</span>${modelsOf(
+        c.name
+      )
+        .map((m) => `<label><input type="checkbox" value="${esc(m)}"${on.includes(m) ? " checked" : ""}> ${esc(MODELS[m].label)}</label>`)
         .join("")}</div>`
-    : `<p class="state">No model yet: set a provider's key above, and tick a model there.</p>`;
-  return `  <li class="setting llm-models" data-live="${LLM_MODELS}" data-sort="0" data-off="${esc(off.join(" "))}">
-    <div class="about"><span class="key" title="document_llm_models_off">Models</span><p class="desc">The models that a document's author can choose, of the ones ticked above.</p></div>
-    ${boxes}
+  );
+  return `  <li class="setting llm-models" data-live="${LLM_MODELS}" data-sort="0" data-listed="${esc(on.join(" "))}">
+    <div class="about"><span class="key" title="document_llm_models">Models</span><p class="desc">The models that a document's author can choose.</p></div>
+    ${lines.join("\n    ") || `<p class="state">No model yet: set a provider's key above.</p>`}
     <p class="hint" role="status"></p>
   </li>`;
 }
@@ -90,7 +96,7 @@ export async function agentsPage(platform: Platform, session: Session) {
   const who = whoOf(session);
   const { config } = platform.directory;
   const credentials = await platform.directory.credentials.list(who);
-  const [limit, llmApi, llmApiOn, use, mode, off, llmOff] = await Promise.all([
+  const [limit, llmApi, llmApiOn, use, mode, off, llmOn] = await Promise.all([
     config
       .get("agent_keys")
       .then((keys) => settingsSection(platform, session, PAGE_SETTINGS.agents, "agents", { more: "server-only", hidden: keys == "own" })),
@@ -99,7 +105,7 @@ export async function agentsPage(platform: Platform, session: Session) {
     pageLlmUsage(platform.directory),
     config.get("agent_keys"),
     config.get("agent_models_off"),
-    config.get("document_llm_models_off"),
+    config.get("document_llm_models"),
   ]);
   const own = mode == "own";
   return adminPage({
@@ -132,7 +138,7 @@ ${credentials.map((c, place) => credentialRow(c, session, place, off)).join("\n"
     <p class="empty llm-own-note"${own ? "" : " hidden"}>The API runs on the server's keys: no call runs while users provide their own keys.</p>
     ${llmApiOn}
     <ol class="rows llm-models-list" data-live-kind="setting" data-live-view="agents-llm-models" data-live-order="asc" data-live-at="${Date.now()}">
-${llmModelsRow(credentials, off, llmOff)}
+${llmModelsRow(credentials, llmOn)}
     </ol>
     </div>
   </section>${pageLlmSection(use, session)}`,
@@ -160,17 +166,15 @@ const llmRows =
 export const agentsLlmRows: LiveRows = llmRows(PAGE_SETTINGS.llmApi);
 export const agentsLlmOnRows: LiveRows = llmRows(PAGE_SETTINGS.llmApiOn);
 /**
- * The models' row, in a list and a view of its own, as the server's keys, the agents' models and the setting are now:
- * the page's own script saves it and keeps it live (client/admin/agents.ts), since a key's change, or a box
- * above, changes it too.
+ * The models' row, in a list and a view of its own, as the server's keys and the setting are now: the page's own
+ * script saves it and keeps it live (client/admin/agents.ts), since a key's change changes it too.
  */
 export const agentsLlmModelsRows: LiveRows = async (platform, session, keys) => {
   const out: Record<string, LiveRow> = Object.fromEntries(keys.map((k) => [k, null]));
   if (!keys.includes(LLM_MODELS)) return out;
-  const [credentials, agentsOff, off] = await Promise.all([
+  const [credentials, on] = await Promise.all([
     platform.directory.credentials.list(whoOf(session)),
-    platform.directory.config.get("agent_models_off"),
-    platform.directory.config.get("document_llm_models_off"),
+    platform.directory.config.get("document_llm_models"),
   ]);
-  return { ...out, [LLM_MODELS]: { html: llmModelsRow(credentials, agentsOff, off), sort: 0 } };
+  return { ...out, [LLM_MODELS]: { html: llmModelsRow(credentials, on), sort: 0 } };
 };

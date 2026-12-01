@@ -21,7 +21,6 @@ import {
   DEFAULT_MODEL,
   fitModel,
   MODELS,
-  pageLlmChoices,
   PROVIDERS,
   usableModels,
   type KeySetup,
@@ -297,12 +296,13 @@ const google = (model: string, config: CompatConfig, apiKey: Redacted.Redacted<s
  * The model a document's page calls as its visitor (agents/page-llm.ts), with the server's key, by one rule for every
  * model: at most `maxTokens` tokens out, no tools, the least thinking the model has (none, where it can be off; a
  * model that always thinks spends a part of `maxTokens` on it), and fast mode if `choice` is a fast one; or the
- * scripted model. Null: no server key runs `choice` now (pageLlmChoices).
+ * scripted model. Null: no server key runs `choice` now (the server has none for its provider, or each person brings
+ * their own). The agents' models count for nothing here.
  */
 export function pageModel(cfg: AgentConfig, choice: ModelChoice, maxTokens: number): Layer.Layer<LanguageModel.LanguageModel> | null {
   if (isScript(cfg)) return scriptModel(MODELS[choice].label);
   const m: (typeof MODELS)[ModelChoice] & { fast?: boolean } = MODELS[choice];
-  const apiKey = pageLlmChoices(keySetup(cfg), []).includes(choice) ? cfg.server[m.provider] : undefined;
+  const apiKey = cfg.mode == "server" ? cfg.server[m.provider] : undefined;
   if (!apiKey) return null;
   if (m.provider == "openai")
     return openai(
