@@ -151,30 +151,6 @@ test("the Document LLM API call counts its tokens once, when it finishes; a fail
   expect(p01() - had).toBe(320);
 });
 
-test("the migration brings in the Document LLM API's tokens the log has; a visitor who isn't a user is nobody's", () => {
-  const at = Date.parse("2026-11-01T10:00:00Z");
-  const sql = memory({
-    at: "0400",
-    run: (db) => {
-      db.exec("INSERT INTO users (login, name, role, created) VALUES ('ada', 'Ada', 'admin', 1)");
-      const add = db.query(
-        "INSERT INTO page_llm_use (id, login, doc_id, model, at, input_tokens, output_tokens, state) VALUES (?1, ?2, 'd', 'haiku', ?3, ?4, ?5, ?6)"
-      );
-      add.run("a", "ada", at, 100, 10, "finished");
-      add.run("b", "ada", at + 60_000, 50, 5, "finished");
-      add.run("c", "guest:1.2.3.4", at, 70, 7, "finished");
-      add.run("d", "ada", at, 999, 999, "started");
-    },
-  });
-  const rows = sql.db.query("SELECT login, metric, n FROM activity_days ORDER BY login, metric").all();
-  expect(rows).toEqual([
-    { login: "", metric: "in:server", n: 70 },
-    { login: "", metric: "out:server", n: 7 },
-    { login: "ada", metric: "in:server", n: 150 },
-    { login: "ada", metric: "out:server", n: 15 },
-  ]);
-});
-
 test("adding counts: a login is lowercase, anything that isn't one is nobody's, and nothing is written for zero", () => {
   expect(Activity.statements("Ada", { view: 1, edit: 0 }, NOW)).toEqual([
     [expect.stringContaining("INSERT INTO activity_days"), TODAY, "ada", "view", 1],

@@ -696,22 +696,23 @@ SELECT 1`)
       whole.exec(file);
       for (const statement of statementsOf(file)) cut.run(statement);
     }
-    expect(files.length).toBeGreaterThan(40);
+    expect(files[0]).toBe("0001_erga.sql");
     expect(cut.query(SCHEMA).all()).toEqual(whole.query(SCHEMA).all());
   });
 
   test("the deployer applies a migration that the database does not have, through its binding, and records it", async () => {
-    const { d1, sql, once } = await instance();
-    await d1.batch([
-      d1.prepare("DROP TABLE removed_domains"),
-      d1.prepare("DELETE FROM d1_migrations WHERE name = '0500_removed_domains.sql'"),
-    ]);
+    const { d1, sql, hub, once } = await instance();
+    const raw = hub.state.releases.get(SHA2) as Uint8Array;
+    const bundle = JSON.parse(new TextDecoder().decode(raw));
+    bundle.index.migrations.push("0002_test_pending.sql");
+    bundle.files["migrations/0002_test_pending.sql"] = btoa("CREATE TABLE pending_test (id TEXT PRIMARY KEY);");
+    hub.state.releases.set(SHA2, new TextEncoder().encode(JSON.stringify(bundle)));
     expect(await once()).toContain("Its deploy is done.");
     const [job] = await run(readJobs(sql));
     expect(await logOf(sql, job.id)).toContain(
-      "Set up the database's tables: done, applied 0500_removed_domains.sql; restore point: version "
+      "Set up the database's tables: done, applied 0002_test_pending.sql; restore point: version "
     );
-    expect((await d1.prepare("SELECT name FROM sqlite_master WHERE name = 'removed_domains'").all()).results).toHaveLength(1);
-    expect((await d1.prepare("SELECT name FROM d1_migrations WHERE name = '0500_removed_domains.sql'").all()).results).toHaveLength(1);
+    expect((await d1.prepare("SELECT name FROM sqlite_master WHERE name = 'pending_test'").all()).results).toHaveLength(1);
+    expect((await d1.prepare("SELECT name FROM d1_migrations WHERE name = '0002_test_pending.sql'").all()).results).toHaveLength(1);
   }, 30_000);
 });

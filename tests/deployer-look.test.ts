@@ -26,9 +26,7 @@ beforeAll(prepareRelease, 120_000);
 const run = Effect.runPromise;
 const short = (sha: string) => sha.slice(0, 12);
 
-const MIGRATIONS = ["0470_deploys.sql", "0480_deploy_control.sql", "0540_deploy_auto_mode.sql"].map((name) =>
-  readFileSync(new URL(`../server/migrations/${name}`, import.meta.url), "utf8")
-);
+const MIGRATIONS = [readFileSync(new URL("../server/migrations/0001_erga.sql", import.meta.url), "utf8")];
 
 /** An instance's database, with the tables of its deploys (`tables: false`: one from before them). */
 function database(o: { tables?: boolean } = {}) {

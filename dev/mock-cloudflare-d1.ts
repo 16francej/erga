@@ -14,8 +14,7 @@ function recordOf(db: object): Database {
   let record = records.get(db);
   if (!record) {
     record = new Database(":memory:");
-    for (const name of ["0470_deploys.sql", "0480_deploy_control.sql", "0500_removed_domains.sql", "0540_deploy_auto_mode.sql"])
-      record.exec(readFileSync(new URL(`../server/migrations/${name}`, import.meta.url), "utf8"));
+    record.exec(readFileSync(new URL("../server/migrations/0001_erga.sql", import.meta.url), "utf8"));
     records.set(db, record);
   }
   return record;

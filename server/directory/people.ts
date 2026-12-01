@@ -1,5 +1,5 @@
 // The people an admin added before their first sign-in (the people table,
-// server/migrations/0250; the Access page): one provider account each, and the
+// server/migrations/0001_erga.sql; the Access page): one provider account each, and the
 // role their account gets. An Erga username comes only at the first sign-in,
 // so until then a person is their provider account, by what the provider's
 // row in shared/sign-in.ts says an admin gives (`handle`):
@@ -18,7 +18,7 @@
 // of an account that has the provider account already ends the wait too (signedIn).
 //
 // A row with a `login` is no person who waits: it is an account that keeps its person across a change of the server's
-// sign-in (server/migrations/0570). `bun erga setup` alone writes it, with the person's address at the new sign-in,
+// sign-in (server/migrations/0001_erga.sql). `bun erga setup` alone writes it, with the person's address at the new sign-in,
 // when it moves a server to single sign-on (deploy/own/first.ts): no route of the server does. The first sign-in with
 // that address, verified, takes the account (`keeps`; server/identity/accounts.ts, resolve). Such a row gives no
 // role and lets nobody join: every other function here leaves it out.

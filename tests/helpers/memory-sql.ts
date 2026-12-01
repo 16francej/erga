@@ -7,12 +7,11 @@ import type { Param, Sql } from "../../server/directory/index.ts";
 
 const MIGRATIONS = new URL("../../server/migrations/", import.meta.url).pathname;
 
-/** A fresh in-memory database, its tables made by server/migrations/ (`before`: runs before the given migration); `db` for raw reads. */
-export function memory(before?: { at: string; run: (db: Database) => void }): Sql & { db: Database } {
+/** A fresh in-memory database, its tables made by server/migrations/; `db` for raw reads. */
+export function memory(): Sql & { db: Database } {
   const db = new Database(":memory:", { strict: true });
   db.exec("PRAGMA foreign_keys = ON");
   for (const name of readdirSync(MIGRATIONS).filter((n) => n.endsWith(".sql")).sort()) {
-    if (before && name.startsWith(before.at)) before.run(db);
     db.exec(readFileSync(MIGRATIONS + name, "utf8"));
   }
   const bind = (params: Param[]) => params as (string | number | null)[];

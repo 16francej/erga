@@ -176,7 +176,7 @@ export type Query = (sql: string, params: (string | number | null)[]) => Promise
 /**
  * The accounts of an instance that runs, as its database has them: each one's role, whether it signs in with the
  * organization's single sign-on already, the addresses that its other sign-ins verified, and the address of the row
- * that keeps it for its person. `keepable`: the database has a place for such rows (server/migrations/0570).
+ * that keeps it for its person. `keepable`: the database has a place for such rows (server/migrations/0001_erga.sql).
  */
 export async function accountsOf(q: Query): Promise<{ accounts: Account[]; keepable: boolean }> {
   const none = (e: Error) => (/no such (table|column)/.test(e.message) ? null : Promise.reject(e));

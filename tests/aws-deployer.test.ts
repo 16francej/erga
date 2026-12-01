@@ -42,9 +42,7 @@ const shape: DeployerShape = {
   key: `arn:aws:kms:${REGION}:${ACCOUNT}:key/1111-2222`,
   gateKey: `arn:aws:secretsmanager:${REGION}:${ACCOUNT}:secret:GateKey-AbCdEf`,
 };
-const MIGRATION = ["0470_deploys.sql", "0480_deploy_control.sql", "0540_deploy_auto_mode.sql"]
-  .map((name) => readFileSync(join(ROOT, "server/migrations", name), "utf8"))
-  .join("\n");
+const MIGRATION = readFileSync(join(ROOT, "server/migrations/0001_erga.sql"), "utf8");
 
 /** The instance's document, by the name that CloudFormation gives it. */
 const DOCUMENT = "erga-example-deployer-Document-1ABCDEFGHIJKL";
@@ -489,7 +487,7 @@ describe("the instance's document", () => {
 
   test("a statement reads only the three tables of the deploys, and writes only the jobs and the looks: the machine checks it", async () => {
     const { aws, state, db } = fakeAws();
-    db.exec("CREATE TABLE users (login TEXT); INSERT INTO users VALUES ('ada')");
+    db.exec("INSERT INTO users (login, name, created) VALUES ('ada', 'Ada', 1)");
     /** One command with the statement as it is (no check before it leaves): its end on the machine, or the document's refusal. */
     const onMachine = async (sql: string) => {
       const Parameters = { action: ["sql"], sql: [sql] };

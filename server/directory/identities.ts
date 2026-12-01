@@ -1,8 +1,8 @@
-// How each account signs in: the identities table (server/migrations/0210),
+// How each account signs in: the identities table (server/migrations/0001_erga.sql),
 // one row for each identity a provider vouches for, by the provider's stable
 // subject id (GitHub's numeric account id, Google's `sub`), never by an email
 // or a GitHub login. Each provider's account is its own Erga account (one
-// identity each); nothing links two. The emails table (0220) keeps the
+// identity each); nothing links two. The emails table keeps the
 // addresses the provider verified at the last sign-in: they match a person an
 // admin added by an email (people.ts), and never find or link an account.
 //

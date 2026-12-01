@@ -1,5 +1,5 @@
 // What the app and the deployer in the cloud say to each other: one row of the instance's database
-// (server/migrations/0480_deploy_control.sql). The deployer has no address, so the app can't call it. An admin's ask
+// (server/migrations/0001_erga.sql). The deployer has no address, so the app can't call it. An admin's ask
 // (deploy this commit, roll back) and the auto-deploy switch go into the row, and the deployer reads them at its next
 // look. The deployer writes what its look at GitHub saw: the head of the spec's branch and its last commits, each with
 // its release. The app's ops page shows those, and no other list.

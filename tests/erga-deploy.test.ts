@@ -255,8 +255,11 @@ describe("bun erga deploy", () => {
     await expect(deploy()).rejects.toThrow("\n  e2e/a.e2e.ts: breaks");
     expect(ran).toBe(1);
     expect(changes(mock)).toEqual([]);
-    // The fleet's database is from before the table of the jobs: a job that fails before its migrations leaves no row.
-    expect(await jobsOn(mock, fleet)).toEqual([]);
+    // Each failed deploy recorded its failed job row on the instance.
+    expect((await jobsOn(mock, fleet)).map((j) => [j.phase, j.commit])).toEqual([
+      ["failed", HEAD],
+      ["failed", HEAD],
+    ]);
 
     // A deploy changes the code only. The fleet's Worker is from before the documents' bucket, which this release
     // binds: the upload stops in Cloudflare's words, and the Worker runs what it ran.
@@ -264,8 +267,7 @@ describe("bun erga deploy", () => {
     await expect(deploy({ noTests: true })).rejects.toThrow("binding FILES: no R2 bucket erga-files");
     expect(bindingsOf(mock.state, "erga").ERGA_VERSION?.text).toBe(before);
     expect(ran).toBe(1);
-    // That deploy brought the table (its migrations), so its job is there, whole: it ran with no lock on the instance.
-    expect((await jobsOn(mock, fleet)).map((j) => [j.phase, j.commit])).toEqual([["failed", HEAD]]);
+    expect((await jobsOn(mock, fleet))[0]).toMatchObject({ phase: "failed", commit: HEAD });
     // With the bucket, as a setup of today makes it, the same deploy goes through.
     mock.state.buckets!.push("erga-files");
     await deploy({ noTests: true });

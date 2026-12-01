@@ -1,8 +1,8 @@
-// Feedback a person sent (server/migrations/0350_feedback.sql, 0510_feedback_status.sql): kept here with who sent it,
+// Feedback a person sent (server/migrations/0001_erga.sql): kept here with who sent it,
 // for the admins and their agents only (/admin/feedback, the feedback operations). `add` keeps it, unresolved;
 // `setStatus` is an admin's word that it is resolved, or not after all; `list` gives the ones of a status. One sent
-// before the admins saw names has no login (0520_feedback_names.sql). One that the person's agent sent while the
-// setting feedback_context was on keeps its context (0560_feedback_context.sql, shared/feedback-context.ts).
+// before the admins saw names has no login. One that the person's agent sent while the
+// setting feedback_context was on keeps its context (shared/feedback-context.ts).
 
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

@@ -1,4 +1,4 @@
-// The instance's own record of its deploys, in its database (server/migrations/0470_deploys.sql): its spec, and one
+// The instance's own record of its deploys, in its database (server/migrations/0001_erga.sql): its spec, and one
 // row for each deploy or rollback. The row is the job's log; while the job runs, it is also the instance's lock: one
 // job at a time, from any machine and from the deployer in the cloud. A job holds the lock until its row says that it
 // ended, or until LEASE_MS after its last write (a job that stopped with no end).

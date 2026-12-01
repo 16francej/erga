@@ -32,15 +32,6 @@ export const google = (sub: string, email: string, verified = true): Vouched => 
 /** An account that may write: its own role. */
 const writes = (_login: string) => ({ role: "write" as const });
 
-test("the migration gives each account with a GitHub id its identity, kept by the id", async () => {
-  const sql = memory({ at: "0210", run: (db) => {
-    db.exec("INSERT INTO users (login, name, role, created, github_id) VALUES ('ada', 'Ada', 'user', 1, 583231), ('bo', 'Bo', 'user', 2, NULL)");
-  } });
-  const dir = new Directory(sql);
-  expect(await dir.identities.find("github", "583231")).toMatchObject({ login: "ada", handle: "ada" });
-  expect(await dir.identities.of("bo")).toEqual([]);
-});
-
 test("a linked identity signs in to its account by its id, whatever its GitHub login is now", async () => {
   const dir = new Directory(memory(), { admins: ["koomen"] });
   await dir.identities.createAccount("ada", github(7, "ada"), writes("ada"));
@@ -107,12 +98,11 @@ test("two people who choose one username at once can't both have it; one identit
   expect((await dir.identities.of("jo")).length).toBe(1);
 });
 
-test("takeover by a login that changed hands: a row with a GitHub id never goes to another id", async () => {
-  const sql = memory({ at: "0210", run: (db) => {
-      // ann signed in since 0160 (her id kept); ben hasn't (no id).
-    db.exec("INSERT INTO users (login, name, role, created, github_id) VALUES ('ann', 'Ann', 'user', 1, 500), ('ben', 'Ben', 'user', 2, NULL)");
-  } });
+test("takeover by a login that changed hands: a linked account never goes to another id, and an unlinked user row is never claimed by login", async () => {
+  const sql = memory();
   const dir = new Directory(sql);
+  await dir.identities.createAccount("ann", github(500, "ann"), writes("ann"));
+  sql.db.exec("INSERT INTO users (login, name, role, created) VALUES ('ben', 'Ben', 'user', 2)");
   // ann renamed or deleted her GitHub account, and a stranger registered "ann": refused, or a new account under another name.
   expect(await resolve(dir, github(999, "ann"), { join: false })).toEqual({ kind: "refused" });
   const joined = await resolve(dir, github(999, "ann"), { join: true });

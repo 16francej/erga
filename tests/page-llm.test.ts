@@ -150,3 +150,12 @@ test("the daily spend limit: calls at the same moment can't all pass it; each co
   await llm.write(ids.find(Boolean)!, callStep({ state: "started", reserved }, { type: "answered", used: NONE }));
   expect(await llm.start({ login: "w", docId: "d1", model: "haiku", now, reserved, budget: 1 })).not.toBeNull();
 });
+
+test("a new document defaults who to signed_in and can switch to all viewers", async () => {
+  const sql = memory();
+  sql.db.query("INSERT INTO documents (id, owner, slug, title, created, page_llm) VALUES ('new00001', 'ada', 'new', 'new', 0, 1)").run();
+  const llm = new PageLlm(sql);
+  expect((await llm.setting("new00001")).who).toBe("signed_in");
+  await llm.set("new00001", { on: true, model: "haiku", who: "all" });
+  expect((await llm.setting("new00001")).who).toBe("all");
+});

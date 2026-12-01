@@ -3,8 +3,7 @@
 // (server/directory/access.ts: a Google Workspace organization by the hd claim, a GitHub organization; each read or
 // write), and Anyone's level for everyone else (none, public, read, write). A person gets the highest of their role, the
 // rules that match them and Anyone's level; none: they can't sign in. Admins always have write. Users share with anyone
-// with the link only while public sharing is on. On an in-memory database with D1's migrations, the translations of
-// 0240, 0250 and 0490 included.
+// with the link only while public sharing is on. On an in-memory database with D1's migrations.
 
 import { expect, test } from "bun:test";
 import { Directory, groupOf, type Vouched } from "../server/directory/index.ts";
@@ -43,46 +42,6 @@ const anyone = (dir: Directory, level: string) => dir.setAnyone(ADMIN, level);
 /** A server whose users share with anyone with the link: Anyone views public documents, and the switch is on. */
 const sharing = async (dir: Directory) => (await anyone(dir, "public"), await dir.setPublicSharing(ADMIN, true), dir);
 const accessOf = async (dir: Directory, login: string) => dir.accessOf((await dir.users.get(login))!);
-
-test("0240 and 0250 translate the invite list: each account on it a user with write; an invited email waits; no rule is left", async () => {
-  const dir = new Directory(memory({ at: "0240", run: (db) => {
-    db.exec("INSERT INTO users (login, name, role, created, added_by) VALUES ('ada', 'Ada', 'user', 1, 'koomen'), ('bo', 'Bo', 'admin', 2, NULL)");
-    db.exec("INSERT INTO invites (email, role, created) VALUES ('cy@example.com', 'user', 3)");
-  } }), { admins: ["koomen"] });
-  const rules = (await dir.rules.list(ADMIN)).map((r) => `${r.kind}:${r.value}:${r.access}`);
-  expect(rules).toEqual([]);
-  expect((await dir.users.get("ada"))?.access).toBe("write");
-  expect(await dir.users.allowed("ada")).toBe(true);
-  expect((await dir.people.list(ADMIN)).map((p) => `${p.provider}:${p.handle}:${p.role}`)).toEqual(["google:cy@example.com:write"]);
-});
-
-test("0490: everybody's rule and a group's rule with no access go; on a server with users public sharing starts off, and Anyone at No access", async () => {
-  const old = (users: boolean) =>
-    new Directory(
-      memory({
-        at: "0490",
-        run: (db) => {
-          db.exec("UPDATE access_rules SET access = 'write' WHERE kind = 'everybody'");
-          db.exec(
-            "INSERT INTO access_rules (kind, value, access, created) VALUES ('github_org', 'acme', 'none', 1), ('workspace', 'example.com', 'read', 2)"
-          );
-          db.exec("INSERT INTO server_config (key, value, updated) VALUES ('public_sharing', 'true', 1)");
-          if (users) db.exec("INSERT INTO users (login, name, role, created) VALUES ('bo', 'Bo', 'admin', 2), ('cy', 'Cy', 'user', 3)");
-        },
-      }),
-      { admins: ["koomen"] }
-    );
-  const dir = old(true);
-  expect((await dir.rules.list(ADMIN)).map((r) => `${r.kind}:${r.value}:${r.access}`)).toEqual(["workspace:example.com:read"]);
-  expect(await dir.anyone()).toBe("none");
-  expect(await dir.config.get("public_sharing")).toBe(false);
-  expect(await dir.sharing()).toBe(false);
-  // Everybody's rule let cy in; nothing does now. An admin keeps their role.
-  expect(await dir.users.allowed("cy")).toBe(false);
-  expect(await dir.users.allowed("bo")).toBe(true);
-  // A new database (no user yet) keeps what its deploy starts with.
-  expect(await old(false).config.get("public_sharing")).toBe(true);
-});
 
 test("the highest access of the role, the rules that match and Anyone's level; none signs in nowhere; admins always write", async () => {
   const dir = fresh();

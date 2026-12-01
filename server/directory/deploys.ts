@@ -1,5 +1,5 @@
-// The instance's own record of its deploys, as the server reads it (server/migrations/0470_deploys.sql,
-// 0480_deploy_control.sql): the repository and branch that it tracks (its spec), its deploys and rollbacks (by a
+// The instance's own record of its deploys, as the server reads it (server/migrations/0001_erga.sql):
+// the repository and branch that it tracks (its spec), its deploys and rollbacks (by a
 // machine, or by the deployer in the cloud), and the row that the server and the deployer share. The server never
 // deploys, and never writes a job. For an admin it writes two things into that row: the auto-deploy switch, and an
 // ask (deploy this commit, roll back). The deployer has no address: it reads the row at its next look, within a

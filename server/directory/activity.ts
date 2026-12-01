@@ -1,4 +1,4 @@
-// What people did each day (activity_days, server/migrations/0400_activity.sql), for the admins' Analytics page (/admin)
+// What people did each day (activity_days, server/migrations/0001_erga.sql), for the admins' Analytics page (/admin)
 // and the operation `analytics`: one count for each day, person and metric, which grows (an upsert); never a row for
 // each event. Who writes it, each off the way of typing and of a page's answer:
 //

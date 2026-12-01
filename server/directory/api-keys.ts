@@ -5,7 +5,7 @@
 //   - Each key is encrypted with AES-GCM, a fresh IV each time, its name as
 //     the additional data, under a key derived from a deploy-time secret
 //     (SECRETS_KEY; locally the session secret), in a table of its own
-//     (credentials, server/migrations/0140_credentials.sql). Not in the settings,
+//     (credentials, server/migrations/0001_erga.sql). Not in the settings,
 //     whose values are plain and copied into the changelog.
 //   - Nothing here answers a key to a page: `list` says only whether there is
 //     one, its last four characters, and who set it when. `value` is for the
@@ -379,7 +379,7 @@ export interface PersonKeyEntry {
 }
 
 /**
- * Each person's own API keys, for their own agent only (server/migrations/0290_person_keys.sql). Kept as the server's
+ * Each person's own API keys, for their own agent only (server/migrations/0001_erga.sql). Kept as the server's
  * keys are, each bound to its person and provider; every call reads and changes only the caller's own (`by.login`).
  * Nothing here answers a key to a page; `opened` is for that person's agent. Not in the changelog: it is the person's,
  * not the server's. A key is set only on its page (POST /api/agent/keys), never by an agent.

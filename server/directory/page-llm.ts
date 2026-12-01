@@ -1,6 +1,6 @@
 // The Document LLM API: a document's script may call a model as its viewer (window.ergaLLM: agents/page-llm.ts has the
 // route). Here: the document's setting, its author's (on or off, the model, and who: signed-in viewers or all:
-// share_document llm_api), the log of each call (page_llm_use, server/migrations/0320_page_llm.sql), and the limits that
+// share_document llm_api), the log of each call (page_llm_use, server/migrations/0001_erga.sql), and the limits that
 // log is counted against. The calls spend the server's model keys, so each visitor, and the whole server, has a limit
 // for each hour; and all the calls of a day (UTC) together have the admin's spend limit (the setting
 // document_llm_daily_usd), from an estimate of their cost (PAGE_LLM_PRICES). (The tables and the code keep the API's

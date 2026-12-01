@@ -14,8 +14,6 @@ import { NameError } from "../document/model/names.ts";
 import { slugify } from "../document/model/pages.ts";
 import { memory } from "./helpers/memory-sql";
 
-const MIGRATIONS = new URL("../server/migrations/", import.meta.url).pathname;
-
 /** A directory on a fresh in-memory database. */
 const fresh = (opts: ConstructorParameters<typeof Directory>[1] = {}, sql = memory()) => new Directory(sql, opts);
 const doc = (id: string, title: string, extra = {}) => ({ id, owner: "Ada", title, created: 1, expires: 100, ...extra });
@@ -309,15 +307,6 @@ test("server config: delete_docs_after_hours can be never (null)", async () => {
   expect(await locked.entry("delete_docs_after_hours")).toMatchObject({ value: null, source: "locked", locked: true, deployed: null });
   expect(parseDeployed('{"delete_docs_after_hours": null}')).toEqual({ delete_docs_after_hours: null });
   expect(parseDeployed('{"delete_docs_after_hours": "never"}')).toEqual({ delete_docs_after_hours: null });
-});
-
-test("server config: a value under the old unedited_hours key is dropped by the migrations", async () => {
-  // The migrations run in order on a fresh database, so a row put there by hand before the last one stands for an old deploy's.
-  const sql = memory();
-  await sql.run("INSERT INTO server_config (key, value, updated, updated_by) VALUES ('unedited_hours', '48', 1, 'root')");
-  const drop = await Bun.file(MIGRATIONS + "0002_delete_docs_after_hours.sql").text();
-  for (const q of drop.split(";").map((q) => q.replace(/--.*$/gm, "").trim()).filter(Boolean)) await sql.run(q);
-  expect(await sql.all("SELECT key FROM server_config")).toEqual([]);
 });
 
 test("server config: what the deploy fixes is locked, with its deployed value", async () => {

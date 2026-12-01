@@ -2,7 +2,6 @@
 // database with who sent it, unresolved, for the admins and their agents only; an admin says that one is resolved, or
 // not after all. Nothing leaves the server.
 
-import { readFileSync } from "node:fs";
 import { expect, test } from "bun:test";
 import { Directory, NotAllowed } from "../server/directory/index.ts";
 import { opsOf, toolsFor } from "../agents/tools.ts";
@@ -181,9 +180,8 @@ test("the setting feedback_context, on: a person's own agent's feedback keeps wh
 
 test("a feedback kept before the admins saw names is unresolved, and stays without a name", async () => {
   const { sql, dir } = setup();
-  // (As the server before wrote it, under the words "without your name": then the migration that keeps that.)
-  sql.db.query("INSERT INTO feedback (id, text, login, via, at) VALUES ('fb-old00000', 'Old', 'bob', 'their agent', 500)").run();
-  sql.db.exec(readFileSync(new URL("../server/migrations/0520_feedback_names.sql", import.meta.url), "utf8"));
+  // Legacy feedback rows written without a name keep empty login and null via.
+  sql.db.query("INSERT INTO feedback (id, text, login, via, at) VALUES ('fb-old00000', 'Old', '', NULL, 500)").run();
   expect(await dir.feedback.list(ada)).toMatchObject([
     { id: "fb-old00000", text: "Old", login: "", name: null, via: null, status: "unresolved" },
   ]);

@@ -1,5 +1,5 @@
 // A person's lists of documents: those on /documents, those they archived (/documents/archived), their scratch ones
-// (/documents/scratch), and an admin's search of everyone's. The archive is each person's own, on their permission (server/migrations/0390_archived.sql): it
+// (/documents/scratch), and an admin's search of everyone's. The archive is each person's own, on their permission (server/migrations/0001_erga.sql): it
 // changes only their own lists, never the document or anyone else's.
 
 import { addressOf, HOME_OWNER } from "../../document/model/names.ts";

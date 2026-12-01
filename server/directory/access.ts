@@ -1,5 +1,5 @@
 // Who may use the server, by group, and what everyone else may do: the access rules (the access_rules table,
-// server/migrations/0240 and 0490; the Access page). The specific people are users, each with a role of their own
+// server/migrations/0001_erga.sql; the Access page). The specific people are users, each with a role of their own
 // (server/directory/users.ts, people.ts).
 //
 //   A group rule is WHO and ACCESS.

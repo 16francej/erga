@@ -1,4 +1,4 @@
-// Requests for access to a document (server/migrations/0425_access_requests.sql): someone signed in, with no role in
+// Requests for access to a document (server/migrations/0001_erga.sql): someone signed in, with no role in
 // it, asks its owner (the "no access" page's button: server/documents/view.ts). One for each person and document, and a
 // person has at most MAX_OPEN that wait: a stranger can't fill an owner's list. The owner shares (the request goes) or
 // declines (it stays, declined: the same person can't ask again).
