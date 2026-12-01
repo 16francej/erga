@@ -72,13 +72,42 @@ function joinHunks(a: string, hunks: { from: number; to: number; insert: string 
 }
 
 const WORD = /[\p{L}\p{N}_]/u;
+const SPACE = /\s/;
 /**
- * Text that starts with an opening bracket and ends with a closing one: a tag, an element, a mark. An insertion or a
- * deletion that can be such text is that one, before any other equivalent one. The diff's own choice shares a bracket
- * with a neighbour ("<li>b</li>" between two items reads as "b</li><li>" after the next item's "<li>"): when someone
- * elsewhere deletes that neighbour at the same time, its bracket goes, and the new text is left broken.
+ * Text that starts with an opening bracket and ends with a closing one, white space at its ends aside: a tag, an
+ * element, a mark, a block with the line break that parts it from the next. An insertion or a deletion that can be
+ * such text is that one, before any other equivalent one. The diff's own choice shares a bracket with a neighbour
+ * ("<li>b</li>" between two items reads as "b</li><li>" after the next item's "<li>"): when someone elsewhere deletes
+ * that neighbour at the same time, its bracket goes, and the new text is left broken.
  */
-const whole = (first: string, last: string) => "<⟦([{".includes(first) && ">⟧)]}".includes(last);
+function whole(s: string, from = 0, to = s.length): boolean {
+  while (from < to && SPACE.test(s[from])) from++;
+  while (to > from && SPACE.test(s[to - 1])) to--;
+  return from < to && "<⟦([{".includes(s[from]) && ">⟧)]}".includes(s[to - 1]);
+}
+
+const TAG = /<(\/?)([a-z][^\s/<>]*)[^<>]*>|[<>]/gi;
+const VOID = /^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/i;
+/**
+ * Whether a text is whole elements, with any text between them: each tag in it is whole, and closes in it. An
+ * insertion or a deletion that can be such text is that one, also before a `whole` one. A block put in before a block
+ * of its kind reads, to the diff, as text put into that block's open tag (' id="a">…</section>\n\n<section' after
+ * "<section"): merged with a deletion of that block, it was left with no "<section" at its start. And
+ * "<b>x</b></li><li>" is `whole`, but no element.
+ */
+function elements(s: string): boolean {
+  const open: string[] = [];
+  let any = false;
+  for (const [tag, close, name] of s.matchAll(TAG)) {
+    // A piece of a tag, or a bracket in the text of a script or a style (`whole` is for those).
+    if (!name) return false;
+    any = true;
+    if (VOID.test(name) || tag.endsWith("/>")) continue;
+    if (!close) open.push(name.toLowerCase());
+    else if (open.pop() != name.toLowerCase()) return false;
+  }
+  return any && !open.length;
+}
 
 /**
  * The word diff can align a hunk loosely ("Where th" -> "Wher" rather than
@@ -109,7 +138,12 @@ function tidy(a: string, h: { from: number; to: number; insert: string }, lo: nu
         if (t >= hi || a[f] != a[t]) return null;
       }
     };
-    return find((f, t) => whole(a[f], a[t - 1])) ?? find((f, t) => clean(a[f - 1], a[f], a[t - 1], a[t])) ?? minimal;
+    return (
+      find((f, t) => elements(a.slice(f, t))) ??
+      find((f, t) => whole(a, f, t)) ??
+      find((f, t) => clean(a[f - 1], a[f], a[t - 1], a[t])) ??
+      minimal
+    );
   }
   if (insert && from == to) {
     // An insertion, likewise.
@@ -124,7 +158,8 @@ function tidy(a: string, h: { from: number; to: number; insert: string }, lo: nu
       }
     };
     return (
-      find((_, ins) => whole(ins[0], ins[ins.length - 1])) ??
+      find((_, ins) => elements(ins)) ??
+      find((_, ins) => whole(ins)) ??
       find((f, ins) => clean(a[f - 1], ins[0], ins[ins.length - 1], a[f])) ??
       minimal
     );

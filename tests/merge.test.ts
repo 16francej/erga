@@ -3,6 +3,8 @@ import { changesBetween, rebase, rebaseOnce } from "../document/model/merge";
 
 const apply = (doc: string, cs: ReturnType<typeof changesBetween>) => cs.apply(Text.of(doc.split("\n"))).toString();
 import { Text } from "@codemirror/state";
+import * as Y from "yjs";
+import { applyChanges } from "../document/model/content";
 
 test("changesBetween turns a into b with small changes", () => {
   const a = "<p>The quick brown fox jumps.</p>\n<p>Second paragraph stays.</p>";
@@ -176,4 +178,119 @@ test("an edit that the room did not store arrives one time, beside what the room
   // Two people's different text at one place is never one: all of both stays.
   expect(adopt(page("Launch"), page("Launch notes"), page("Launch plans"))).toBe(page("Launch notes plans"));
   expect(adopt(page("Launch"), page("Launch the dog"), page("Launch the cat"))).toBe(page("Launch the dog the cat"));
+});
+
+// (A section put in before "Projects" on disk: the diff was ' id="current-state">…</section>\n\n  <section', put in after the
+// "<section" of Projects. Merged with a deletion of Projects, the new section had lost its "<section".)
+const block = {
+  details: `  <details>\n    <summary>How it works</summary>\n  </details>`,
+  state: `  <section id="current-state">\n    <h2>Current state</h2>\n    <ul>\n      <li><strong>Admin models:</strong> being built.</li>\n    </ul>\n  </section>`,
+  projects: `  <section>\n    <h2>Projects</h2>\n    <div id="plans-app" data-src="plans.json"></div>\n  </section>`,
+  log: `  <section>\n    <h2>Log</h2>\n  </section>`,
+};
+const main = (...blocks: string[]) => `<main class="page">\n${blocks.join("\n\n")}\n</main>\n`;
+/** Each change: the text before it, "|", and the text it takes out or puts in. */
+const changes = (a: string, b: string) => {
+  const out: string[] = [];
+  changesBetween(a, b).iterChanges((fa, ta, _fb, _tb, ins) => out.push(`${a.slice(Math.max(0, fa - 10), fa)}|${a.slice(fa, ta) || ins}`));
+  return out;
+};
+/** Two replicas of one text, each with its own change of it, after each hears of the other's. */
+const together = (base: string, one: string, other: string) => {
+  const first = new Y.Doc();
+  first.getText("t").insert(0, base);
+  const [a, b] = [one, other].map((text) => {
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(first));
+    doc.transact(() => applyChanges(doc.getText("t"), changesBetween(base, text)));
+    return doc;
+  });
+  Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
+  return a.getText("t").toString();
+};
+
+test("a block put in or taken out is a change between tags, never in a neighbour's tag", () => {
+  const { details, state, projects, log } = block;
+  for (const [a, b, ...hunks] of [
+    [main(details, projects), main(details, state, projects), `</details>|\n\n${state}`],
+    [main(projects), main(state, projects), `ss="page">|\n${state}\n`],
+    [main(details, projects), main(details, projects, log), `/section>\n|\n${log}\n`],
+    // Beside another edit, the diff had it in the close tag before it ("</details|>…</section|>").
+    [main(details, projects), main(details.replace("How", "How all"), state, projects), `mmary>How |all `, `</details>|\n\n${state}`],
+    // Elements in a line, with text between them.
+    ["<li><b>Bridge:</b> built.</li>", "<li><b>Admin:</b> in review. <b>Bridge:</b> built.</li>", "<li>|<b>Admin:</b> in review. "],
+    // A style's text is no element (its ">"): the tag at each end says that it is whole.
+    [
+      "<head>\n<style>p { margin: 0 }</style>\n</head>",
+      "<head>\n<style>ul > li { margin: 0 }</style>\n<style>p { margin: 0 }</style>\n</head>",
+      "<head>|\n<style>ul > li { margin: 0 }</style>",
+    ],
+  ]) {
+    expect(changes(a, b)).toEqual(hunks);
+    // Taken out again: the same text, at the same place.
+    expect(changes(b, a)).toEqual(hunks.map((h) => (h.endsWith("|all ") ? "mmary>How |all " : h)));
+    expect(apply(a, changesBetween(a, b))).toBe(b);
+  }
+});
+
+test("a block put in before a block that someone deletes at the same time stays whole", () => {
+  const { details, state, projects, log } = block;
+  const base = main(details, projects),
+    added = main(details, state, projects),
+    deleted = main(details);
+  // The room's and the bridge's merge: the file's change, over the room's.
+  expect(apply(deleted, rebase(base, deleted, added))).toBe(main(details, state));
+  expect(apply(added, rebase(base, added, deleted))).toBe(main(details, state));
+  // Two replicas that each made its change before it heard of the other's.
+  expect(together(base, added, deleted)).toBe(main(details, state));
+  // Two blocks of a kind, each deleted by one of them: no "<section" of the first stays.
+  const three = main(details, state, projects, log),
+    one = main(details, state, log),
+    other = main(details, projects, log);
+  expect(apply(one, rebase(three, one, other))).toBe(main(details, log));
+  expect(together(three, one, other)).toBe(main(details, log));
+});
+
+test("blocks put in, taken out and typed in by two at the same time leave each tag whole, on random edits", () => {
+  let seed = 5;
+  const rnd = (n: number) => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) % n;
+  };
+  const word = () => ["alpha", "beta", "the", "a", "Projects", "state"][rnd(6)];
+  const some = (pretty: boolean) => {
+    const tag = ["section", "ul", "div"][rnd(3)],
+      open = `<${tag}${rnd(3) ? "" : ` id="${word()}"`}>`;
+    return pretty
+      ? `  ${open}\n    <h2>${word()}</h2>\n    <p>${word()} ${word()}</p>\n  </${tag}>`
+      : `${open}<h2>${word()}</h2><p>${word()} ${word()}</p></${tag}>`;
+  };
+  const change = (blocks: string[], pretty: boolean) => {
+    const to = [...blocks],
+      i = rnd(to.length + 1);
+    if (!to.length || rnd(3) == 0) to.splice(i, 0, some(pretty));
+    else if (rnd(2)) to.splice(i % to.length, 1);
+    else to[i % to.length] = to[i % to.length].replace("</p>", ` ${word()}</p>`);
+    return to;
+  };
+  /** Whether each tag of a text is whole, and closes. */
+  const sound = (text: string) => {
+    const open: string[] = [];
+    for (const [, close, name] of text.matchAll(/<(\/?)(\w+)[^<>]*>|[<>]/g)) {
+      if (!name || (close ? open.pop() != name : !open.push(name))) return false;
+    }
+    return !open.length;
+  };
+  for (let i = 0; i < 2000; i++) {
+    const pretty = rnd(2) == 0,
+      blocks = Array.from({ length: 1 + rnd(4) }, () => some(pretty));
+    const doc = (of: string[]) => (pretty ? `<main>\n${of.join("\n\n")}\n</main>\n` : `<main>${of.join("")}</main>\n`);
+    const base = doc(blocks),
+      mine = doc(change(blocks, pretty)),
+      theirs = doc(change(blocks, pretty));
+    if (!sound(apply(mine, rebase(base, mine, theirs))))
+      throw new Error(`${base}\n+ ${mine}\n+ ${theirs}\n= ${apply(mine, rebase(base, mine, theirs))}`);
+  }
 });
