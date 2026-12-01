@@ -3,6 +3,7 @@
 // and its media load one time, in the viewer, in the editor, after a reload and through the pencil; in the editor
 // the document is where it stays from the first frame.
 import { readFileSync } from "node:fs";
+import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { editor, type Editor } from "../helpers/editor";
 import { ROOT } from "../helpers/env";
@@ -74,6 +75,11 @@ journey("a reader's open page shows an agent's change", () => {
     agent = await agentOf(null);
     await openViewer(page, `${s.root}${path}?user=${reader}`);
     await expect.poll(shown).toContain("First page");
+    // The page's files are at <id>-<owner>.localhost, which is 127.0.0.1 and ::1, and a browser tries ::1 first: the
+    // server answers there too. (Was a flake: with nothing there, that try connected to itself now and then, on a
+    // port that the system gave out, and the page read its own request as the answer: dev/vite-plugin.ts, alsoOnV6.)
+    if (Object.values(networkInterfaces()).some((l) => l?.some((a) => a.address == "::1")))
+      expect((await fetch(`http://[::1]:${s.port}/logo.png`)).ok, "the server on ::1").toBe(true);
     // The files are at an address with the document's version in it: the browser keeps them until the document changes.
     const first = (await seen())!;
     expect(first.colour).toBe("rgb(200, 0, 0)");

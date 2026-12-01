@@ -32,7 +32,7 @@ import { createHash } from "node:crypto";
 import { watch, type FSWatcher } from "node:fs";
 import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer, type AddressInfo } from "node:net";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import type { Plugin, PreviewServer, ViteDevServer } from "vite";
@@ -237,6 +237,7 @@ export function ergaDev(opts: DevOptions): Plugin {
 
       server.httpServer?.once("listening", () => {
         const port = (server.httpServer!.address() as AddressInfo).port;
+        alsoOnV6(server.httpServer as import("node:http").Server, port);
         base = `http://127.0.0.1:${port}`;
         shown = `http://localhost:${port}`;
         migrated = (async () => {
@@ -550,6 +551,25 @@ function watchEditor(log: (line: string) => void, built: () => void): () => void
 }
 
 // ------------------------------------------------------------ helpers
+
+/**
+ * The server on ::1 too, beside 127.0.0.1 (vite.config.ts). `localhost`, and each document's <id>-<owner>.localhost,
+ * is both addresses, and a browser tries ::1 first. Was a bug, with nothing there: on a port in the range that the
+ * system gives to outgoing connections (a test's server has one), that try got the server's own port number as its
+ * own now and then, and so connected to itself. The browser read its own request as the answer
+ * (net::ERR_INVALID_HTTP_RESPONSE, for a file or a socket's handshake).
+ */
+function alsoOnV6(http: import("node:http").Server, port: number) {
+  const six = createServer((socket) => http.emit("connection", socket));
+  six.on("error", (e: NodeJS.ErrnoException) => {
+    // A machine with no ::1: its browsers don't try it. Taken: a browser would ask the other program.
+    if (e.code != "EADDRINUSE") return;
+    console.error(`port ${port} is taken on ::1: is another server running? Pick another with --port`);
+    process.exit(2);
+  });
+  six.listen(port, "::1");
+  http.once("close", () => six.close());
+}
 
 /** Waits for the Worker to answer (it starts a moment after the server listens). */
 async function workerReady(base: string): Promise<void> {

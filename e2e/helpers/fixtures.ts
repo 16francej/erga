@@ -158,6 +158,11 @@ const extended = web.extend<{ tab: Tab }>({
       page.on("response", (r) => {
         if (r.status() >= 400) refused.push(`${r.status()} ${r.request().method()} ${r.url()}`);
       });
+      // (A request that got no answer, too. Not one that the page itself gave up, as for a page that goes away.)
+      page.on("requestfailed", (r) => {
+        const why = r.failure()?.errorText ?? "failed";
+        if (why != "net::ERR_ABORTED") refused.push(`${why} ${r.method()} ${r.url()}`);
+      });
     }
     const { errors, refused } = h;
     const owned: Server[] = [];
@@ -180,7 +185,7 @@ const extended = web.extend<{ tab: Tab }>({
     }
     if (tab.strict && errors.length)
       throw new Error(
-        `the page had errors:\n${errors.join("\n")}${refused.length ? `\nrequests the server refused:\n${refused.join("\n")}` : ""}`
+        `the page had errors:\n${errors.join("\n")}${refused.length ? `\nrequests that failed:\n${refused.join("\n")}` : ""}`
       );
   },
 });
