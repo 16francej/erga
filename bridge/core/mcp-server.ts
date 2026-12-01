@@ -1,12 +1,13 @@
 // `erga-bridge mcp`: a stdio MCP server that forwards to the Erga server's own MCP (`<origin>/mcp`). It holds no
 // tool's logic: tools/list and tools/call go to the server as they are, so the server's tools (agents/tools.ts) are the
 // only ones. What it adds: the bridge's sign-in (bridge/core/auth.ts), so a person signs in once for the local file
-// sync (`erga-bridge open`) and for the tools, and a few lines of instructions about the local bridge. Before the
+// sync (`erga-bridge open`) and for the tools, and its own lines of the manual, on the documents' copies on this disk
+// (localInstructions: in `initialize`, and before the skill tool's answer). Before the
 // sign-in it can't read the server's list: then it shows one tool, erga_api, which signs in and passes any call on.
 
 import { homedir } from "node:os";
 import { cachedToken, defaultOrigin, ergaFetch, getAccessToken, normalizeOrigin } from "./auth.ts";
-import { daemonRpc, daemonSocketPath } from "./daemon-io.ts";
+import { daemonRpc, daemonSocketPath, LOCAL_COPY_RULES } from "./daemon-io.ts";
 
 interface JsonRpcReq {
   jsonrpc?: string;
@@ -36,11 +37,26 @@ const FALLBACK_API_TOOL: McpToolDef = {
   },
 };
 
-const LOCAL_INSTRUCTIONS = `Erga local bridge is active (ACP + MCP + Yjs).
-- Run \`erga-bridge connect <url>\` to mount a live Yjs room clone and connect a standalone agent into Erga's native chat pane, or \`erga-bridge open <url>\` (or \`erga-bridge open --create --title "<title>"\`) for live Yjs file sync while staying in your own terminal.
-- If a command returns needsAuth: true, show the user the verificationUriComplete link and userCode so they can approve in any browser, then retry once they confirm.
-- Edit the mounted document's files directly on disk using your native file tools: every edit syncs live via Yjs CRDT with 3-way rebase.
-- Use Erga's MCP tools (page, documents, read, edit, settings, people) for live page screenshots/console (view_page, page_log, page_input, open_page), page API calls (call_edit), comments, version history, publishing, and sharing.`;
+/** A mounted document, as the daemon's status lists it. */
+interface Mounted {
+  url: string;
+  dir: string;
+}
+
+/**
+ * The bridge's own lines of the manual, before the server's: the documents with a copy on this disk now, how to mount
+ * one, and the rules (daemon-io.ts). `initialize` gives them, and the skill tool, for an MCP app that drops the instructions.
+ */
+const localInstructions = (mounts: readonly Mounted[]) =>
+  `The Erga bridge runs on this machine. It keeps a live copy of each mounted document's files on this disk, in ~/.erga/docs/<host>/<owner>/<slug>/.
+${mounts.length ? `Mounted now:\n${mounts.map((m) => `- ${m.url}: ${m.dir}`).join("\n")}` : "No document is mounted now."}
+A document has a copy only while it is mounted. \`erga-bridge open <document URL>\` mounts it and prints its folder ("dir"); for a mounted one it only prints the folder. A new document: \`erga-bridge open --create --title "<title>"\`. \`erga-bridge status\` lists the mounted documents, each with its folder. \`erga-bridge connect <document URL>\` mounts it too, and starts an agent in the document's chat pane.
+If a command answers needsAuth: true, show your user its verificationUriComplete link and its userCode; they approve in their browser; then run it again. With no shell or no file tools, use the tools below.
+${LOCAL_COPY_RULES}
+For a mounted document, this comes before edit and read below.`;
+
+/** The documents the daemon has mounted now (none, when it doesn't run). */
+const mounted = async () => (await daemonRpc<{ mounts?: Mounted[] }>("/status", undefined, 1_000))?.mounts ?? [];
 
 function safeCwd(): string {
   try {
@@ -153,7 +169,8 @@ export async function runMcpServer(opts: McpServerOptions): Promise<void> {
     switch (req.method) {
       case "initialize": {
         await loadRemoteCatalog(currentOrigin(), false);
-        const instructions = remoteInstructions ? `${LOCAL_INSTRUCTIONS}\n\n${remoteInstructions}` : LOCAL_INSTRUCTIONS;
+        const local = localInstructions(await mounted());
+        const instructions = remoteInstructions ? `${local}\n\n${remoteInstructions}` : local;
         return ok({
           protocolVersion: String(req.params?.protocolVersion ?? "2025-06-18"),
           capabilities: { tools: { listChanged: true } },
@@ -191,7 +208,12 @@ export async function runMcpServer(opts: McpServerOptions): Promise<void> {
             const msg = (answer.error as { message?: string }).message ?? "Erga MCP error";
             return ok({ content: [{ type: "text", text: msg }], isError: true });
           }
-          return ok(answer?.result ?? { content: [{ type: "text", text: "ok" }] });
+          const result = (answer?.result ?? { content: [{ type: "text", text: "ok" }] }) as { content?: object[] };
+          // The manual asked as a tool (an app that drops the instructions): the bridge's lines first, as in `initialize`.
+          if (remoteName == "skill") {
+            return ok({ ...result, content: [{ type: "text", text: localInstructions(await mounted()) }, ...(result.content ?? [])] });
+          }
+          return ok(result);
         } catch (e) {
           return ok({ content: [{ type: "text", text: e instanceof Error ? e.message : String(e) }], isError: true });
         }

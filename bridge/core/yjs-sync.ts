@@ -3,6 +3,12 @@
 // (shared/yjs-protocol.ts), Y.Doc schema (document/model/content.ts), and
 // 3-way word-level rebase (document/model/merge.ts) so edits made by any local
 // coding agent merge cleanly with live human typing in the browser.
+//
+// Trap: a mount never takes the document's files over the folder unseen. The bridge keeps what it last synced of each
+// file outside the folder (`base`: the text, or the digest of a file that isn't text). At a mount (`adoptDisk`) a file
+// that differs from it changed while the document was not mounted: it is merged as the live sync merges, and what can't
+// be merged stays beside its file (`keepAside`, <name>.offline-<date>-<time>), which never syncs. A mount deletes
+// nothing in the document. Each change of `diskBase` and `assetHashes` goes to the record too (`setBase`, `saveAssets`).
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, watch, type FSWatcher } from "node:fs";
@@ -35,11 +41,18 @@ const PING_EVERY_MS = 15_000;
 const POLL_EVERY_MS = 1_000;
 const DEBOUNCE_MS = 80;
 
+/** A file that a mount could not merge, kept beside its file (`keepAside`). */
+const KEPT = /\.offline-\d{8}-\d{6}$/;
+
+/** Now, for a name on disk: 20261201-203105 (UTC). */
+export const stamp = () => new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+
 /** Local-only tool artifacts that must never be synced into an Erga document. */
 function localIgnored(rel: string): boolean {
   if (!rel || ignored(rel)) return true;
   const parts = rel.split("/");
   for (const p of parts) {
+    if (KEPT.test(p)) return true;
     if (p == ".git" || p == "node_modules" || p == ".erga" || p == ".erga-attachments" || p == ".DS_Store") return true;
     if (p.endsWith(".swp") || p.endsWith(".swo") || p.endsWith(".tmp") || p.endsWith("~") || /^\.#/.test(p)) return true;
   }
@@ -55,6 +68,8 @@ export interface YjsSyncOptions {
   docId: string;
   /** Managed local directory to mirror the document's files into (~/.erga/docs/...). */
   dir: string;
+  /** Where the bridge keeps what it last synced of each file, outside `dir`: the base of the merge at the next mount. */
+  base: string;
   /** Returns the current valid Bearer token for `origin`. */
   token: () => Promise<string>;
   /** Optional status listener. */
@@ -66,6 +81,19 @@ export interface YjsSyncOptions {
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
 /** Same 16-char SHA-1 content digest Erga's room stores in `assets(doc)` (document/room/room.ts). */
 const assetDigest = (bytes: Uint8Array) => createHash("sha1").update(bytes).digest("hex").slice(0, 16);
+
+/** The files under `root`, as paths from it: with `all`, the ones that never sync too. */
+async function walk(root: string, all = false, sub = ""): Promise<string[]> {
+  const out: string[] = [];
+  const entries = await readdir(join(root, sub), { withFileTypes: true }).catch(() => []);
+  for (const ent of entries) {
+    const rel = sub ? `${sub}/${ent.name}` : ent.name;
+    if (!all && localIgnored(rel)) continue;
+    if (ent.isDirectory()) out.push(...(await walk(root, all, rel)));
+    else if (ent.isFile()) out.push(rel);
+  }
+  return out;
+}
 
 async function writeAtomic(file: string, content: string | Uint8Array): Promise<void> {
   await mkdir(dirname(file), { recursive: true });
@@ -109,6 +137,12 @@ export class YjsDiskSync {
   private stamps = new Map<string, string>();
   /** Serializes disk <-> Yjs sync passes so writes and reads never interleave. */
   private queue: Promise<void> = Promise.resolve();
+  /** The record of `assetHashes` as it was last written (`saveAssets`). */
+  private savedAssets: string | null = null;
+  /** What this mount took from the folder: the files that changed while the document was not mounted. */
+  readonly merged: string[] = [];
+  /** What this mount could not merge: each file as it is now named, beside its own. */
+  readonly kept: string[] = [];
 
   constructor(private readonly opts: YjsSyncOptions) {
     this.awareness.setLocalState(null);
@@ -129,7 +163,7 @@ export class YjsDiskSync {
     mkdirSync(this.opts.dir, { recursive: true });
     try {
       await this.fetchStart();
-      await this.syncRemoteToDisk();
+      await this.adoptDisk();
       await this.snapshotStamps();
       this.bindDoc(this.doc);
       this.startWatching();
@@ -226,15 +260,19 @@ export class YjsDiskSync {
 
   // ---------------------------------------------------------------- network
 
-  private async fetchStart(): Promise<void> {
+  /** The document as Erga holds it now. */
+  private async askStart(): Promise<{ hello: { epoch?: string }; state: Uint8Array }> {
     const token = await this.opts.token();
     const res = await fetch(`${this.opts.origin}/d/${this.opts.docId}/api/start`, {
       headers: { Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) throw new Error(`GET /d/${this.opts.docId}/api/start failed (${res.status}): ${await res.text()}`);
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    const { hello, state } = decodeStart<{ epoch?: string }>(bytes);
+    return decodeStart<{ epoch?: string }>(new Uint8Array(await res.arrayBuffer()));
+  }
+
+  private async fetchStart(): Promise<void> {
+    const { hello, state } = await this.askStart();
     Y.applyUpdate(this.doc, state, this.REMOTE);
     this.remoteBase.clear();
     for (const [p, t] of files(this.doc)) this.remoteBase.set(p, t.toString());
@@ -429,7 +467,7 @@ export class YjsDiskSync {
       const yText = files(this.doc).get(rel);
       const abs = join(this.opts.dir, rel);
       if (!yText) {
-        this.diskBase.delete(rel);
+        await this.dropBase(rel);
         this.remoteBase.delete(rel);
         await rm(abs, { force: true }).catch(() => {});
         continue;
@@ -437,8 +475,8 @@ export class YjsDiskSync {
       const content = yText.toString();
       this.remoteBase.set(rel, content);
       if (this.diskBase.get(rel) === content && existsSync(abs)) continue;
-      this.diskBase.set(rel, content);
       await writeAtomic(abs, content);
+      await this.setBase(rel, content);
       await this.stampFile(rel);
     }
   }
@@ -470,6 +508,7 @@ export class YjsDiskSync {
       await writeAtomic(abs, bytes);
       await this.stampFile(rel);
     }
+    await this.saveAssets();
   }
 
   // ---------------------------------------------------------------- disk -> remote
@@ -502,16 +541,8 @@ export class YjsDiskSync {
     }, DEBOUNCE_MS);
   }
 
-  private async walkDisk(sub = ""): Promise<string[]> {
-    const out: string[] = [];
-    const entries = await readdir(join(this.opts.dir, sub), { withFileTypes: true }).catch(() => []);
-    for (const ent of entries) {
-      const rel = sub ? `${sub}/${ent.name}` : ent.name;
-      if (localIgnored(rel)) continue;
-      if (ent.isDirectory()) out.push(...(await this.walkDisk(rel)));
-      else if (ent.isFile()) out.push(rel);
-    }
-    return out;
+  private walkDisk(): Promise<string[]> {
+    return walk(this.opts.dir);
   }
 
   private async stampFile(rel: string): Promise<void> {
@@ -567,7 +598,7 @@ export class YjsDiskSync {
       if (!s || !s.isFile()) {
         // File removed from disk: delete from Yjs if we were tracking it.
         if (this.diskBase.has(rel)) {
-          this.diskBase.delete(rel);
+          await this.dropBase(rel);
           this.doc.transact(() => files(this.doc).delete(rel), this.LOCAL);
         } else if (this.assetHashes.has(rel)) {
           this.assetHashes.delete(rel);
@@ -582,7 +613,7 @@ export class YjsDiskSync {
       if (text != null) {
         const prev = this.diskBase.get(rel);
         if (prev === text) continue;
-        this.diskBase.set(rel, text);
+        await this.setBase(rel, text);
         let merged = text;
         this.doc.transact(() => {
           const existing = files(this.doc).get(rel);
@@ -598,28 +629,161 @@ export class YjsDiskSync {
           }
         }, this.LOCAL);
         if (merged !== text) {
-          this.diskBase.set(rel, merged);
           await writeAtomic(abs, merged);
+          await this.setBase(rel, merged);
           await this.stampFile(rel);
         }
       } else {
-        // Binary file (image, PDF, font): upload via PUT /d/<id>/api/files/<path>.
         const hash = assetDigest(bytes);
-        if (this.assetHashes.get(rel) == hash) continue;
-        const token = await this.opts.token().catch(() => null);
-        if (!token) continue;
-        const encoded = rel.split("/").map(encodeURIComponent).join("/");
-        const res = await fetch(`${this.opts.origin}/d/${this.opts.docId}/api/files/${encoded}`, {
-          method: "PUT",
-          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/octet-stream" },
-          body: new Uint8Array(bytes),
-          signal: AbortSignal.timeout(30_000),
-        }).catch(() => null);
-        if (res?.ok) {
-          this.assetHashes.set(rel, hash);
-          this.remoteAssetHashes.set(rel, hash);
-        } else this.log(`upload failed for ${rel}: ${res?.status ?? "network error"}`);
+        if (this.assetHashes.get(rel) != hash) await this.upload(rel, bytes, hash);
       }
+    }
+    await this.saveAssets();
+  }
+
+  /** A file that isn't text (an image, a PDF, a font) goes to Erga whole: PUT /d/<id>/api/files/<path>. */
+  private async upload(rel: string, bytes: Uint8Array, hash: string): Promise<void> {
+    const token = await this.opts.token().catch(() => null);
+    if (!token) return;
+    const encoded = rel.split("/").map(encodeURIComponent).join("/");
+    const res = await fetch(`${this.opts.origin}/d/${this.opts.docId}/api/files/${encoded}`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/octet-stream" },
+      body: new Uint8Array(bytes),
+      signal: AbortSignal.timeout(30_000),
+    }).catch(() => null);
+    if (res?.ok) {
+      this.assetHashes.set(rel, hash);
+      this.remoteAssetHashes.set(rel, hash);
+    } else this.log(`upload failed for ${rel}: ${res?.status ?? "network error"}`);
+  }
+
+  // ---------------------------------------------------------------- the record of the last sync, and a mount
+
+  private async setBase(rel: string, text: string): Promise<void> {
+    this.diskBase.set(rel, text);
+    await writeAtomic(join(this.opts.base, "text", rel), text);
+  }
+
+  private async dropBase(rel: string): Promise<void> {
+    this.diskBase.delete(rel);
+    await rm(join(this.opts.base, "text", rel), { force: true });
+  }
+
+  private async saveAssets(): Promise<void> {
+    const record = JSON.stringify(Object.fromEntries(this.assetHashes));
+    if (record == this.savedAssets) return;
+    await writeAtomic(join(this.opts.base, "assets.json"), record);
+    this.savedAssets = record;
+  }
+
+  /** What the bridge last synced of this folder. False: it has no record of it (it never mounted it, or the record is gone). */
+  private async loadBase(): Promise<boolean> {
+    const record = await readFile(join(this.opts.base, "assets.json"), "utf8").catch(() => null);
+    if (record == null) return false;
+    try {
+      for (const [rel, hash] of Object.entries(JSON.parse(record) as Record<string, string>)) this.assetHashes.set(rel, hash);
+    } catch {
+      return false;
+    }
+    const texts = join(this.opts.base, "text");
+    for (const rel of await walk(texts)) this.diskBase.set(rel, await readFile(join(texts, rel), "utf8"));
+    return true;
+  }
+
+  /**
+   * A mount: the document's files come to the folder, and what the folder changed since the last sync goes into the
+   * document. A file as it was last synced takes the document's (or goes, if the document dropped it). A changed text
+   * file is merged as the live sync merges. A new file is added. What can't be merged is kept aside. A file that is
+   * missing in the folder comes back: a mount deletes nothing in the document.
+   */
+  private async adoptDisk(): Promise<void> {
+    const known = await this.loadBase();
+    /** The folder's files that the document takes from here. */
+    const mine = new Set<string>();
+    for (const rel of await this.walkDisk()) {
+      const abs = join(this.opts.dir, rel);
+      const bytes = new Uint8Array(await readFile(abs));
+      const theirs = files(this.doc).get(rel);
+      const text = isTextPath(rel) && (theirs || bytes.length <= TEXT_MAX) ? decodeUtf8(bytes) : null;
+      if (text != null) {
+        const base = this.diskBase.get(rel);
+        if (text === base || text === theirs?.toString()) continue;
+        if (theirs && base != null) {
+          this.doc.transact(() => applyChanges(theirs, rebase(base, theirs.toString(), text)), this.LOCAL);
+          await writeAtomic(abs, theirs.toString());
+        } else if (!theirs && base == null && known && !assets(this.doc).has(rel)) {
+          const made = new Y.Text();
+          made.insert(0, text);
+          this.doc.transact(() => files(this.doc).set(rel, made), this.LOCAL);
+        } else {
+          await this.keepAside(rel);
+          continue;
+        }
+        await this.setBase(rel, files(this.doc).get(rel)!.toString());
+      } else {
+        const hash = assetDigest(bytes);
+        const base = this.assetHashes.get(rel);
+        const theirHash = assets(this.doc).get(rel);
+        if (hash == base) continue;
+        if (hash == theirHash) {
+          this.assetHashes.set(rel, hash);
+          continue;
+        }
+        if (!known || theirs || theirHash != base) {
+          await this.keepAside(rel);
+          continue;
+        }
+        await this.upload(rel, bytes, hash);
+      }
+      mine.add(rel);
+      this.merged.push(rel);
+    }
+    for (const dir of folders(this.doc).keys()) {
+      const clean = cleanRel(dir);
+      if (clean && !localIgnored(clean)) await mkdir(join(this.opts.dir, clean), { recursive: true });
+    }
+    const held = (rel: string) => files(this.doc).has(rel) || assets(this.doc).has(rel) || mine.has(rel);
+    await this.writeRemoteTexts(new Set([...files(this.doc).keys()].filter((rel) => !mine.has(rel))));
+    await this.syncRemoteAssets(new Set([...assets(this.doc).keys()].filter((rel) => !mine.has(rel))));
+    for (const rel of await this.walkDisk()) if (!held(rel)) await rm(join(this.opts.dir, rel), { force: true });
+    for (const rel of [...this.diskBase.keys()]) if (!files(this.doc).has(rel)) await this.dropBase(rel);
+    for (const rel of [...this.assetHashes.keys()]) if (!held(rel)) this.assetHashes.delete(rel);
+    await this.saveAssets();
+    if (this.merged.length) this.log(`merged what changed while unmounted: ${this.merged.join(", ")}`);
+  }
+
+  /** A file of the folder that no merge can take stays, under another name beside its own: it never syncs. */
+  private async keepAside(rel: string): Promise<void> {
+    const kept = `${rel}.offline-${stamp()}`;
+    await rename(join(this.opts.dir, rel), join(this.opts.dir, kept));
+    this.kept.push(kept);
+    this.log(`could not merge ${rel}, which changed while unmounted: kept as ${kept}`);
+  }
+
+  /**
+   * After a last sync, the folder's files that Erga does not hold as they are here: a file kept aside, a file whose
+   * upload failed. Erga is asked for the document again, a few times: an edit takes a moment to arrive. Null: Erga
+   * can't be asked (the sync is closed, or the server gives no answer).
+   */
+  async unsynced(): Promise<string[] | null> {
+    if (this.closed) return null;
+    await this.flush();
+    const kept = (await walk(this.opts.dir, true)).filter((rel) => KEPT.test(rel));
+    for (let tries = 0; ; tries++) {
+      const start = await this.askStart().catch(() => null);
+      if (!start || this.closed) return null;
+      const theirs = new Y.Doc();
+      Y.applyUpdate(theirs, start.state);
+      const differ: string[] = [];
+      for (const rel of await this.walkDisk()) {
+        const bytes = new Uint8Array(await readFile(join(this.opts.dir, rel)));
+        const text = files(theirs).get(rel)?.toString();
+        if (text != null ? decodeUtf8(bytes) !== text : assets(theirs).get(rel) != assetDigest(bytes)) differ.push(rel);
+      }
+      theirs.destroy();
+      if (!differ.length || tries == 9) return [...differ, ...kept].sort();
+      await new Promise((r) => setTimeout(r, 200));
     }
   }
 
@@ -637,10 +801,18 @@ function decodeUtf8(bytes: Uint8Array): string | null {
   }
 }
 
-/** Computes the managed local directory path for an Erga document. */
-export function managedDocDir(home: string, origin: string, owner: string, slug: string): string {
+/** A document's own folder under `root`: <host>/<owner>/<slug>, in names that are safe on disk. */
+function docPath(root: string, origin: string, owner: string, slug: string): string {
   const host = new URL(origin).host.replace(/[^a-zA-Z0-9._-]+/g, "_");
   const safeOwner = owner.replace(/[^a-zA-Z0-9._-]+/g, "_") || "doc";
   const safeSlug = slug.replace(/[^a-zA-Z0-9._-]+/g, "_") || "untitled";
-  return join(home, "docs", host, safeOwner, safeSlug);
+  return join(root, host, safeOwner, safeSlug);
 }
+
+/** Computes the managed local directory path for an Erga document. */
+export const managedDocDir = (home: string, origin: string, owner: string, slug: string) =>
+  docPath(join(home, "docs"), origin, owner, slug);
+
+/** Where the bridge keeps what it last synced of a document's folder (YjsSyncOptions.base): in its state, never in the folder. */
+export const managedBaseDir = (home: string, origin: string, owner: string, slug: string) =>
+  docPath(join(home, "state", "synced"), origin, owner, slug);

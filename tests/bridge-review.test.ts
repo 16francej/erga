@@ -108,8 +108,15 @@ test("YjsDiskSync matches Erga's 16-char SHA-1 asset digest without upload/downl
     },
   });
 
-  const dir = mkdtempSync(join(tmpdir(), "erga-asset-sync-"));
-  const sync = new YjsDiskSync({ origin: `http://127.0.0.1:${server.port}`, docId: "doc1", dir, token: async () => "tok" });
+  const syncRoot = mkdtempSync(join(tmpdir(), "erga-asset-sync-"));
+  const dir = join(syncRoot, "doc");
+  const sync = new YjsDiskSync({
+    origin: `http://127.0.0.1:${server.port}`,
+    docId: "doc1",
+    dir,
+    base: join(syncRoot, "synced"),
+    token: async () => "tok",
+  });
   try {
     await sync.start();
     expect(new Uint8Array(readFileSync(join(dir, "logo.png")))).toEqual(pngBytes);
@@ -127,7 +134,7 @@ test("YjsDiskSync matches Erga's 16-char SHA-1 asset digest without upload/downl
     await sync.stop();
     server.stop(true);
     serverDoc.destroy();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(syncRoot, { recursive: true, force: true });
   }
 });
 
@@ -175,8 +182,15 @@ test("YjsDiskSync writes merged text back to disk after concurrent edits and pre
     },
   });
 
-  const dir = mkdtempSync(join(tmpdir(), "erga-merge-epoch-"));
-  const sync = new YjsDiskSync({ origin: `http://127.0.0.1:${server.port}`, docId: "doc1", dir, token: async () => "tok" });
+  const syncRoot = mkdtempSync(join(tmpdir(), "erga-merge-epoch-"));
+  const dir = join(syncRoot, "doc");
+  const sync = new YjsDiskSync({
+    origin: `http://127.0.0.1:${server.port}`,
+    docId: "doc1",
+    dir,
+    base: join(syncRoot, "synced"),
+    token: async () => "tok",
+  });
   try {
     await sync.start();
     writeFileSync(join(dir, "index.html"), "alpha\nbeta\nGAMMA\n");
@@ -208,7 +222,7 @@ test("YjsDiskSync writes merged text back to disk after concurrent edits and pre
     await sync.stop();
     server.stop(true);
     serverDoc.destroy();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(syncRoot, { recursive: true, force: true });
   }
 });
 

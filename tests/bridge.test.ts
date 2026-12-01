@@ -28,7 +28,7 @@ import { PersonAgents } from "../agents/person/sessions.ts";
 import type { ChatSql } from "../agents/chat-store.ts";
 import { cachedToken, saveToken } from "../bridge/core/auth.ts";
 import { ErgaDaemon } from "../bridge/core/daemon.ts";
-import { appendEvent, copyIntoManaged, eventLogPath } from "../bridge/core/daemon-io.ts";
+import { appendEvent, copyIntoManaged, eventLogPath, LOCAL_COPY_RULES } from "../bridge/core/daemon-io.ts";
 import { sha256Hex, writePinnedOrigin } from "../bridge/core/updater.ts";
 import { YjsDiskSync } from "../bridge/core/yjs-sync.ts";
 import { DriverEvents, type AgentDriver, type AgentHandle, type OpenSessionOptions } from "../bridge/drivers/stdio.ts";
@@ -612,8 +612,15 @@ test("YjsDiskSync mirrors remote Yjs files to disk, rebases local disk edits bac
     for (const s of sockets) if (s !== origin) s.send(bytes);
   });
 
-  const dir = mkdtempSync(join(tmpdir(), "erga-yjs-disk-"));
-  const sync = new YjsDiskSync({ origin: `http://127.0.0.1:${server.port}`, docId: "doc1", dir, token: async () => "test-token" });
+  const syncRoot = mkdtempSync(join(tmpdir(), "erga-yjs-disk-"));
+  const dir = join(syncRoot, "doc");
+  const sync = new YjsDiskSync({
+    origin: `http://127.0.0.1:${server.port}`,
+    docId: "doc1",
+    dir,
+    base: join(syncRoot, "synced"),
+    token: async () => "test-token",
+  });
   try {
     await sync.start();
     expect(readFileSync(join(dir, "index.html"), "utf8")).toBe("<h1>Hello world</h1>\n<p>Keep me</p>");
@@ -637,7 +644,7 @@ test("YjsDiskSync mirrors remote Yjs files to disk, rebases local disk edits bac
     await sync.stop();
     server.stop(true);
     serverDoc.destroy();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(syncRoot, { recursive: true, force: true });
   }
 });
 
@@ -751,11 +758,22 @@ test("ErgaDaemon connects ACP agents, defers updates during active turns, and re
     const connected = await daemon.connectAgent({ origin, document: "/d/doc1", agent: "antigravity" });
     expect(connected.ok).toBe(true);
     expect(openedHandles[0].opts.mcpServers?.[0]?.name).toBe("erga");
+    // The document's copy on disk: what `connect` prints and the agent's system prompt name its folder, with the one text.
+    const copy = connected.ok ? connected.dir! : "";
+    expect(connected.ok && [connected.merged, connected.kept]).toEqual([[], []]);
+    expect(copy).toContain(join(home, "docs"));
+    for (const said of [connected.ok ? connected.note : "", openedHandles[0].opts.systemPrompt]) {
+      expect(said).toContain(`has a live copy on this disk: ${copy}\n${LOCAL_COPY_RULES}`);
+    }
     await until(() => bridgeWs != null && fromBridge.some((m) => m.type == "bind" && m.doc == "doc1"));
 
     // Start a held turn, then send a server update offer mid-turn: must defer until turn_done!
     bridgeWs!.send(JSON.stringify({ type: "prompt", doc: "doc1", text: "HOLD please", context: null }));
     await until(() => daemon.status().activeTurns == 1);
+    // Each prompt names the folder, also when the agent works in it: most agents take no system prompt.
+    expect(openedHandles[0].prompts[0]).toStartWith(`Erga document "`);
+    expect(openedHandles[0].prompts[0]).toContain(`has a live copy on this disk: ${copy}. Edit its files there.`);
+    expect(openedHandles[0].prompts[0]).toEndWith("\n\nHOLD please");
 
     bridgeWs!.send(JSON.stringify({ type: "update", version: "v2", sha256: v2Sha }));
     await until(() => daemon.status().updateState.at == "pending_restart");

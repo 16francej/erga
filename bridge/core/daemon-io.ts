@@ -19,10 +19,22 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { copyFile, mkdir, readdir } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { copyFile, mkdir, readdir, readlink, realpath, rename, rmdir } from "node:fs/promises";
+import { dirname, join, resolve, sep } from "node:path";
 import { ignored } from "../../document/model/pages.ts";
 import { defaultOrigin, ergaFetch, ergaHome, normalizeOrigin, stateDir } from "./auth.ts";
+
+/**
+ * What an agent learns of a mounted document's copy on disk. One text: the MCP instructions and the skill tool's
+ * answer (mcp-server.ts), a connected agent's prompt and what `open` and `connect` print (daemon.ts) all give it.
+ */
+export const LOCAL_COPY_RULES = `Read and edit the files there with your own file tools: that is how you change the document. Each save syncs at once and merges with what others type.
+Use the erga MCP tools for what files can't do: the page as it renders (page: view_page, page_log), a page's own edits (edit op call_edit), comments, versions, sharing, publishing, and documents with no copy here.
+A file you delete there is deleted for everyone: delete only what your user asks. \`erga-bridge unmount\` moves the folder to ~/.erga/trash/ after a last sync. What you change while the bridge is down merges at the next mount; a file that can't merge stays beside its own as <name>.offline-<date>, and never syncs. A file that isn't text (an image, a PDF) uploads whole at each save. Dotfiles and node_modules never sync.`;
+
+/** One mounted document's copy: where it is, then the rules. */
+export const localCopyNote = (m: { title: string; url: string; dir: string }) =>
+  `Erga document "${m.title}" (${m.url}) has a live copy on this disk: ${m.dir}\n${LOCAL_COPY_RULES}`;
 
 /** Single local Unix socket for the Erga bridge daemon (mode 0600). */
 export function daemonSocketPath(home = ergaHome()): string {
@@ -334,6 +346,57 @@ export async function copyIntoManaged(srcDir: string, dstDir: string, sub = ""):
       await copyFile(from, to);
     }
   }
+}
+
+/** The processes whose working directory is `dir` or in it. Null: this machine can't say (no /proc, no lsof). */
+export async function cwdUsers(dir: string): Promise<number[] | null> {
+  const root = await realpath(dir);
+  const inside = (cwd: string) => cwd == root || cwd.startsWith(root + sep);
+  if (existsSync("/proc/self/cwd")) {
+    const pids: number[] = [];
+    for (const name of await readdir("/proc")) {
+      if (/^\d+$/.test(name) && inside(await readlink(`/proc/${name}/cwd`).catch(() => ""))) pids.push(Number(name));
+    }
+    return pids;
+  }
+  const lsof = Bun.which("lsof") ?? (existsSync("/usr/sbin/lsof") ? "/usr/sbin/lsof" : null);
+  if (!lsof) return null;
+  // One "p<pid>" line for each process, then its "n<working directory>" line.
+  const out = await new Response(Bun.spawn([lsof, "-a", "-d", "cwd", "-Fpn"], { stdin: "ignore", stderr: "ignore" }).stdout).text();
+  const pids: number[] = [];
+  let pid = 0;
+  for (const line of out.split("\n")) {
+    if (line.startsWith("p")) pid = Number(line.slice(1));
+    else if (line.startsWith("n") && inside(line.slice(1))) pids.push(pid);
+  }
+  return pids;
+}
+
+/**
+ * Moves a mount's folder to `trash`: all of it, or, with files that must stay (`stay`, paths in it), each other file,
+ * and then each folder that is empty. A move, never a delete.
+ */
+export async function moveToTrash(dir: string, trash: string, stay: readonly string[]): Promise<void> {
+  await mkdir(dirname(trash), { recursive: true });
+  if (!stay.length) return void (await rename(dir, trash));
+  const keep = new Set(stay);
+  /** True: nothing stays in this folder. */
+  const move = async (sub: string): Promise<boolean> => {
+    let empty = true;
+    for (const ent of await readdir(join(dir, sub), { withFileTypes: true })) {
+      const rel = sub ? `${sub}/${ent.name}` : ent.name;
+      if (ent.isDirectory()) {
+        if (await move(rel)) await rmdir(join(dir, rel));
+        else empty = false;
+      } else if (keep.has(rel)) empty = false;
+      else {
+        await mkdir(dirname(join(trash, rel)), { recursive: true });
+        await rename(join(dir, rel), join(trash, rel));
+      }
+    }
+    return empty;
+  };
+  await move("");
 }
 
 /** Sends one RPC request to the running local bridge daemon over ~/.erga/state/bridge.sock; null if not running. */

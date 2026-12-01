@@ -195,19 +195,27 @@ async function main(): Promise<void> {
   }
 
   if (cmd == "help" || flags.help) {
-    console.log(`erga-bridge (${BRIDGE_VERSION}) — chat-native Erga bridge (ACP + MCP + Yjs)
+    console.log(`erga-bridge (${BRIDGE_VERSION}): live copies of Erga documents on this disk, and agents in Erga's chat pane
 
 Usage:
   erga-bridge connect [doc-url] [--agent <name>] [--acp "<cmd>"] [--cwd <dir>] [--resume <id>] [--model <id>] [--auto-approve] [--device]
+      Mounts the document, and starts an agent in its chat pane.
   erga-bridge open    [doc-url] [--connect] [--agent <name>] [--create] [--title <t>] [--from <dir>]
+      Mounts the document: a live copy of its files in ~/.erga/docs/<host>/<owner>/<slug>/. Prints the folder ("dir").
   erga-bridge unmount <doc-id>
+      Ends the sync. After a last sync the folder moves to ~/.erga/trash/; what Erga does not hold stays, and is named.
   erga-bridge agents
   erga-bridge status
+      The mounted documents, each with its folder, and the connected agents.
   erga-bridge update  [--check]
   erga-bridge login   [server-url] [--device|--local] [--no-open]
   erga-bridge mcp     [--server <url>]
+      Erga's tools over MCP (stdio): the page, comments, versions, sharing.
   erga-bridge daemon  [--server <url>]
-  erga-bridge stop`);
+  erga-bridge stop
+
+Edit a mounted document's files with any tool: each save syncs at once and merges with what others type.
+A file you delete there is deleted for everyone. What changes while the bridge is down merges at the next mount.`);
     return;
   }
 
@@ -374,7 +382,7 @@ Usage:
     const docId = pos[0];
     if (!docId) throw new Error("Provide a document id to unmount (from `erga-bridge status`).");
     const body = typeof flags.server == "string" ? { origin: server, docId } : { docId };
-    const res = await daemonRpc<{ ok?: boolean }>("/unmount", body, 5_000);
+    const res = await daemonRpc<{ ok?: boolean }>("/unmount", body, 60_000);
     console.log(JSON.stringify(res ?? { ok: false }, null, 2));
     if (!res?.ok) process.exit(1);
     return;

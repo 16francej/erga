@@ -1,12 +1,13 @@
 // Tests for the MCP proxy (`erga-bridge mcp`) and CLI unmount (`erga-bridge unmount`).
 
 import { expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Y from "yjs";
 import { saveToken } from "../bridge/core/auth.ts";
 import { ErgaDaemon } from "../bridge/core/daemon.ts";
+import { daemonSocketPath, LOCAL_COPY_RULES } from "../bridge/core/daemon-io.ts";
 import { files, roomInfo } from "../document/model/content.ts";
 import { encodeStart } from "../shared/room-socket.ts";
 import { Decoder, Encoder, readSyncMessage, writeSyncStep1 } from "../shared/yjs-protocol.ts";
@@ -106,7 +107,11 @@ test("erga-bridge mcp proxies remote Erga tools without duplicate local tools or
     const init = (await client.rpc("initialize", { protocolVersion: "2025-06-18" })) as {
       result?: { instructions?: string };
     };
-    expect(init.result?.instructions).toContain("erga-bridge open");
+    // The bridge's own lines come first: where the documents' copies are, that none is mounted, how to mount one, the rules.
+    expect(init.result?.instructions).toStartWith("The Erga bridge runs on this machine.");
+    expect(init.result?.instructions).toContain("No document is mounted now.");
+    expect(init.result?.instructions).toContain("`erga-bridge open <document URL>` mounts it and prints its folder");
+    expect(init.result?.instructions).toContain(LOCAL_COPY_RULES);
 
     const beforeAuth = (await client.rpc("tools/list")) as { result?: { tools?: Array<{ name: string }> } };
     expect((beforeAuth.result?.tools ?? []).map((t) => t.name)).toEqual(["erga_api"]);
@@ -128,6 +133,25 @@ test("erga-bridge mcp proxies remote Erga tools without duplicate local tools or
     };
     expect(callRes.result?.content?.[0]?.text).toBe("called:documents");
     expect(calls.some((c) => c.method == "tools/call" && c.params.name == "documents")).toBe(true);
+
+    // The manual asked as a tool: the bridge's lines first, with each mounted document's folder as the daemon has it now,
+    // then the server's answer.
+    const copy = join(home, "docs", "erga.example.com", "ada", "trip");
+    mkdirSync(join(home, "state"), { recursive: true });
+    const daemon = Bun.serve({
+      unix: daemonSocketPath(home),
+      fetch: () => Response.json({ ok: true, mounts: [{ url: "https://erga.example.com/ada/trip", dir: copy }] }),
+    });
+    try {
+      const skill = (await client.rpc("tools/call", { name: "skill", arguments: {} })) as {
+        result?: { content?: Array<{ text?: string }> };
+      };
+      expect(skill.result?.content?.[0]?.text).toContain(`Mounted now:\n- https://erga.example.com/ada/trip: ${copy}\n`);
+      expect(skill.result?.content?.[0]?.text).toContain(LOCAL_COPY_RULES);
+      expect(skill.result?.content?.[1]?.text).toBe("called:skill");
+    } finally {
+      daemon.stop(true);
+    }
   } finally {
     await client.close();
     server.stop(true);
@@ -255,6 +279,8 @@ test("erga-bridge unmount closes a mounted document over bridge.sock without req
     const opened = await daemon.openDocument({ origin, document: "/d/doc1", cwd: work });
     expect(opened.ok).toBe(true);
     expect(daemon.status().mounts.map((m) => m.docId)).toEqual(["doc1"]);
+    const dir = opened.ok ? opened.dir : "";
+    writeFileSync(join(dir, "index.html"), "<h1>Hi there</h1>");
 
     const proc = Bun.spawn([process.execPath, CLI, "unmount", "doc1"], {
       env: { ...process.env, ERGA_HOME: home },
@@ -263,7 +289,16 @@ test("erga-bridge unmount closes a mounted document over bridge.sock without req
     });
     const out = await new Response(proc.stdout).text();
     expect(await proc.exited).toBe(0);
-    expect(JSON.parse(out)).toEqual({ ok: true });
+    // The folder went to the trash, after a last sync: the edit that no sync had seen yet is in the document, and in the trash.
+    const answer = JSON.parse(out) as { ok: boolean; dir: string; trash: string; kept: string[] };
+    expect(answer).toEqual({
+      ok: true,
+      dir,
+      trash: expect.stringMatching(/\/home\/trash\/\d{8}-\d{6}\/127\.0\.0\.1_\d+\/pete\/demo$/),
+      kept: [],
+    });
+    expect(files(serverDoc).get("index.html")?.toString()).toBe("<h1>Hi there</h1>");
+    expect([existsSync(dir), readFileSync(join(answer.trash, "index.html"), "utf8")]).toEqual([false, "<h1>Hi there</h1>"]);
     expect(daemon.status().mounts).toEqual([]);
   } finally {
     await daemon.stop();

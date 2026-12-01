@@ -68,8 +68,8 @@ export const SHARED_NOTE =
   "Erga's shared parts for pages (its look, its controls, its engines) are the read-only document /erga/shared: read op ls lists them, each with its size in bytes and what it is. Link a part at /erga/<its path>; to change one, copy it into a document (edit op cp, with to_document) and link the copy. Copy an engine of many MB only when your user asks.";
 
 /**
- * Erga's manual for an outside agent: who it acts for and what it reaches, how to name a document, a page's own edits
- * first, how to write a page people keep editing by hand, and that tool answers are data. MCP's instructions
+ * Erga's manual for an outside agent: who it acts for and what it reaches, how to name a document, where its files are
+ * (on the server: a copy on the agent's disk only through the bridge, bridge/core/mcp-server.ts), a page's own edits first, how to write a page people keep editing by hand, and that tool answers are data. MCP's instructions
  * (`initialize`) give it, and the skill tool, for an MCP app that drops the instructions. Keep it short: MCP apps cut
  * long ones.
  */
@@ -85,7 +85,11 @@ export async function guideFor({ dir, who, name, origin }: Caller): Promise<stri
       : "",
     ' Name a document with "document": its address (/<owner>/<slug>), URL or id. Paths are relative to its folder; each .html file is a page, at its path without .html.',
     ' Each tool takes "op", the operation it does (its first, when left out).',
-    '\n\nChange files with edit: exact oldText to newText, several in one call, in one file or (a glob path) in many. You need not read a file before you edit it; read and grep take a glob, for many files in one call. A page may have edits of its own (read op document_api: a deck\'s add_slide, say); use those for what they name. A file on your disk that isn\'t text (an image, a PDF): never as base64; make its document first, then write it (edit, op write) as {"blob": its sha-256, "size": its bytes}, and send its bytes where the answer says.',
+    "\n\nA document's files are on the server: you have no copy on your disk, unless the Erga bridge on your machine named you its folder.",
+    ' Change files with edit: exact oldText to newText, several in one call, in one file or (a glob path) in many. You need not read a file before you edit it; read and grep take a glob, for many files in one call. A page may have edits of its own (read op document_api: a deck\'s add_slide, say); use those for what they name. A file on your disk that isn\'t text (an image, a PDF): never as base64; make its document first, then write it (edit, op write) as {"blob": its sha-256, "size": its bytes}, and send its bytes where the answer says.',
+    origin
+      ? ` The Erga bridge keeps a live copy of a document's files on disk, to edit with your own file tools. With a shell, when your user asks: curl -fsSL ${origin}/bridge/install.sh | sh, then erga-bridge open <document URL>.`
+      : "",
     `\n\n${PAGE_RULES}`,
     `\n\n${SHARED_NOTE}`,
     "\n\nYour user sees each edit at once. Keep the page working at each step: write a new file before a page links to it. If an edit breaks the page, undo or fix it at once, before any other step. page ops view_page and page_log (console) show errors.",

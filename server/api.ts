@@ -365,17 +365,17 @@ const llmsTxt = (origin: string) => `# Erga
 Erga is a multiplayer HTML page editor. Pick how to connect:
 
 ## 1. Local bridge (recommended with shell access)
-Syncs files over Yjs and connects to Erga's chat pane over ACP + MCP.
+Keeps a live copy of a document's files on disk. Edit it: each save syncs.
 Install if \`erga-bridge\` is missing:
   curl -fsSL ${origin}/bridge/install.sh | sh
-Connect (Yjs sync + Erga chat pane):
-  erga-bridge connect <document-url>
-Files only (Yjs sync, keep your terminal):
+Mount it (prints the folder, "dir"):
   erga-bridge open <document-url>
+With an agent in Erga's chat pane:
+  erga-bridge connect <document-url>
 Headless login: \`erga-bridge login --device\`
 Stdio MCP tools: \`erga-bridge mcp\`
 
-## 2. Remote MCP (no shell)
+## 2. Remote MCP (no shell, no copy)
 Streamable HTTP: ${origin}/mcp
 Signs in via browser OAuth; its instructions and tools tell you the rest.
 

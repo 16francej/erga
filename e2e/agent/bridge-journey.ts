@@ -75,8 +75,9 @@ export async function runLocalBridgeChecks(tab: Tab, off: Server): Promise<void>
   const docId = await ed.eval<string>(`document.querySelector('meta[name="erga-doc"]').content`);
   const { token, error } = await newToken(off.root, { label: "Erga Bridge" });
   expect(error, "agent token for local bridge").toBe("");
-  const syncDir = mkdtempSync(join(tmpdir(), "erga-bridge-e2e-"));
-  const sync = new YjsDiskSync({ origin: off.root, docId, dir: syncDir, token: async () => token });
+  const syncRoot = mkdtempSync(join(tmpdir(), "erga-bridge-e2e-"));
+  const syncDir = join(syncRoot, "doc");
+  const sync = new YjsDiskSync({ origin: off.root, docId, dir: syncDir, base: join(syncRoot, "synced"), token: async () => token });
   const received: ToBridge[] = [];
   /** The fake agent asks before it edits; while `plain`, it only works, and the test ends its turn. */
   let plain = false;
@@ -313,6 +314,6 @@ export async function runLocalBridgeChecks(tab: Tab, off: Server): Promise<void>
   } finally {
     bridge.stop();
     await sync.stop();
-    rmSync(syncDir, { recursive: true, force: true });
+    rmSync(syncRoot, { recursive: true, force: true });
   }
 }

@@ -207,6 +207,11 @@ test("one API for every grant: GET /api/tools and MCP's tools/list give the same
   expect(await instructions(one)).toContain("one document only");
   expect(await instructions(docs)).toContain("no admin power");
   expect(await instructions(admin)).toContain("the server too");
+  // The files are on the server: no agent is sent to files on disk, and the bridge that gives a copy is named, with its installer.
+  expect(await instructions(docs)).toContain("you have no copy on your disk, unless the Erga bridge on your machine named you its folder");
+  expect(await instructions(docs)).toContain(
+    `when your user asks: curl -fsSL ${ORIGIN}/bridge/install.sh | sh, then erga-bridge open <document URL>`
+  );
   // The page is live for the person: an agent undoes an edit that breaks it before any other step.
   expect(await instructions(docs)).toContain("If an edit breaks the page, undo or fix it at once, before any other step.");
   // How to write a page people keep editing by hand: once, here, not in each tool that writes one.
