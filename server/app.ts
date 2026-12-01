@@ -69,6 +69,7 @@ import { DEVICE_AUTH, DEVICE_DONE, DEVICE_POLL } from "../gate/core.ts";
 import {
   authorize,
   chooseSignIn,
+  connected,
   deviceDone,
   devicePage,
   devicePoll,
@@ -253,6 +254,14 @@ export const ROUTES: readonly RouteRow<Route>[] = [
     path: "/oauth/authorize",
     run: authorize,
     action: "Approve or deny an MCP app's request",
+    domain: "none",
+    exempt: `${SECRET} (it hands a new token to an outside agent)`,
+  },
+  {
+    method: "GET",
+    path: "/oauth/connected",
+    run: connected,
+    action: "Show the result of a local agent sign-in after token exchange",
     domain: "none",
     exempt: `${SECRET} (it hands a new token to an outside agent)`,
   },

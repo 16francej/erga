@@ -485,7 +485,9 @@ test("loopback OAuth login ignores stray bad-state callbacks and defaultOrigin r
 
     expect((await fetch(`${redirectUri}?code=fake&state=wrong`)).status).toBe(400);
     expect((await fetch(`${redirectUri}?error=access_denied&state=wrong`)).status).toBe(400);
-    expect((await fetch(`${redirectUri}?code=real-code&state=${encodeURIComponent(state)}`)).status).toBe(200);
+    const cb = await fetch(`${redirectUri}?code=real-code&state=${encodeURIComponent(state)}`, { redirect: "manual" });
+    expect(cb.status).toBe(302);
+    expect(cb.headers.get("location")).toBe(`${origin}/oauth/connected?client=Erga%20Bridge`);
     expect((await loginPromise).accessToken).toBe("tok-ok");
     expect(defaultOrigin()).toBe(origin);
   } finally {
@@ -668,6 +670,170 @@ test("exiting older daemon does not unlink a newer daemon's live bridge.sock or 
       }
     }
     await older.exited.catch(() => {});
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("loopback login waits 10 minutes by default, uses server-clock expires, redirects after token exchange, and handles timeout and SIGINT", async () => {
+  const authMod = (await import("../bridge/core/auth.ts")) as typeof import("../bridge/core/auth.ts") & {
+    LOCAL_LOGIN_TIMEOUT_MS?: number;
+  };
+  expect(authMod.LOCAL_LOGIN_TIMEOUT_MS).toBe(10 * 60_000);
+
+  // Use a skewed server timestamp (1234s offset) to verify expires uses server's client_id_issued_at, not local clock.
+  const serverIssuedAt = Math.floor(Date.now() / 1000) + 1234;
+  let tokenMode: "hold" | "fail" | "ok" = "hold";
+  let releaseToken!: () => void;
+  let tokenStarted = false;
+  const seenPaths: string[] = [];
+
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const url = new URL(req.url);
+      seenPaths.push(url.pathname);
+      if (url.pathname == "/.well-known/oauth-authorization-server") {
+        return Response.json({
+          authorization_endpoint: `${url.origin}/oauth/authorize`,
+          token_endpoint: `${url.origin}/oauth/token`,
+          registration_endpoint: `${url.origin}/oauth/register`,
+        });
+      }
+      if (url.pathname == "/oauth/register") return Response.json({ client_id: "Erga-Bridge.abc123", client_id_issued_at: serverIssuedAt });
+      if (url.pathname == "/oauth/token") {
+        tokenStarted = true;
+        if (tokenMode == "hold") {
+          await new Promise<void>((r) => {
+            releaseToken = r;
+          });
+        }
+        if (tokenMode == "fail") return Response.json({ error: "invalid_grant" }, { status: 400 });
+        return Response.json({ access_token: "tok-connected", expires_in: 3600 });
+      }
+      return new Response("not found", { status: 404 });
+    },
+  });
+
+  const home = mkdtempSync(join(tmpdir(), "erga-handoff-test-"));
+  const prevHome = process.env.ERGA_HOME;
+  process.env.ERGA_HOME = home;
+  const origin = `http://127.0.0.1:${server.port}`;
+
+  try {
+    // 1. Connected redirect waits for /oauth/token to finish before answering 302 -> /oauth/connected, and default wait is 10 minutes.
+    const logs1: string[] = [];
+    let authUrl1 = "";
+    const p1 = login(origin, "Erga Bridge", {
+      mode: "local",
+      open: false,
+      log: (line) => {
+        logs1.push(line);
+        const m = /https?:\/\/\S+/.exec(line);
+        if (m) authUrl1 = m[0];
+      },
+    });
+    await until(() => !!authUrl1);
+    expect(logs1.join("\n")).toContain("Approve in your browser within 10 minutes:");
+    const u1 = new URL(authUrl1);
+    expect(u1.searchParams.get("expires")).toBe(String(serverIssuedAt + 600));
+
+    const cbUrl = `${u1.searchParams.get("redirect_uri")!}?code=c1&state=${encodeURIComponent(u1.searchParams.get("state")!)}`;
+    let cbDone = false;
+    const cbPromise = fetch(cbUrl, { redirect: "manual" }).then((r) => {
+      cbDone = true;
+      return r;
+    });
+    await until(() => tokenStarted);
+    expect(cbDone).toBe(false);
+    releaseToken();
+    const cbRes = await cbPromise;
+    expect(cbRes.status).toBe(302);
+    expect(cbRes.headers.get("location")).toBe(`${origin}/oauth/connected?client=Erga%20Bridge`);
+    expect((await p1).accessToken).toBe("tok-connected");
+
+    // 2. If /oauth/token fails, callback redirects to /oauth/connected?status=error (never claims Connected).
+    tokenMode = "fail";
+    let authUrl2 = "";
+    const p2 = login(origin, "Erga Bridge", {
+      mode: "local",
+      open: false,
+      log: (line) => {
+        const m = /https?:\/\/\S+/.exec(line);
+        if (m) authUrl2 = m[0];
+      },
+    }).catch((e) => e as Error);
+    await until(() => !!authUrl2);
+    const u2 = new URL(authUrl2);
+    const cbErr = await fetch(
+      `${u2.searchParams.get("redirect_uri")!}?code=bad&state=${encodeURIComponent(u2.searchParams.get("state")!)}`,
+      {
+        redirect: "manual",
+    });
+    expect(cbErr.status).toBe(302);
+    expect(cbErr.headers.get("location")).toBe(`${origin}/oauth/connected?status=error&client=Erga%20Bridge`);
+    expect((await p2) instanceof Error).toBe(true);
+
+    // 3. Timeout prints the terse message with retry command and closes the loopback listener.
+    let authUrl3 = "";
+    const timeoutErr = await login(origin, "Erga Bridge", {
+      mode: "local",
+      open: false,
+      timeoutMs: 120,
+      log: (line) => {
+        const m = /https?:\/\/\S+/.exec(line);
+        if (m) authUrl3 = m[0];
+      },
+    }).catch((e) => e as Error);
+    expect(timeoutErr instanceof Error).toBe(true);
+    expect((timeoutErr as Error).message).toBe("Sign-in timed out. Erga Bridge stopped waiting.\nRun again: erga-bridge login --local");
+    const deadPort = new URL(authUrl3).searchParams.get("redirect_uri")!;
+    expect(
+      await fetch(deadPort).then(
+        () => true,
+        () => false
+      )
+    ).toBe(false);
+
+    // 4. Killed bridge (SIGINT / Ctrl-C): prints terse cancel line, exits 130, closes listener, sends NO cancel ping.
+    seenPaths.length = 0;
+    const proc = Bun.spawn([process.execPath, BRIDGE_CLI, "login", origin, "--local", "--no-open"], {
+      env: { ...process.env, ERGA_HOME: home },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    let stderr = "";
+    const reader = proc.stderr.getReader();
+    const dec = new TextDecoder();
+    let killUrl = "";
+    for (; !killUrl; ) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      stderr += dec.decode(value);
+      const m = /https?:\/\/\S+/.exec(stderr);
+      if (m) killUrl = m[0];
+    }
+    const pathsBeforeKill = [...seenPaths];
+    proc.kill("SIGINT");
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      stderr += dec.decode(value);
+    }
+    expect(await proc.exited).toBe(130);
+    expect(stderr).toContain("Sign-in cancelled. Close the browser tab.");
+    expect(seenPaths).toEqual(pathsBeforeKill);
+    const killedRedirect = new URL(killUrl).searchParams.get("redirect_uri")!;
+    expect(
+      await fetch(killedRedirect).then(
+        () => true,
+        () => false
+      )
+    ).toBe(false);
+  } finally {
+    if (prevHome === undefined) delete process.env.ERGA_HOME;
+    else process.env.ERGA_HOME = prevHome;
+    server.stop(true);
     rmSync(home, { recursive: true, force: true });
   }
 });

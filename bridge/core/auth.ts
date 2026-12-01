@@ -5,7 +5,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -216,40 +216,158 @@ export async function oauthRefresh(
   };
 }
 
+/** Default wait limit for local loopback browser sign-in (10 minutes, matching device-code sign-in). */
+export const LOCAL_LOGIN_TIMEOUT_MS = 10 * 60_000;
+
+/** Thrown when local browser sign-in is cancelled with Ctrl-C (SIGINT). */
+export class LoginCancelledError extends Error {
+  constructor() {
+    super("Sign-in cancelled. Close the browser tab.");
+    this.name = "LoginCancelledError";
+  }
+}
+
+function formatWaitLimit(ms: number): string {
+  if (ms >= 60_000 && ms % 60_000 == 0) {
+    const mins = ms / 60_000;
+    return `${mins} ${mins == 1 ? "minute" : "minutes"}`;
+  }
+  const secs = Math.max(1, Math.ceil(ms / 1000));
+  return `${secs} ${secs == 1 ? "second" : "seconds"}`;
+}
+
 /**
  * Runs OAuth 2.1 + PKCE + Dynamic Client Registration over a local loopback HTTP callback server (works in both Bun
- * and Node). Calls `show(url)` once the approval URL is ready and returns the exchanged tokens.
+ * and Node). Calls `show(url)` once the approval URL is ready, exchanges the callback code before answering the
+ * browser, and redirects the tab back to Erga's `/oauth/connected` confirmation page.
  */
 export async function oauthLoopback(
   origin: string,
   clientName: string,
-  opts: { fetch?: Fetch; show: (url: string) => void | Promise<void>; timeoutMs?: number; strictDiscovery?: boolean }
+  opts: {
+    fetch?: Fetch;
+    show: (url: string) => void | Promise<void>;
+    timeoutMs?: number;
+    strictDiscovery?: boolean;
+    retryCommand?: string;
+    handleSignals?: boolean;
+    onTokens?: (tok: OAuthTokens) => void | Promise<void>;
+  }
 ): Promise<OAuthTokens> {
   const fetchFn = opts.fetch ?? globalThis.fetch;
   const meta = await discover(origin, fetchFn, opts.strictDiscovery);
   const verifier = b64url(randomBytes(32));
   const challenge = b64url(createHash("sha256").update(verifier).digest());
   const state = b64url(randomBytes(16));
+  const timeoutMs = opts.timeoutMs ?? LOCAL_LOGIN_TIMEOUT_MS;
 
-  let heard: (q: URLSearchParams) => void = () => {};
-  const back = new Promise<URLSearchParams>((resolve) => (heard = resolve));
+  let resolveDone!: (tokens: OAuthTokens) => void;
+  let rejectDone!: (err: Error) => void;
+  const done = new Promise<OAuthTokens>((res, rej) => {
+    resolveDone = res;
+    rejectDone = rej;
+  });
+
+  let clientId = "";
+  let redirectUri = "";
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let settled = false;
+  let handling = false;
+  let responded = false;
+
+  const finishOk = (tokens: OAuthTokens) => {
+    if (settled) return;
+    settled = true;
+    resolveDone(tokens);
+  };
+  const finishErr = (err: Error) => {
+    if (settled) return;
+    settled = true;
+    rejectDone(err);
+  };
+
+  const connectedUrl = (status?: "denied" | "error") => {
+    const q = new URLSearchParams();
+    if (status) q.set("status", status);
+    q.set("client", clientName);
+    return `${origin}/oauth/connected?${q.toString().replace(/\+/g, "%20")}`;
+  };
+
+  const sendRedirect = (response: ServerResponse, location: string) =>
+    new Promise<void>((resolve) => {
+      responded = true;
+      response.writeHead(302, { Location: location, Connection: "close" });
+      response.end("", () => resolve());
+    });
+
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
-    if (url.pathname != "/callback") return void response.writeHead(404).end("Not found");
-    if (url.searchParams.get("state") != state)
+    if (url.pathname != "/callback") return void response.writeHead(404, { Connection: "close" }).end("Not found");
+    if (url.searchParams.get("state") != state || handling) {
       return void response
         .writeHead(400, { "Content-Type": "text/html; charset=utf-8", Connection: "close" })
         .end("<h1>Invalid callback</h1>");
-    heard(url.searchParams);
-    const line = url.searchParams.has("code") ? "Signed in. Go back to the terminal." : "Not signed in. Go back to the terminal.";
-    response
-      .writeHead(200, { "Content-Type": "text/html; charset=utf-8", Connection: "close" })
-      .end(`<!doctype html><meta charset="utf-8"><title>Erga</title><p style="font: 16px system-ui; margin: 40px">${line}</p>`);
+    }
+    const errCode = url.searchParams.get("error");
+    const code = url.searchParams.get("code");
+    if (!errCode && (!code || !clientId)) {
+      return void response
+        .writeHead(400, { "Content-Type": "text/html; charset=utf-8", Connection: "close" })
+        .end("<h1>Invalid callback</h1>");
+    }
+
+    handling = true;
+    clearTimeout(timer);
+    void (async () => {
+      if (errCode || !code) {
+        const status = errCode == "access_denied" ? "denied" : "error";
+        await sendRedirect(response, connectedUrl(status));
+        finishErr(
+          new Error(errCode == "access_denied" ? "Denied on the page: not signed in." : `The sign-in failed: ${errCode ?? "no code"}.`)
+        );
+        return;
+      }
+      try {
+        const tokBody = new URLSearchParams({
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: redirectUri,
+          client_id: clientId,
+          code_verifier: verifier,
+        });
+        const tokRes = await fetchFn(meta.token_endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: tokBody.toString(),
+          signal: AbortSignal.timeout(10_000),
+        });
+        const tok = (await tokRes.json().catch(() => null)) as {
+          access_token?: string;
+          refresh_token?: string;
+          expires_in?: number;
+        } | null;
+        if (!tokRes.ok || !tok?.access_token) throw new Error(`${origin} gave no token for the code (it answered ${tokRes.status}).`);
+        const tokens: OAuthTokens = {
+          clientId,
+          accessToken: tok.access_token,
+          refreshToken: tok.refresh_token ?? null,
+          expiresIn: tok.expires_in ?? 3600,
+        };
+        await opts.onTokens?.(tokens);
+        await sendRedirect(response, connectedUrl());
+        finishOk(tokens);
+      } catch (e) {
+        const fail = e instanceof Error ? e : new Error(String(e));
+        await sendRedirect(response, connectedUrl("error"));
+        finishErr(fail);
+      }
+    })();
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 
+  const onSigInt = () => finishErr(new LoginCancelledError());
   try {
-    const redirectUri = `http://127.0.0.1:${(server.address() as AddressInfo).port}/callback`;
+    redirectUri = `http://127.0.0.1:${(server.address() as AddressInfo).port}/callback`;
     const regRes = await fetchFn(meta.registration_endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -262,57 +380,37 @@ export async function oauthLoopback(
       }),
       signal: AbortSignal.timeout(10_000),
     });
-    const reg = (await regRes.json().catch(() => null)) as { client_id?: unknown } | null;
+    const reg = (await regRes.json().catch(() => null)) as { client_id?: unknown; client_id_issued_at?: unknown } | null;
     if (!regRes.ok || typeof reg?.client_id != "string")
       throw new Error(`${origin} did not register the command (it answered ${regRes.status}).`);
+    clientId = reg.client_id;
+
+    // Anchor deadline to server's own registration timestamp so laptop clock skew does not break it.
+    const issuedAt = typeof reg.client_id_issued_at == "number" ? reg.client_id_issued_at : Math.floor(Date.now() / 1000);
+    const expiresAtSec = issuedAt + Math.max(1, Math.ceil(timeoutMs / 1000));
 
     const authUrl = new URL(meta.authorization_endpoint);
     authUrl.searchParams.set("response_type", "code");
-    authUrl.searchParams.set("client_id", reg.client_id);
+    authUrl.searchParams.set("client_id", clientId);
     authUrl.searchParams.set("redirect_uri", redirectUri);
     authUrl.searchParams.set("code_challenge", challenge);
     authUrl.searchParams.set("code_challenge_method", "S256");
     authUrl.searchParams.set("state", state);
+    authUrl.searchParams.set("expires", String(expiresAtSec));
     await opts.show(authUrl.toString());
 
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const answer = await Promise.race([
-      back,
-      new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), opts.timeoutMs ?? 180_000))),
-    ]);
-    clearTimeout(timer);
-    if (!answer) throw new Error("Nobody answered on the approval page in time. Run the command again.");
-    const code = answer.get("code");
-    if (!code)
-      throw new Error(
-        answer.get("error") == "access_denied"
-          ? "Denied on the page: not signed in."
-          : `The sign-in failed: ${answer.get("error") ?? "no code"}.`
-      );
-
-    const tokBody = new URLSearchParams({
-      grant_type: "authorization_code",
-      code,
-      redirect_uri: redirectUri,
-      client_id: reg.client_id,
-      code_verifier: verifier,
-    });
-    const tokRes = await fetchFn(meta.token_endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: tokBody.toString(),
-      signal: AbortSignal.timeout(10_000),
-    });
-    const tok = (await tokRes.json().catch(() => null)) as { access_token?: string; refresh_token?: string; expires_in?: number } | null;
-    if (!tokRes.ok || !tok?.access_token) throw new Error(`${origin} gave no token for the code (it answered ${tokRes.status}).`);
-    return {
-      clientId: reg.client_id,
-      accessToken: tok.access_token,
-      refreshToken: tok.refresh_token ?? null,
-      expiresIn: tok.expires_in ?? 3600,
-    };
+    if (opts.handleSignals) process.once("SIGINT", onSigInt);
+    const timeoutMsg = opts.retryCommand
+      ? `Sign-in timed out. ${clientName} stopped waiting.\nRun again: ${opts.retryCommand}`
+      : `Sign-in timed out. ${clientName} stopped waiting.`;
+    timer = setTimeout(() => finishErr(new Error(timeoutMsg)), timeoutMs);
+    return await done;
   } finally {
-    server.close();
+    clearTimeout(timer);
+    process.off("SIGINT", onSigInt);
+    if (responded) server.closeIdleConnections?.();
+    else server.closeAllConnections?.();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 }
 
@@ -455,7 +553,14 @@ export async function waitForDeviceLogin(
 export async function login(
   rawOrigin: string,
   clientName: string,
-  opts: { open?: boolean; timeoutMs?: number; log?: (line: string) => void; mode?: "auto" | "device" | "local" } = {}
+  opts: {
+    open?: boolean;
+    timeoutMs?: number;
+    log?: (line: string) => void;
+    mode?: "auto" | "device" | "local";
+    retryCommand?: string;
+    handleSignals?: boolean;
+  } = {}
 ): Promise<StoredToken> {
   const origin = normalizeOrigin(rawOrigin);
   const log = opts.log ?? ((s) => console.error(s));
@@ -469,23 +574,31 @@ export async function login(
     }
     return waitForDeviceLogin(pending, { timeoutMs: opts.timeoutMs });
   }
-  const tok = await oauthLoopback(origin, clientName, {
-    timeoutMs: opts.timeoutMs,
-    show: async (authUrl) => {
-      log(`Approve Erga access in your browser: ${authUrl}`);
-      if (opts.open !== false) await openBrowser(authUrl);
-    },
-  });
-  const entry: StoredToken = {
+  const timeoutMs = opts.timeoutMs ?? LOCAL_LOGIN_TIMEOUT_MS;
+  const retryCommand = opts.retryCommand ?? (opts.mode == "local" ? "erga-bridge login --local" : "erga-bridge login");
+  let saved: StoredToken | null = null;
+  const toEntry = (t: OAuthTokens): StoredToken => ({
     origin,
     clientName,
-    clientId: tok.clientId,
-    accessToken: tok.accessToken,
-    ...(tok.refreshToken ? { refreshToken: tok.refreshToken } : {}),
-    expiresAt: Date.now() + Math.max(60, tok.expiresIn - 30) * 1000,
-  };
-  saveToken(entry);
-  return entry;
+    clientId: t.clientId,
+    accessToken: t.accessToken,
+    ...(t.refreshToken ? { refreshToken: t.refreshToken } : {}),
+    expiresAt: Date.now() + Math.max(60, t.expiresIn - 30) * 1000,
+  });
+  const tok = await oauthLoopback(origin, clientName, {
+    timeoutMs,
+    retryCommand,
+    handleSignals: opts.handleSignals ?? true,
+    show: async (authUrl) => {
+      log(`Approve in your browser within ${formatWaitLimit(timeoutMs)}:\n  ${authUrl}`);
+      if (opts.open !== false) await openBrowser(authUrl);
+    },
+    onTokens: (t) => {
+      saved = toEntry(t);
+      saveToken(saved);
+    },
+  });
+  return saved ?? toEntry(tok);
 }
 
 /**

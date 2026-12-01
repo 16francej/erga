@@ -471,11 +471,22 @@ test("MCP's sign-in: Deny sends the person back with access_denied and makes no 
   expect((await s.sql.all("SELECT id FROM agent_grants")).length).toBe(0);
   // Approved with no choice: documents only. With the choice: admin.
   const scopeOf = async (fields: Record<string, string>) => {
-    const code = new URL((await post({ answer: "approve", ...fields })).headers.get("location")!).searchParams.get("code")!;
+    const fresh = await request({ client: "Some App" });
+    const res = await s.fetch(fresh.at, {
+      ...formOf({ answer: "approve", ...fields }),
+      headers: { ...formOf({}).headers, Origin: ROOT },
+    });
+    const code = new URL(res.headers.get("location")!).searchParams.get("code")!;
     const got = (await (
       await s.fetch(
         "/oauth/token",
-        formOf({ grant_type: "authorization_code", code, code_verifier: ask.verifier, redirect_uri: ask.redirect, client_id: "Some App" })
+        formOf({
+          grant_type: "authorization_code",
+          code,
+          code_verifier: fresh.verifier,
+          redirect_uri: fresh.redirect,
+          client_id: "Some App",
+        })
       )
     ).json()) as { access_token: string };
     return (await tool(s, got.access_token, "documents", { op: "whoami" })).data.token.scope;
@@ -673,4 +684,90 @@ test("device-code sign-in for remote agents: start, approve in any browser, poll
   const deniedPoll = await poll(d2.device_code, "Antigravity");
   expect(deniedPoll.status).toBe(400);
   expect(await deniedPoll.json()).toEqual({ error: "access_denied" });
+});
+
+test("loopback handoff deadline and single-use: late approval/denial, second approval/denial, countdown, and /oauth/connected", async () => {
+  const s = app();
+  const { cookie } = await signIn(s, freshLogin("handoff"));
+  const nowSec = Math.floor(Date.now() / 1000);
+  const post = (at: string, answer: "approve" | "deny") =>
+    s.fetch(at, { ...formOf({ answer }), headers: { ...formOf({}).headers, Cookie: cookie, Origin: ROOT } });
+
+  // 1. Live deadline shows the countdown and the embedded expired card template.
+  const live = await request({ client: "Erga-Bridge.abc123", state: "st-live" });
+  const liveUrl = `${live.at}&expires=${nowSec + 600}`;
+  const liveRes = await s.fetch(liveUrl, { headers: { ...PAGE, Cookie: cookie } });
+  expect(liveRes.status).toBe(200);
+  const liveHtml = await liveRes.text();
+  expect(liveHtml).toContain("Closes in");
+  expect(liveHtml).toContain('id="handoff-left"');
+  expect(liveHtml).toContain('id="handoff-expired"');
+
+  // 2. Late approval & late denial (expires in the past): GET and POST stay on Erga, make 0 grants, and never 302.
+  const late = await request({ client: "Erga-Bridge.abc123", state: "st-late" });
+  const lateUrl = `${late.at}&expires=${nowSec - 5}`;
+  const lateGet = await s.fetch(lateUrl, { headers: { ...PAGE, Cookie: cookie } });
+  expect(lateGet.status).toBe(200);
+  const lateGetHtml = await lateGet.text();
+  expect(lateGetHtml).toContain("Sign-in timed out");
+  expect(lateGetHtml).toContain("Erga Bridge stopped waiting.");
+  expect(lateGetHtml).toContain("Run again:");
+  expect(lateGetHtml).toContain("erga-bridge login --local");
+  expect(lateGetHtml).toContain("Close this tab.");
+  expect(lateGetHtml).not.toContain('value="approve"');
+
+  const lateApprove = await post(lateUrl, "approve");
+  expect(lateApprove.status).toBe(200);
+  expect(await lateApprove.text()).toContain("Sign-in timed out");
+  expect((await s.sql.all("SELECT id FROM agent_grants")).length).toBe(0);
+
+  const lateDeny = await post(lateUrl, "deny");
+  expect(lateDeny.status).toBe(200);
+  expect(await lateDeny.text()).toContain("Sign-in timed out");
+  expect((await s.sql.all("SELECT id FROM agent_grants")).length).toBe(0);
+
+  // 3. Second approval (Back button / duplicate link): first succeeds (1 grant, 302); second GET and POST show "Already approved" with no duplicate grant.
+  const firstApprove = await post(liveUrl, "approve");
+  expect(firstApprove.status).toBe(302);
+  expect((await s.sql.all("SELECT id FROM agent_grants")).length).toBe(1);
+
+  const backGet = await s.fetch(liveUrl, { headers: { ...PAGE, Cookie: cookie } });
+  expect(backGet.status).toBe(200);
+  const backHtml = await backGet.text();
+  expect(backHtml).toContain("Already approved");
+  expect(backHtml).toContain("Erga Bridge is signed in. Close this tab.");
+  expect(backHtml).toContain("To sign in again, run:");
+  expect(backHtml).toContain("erga-bridge login --local");
+  expect(backHtml).not.toContain('value="approve"');
+
+  const secondApprove = await post(liveUrl, "approve");
+  expect(secondApprove.status).toBe(200);
+  expect(await secondApprove.text()).toContain("Already approved");
+  expect((await s.sql.all("SELECT id FROM agent_grants")).length).toBe(1);
+
+  // 4. Second denial: first redirects with access_denied; second stays on Erga ("Already denied").
+  const denyAsk = await request({ client: "Erga-Bridge.abc123", state: "st-deny" });
+  const firstDeny = await post(`${denyAsk.at}&expires=${nowSec + 600}`, "deny");
+  expect(firstDeny.status).toBe(302);
+  const secondDeny = await post(`${denyAsk.at}&expires=${nowSec + 600}`, "deny");
+  expect(secondDeny.status).toBe(200);
+  expect(await secondDeny.text()).toContain("Already denied");
+
+  // 5. /oauth/connected confirmation page: ok, denied, error, and safe to reload.
+  const okPage = await s.fetch("/oauth/connected?client=Erga%20Bridge", { headers: { ...PAGE, Cookie: cookie } });
+  expect(okPage.status).toBe(200);
+  const okHtml = await okPage.text();
+  expect(okHtml).toContain("Connected");
+  expect(okHtml).toContain("Erga Bridge is signed in. Close this tab.");
+  expect((await s.fetch("/oauth/connected?client=Erga%20Bridge", { headers: { ...PAGE, Cookie: cookie } })).status).toBe(200);
+
+  const deniedPage = await s.fetch("/oauth/connected?status=denied&client=Erga%20Bridge", { headers: { ...PAGE, Cookie: cookie } });
+  expect(deniedPage.status).toBe(200);
+  expect(await deniedPage.text()).toContain("Erga Bridge was not signed in. Close this tab.");
+
+  const errPage = await s.fetch("/oauth/connected?status=error&client=Erga%20Bridge", { headers: { ...PAGE, Cookie: cookie } });
+  expect(errPage.status).toBe(200);
+  const errHtml = await errPage.text();
+  expect(errHtml).toContain("Sign-in failed");
+  expect(errHtml).toContain("erga-bridge login --local");
 });

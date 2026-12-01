@@ -211,7 +211,7 @@ test("the gate inside, with an issuer: one sign-in, then documents open on both 
 
   // --- A code traded two times (the gate keeps no state: the code is good for its 60 seconds, with its verifier).
   // The grant is the exchange's whose token comes first; a token of the other ends the grant, for both.
-  await b.go(ask, { method: "POST", headers: FORM_POST, body: "answer=approve" });
+  await b.go(ask.replace("state=s-1", "state=s-2"), { method: "POST", headers: FORM_POST, body: "answer=approve" });
   const again = { code: outside.at(-1)!.searchParams.get("code")!, code_verifier: verifier, redirect_uri: APP, client_id: "claude-code" };
   const trade = async () => (await (await token({ grant_type: "authorization_code", ...again })).json()) as typeof got;
   const [one, two] = [await trade(), await trade()];

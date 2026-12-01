@@ -20,7 +20,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { detectAgents } from "../drivers/presets.ts";
-import { defaultOrigin, ergaHome, login, normalizeOrigin } from "./auth.ts";
+import { defaultOrigin, ergaHome, login, LoginCancelledError, normalizeOrigin } from "./auth.ts";
 import { ErgaDaemon } from "./daemon.ts";
 import { daemonRpc, daemonSocketPath, isPidAlive, parseDocumentRef, readDaemonLock } from "./daemon-io.ts";
 import { runMcpServer } from "./mcp-server.ts";
@@ -224,7 +224,15 @@ A file you delete there is deleted for everyone. What changes while the bridge i
   if (cmd == "login") {
     const target = pos[0] ? normalizeOrigin(pos[0]) : server;
     const modeChoice = flags.device ? "device" : flags.local ? "local" : "auto";
-    await login(target, CLIENT_NAME, { log, mode: modeChoice, ...(flags["no-open"] ? { open: false } : {}) });
+    const retryCommand =
+      modeChoice == "local"
+        ? pos[0]
+          ? `erga-bridge login ${pos[0]} --local`
+          : "erga-bridge login --local"
+        : pos[0]
+          ? `erga-bridge login ${pos[0]}`
+          : "erga-bridge login";
+    await login(target, CLIENT_NAME, { log, mode: modeChoice, retryCommand, ...(flags["no-open"] ? { open: false } : {}) });
     console.log(`Signed in to ${target}.`);
     return;
   }
@@ -482,6 +490,6 @@ A file you delete there is deleted for everyone. What changes while the bridge i
 if (import.meta.main) {
   main().catch((e) => {
     console.error(e instanceof Error ? e.message : String(e));
-    process.exit(1);
+    process.exit(e instanceof LoginCancelledError ? 130 : 1);
   });
 }

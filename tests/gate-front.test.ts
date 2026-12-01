@@ -219,10 +219,10 @@ test("the server asks the gate: sign-out, a token to paste, and MCP's code, each
   const model = await ask("/api/llm?document=none", agent);
   expect([model.status, await model.json()]).toEqual([200, expect.objectContaining({ on: false, signedIn: false })]);
   // MCP's approval: the answer asks for a code for the new grant, or says the person denied.
-  const at =
-    "/oauth/authorize?response_type=code&client_id=app&redirect_uri=http%3A%2F%2Flocalhost%3A1%2Fcb&code_challenge=x&code_challenge_method=S256";
+  const at = (state: string) =>
+    `/oauth/authorize?response_type=code&client_id=app&redirect_uri=http%3A%2F%2Flocalhost%3A1%2Fcb&code_challenge=x&code_challenge_method=S256&state=${state}`;
   const post = (answer: string) =>
-    ask(at, ADA, {
+    ask(at(answer), ADA, {
       method: "POST",
       headers: { Origin: ORIGIN, "Content-Type": "application/x-www-form-urlencoded" },
       body: `answer=${answer}`,

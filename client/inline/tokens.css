@@ -6,13 +6,23 @@
 .card label.field { display: grid; gap: 6px; margin: 12px 0 14px; font-size: 13px; font-weight: 500; color: var(--soft); }
 .card input[type=text] { font: 600 18px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.08em; text-transform: uppercase; width: 12ch; max-width: 100%; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 8px; background: var(--bg); color: var(--fg-strong); }
 .approve { border-color: var(--caret); }
+.card.expired { border-color: color-mix(in srgb, #c2410c 45%, var(--rule)); }
+.card.done { border-color: var(--rule); }
 .card .buttons { display: flex; align-items: center; gap: 12px; }
 .card button.new, .card button.deny { font: inherit; font-size: 13.5px; font-weight: 550; }
 /* Deny has Approve's shape (.new: its corners, height and padding), as the quiet one: the page's color, with a ring. */
 .card button.deny { box-sizing: border-box; height: 34px; padding: 0 14px; border: 1px solid color-mix(in srgb, var(--chrome) 30%, var(--rule)); border-radius: 8px; background: var(--bg); color: var(--fg-strong); cursor: pointer; }
+.cmd-box { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 12px 0; padding: 9px 12px; border-radius: 8px; background: color-mix(in srgb, var(--chrome) 9%, transparent); border: 1px solid var(--rule); }
+.cmd-box code { font: 500 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--fg-strong); overflow-x: auto; white-space: nowrap; user-select: all; }
+.copy-cmd { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--rule); background: var(--bg); color: var(--fg-strong); font: 550 12.5px/1 var(--font-text); cursor: pointer; }
+.copy-cmd:hover { border-color: color-mix(in srgb, var(--chrome) 55%, var(--rule)); }
+.copy-cmd:focus-visible { outline: 2px solid var(--caret); outline-offset: 2px; }
+.copy-cmd svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.card p.hint { margin: 0; font-size: 13px; color: var(--soft); }
 dl.grant { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 0 0 12px; font-size: 14px; }
 dl.grant dt { color: var(--soft); }
-dl.grant dd { margin: 0; font-weight: 550; color: var(--fg-strong); }
+dl.grant dd { margin: 0; font-weight: 550; color: var(--fg-strong); font-variant-numeric: tabular-nums; }
+dl.grant dd.low { color: #c2410c; }
 fieldset.choice { display: grid; gap: 8px; margin: 0 0 16px; padding: 0; border: 0; font-size: 14px; }
 fieldset.choice legend { padding: 0; margin-bottom: 8px; color: var(--soft); }
 fieldset.choice label { display: flex; gap: 8px; align-items: baseline; }

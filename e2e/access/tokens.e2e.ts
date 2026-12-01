@@ -215,7 +215,9 @@ journey("a person approves an agent, and keeps their keys and tokens in Settings
 
       // A person who isn't an admin sees no choice on the page.
       cookie = await signIn(root, login);
-      const plain = await (await fetch(authorize, { headers: { Cookie: cookie, "Sec-Fetch-Dest": "document" } })).text();
+      const plain = await (
+        await fetch(authorize.replace("state=xyz", "state=plain"), { headers: { Cookie: cookie, "Sec-Fetch-Dest": "document" } })
+      ).text();
       expect(plain).toContain("wants to act for you: reading and editing your documents.</h2>");
       expect(plain).not.toContain("Documents only");
 
@@ -258,13 +260,13 @@ journey("a person approves an agent, and keeps their keys and tokens in Settings
         until: () => stop,
       });
     const says = (text: string) => until(() => said.some((line) => line.includes(text)), 10_000, `the watch says "${text}"`);
-    /** The person opens the approval page that the command showed, and answers; the browser goes back to the command. */
+    /** The person opens the approval page that the command showed, and answers; the browser goes back to Erga. */
     const answer = async (i: number, click: (page: Page) => Promise<void>) => {
       await page.goto(await until(() => shown[i], 10_000, "the approval page's address"));
       expect(await page.textContent(".approve h2")).toContain("Erga feedback watch wants to act for you");
       await click(page);
-      await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\/callback\?/);
-      return page.textContent("p");
+      await page.waitForURL((u) => u.pathname == "/oauth/connected");
+      return page.textContent(".card p");
     };
     const send = async (text: string) => expect((await runTool(root, "send_feedback", { text })).status).toBe(200);
     const before = `Before the watch ${Date.now()}`;
@@ -272,7 +274,7 @@ journey("a person approves an agent, and keeps their keys and tokens in Settings
 
     // Approve as it is (documents only): the command is signed in, and the server refuses its read. It says why, and asks again.
     let watch = run();
-    expect(await answer(0, (p) => p.click("button[value=approve]"))).toBe("Signed in. Go back to the terminal.");
+    expect(await answer(0, (p) => p.click("button[value=approve]"))).toBe("Erga feedback watch is signed in. Close this tab.");
     await says(NO_ADMIN);
     await answer(1, async (p) => {
       await p.getByLabel(/Admin power/).check();
@@ -308,7 +310,7 @@ journey("a person approves an agent, and keeps their keys and tokens in Settings
       () => "it goes on",
       (e: Error) => e.message
     );
-    expect(await answer(2, (p) => p.click("button[value=deny]"))).toBe("Not signed in. Go back to the terminal.");
+    expect(await answer(2, (p) => p.click("button[value=deny]"))).toBe("Erga feedback watch was not signed in. Close this tab.");
     expect(await stopped).toBe("Denied on the page: not signed in.");
   });
 

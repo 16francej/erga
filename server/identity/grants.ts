@@ -31,6 +31,8 @@ export const GRANT_DAYS = 30;
 export const LABEL_MAX = 80;
 /** How long a remote device-code sign-in stays pending (10 minutes). */
 export const DEVICE_TTL_MS = 10 * 60_000;
+/** How long a completed OAuth authorization handoff is remembered to block replay (24 hours). */
+export const HANDOFF_TTL_MS = 24 * 60 * 60_000;
 /** Suggested seconds between device-code polls. */
 export const DEVICE_INTERVAL_S = 2;
 /** Unambiguous characters for short human-typed device codes (no 0/O/1/I/vowels). */
@@ -360,5 +362,41 @@ export class Grants {
       if (taken.length) return { status: "approved", code: row.code };
     }
     return { status: "invalid" };
+  }
+
+  // ---------------------------------------------------------------- single-use OAuth handoffs (oauth_handoffs)
+
+  /** Returns the prior outcome if this OAuth authorization request was already approved or denied. */
+  async handoffOutcome(challenge: string, redirectUri: string, state: string, now = Date.now()): Promise<"approved" | "denied" | null> {
+    if (!challenge || !redirectUri) return null;
+    const hash = await sha256Url(`${challenge}\n${redirectUri}\n${state}`);
+    const [row] = await this.sql.all<{ outcome: string }>(
+      "SELECT outcome FROM oauth_handoffs WHERE handoff_hash = ?1 AND expires > ?2",
+      hash,
+      now
+    );
+    return row?.outcome == "approved" || row?.outcome == "denied" ? row.outcome : null;
+  }
+
+  /** Atomically claims a single-use OAuth handoff. Returns `{ claimed: false, outcome }` if already handled. */
+  async claimHandoff(
+    challenge: string,
+    redirectUri: string,
+    state: string,
+    outcome: "approved" | "denied",
+    now = Date.now()
+  ): Promise<{ claimed: true } | { claimed: false; outcome: "approved" | "denied" }> {
+    const hash = await sha256Url(`${challenge}\n${redirectUri}\n${state}`);
+    await this.sql.run("DELETE FROM oauth_handoffs WHERE expires < ?1", now);
+    const inserted = await this.sql.all<{ outcome: string }>(
+      "INSERT INTO oauth_handoffs (handoff_hash, outcome, expires, created) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(handoff_hash) DO NOTHING RETURNING outcome",
+      hash,
+      outcome,
+      now + HANDOFF_TTL_MS,
+      now
+    );
+    if (inserted.length) return { claimed: true };
+    const prev = await this.handoffOutcome(challenge, redirectUri, state, now);
+    return { claimed: false, outcome: prev ?? outcome };
   }
 }
