@@ -285,7 +285,7 @@ export async function dropEdit(ed: EditorCore, edit: string, input: unknown): Pr
   if ("error" in r) return r.error;
   if (src(ed) != html) return "the page changed while its edit was made";
   if (r.changes.length) dispatch(ed, { changes: ed.state.changes(r.changes), userEvent: "input.drop" });
-  if (isStale(ed) || ed.unshown) requestReload(ed);
+  if (isStale(ed) || ed.unshown) requestReload(ed, "drop");
   return null;
 }
 

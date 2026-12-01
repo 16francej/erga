@@ -87,6 +87,13 @@ export class Page {
     );
   }
 
+  /** Keeps the page as it is when a requested reload is stopped (reload-loop guard). */
+  keepAsIs(): void {
+    const ed = this.core;
+    ed.rendering = false;
+    if (ed.doc) ed.text?.release(ed);
+  }
+
   stop(): void {
     const ed = this.core;
     if (ed.stopped) return;

@@ -9,6 +9,7 @@
 import { ShellRoom, type EarlySocket, type SocketEvent } from "./shell-room";
 import { watchUnsaved } from "../../libs/text/ui/unsaved";
 import { mountPageFrame } from "./page-frame";
+import { pageForNav } from "./reload-state";
 import { mountCommentBox } from "../common/comment-box";
 import { isMac, type Keys } from "../common/app-keys";
 import { describeProblem } from "./problems";
@@ -363,6 +364,25 @@ const TITLE_NOT_SAVED = {
       }
     },
     onOpen: (path) => openPage(path),
+    onNav: (path) => {
+      const next = pageForNav(editing(), pagePath, path, shell.info.path);
+      return next.changed && syncPage(next.path);
+    },
+    onReloadLoop: () =>
+      shell.alerts.raise(
+        {
+          key: "reload-loop",
+          kind: "error",
+          source: "editor",
+          life: "page",
+          title: "This page stopped reloading",
+          detail: "The editor kept asking to reload this page, so Erga kept it as it is. Reload the tab to try again.",
+          actions: [{ id: "reload", label: "Reload tab", primary: true }],
+        },
+        (action) => {
+          if (action == "reload") location.reload();
+        }
+      ),
   }));
   // The comment box, over the page, while it is in the editor: the page's comments ask for it.
   mountCommentBox(
@@ -555,22 +575,27 @@ const TITLE_NOT_SAVED = {
       });
     return true;
   }
-  function swapTo(path: string, push: boolean) {
-    if (path == pagePath) return;
+  /** Updates the editor's current page and its chrome when switching pages (in-place swap or native frame nav). */
+  function syncPage(path: string): boolean {
+    if (path == pagePath) return false;
     pagePath = path;
     shell.latestContext = null;
-    page.load(path);
     // What was said of the last page was of it alone.
     shell.alerts.left();
     shell.naming.togglePages(false);
     shell.people.presenceChanged();
+    shell.naming.tree()?.setCurrent(path);
+    if (shell.docName?.address) shell.naming.viewHref(shell.docName.address);
+    return true;
+  }
+  function swapTo(path: string, push: boolean) {
+    if (!syncPage(path)) return;
+    page.load(path);
     // The new page has the focus for its editor, unless the agent's box has it.
     if (!$("agent").contains(document.activeElement)) page.focus();
     // A new entry in the history, then the page shown (client/viewer/nav.ts: the address and the entry follow).
     if (push) window.history.pushState({ ...window.history.state, ergaPage: path }, "", addressOf(path));
     window.ergaShowPage(path);
-    shell.naming.tree()?.setCurrent(path);
-    shell.naming.viewHref(shell.docName!.address);
   }
   // Each entry in the history says which page it is (the pencil's and the viewer's say it as they're made:
   // client/viewer/edit-boot.ts, client/viewer/nav.ts). Viewing, the viewer follows Back and Forward alone.

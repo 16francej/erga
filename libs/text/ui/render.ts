@@ -73,7 +73,7 @@ export const isStale = (ed: EditorCore) => ed.staleSince != null;
 export const upToDate = (ed: EditorCore) => ed.staleSince == null && !ed.unshown && !ed.rendering;
 
 /** Asks the caller to reload the page afresh, preserving the text on the window's top line. */
-export function requestReload(ed: EditorCore): void {
+export function requestReload(ed: EditorCore, reason = "reload"): void {
   ed.staleSince = null;
   if (ed.stopped || ed.headless) return;
   ed.rendering = true;
@@ -88,7 +88,7 @@ export function requestReload(ed: EditorCore): void {
   } catch {
     view = null;
   }
-  ed.config.onReload?.(view);
+  ed.config.onReload?.(view, reason);
 }
 
 /**
@@ -102,7 +102,7 @@ export function render(ed: EditorCore, onBind?: () => void, onReady?: () => void
   const s = src(ed);
   ed.rendering = true;
   if (ed.doc || sourceDigest(s) != ed.config.source) {
-    requestReload(ed);
+    requestReload(ed, ed.doc ? "render" : "source-mismatch");
     return;
   }
   const a = analyze(ed, s);

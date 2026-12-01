@@ -5,6 +5,7 @@
 //   idle | stopped --edit or standby--> starting --loaded--> joining --joined--> standby or editing (the last word)
 //   standby --edit--> editing --standby--> standby (in the room all the while: nothing to wait for)
 //   editing --reload--> reloading --flushed--> (the page loads again)
+//   reloading --reload-stopped--> editing (the viewer refused another reload: keep the page as it is)
 //   joining --failed--> joining (it waits for the room again, and says so)
 //   any --view--> stopped (the editor stops, leaves the room, and lets go of the keys it held)
 
@@ -30,15 +31,18 @@ export type FrameEvent =
   | { type: "failed"; run: number }
   /** The editor asks for the page made afresh from the text. */
   | { type: "reload" }
+  /** The viewer refused another reload (reload-loop guard): keep the page as it is. */
+  | { type: "reload-stopped" }
   /** The room has this editor's edits (or the wait for them ended). */
   | { type: "flushed"; run: number };
 
 /**
  * What frame.ts does on a step: start (wait for the page's load), join (the room), retry (wait for the room again),
  * edit (the editor on the page), rest (the editor off the page, still in the room), flush (wait for the room to have
- * the edits), reload (the page loads again), stop (off the page and out of the room).
+ * the edits), reload (the page loads again), keep (keep the page as it is after a refused reload), stop (off the page
+ * and out of the room).
  */
-export type Effect = "start" | "join" | "retry" | "edit" | "rest" | "flush" | "reload" | "stop";
+export type Effect = "start" | "join" | "retry" | "edit" | "rest" | "flush" | "reload" | "keep" | "stop";
 
 export function step(s: State, e: FrameEvent): { state: State; effects: Effect[] } {
   const none = { state: s, effects: [] };
@@ -56,6 +60,8 @@ export function step(s: State, e: FrameEvent): { state: State; effects: Effect[]
     }
     case "reload":
       return s.phase == "editing" ? { state: { ...s, phase: "reloading" }, effects: ["flush"] } : none;
+    case "reload-stopped":
+      return s.phase == "reloading" ? { state: { ...s, phase: "editing" }, effects: ["keep"] } : none;
   }
   // The end of a wait: only in its own run, and in the state that waits for it.
   if (e.run != s.run) return none;

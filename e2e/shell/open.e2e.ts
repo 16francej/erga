@@ -7,6 +7,7 @@ import type { Frame, Page } from "playwright-core";
 import { editor, F, openEditor, type Editor } from "../helpers/editor";
 import { ROOT } from "../helpers/env";
 import { expect, journey, servers, test, until } from "../helpers/fixtures";
+import { holdLoads } from "../helpers/hold";
 import { newToken } from "../helpers/new-token";
 import { clickInPage, pointerOnPage } from "../helpers/press";
 import { idOf, runTool, textOf } from "../helpers/tools";
@@ -537,6 +538,60 @@ journey("a document of several pages: the pencil, Back, and an agent's open_page
     expect(back.ok).toBe(true);
     expect(textOf(back.result).startsWith("Opened about.html")).toBe(true);
     await soon(async () => `${await where(page)} ${await editorUp(page)}`).toBe(`${path()}/about?edit true`);
+  });
+
+  // Was a bug (Pete's on iPhone, 402 px): following a link to a subpage while the first page's editor was still
+  // syncing (before data-erga-editing attached) navigated the frame natively, updating meta[erga-page] while leaving
+  // shell.pagePath on index.html and trapping the subpage in an infinite erga-reload loop.
+  test("following a link to a subpage at phone width before the editor finishes attaching switches in place and loads the frame once", async () => {
+    const prev = page.viewportSize()!;
+    await page.setViewportSize({ width: 402, height: 714 });
+    let holdSync = true;
+    let releaseSync = () => {};
+    const heldSync = new Promise<void>((r) => (releaseSync = r));
+    const heldStart = await holdLoads(page, /\/api\/start\b/);
+    await page.routeWebSocket(/\/api\/room\?key=/, async (ws) => {
+      if (holdSync) await heldSync;
+      ws.connectToServer();
+    });
+    const aboutLoads: string[] = [];
+    const contactLoads: string[] = [];
+    const onReq = (r: { url(): string; resourceType(): string }) => {
+      if (r.resourceType() != "document") return;
+      if (/\/about\.html(\?|$)/.test(r.url())) aboutLoads.push(r.url());
+      if (/\/contact\.html(\?|$)/.test(r.url())) contactLoads.push(r.url());
+    };
+    page.on("request", onReq);
+    try {
+      await page.goto(`${address}?edit`);
+      await until(() => page.evaluate(() => document.body.classList.contains("erga-editor-ready")), 10_000, "shell ready");
+      const aboutLink = page.frameLocator("#frame").getByRole("link", { name: "About" });
+      await aboutLink.waitFor({ state: "visible", timeout: 10_000 });
+      expect(
+        await docFrame(page)!.evaluate(() => document.documentElement.hasAttribute("data-erga-editing")),
+        "the first page has not attached yet while room sync is held"
+      ).toBe(false);
+      await aboutLink.click();
+      holdSync = false;
+      releaseSync();
+      heldStart.release();
+      await soon(async () => `${await where(page)} ${await editorUp(page)} ${await editing(page)} ${await h1Of(page)}`, 10_000).toBe(
+        `${path()}/about?edit true about.html About us`
+      );
+      expect(aboutLoads.length, "the subpage frame loads once, with no reload loop").toBe(1);
+      // Native frame navigation (as from a page script or a click before erga-mode) also syncs pagePath and loads once.
+      await docFrame(page)!.evaluate(() => location.assign("contact.html"));
+      await soon(async () => `${await where(page)} ${await editorUp(page)} ${await editing(page)}`, 10_000).toBe(
+        `${path()}/contact?edit true contact.html`
+      );
+      expect(contactLoads.length, "native frame navigation loads the target page once").toBe(1);
+    } finally {
+      holdSync = false;
+      releaseSync();
+      heldStart.release();
+      page.off("request", onReq);
+      await page.setViewportSize(prev);
+    }
   });
 });
 

@@ -151,6 +151,7 @@ window.addEventListener("message", (e: MessageEvent) => {
   if (e.data?.type == "erga-mode") setMode(e.data as EditMode);
   else if (e.data?.type == "erga-zoomed") setZoom(e.data as Zoomed);
   else if (e.data?.type == "erga-leave") leave();
+  else if (e.data?.type == "erga-reload-stop") send({ type: "reload-stopped" });
   // The key that follows a link, held with the focus in the viewer (input.ts hears the page's own keys).
   else if (e.data?.type == "erga-mod")
     document.documentElement.toggleAttribute("data-erga-mod", e.data.on === true && editing()?.mode == "edit");
@@ -217,6 +218,7 @@ function send(e: FrameEvent) {
     else if (effect == "rest") rest();
     else if (effect == "flush") flush(run);
     else if (effect == "reload") reloadNow();
+    else if (effect == "keep") keep();
     else stop();
   // (The note that the room didn't answer is for someone who waits for the editor.)
   if (editing()?.mode != "edit") {
@@ -852,11 +854,14 @@ function leave() {
  */
 /** Where the reader was in the text, for the page that loads in its place. */
 let reloadView: { pos: number; top: number } | null = null;
+/** Why the editor asked for the reload (logged if the reload-loop guard stops it). */
+let reloadReason = "";
 /** What this page handed over as it loads again, until it goes. */
 let leaving: Carry | null = null;
-function reload(view: { pos: number; top: number } | null) {
+function reload(view: { pos: number; top: number } | null, reason = "") {
   if (state.phase != "editing") return;
   reloadView = view;
+  reloadReason = reason;
   send({ type: "reload" });
 }
 
@@ -887,7 +892,16 @@ function reloadNow() {
     );
   // The viewer loads the page again, with its view kept (client/inline/viewer-frames.ts): this page shows until the
   // new one has the same view.
-  window.parent.postMessage({ type: "erga-reload" }, SHELL);
+  window.parent.postMessage({ type: "erga-reload", ...(reloadReason ? { reason: reloadReason } : {}) }, SHELL);
+}
+
+/** The viewer stopped a reload loop (page-frame.ts): discard carried state, show the page, and keep it as it is. */
+function keep() {
+  carried(editing()?.path);
+  leaving = null;
+  window.__ergaReader?.placed?.();
+  page?.keepAsIs();
+  console.error(`page editor: stopped reloading ${editing()?.path ?? ""} (${reloadReason || "repeated reload"})`);
 }
 
 /**

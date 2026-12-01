@@ -81,7 +81,7 @@ export interface PageEditorConfig {
    * loads again. `view`: the text on the window's top line (its source position in the text now, and how far down the
    * window its line is), for the page that comes to show it there again (restoreView).
    */
-  onReload?: (view: { pos: number; top: number } | null) => void;
+  onReload?: (view: { pos: number; top: number } | null, reason?: string) => void;
 }
 
 /**

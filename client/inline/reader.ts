@@ -279,6 +279,13 @@ export default function reader(C: ReaderConfig): void {
     toolsLoading = true;
     addScript(tools);
   }
+  // Which of the document's pages this is ("" for its own page), told before erga-hello so the viewer and the editor
+  // agree on the page that loaded before the editor sends erga-mode to it.
+  let page = location.pathname.indexOf(C.prefix) == 0 ? location.pathname.slice(C.prefix.length) : "";
+  try {
+    page = decodeURIComponent(page);
+  } catch {}
+  if (!page || /\.html$/i.test(page)) tell({ type: "erga-nav", path: page || "" });
   // Up. `deep`: this frame has entries of its own in the tab's history (a link to another of the document's pages was
   // followed in it), which a new frame in its place would lose: the viewer loads the page again in this one then.
   let entries = history.length;
@@ -288,12 +295,6 @@ export default function reader(C: ReaderConfig): void {
     /* as many as the tab has */
   }
   tell({ type: "erga-hello", deep: entries > 1 });
-  // Which of the document's pages this is ("" for its own page).
-  let page = location.pathname.indexOf(C.prefix) == 0 ? location.pathname.slice(C.prefix.length) : "";
-  try {
-    page = decodeURIComponent(page);
-  } catch {}
-  if (!page || /\.html$/i.test(page)) tell({ type: "erga-nav", path: page || "" });
   // The page's head (shared/page-head.ts): its title and icon, for the viewer's tab, once it's parsed and each time it
   // changes (an edit, or the page's script).
   let headSaid = "";
@@ -642,8 +643,11 @@ export default function reader(C: ReaderConfig): void {
     const mod = followMod(e);
     const t = (a.getAttribute("target") || "").toLowerCase(),
       here = !t || t == "_self" || t == "_top" || t == "_parent";
-    // Editing: client/common/link-target.ts (editClick) says what each click does.
-    if (editing()) {
+    const mode = window.__ergaReader?.mode as { mode?: string; comment?: boolean } | undefined;
+    // Editing: client/common/link-target.ts (editClick) says what each click does. Also while the editor is still
+    // starting on this page (erga-mode arrived, before data-erga-editing attaches): route through erga-open so the
+    // switch happens in place instead of creating a native frame navigation.
+    if (editing() || (mode?.mode == "edit" && !mode.comment)) {
       const does = editClick(to, {
         mod,
         shift: e.shiftKey,

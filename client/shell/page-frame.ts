@@ -6,9 +6,15 @@
 // raises its alerts (client/common/alerts.ts), and hears their buttons; it
 // hands over the files a person dropped on the page (erga-upload), and hears each one's state (erga-uploads).
 // Everything that comes from the page is checked: the page itself could have sent it.
+//
+// Trap: a frame can navigate to another page of the document on its own (e.g. a link clicked before the editor
+// attached, a page script, or frame Back/Forward). `erga-nav` arrives before `erga-hello` and must sync `pagePath`
+// before `erga-hello` calls `say()`; otherwise `erga-mode` names the previous page and the frame loops on sourceDigest
+// mismatch against `meta[name="erga-page"]`.
 
 import type { EditMode } from "../../libs/text/ui/mode";
 import type { Word } from "./editor-state";
+import { initial as initialReload, step as stepReload, validNavPath } from "./reload-state";
 import { followMod, type Keys } from "../common/app-keys";
 import type { Pressed } from "../../shared/feedback-context";
 import type { RawProblem } from "./problems";
@@ -58,6 +64,10 @@ export interface PageFrameConfig {
   onPressed: (key: Pressed) => void;
   /** A link on the page to another of the document's pages was followed (its path in the document). */
   onOpen: (path: string) => void;
+  /** The frame itself navigated to another of the document's pages (erga-nav): true if the editor's current page changed. */
+  onNav: (path: string) => boolean;
+  /** The frame kept asking to reload in a loop and was stopped (reload-state.ts). */
+  onReloadLoop: (reason: string) => void;
   /** A problem the page reported (`base`: the page's folder on its origin, for the names of its files). */
   onProblem: (problem: RawProblem, base: string) => void;
   /** The editor in the page says how far its edits are: on the server, on their way, or not saved (libs/text/ui/unsaved.ts). */
@@ -92,6 +102,8 @@ export function mountPageFrame(c: PageFrameConfig) {
   let corners: [number, number] = [0, 0];
   /** This browser is signed out: each page that comes is told (its editor's socket tries no more: libs/text/ui/frame.ts). */
   let out = false;
+  /** Guard against an editor frame asking for erga-reload in a loop (reload-state.ts). */
+  let reloads = initialReload;
 
   const post = (m: unknown) => {
     // A frame whose page hasn't come yet (its first, empty document is this origin's): the page says hello when it comes.
@@ -172,17 +184,36 @@ export function mountPageFrame(c: PageFrameConfig) {
         );
     }
     if (m.type == "erga-steps") c.onSteps(m.on === true);
-    // Out of the editor, the page that came says which it is (after its hello; the viewer has heard it): its editor
-    // joins the room again, ahead.
-    if (m.type == "erga-nav" && c.told().mode == "standby") say();
+    // The page that came says which of the document's pages it is (before its hello; nav.ts has already updated
+    // meta[name="erga-page"]). Sync the editor's current page while editing; out of the editor, rejoin standby if here.
+    if (m.type == "erga-nav") {
+      const path = validNavPath(m.path);
+      if (path != null) {
+        if (c.onNav(path)) reloads = stepReload(reloads, { type: "reset" }).state;
+        if (c.told().mode == "standby") say();
+      }
+      return;
+    }
     // (Also from an editor that stops, out of the editor: its edits no longer count for the mark.)
     if (m.type == "erga-save" && (m.at == "saved" || m.at == "saving" || m.at == "error")) c.onSave(m.at as At);
     if (!active()) return;
     switch (m.type) {
-      // The page's editor asks for the page made again from its files (libs/text/ui/frame.ts, reloadNow): with its view kept.
-      case "erga-reload":
-        window.ergaFrames.reload("?erga-edit");
+      // The page's editor asks for the page made again from its files (libs/text/ui/frame.ts, reloadNow): with its view kept,
+      // bounded by reload-state.ts so no mismatch can reload the frame forever.
+      case "erga-reload": {
+        const reason = typeof m.reason == "string" ? m.reason.slice(0, 120) : "";
+        const next = stepReload(reloads, { type: "reload", now: Date.now() });
+        reloads = next.state;
+        for (const effect of next.effects)
+          if (effect == "reload") window.ergaFrames.reload("?erga-edit");
+          else if (effect == "stop") {
+            const tries = reloads.phase == "stopped" ? reloads.tries : 0;
+            console.error(`page editor: stopped reload loop on ${c.edit("").path} after ${tries} reloads${reason ? ` (${reason})` : ""}`);
+            c.onReloadLoop(reason);
+            post({ type: "erga-reload-stop" });
+          } else post({ type: "erga-reload-stop" });
         return;
+      }
       case "erga-key": {
         const k = keysOf(m.keys);
         if (k) c.onKey(k);
@@ -284,6 +315,7 @@ export function mountPageFrame(c: PageFrameConfig) {
      * editor starts afresh there.
      */
     load(path: string) {
+      reloads = stepReload(reloads, { type: "reset" }).state;
       c.frame().contentWindow?.location.replace(c.files + path.split("/").map(encodeURIComponent).join("/"));
     },
     focus() {

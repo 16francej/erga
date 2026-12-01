@@ -147,3 +147,19 @@ test("a reload asked for outside the editor does nothing", () => {
   expect(run({ type: "reload" })).toEqual({ phase: "idle", run: 0, effects: [] });
   expect(run({ type: "told", mode: mode() }, { type: "reload" }).effects).toEqual(["start"]);
 });
+
+test("a reload refused by the viewer (reload-loop guard) returns to editing and keeps the page as it is", () => {
+  const r = run(
+    { type: "told", mode: mode() },
+    { type: "loaded", run: 1 },
+    { type: "joined", run: 1 },
+    { type: "reload" },
+    { type: "flushed", run: 1 },
+    { type: "reload-stopped" }
+  );
+  expect(r).toEqual({ phase: "editing", run: 1, effects: ["start", "join", "edit", "flush", "reload", "keep"] });
+  // Outside reloading, reload-stopped does nothing.
+  expect(
+    run({ type: "told", mode: mode() }, { type: "loaded", run: 1 }, { type: "joined", run: 1 }, { type: "reload-stopped" }).effects
+  ).toEqual(["start", "join", "edit"]);
+});
