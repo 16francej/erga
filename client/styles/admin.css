@@ -386,7 +386,7 @@ ol.people-rows .facts .soft, ol.people-rows .facts time { color: var(--soft); }
   ol.people-rows .facts { grid-column: 2; justify-content: flex-start; }
 }
 
-/* The Deploy page: its segmented Auto-deploy control, and its view (assets/ops/ops-view.css) under it. */
+/* The Deploy page: its segmented Auto-deploy control, and its view (client/styles/deploy-view.css) under it. */
 .seg { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--rule); border-radius: 10px; background: var(--bg); }
 .seg button { border: 0; background: transparent; padding: 6px 12px; border-radius: 8px; font: 500 13px var(--font-text); color: var(--soft); cursor: pointer; white-space: nowrap; }
 .seg button:hover:enabled { color: var(--fg-strong); }

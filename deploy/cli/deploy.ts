@@ -56,7 +56,6 @@ import { testRun, type Suite, treeOf } from "./test-run";
 import { gateRefusal } from "./gate";
 import { heldSecrets, putSpec, specDiff, specOf, specOn, sqlOf, startInstanceJob } from "./instance";
 import { askUnpublish, detach, removalOf, withoutDomains } from "./remove-domain";
-import type { From } from "./jobs";
 import { parseDeployed } from "../../server/directory/index.ts";
 import { ROOT, sh } from "../root";
 
@@ -168,8 +167,6 @@ export interface DeployOptions {
   noTests?: boolean;
   /** The command as typed, for the lock and the job record. */
   command?: string;
-  /** Where the command was typed, for the job record (default: a terminal). */
-  from?: From;
   /** The Cloudflare API (the mock's, under ERGA_DEPLOY_MOCK). */
   net?: Fetch;
   token?: string;
@@ -266,7 +263,7 @@ export async function deployInstance(o: DeployOptions): Promise<string> {
     `bun erga deploy ${o.commit ? `${o.commit} ` : ""}${o.host}${domains.map((d) => ` --domain ${d}`).join("")}${removed.map((d) => ` --remove-domain ${d}`).join("")}`;
   const reach = { cf };
   const sql = await sqlOf(entry, reach);
-  const job = await startInstanceJob(sql, { kind: "deploy", command, source: o.from ?? "terminal", host: o.host, print: o.print });
+  const job = await startInstanceJob(sql, { kind: "deploy", command, source: "terminal", host: o.host, print: o.print });
   const log = job.log;
   const clone = o.clone ?? ROOT;
   try {
@@ -466,8 +463,6 @@ export interface RollbackOptions {
   print?: (line: string) => void;
   /** How the wait for the health row sleeps (a test's: at once). */
   sleep?: (ms: number) => Promise<void>;
-  /** Where the command was typed, for the job's row (default: a terminal). */
-  from?: From;
 }
 
 /**
@@ -485,7 +480,7 @@ export async function rollbackInstance(o: RollbackOptions): Promise<string> {
   const job = await startInstanceJob(sql, {
     kind: "rollback",
     command: `bun erga rollback ${o.host}`,
-    source: o.from ?? "terminal",
+    source: "terminal",
     host: o.host,
     print: o.print,
   });

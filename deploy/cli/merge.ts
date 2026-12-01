@@ -8,12 +8,11 @@
 //
 // The gate is the one run of the suite for a change (bun run test), on this machine, under the tests' lock: it must
 // have passed on the tree of the last commit, which is the tree that the push puts on main. No push runs the suite, and
-// GitHub runs no test. A tree with a record (.erga/tests/, test-run.ts: `bun erga test <branch>`, or the ops page's run
-// for the branch's row) runs no test here; a tree with none (main moved since, or many branches) runs them now. A
-// branch that conflicts stays out. When the tests fail on several branches, they go one by
-// one, each with its own gate, and a branch that fails stays out. No flag skips the gate. It holds the lock
-// .erga/jobs/main.lock, and writes its job record (jobs.ts, startJob) under "main", so the ops page shows its
-// output as it comes.
+// GitHub runs no test. A tree with a record (.erga/tests/, test-run.ts: `bun erga test <branch>`) runs no test here; a
+// tree with none (main moved since, or many branches) runs them now. A branch that conflicts stays out. When the tests
+// fail on several branches, they go one by one, each with its own gate, and a branch that fails stays out. No flag
+// skips the gate. It holds the lock .erga/jobs/main.lock, and writes its job record (jobs.ts, startJob) under "main",
+// which `bun erga clean` (folders.ts) reads to find squashed branches.
 
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,7 +21,7 @@ import { isAncestor, pushTo, remoteHead } from "./deploy";
 import { type Answer, type DeployRecord, listOf, type Merge, mergeRefusal, type ReleaseRun, squashMessage, stayText, tookOf } from "./flow";
 import { testRun, type Suite } from "./test-run";
 import { gateRefusal } from "./gate";
-import { type From, startJob, takeLock } from "./jobs";
+import { startJob, takeLock } from "./jobs";
 import { commitsIn, fetchOrigin } from "./observe";
 import { ROOT, sh } from "../root";
 
@@ -39,7 +38,6 @@ export interface Merged {
 export async function mergeBranches(o: {
   dir: string;
   merges: Merge[];
-  from?: From;
   print?: (line: string) => void;
   clone?: string;
   suite?: Suite;
@@ -48,7 +46,7 @@ export async function mergeBranches(o: {
   const command = `bun erga merge ${names}`;
   const clone = o.clone ?? ROOT;
   const free = takeLock(o.dir, "main", command);
-  const job = startJob(o.dir, { command, host: "main", from: o.from, print: o.print });
+  const job = startJob(o.dir, { command, host: "main", print: o.print });
   const log = job.log;
   const git = (...args: string[]) => sh(["git", ...args], { cwd: clone });
   let dir = "";

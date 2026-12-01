@@ -1,7 +1,7 @@
 // The lock and the record of a job of this machine (a merge, a run of the tests), in .erga/jobs/ of the
 // main clone. The lock, <name>.lock, lets one job at a time work on main, or on the tests. The record,
-// <when>-<name>-<pid>.jsonl, is what the ops page reads of the job (ops-view.ts, jobOf). A deploy's or a rollback's
-// lock and log are not here: they are on the instance itself (deploy/deployer/instance.ts).
+// <when>-<name>-<pid>.jsonl, keeps each merge's "Merged" lines so `bun erga clean` (folders.ts) knows which squashed
+// branches landed on main. A deploy's or a rollback's lock and log are on the instance itself (deploy/deployer/instance.ts).
 
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeSync } from "node:fs";
 import { join } from "node:path";
@@ -62,26 +62,13 @@ export interface Job {
   end: (result: "ok" | "failed", error?: string) => void;
 }
 
-/**
- * Where a job's command came from: a terminal, the ops page's buttons, or its auto-deploy (ops-page.ts runs the CLI
- * with ERGA_JOB_FROM=page or auto-deploy).
- */
-export type From = "terminal" | "page" | "auto-deploy";
-
-/** This process's environment without ERGA_JOB_FROM: for the tests a merge or a deploy runs, which are no job of the page. */
-export const testEnv = () => {
-  const env = { ...process.env };
-  delete env.ERGA_JOB_FROM;
-  return env;
-};
-
 /** A job's record, .erga/jobs/<when>-<host>-<pid>.jsonl: its start, its output as it comes, and its result, one JSON per line. */
-export function startJob(dir: string, o: { command: string; host: string; from?: From; print?: (line: string) => void }): Job {
+export function startJob(dir: string, o: { command: string; host: string; print?: (line: string) => void }): Job {
   mkdirSync(jobsDir(dir), { recursive: true });
   const started = new Date().toISOString();
   const path = join(jobsDir(dir), `${started.replace(/[:.]/g, "-")}-${o.host.replace(/[^\w.-]/g, "_")}-${process.pid}.jsonl`);
   const add = (x: Record<string, unknown>) => appendFileSync(path, `${JSON.stringify(x)}\n`, { mode: 0o600 });
-  add({ command: o.command, host: o.host, from: o.from ?? "terminal", pid: process.pid, pidStart: ownStart(), started });
+  add({ command: o.command, host: o.host, from: "terminal", pid: process.pid, pidStart: ownStart(), started });
   const print = o.print ?? console.log;
   return {
     path,

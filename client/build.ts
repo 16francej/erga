@@ -25,7 +25,7 @@
 //     chunk-<h>.js       code two of them share, or that one of them imports only when it needs it (the source
 //                        view's CodeMirror and languages, the agent's screenshots)
 //     style-<h>.css, editor-<h>.html, inter-<h>.css, fonts/inter-...-<h>.woff2
-//     admin-<h>.css      the admin pages' one stylesheet (client/styles/admin.css, with assets/ops/ops-view.css)
+//     admin-<h>.css      the admin pages' one stylesheet (client/styles/admin.css, with client/styles/deploy-view.css)
 //     shared/<sha-256>/<name>   a shared part that isn't text (a typeface, an engine), by its content's sha-256
 //   erga/              the shared parts that are text (templates/shared/), as written, and index.json, the list of
 //                      them all: the Worker answers /erga/<path> with them (server/pages/shared.ts, build-shared.ts)
@@ -255,9 +255,10 @@ async function build(): Promise<void> {
   const style = enc(["client/style.css", "client/styles/agent.css"].map((f) => readFileSync(join(ROOT, f), "utf8")).join("\n"));
   files["style.css"] = put(`style-${hashOf(style)}.css`, style);
   // The admin pages' one stylesheet (client/styles/admin.css): the same file on every admin page. With it, the look of
-  // the Deploy page's view (assets/ops/ops-view.css, which the ops page of a machine loads too): each of its rules is
-  // under .ops-view, so it changes no other page.
-  const admin = enc(["client/styles/admin.css", "assets/ops/ops-view.css"].map((f) => readFileSync(join(ROOT, f), "utf8")).join("\n"));
+  // the Deploy page's view (client/styles/deploy-view.css): each of its rules is under .ops-view, so it changes no other page.
+  const admin = enc(
+    ["client/styles/admin.css", "client/styles/deploy-view.css"].map((f) => readFileSync(join(ROOT, f), "utf8")).join("\n")
+  );
   files["admin.css"] = put(`admin-${hashOf(admin)}.css`, admin);
 
   // The editor's page, naming the files of this build: the typeface's rules and its own styles in it (no stylesheet to

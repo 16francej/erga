@@ -14,10 +14,10 @@ import { type CloudflareEntry, type Entry, entryOf, readConfig, withEntry, write
 import { commitOf, deployInstance, entryTarget, rollbackInstance, trackedHead } from "../deploy/cli/deploy";
 import { entryFrom, specOn, sqlOf, startInstanceJob, trackOn } from "../deploy/cli/instance";
 import { removalPlan } from "../deploy/cli/remove-domain";
-import { findInstance, instanceReader, jobsReader } from "../deploy/cli/running";
+import { findInstance, instanceReader } from "../deploy/cli/running";
 import { d1 } from "../deploy/deployer/cloudflare";
 import { Cloudflare } from "../deploy/deployer/cloudflare-api";
-import { LEASE_MS } from "../deploy/deployer/instance";
+import { holds, LEASE_MS, readJobs, readLog } from "../deploy/deployer/instance";
 import { packRelease } from "../deploy/pipeline/build";
 import { targetFacts } from "../deploy/pipeline/pipeline";
 import { mockCloudflare } from "../dev/mock-cloudflare";
@@ -61,10 +61,30 @@ const fresh = (...entries: Entry[]) => {
   return dir;
 };
 type Mock = ReturnType<typeof mockCloudflare>;
-/** An instance's jobs, as its own database has them in the mock Cloudflare: the newest first. */
-const jobsOn = async (mock: Mock, entry: Entry) => (await jobsReader({ net: mock.fetch })(entry)).jobs;
 /** The instance's database in the mock Cloudflare, for its record of its deploys. */
 const sqlOn = (mock: Mock, entry: Entry) => sqlOf(entry, { cf: new Cloudflare("mock-machine-token", mock.fetch) });
+/** An instance's jobs, as its own database has them in the mock Cloudflare: the newest first. */
+const jobsOn = async (mock: Mock, entry: Entry) => {
+  const sql = await sqlOn(mock, entry);
+  const now = Date.now();
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      const jobs = yield* readJobs(sql);
+      return yield* Effect.forEach(jobs, (j) =>
+        Effect.map(readLog(sql, j.id, 0), (bytes) => ({
+          kind: j.kind,
+          command: j.command,
+          host: entry.host,
+          from: j.source,
+          commit: j.sha,
+          phase: holds(j, now) ? "running" : j.state.at == "running" ? "stopped" : j.state.at == "done" ? "ok" : "failed",
+          ...(j.state.at == "failed" ? { error: j.state.why } : {}),
+          out: new TextDecoder().decode(bytes).split("\n").slice(0, -1),
+        }))
+      );
+    }).pipe(Effect.catchTag("NoTable", () => Effect.succeed([])))
+  );
+};
 /** The calls that change what an instance runs: no read, and no statement on its database. */
 const changes = (mock: Mock) => mock.state.calls.filter((c) => !c.startsWith("GET ") && !/\/d1\/database\/[^/]+\/query$/.test(c));
 
@@ -86,10 +106,6 @@ describe("bun erga deploy", () => {
     const secrets = { ...mock.state.secrets["erga-next"] };
     fresh(fleet, next);
     const lines: string[] = [];
-    // The ops page's variable, as a merge started from the page had it: the job record still says "terminal",
-    // because only the CLI's command line reads it (deploy/cli/main.ts).
-    const page = process.env.ERGA_JOB_FROM;
-    process.env.ERGA_JOB_FROM = "page";
     // As Cloudflare did on staging on 2026-11-19: just after an upload, the Worker's settings list no secret that the
     // Worker kept. The deploy reads the secrets' names before it changes the Worker.
     let uploaded = false;
@@ -102,12 +118,7 @@ describe("bun erga deploy", () => {
       body.result.bindings = body.result.bindings.filter((b) => b.type != "secret_text");
       return Response.json(body);
     };
-    try {
-      expect(await deployInstance({ dir, host: "next.example.com", commit: "HEAD", net, print: (l) => lines.push(l) })).toBe(HEAD);
-    } finally {
-      if (page == undefined) delete process.env.ERGA_JOB_FROM;
-      else process.env.ERGA_JOB_FROM = page;
-    }
+    expect(await deployInstance({ dir, host: "next.example.com", commit: "HEAD", net, print: (l) => lines.push(l) })).toBe(HEAD);
 
     const b = bindingsOf(mock.state, "erga-next");
     expect(b.ERGA_VERSION.text).toBe(HEAD.slice(0, 12));
@@ -227,47 +238,6 @@ describe("bun erga deploy", () => {
       ["deploy", "ok"],
       ["deploy", "ok"],
     ]);
-  }, 60_000);
-
-  test("the ops page's reader of an instance's jobs: one statement for a read, and a log only as far as it is new", async () => {
-    fresh(fleet, next);
-    const mock = mockCloudflare({ fleet: true });
-    await bootstrap(mock);
-    const sql = await sqlOn(mock, next);
-    const job = await startInstanceJob(sql, {
-      kind: "deploy",
-      command: "bun erga deploy next.example.com",
-      source: "terminal",
-      host: "next.example.com",
-      print: () => {},
-    });
-    job.log("one");
-    const read = jobsReader({ net: mock.fetch });
-    const calls = () => mock.state.calls.length;
-    // While it runs, the page shows it as running.
-    expect((await read(next)).jobs.map((j) => j.phase)).toEqual(["running"]);
-    await job.end();
-    let before = calls();
-    expect((await read(next)).jobs.map((j) => [j.phase, j.out])).toEqual([["ok", ["one"]]]);
-    // Nothing new in the log: the read is the list of the jobs, and the row that says who deploys the instance.
-    const query = expect.stringMatching(/^POST .*\/d1\/database\/[^/]+\/query$/);
-    expect(mock.state.calls.slice(before)).toEqual([query, query]);
-    // More in the log: the list, and the part of the log that is new.
-    await Effect.runPromise(sql("UPDATE deploy_jobs SET log = log || ?", ["two\nthree\n"]));
-    before = calls();
-    expect((await read(next)).jobs[0].out).toEqual(["one", "two", "three"]);
-    expect(calls() - before).toBe(3);
-    // Who deploys the instance: a deployer in its own account, when its row says that one looked in the last minutes
-    // with auto-deploy on. An old look, or the switch off, is no deployer.
-    expect((await read(next)).cloud).toBe(false);
-    await Effect.runPromise(sql("INSERT INTO deploy_control (id, auto, looked) VALUES (1, 1, ?)", [Date.now() - 60_000]));
-    expect(await read(next)).toMatchObject({ cloud: true, autoMode: "commits" });
-    await Effect.runPromise(sql("UPDATE deploy_control SET looked = ?", [Date.now() - 10 * 60_000]));
-    expect(await read(next)).toMatchObject({ cloud: false, autoMode: "commits" });
-    await Effect.runPromise(sql("UPDATE deploy_control SET looked = ?, auto = 0", [Date.now()]));
-    expect(await read(next)).toMatchObject({ cloud: false, autoMode: "off" });
-    // An instance whose database has no table for its jobs has none.
-    expect(await read(fleet)).toEqual({ jobs: [], cloud: false });
   }, 60_000);
 
   test("the tests' gate: a commit with no record runs the tests, and a failure stops before the build; --no-tests is in the record", async () => {

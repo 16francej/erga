@@ -12,7 +12,7 @@
 
 import * as Effect from "effect/Effect";
 import { DeployError, type Fetch } from "./cloudflare-api";
-import type { Spec } from "./spec";
+import { DEPLOYER_AGENT, githubUrl, type RepoBranch } from "./source";
 import { parseCommitsFeed, parseRefs, type ReleaseTag } from "./tags";
 
 /** GitHub gave no answer now: not a refusal of the release. A DeployError still, so whatever shows a failure shows this one too. */
@@ -20,14 +20,12 @@ export class TryLater extends DeployError {}
 
 // ------------------------------------------------------------------ the branch's head and commits
 
-type Branch = Pick<Spec, "repo" | "branch">;
-
 /** One page of github.com, as text. No answer, a limit or a fault of GitHub's own is TryLater; another answer but 200 is an error. */
-const page = (fetch: Fetch, branch: Branch, path: string, what: string): Effect.Effect<string, DeployError> =>
+const page = (fetch: Fetch, branch: RepoBranch, url: string, what: string): Effect.Effect<string, DeployError> =>
   Effect.gen(function* () {
     const later = (why: string) => new TryLater({ message: `GitHub did not give ${what} of ${branch.branch} on ${branch.repo}: ${why}.` });
     const r = yield* Effect.tryPromise({
-      try: () => fetch(`https://${branch.repo}${path}`, { headers: { "User-Agent": "erga-deployer" } }),
+      try: () => fetch(url, { headers: { "User-Agent": DEPLOYER_AGENT } }),
       catch: (e) => later(e instanceof Error ? e.message : String(e)),
     });
     if (r.status == 429 || r.status >= 500) return yield* later(`it answered ${r.status}`);
@@ -42,9 +40,9 @@ const page = (fetch: Fetch, branch: Branch, path: string, what: string): Effect.
 /**
  * The head of the spec's branch and all semver release tags (vX.Y.Z, newest first), in one read of git's refs list.
  */
-export const refsAtGitHub = (fetch: Fetch, branch: Branch): Effect.Effect<{ head: string; tags: ReleaseTag[] }, DeployError> =>
+export const refsAtGitHub = (fetch: Fetch, branch: RepoBranch): Effect.Effect<{ head: string; tags: ReleaseTag[] }, DeployError> =>
   Effect.gen(function* () {
-    const refs = yield* page(fetch, branch, ".git/info/refs?service=git-upload-pack", "the head");
+    const refs = yield* page(fetch, branch, githubUrl(branch, "refs"), "the head");
     const parsed = parseRefs(refs, branch.branch);
     if (!parsed.head)
       return yield* new DeployError({ message: `${branch.repo} has no branch ${branch.branch}, as GitHub lists its refs.` });
@@ -55,7 +53,7 @@ export const refsAtGitHub = (fetch: Fetch, branch: Branch): Effect.Effect<{ head
  * The head of the spec's branch: the commit's full name. From git's list of the repository's refs, one line for each
  * ref: its length, the commit, a space and the ref's name (the first ref's line has more after a NUL).
  */
-export const headAtGitHub = (fetch: Fetch, branch: Branch): Effect.Effect<string, DeployError> =>
+export const headAtGitHub = (fetch: Fetch, branch: RepoBranch): Effect.Effect<string, DeployError> =>
   Effect.map(refsAtGitHub(fetch, branch), (r) => r.head);
 
 /** A commit of the branch, as GitHub's feed says it: its full name, the first line of its message, and its time (ms). */
@@ -69,9 +67,9 @@ export interface BranchCommit {
  * The branch's last commits, newest first (GitHub's feed has 20 at most). The titles are a stranger's text: whatever
  * shows them escapes them. An entry that this code can't read is an error: it never guesses a commit.
  */
-export const commitsAtGitHub = (fetch: Fetch, branch: Branch): Effect.Effect<BranchCommit[], DeployError> =>
+export const commitsAtGitHub = (fetch: Fetch, branch: RepoBranch): Effect.Effect<BranchCommit[], DeployError> =>
   Effect.gen(function* () {
-    const feed = yield* page(fetch, branch, `/commits/${branch.branch}.atom`, "the commits");
+    const feed = yield* page(fetch, branch, githubUrl(branch, "commits"), "the commits");
     const commits = parseCommitsFeed(feed);
     if (!commits)
       return yield* new DeployError({

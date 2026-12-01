@@ -3,15 +3,14 @@
 // the manual: on 2026-11-21, --help ran a command that moved a branch, because that command read no flag at all.
 
 /**
- * For each command ("": the ops page): its flags, its options (each takes one value), the options that can repeat
+ * For each command ("": prints help): its flags, its options (each takes one value), the options that can repeat
  * (`many`), and how many plain arguments it takes at most (`words`; none: 0). `setup` reads its own, by the same rule
  * (deploy/own/cli.ts, readOptions).
  */
 export const TAKES: Record<string, { flags?: string[]; options?: string[]; many?: string[]; words?: number }> = {
-  "": { flags: ["--auto-deploy", "--no-open"], options: ["--port"] },
+  "": {},
   skill: {},
   start: { words: 1 },
-  proof: { options: ["--look", "--no-picture"], many: ["--look"], words: 1 },
   clean: { flags: ["--yes"] },
   push: {},
   status: { flags: ["--json"] },

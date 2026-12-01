@@ -1,9 +1,8 @@
-// /admin/deploy, the Deploy page: this server's own deploys, for this server only. It draws the view that the ops page of a
-// machine draws for an instance (shared/ops-view.ts; `bun erga`): the last commits of the branch that the server
-// tracks, with Deploy on a row and Roll back on the live one, each job's log, and the history. The facts are the
-// instance's own (server/directory/deploys.ts): its job log, and what its deployer in the cloud wrote at its last
-// look. The server deploys nothing: Deploy, Roll back and the Auto-deploy switch are the operation deploy
-// (server/operations/deploys.ts), an ask that the deployer starts within a minute.
+// /admin/deploy, the Deploy page: this server's own deploys, for this server only (rendered with deploy-view.ts):
+// the last commits of the branch that the server tracks, with Deploy on a row and Roll back on the live one, each
+// job's log, and the history. The facts are the instance's own (server/directory/deploys.ts): its job log, and what
+// its deployer in the cloud wrote at its last look. The server deploys nothing: Deploy, Roll back and the Auto-deploy
+// switch are the operation deploy (server/operations/deploys.ts), an ask that the deployer starts within a minute.
 //
 // The deployer holds a token for this server's Worker and its own, which a person gives it: on a new server's setup page, and
 // here after that (tokenSection, POST /admin/deploy/token: server/admin/routes.ts). The server hands the token to the
@@ -22,7 +21,7 @@
 
 import { autoText, blocked, AWAY, type Deployer, deployerOf, deploys, NO_TOKEN, status, tokenText } from "../../shared/deployer.ts";
 import { esc } from "../../shared/html.ts";
-import { type InstanceView, instanceHtml } from "../../shared/ops-view.ts";
+import { type InstanceView, instanceHtml } from "./deploy-view.ts";
 import { timeAgo } from "../../shared/time.ts";
 import type { AutoDeployMode, DeployState } from "../directory/index.ts";
 import { TOKEN_FIELD, tokenSteps } from "../identity/index.ts";
@@ -140,7 +139,7 @@ export async function deployLive(
     };
   const tab = url.searchParams.get("tab") ?? "";
   const id = url.searchParams.get("job") ?? "";
-  // Logs shows one job: the one named, else the one that runs, else the last one (shared/ops-view.ts, logs). Only its log is read.
+  // Logs shows one job: the one named, else the one that runs, else the last one (deploy-view.ts, logs). Only its log is read.
   const shown =
     tab == "logs" ? (state.jobs.find((j) => String(j.id) == id) ?? state.jobs.find((j) => j.phase == "running") ?? state.jobs[0]) : null;
   const log = shown ? await jobs.log(who, shown.id) : null;

@@ -1,7 +1,6 @@
-/* The look of one instance's deploys (shared/ops-view.ts): its tabs, its job line, and its Deploys, Logs and History.
-   Two pages load it: the ops page of a machine (`bun erga`, with deploy/cli/ops-page.css around it) and the instance's
-   own page in the app. Every rule is under .ops-view, the element around the view, so that it changes nothing else of
-   a page. It reads the app's tokens (client/style.css; the machine's page has the same names), and adds its own. */
+/* The look of /admin/deploy's view (server/admin/deploy-view.ts): its tabs, its job line, and its Deploys, Logs and
+   History. Every rule is under .ops-view, the element around the view, so that it changes nothing else of the admin
+   pages. It reads the app's tokens (client/style.css), and adds its own. */
 
 .ops-view { --sel: var(--code-bg); --off: #c26a00; --live: #22b35e; --row: 32px; }
 @media (prefers-color-scheme: dark) {

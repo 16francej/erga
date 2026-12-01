@@ -1,10 +1,9 @@
 // The gate before main and each instance: the tests (bun run test: the one suite, about a minute) must pass on the tree
 // that a merge would make, before the merge. It is the suite's one run for a change: no push runs it (push.ts), and
 // GitHub runs no test (.github/workflows/release.yml). Pure: test-run.ts runs the suite and keeps each run's record,
-// .erga/tests/<tree>.json, under the git tree it tested, so the same code never runs twice (a branch's row, its merge
-// and the deploy of its commit share one run). A test's state is one value, and "waiting" is the queue: a tree with no
-// record. The ops page's server works the queue (stepQueue), one run at a time; `bun erga merge` and `bun erga deploy`
-// run a tree that has no record themselves. No retry hides a failure.
+// .erga/tests/<tree>.json, under the git tree it tested, so the same code never runs twice (a branch's status, its merge
+// and the deploy of its commit share one run). `bun erga test`, `bun erga merge` and `bun erga deploy` run a tree that
+// has no record themselves. No retry hides a failure.
 
 import { plural } from "../../shared/time";
 
@@ -72,28 +71,4 @@ export function gateRefusal(r: TestRun | null, what: string): string | null {
   if (r.state == "running") return `The tests run on ${what} now. Wait for them to end.`;
   const head = r.failed.length ? `${plural(r.failed.length, "test")} failed on ${what}.` : `The tests failed on ${what}.`;
   return [head, ...r.failed.map((t) => `  ${t}`), ...(r.note ? [r.note] : []), `The log: ${r.log}`].join("\n");
-}
-
-/** A tree that the queue wants tested: a branch's merge. `at`: the branch's last commit's time (the oldest goes first). */
-export interface Wanted {
-  branch: string;
-  tree: string;
-  at: number;
-}
-
-/** The ops page's own run: none, or the tree whose run it started and whose end it waits for. */
-export type Queue = { at: "idle" } | { at: "running"; tree: string };
-
-export type QueueEvent =
-  /** What git and the records say now. */
-  | { type: "look"; wanted: Wanted[]; runs: TestRun[] }
-  /** The run that this page started ended: its record says the rest. */
-  | { type: "end" };
-
-/** The new state, and the run to start: the oldest wanted tree with no record, when no run is on (this page's, or a merge's). */
-export function stepQueue(q: Queue, e: QueueEvent): { queue: Queue; start: Wanted | null } {
-  if (e.type == "end") return { queue: { at: "idle" }, start: null };
-  if (q.at == "running" || e.runs.some((r) => r.state == "running")) return { queue: q, start: null };
-  const next = [...e.wanted].sort((a, b) => a.at - b.at).find((w) => !e.runs.some((r) => r.tree == w.tree));
-  return next ? { queue: { at: "running", tree: next.tree }, start: next } : { queue: q, start: null };
 }

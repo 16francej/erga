@@ -281,7 +281,7 @@ async function run(
     id,
     unit: u.id,
     command: o.command,
-    from: process.env.ERGA_JOB_FROM == "page" ? "page" : "terminal",
+    from: "terminal",
     pid: process.pid,
     pidStart: ownStart(),
     commit: sh(["git", "rev-parse", "HEAD"]).out,

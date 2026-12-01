@@ -3,12 +3,11 @@
 // the folders and the local branches whose project is merged into main, by the merge records (.erga/jobs/), and
 // removes them after a yes. cleanPlan decides, with no IO.
 
-import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, sep } from "node:path";
 import { PROTECTED } from "./flow";
 import { scratchRoot, sh } from "../root";
-import { proofDir } from "./proof";
 
 /** Where a project's folder is: worktrees/<branch> in the main clone (git ignores /worktrees/). */
 export const folderOf = (clone: string, branch: string) => join(clone, "worktrees", branch);
@@ -217,7 +216,6 @@ export function cleanFolders(o: {
       continue;
     }
     const b = r.branch ? git("branch", "-D", r.branch) : null;
-    if (r.branch) rmSync(proofDir(o.dir, r.branch), { recursive: true, force: true });
     if (b && !b.ok) o.log(`FAIL  The branch ${r.branch} stays: ${b.err}`);
     else n++;
   }

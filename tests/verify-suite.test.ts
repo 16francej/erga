@@ -1,21 +1,13 @@
 // The verify suite (`bun erga verify`, dev/verify/): what it may touch (safe.ts), this machine's settings (config.ts),
-// each prerequisite's check from fake facts (prereqs.ts, decide), each setting's state and a run's result (suite.ts),
-// and its part of the ops page (deploy/cli/verify-view.ts), with the page's server and a fake `bun erga`: nothing
-// deploys, and no account is asked.
+// each prerequisite's check from fake facts (prereqs.ts, decide), and each setting's state and a run's result (suite.ts).
+// Nothing deploys, and no account is asked.
 
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { execFileSync } from "node:child_process";
-import { type VerifyFacts, verifyHtml, verifySide } from "../deploy/cli/verify-view";
 import { dedicatedEnv, localOf } from "../dev/verify/config";
 import { decide, type Facts, framesKeepCookies, type Id, type Zone } from "../dev/verify/prereqs";
 import type { Row } from "../dev/verify/run";
 import { awsStrangers, cloudflareStrangers, type Held, hostProblem, mine, zoneProblem } from "../dev/verify/safe";
 import { headline, matrix, neededBy, type RunRecord, readiness, resultOf, type State, tally, unitOfName, units } from "../dev/verify/suite";
-
-const NOW = Date.parse("2026-11-05T12:00:00Z");
 
 test("a run deletes only resources with the suite's name", () => {
   for (const name of ["erga-verify", "erga-verify-3", "erga-verify-gate-2", "erga-verify-3-files", "erga-verify-celld-5"])
@@ -485,175 +477,13 @@ const state = (f: Partial<Facts> = {}, more: Partial<State> = {}): State => ({
   unread: [],
   ...more,
 });
-const view = (v: Partial<VerifyFacts> = {}, unit = "") =>
-  verifyHtml({ state: state(), runs: [], kept: {}, busy: "", error: "", ...v }, unit, NOW);
-/** The words of one row of the page. */
-const rowOf = (html: string, attr: string) =>
-  (
-    new RegExp(`<div class="[^"]*" data-${attr}>(.*?)(?=<div class="[uv]-row|</div><h3|</div><p|</div><div class="confirm)`).exec(
-      html
-    )?.[1] ?? ""
-  ).replace(/<[^>]+>/g, " ");
 
-test("the page says at a glance how much is set up and what passed", () => {
+test("headline summarizes setup, readiness, pass counts, and leftover resources", () => {
   expect(headline(null, {}, {})).toBe("The prerequisites are not checked yet.");
-  // Thirteen prerequisites that a setting or a browser needs; two are optional (Safari's version, the preview).
   expect(headline(state(), { "3": "passed" }, {})).toBe("Setup: 13 of 13 done. Settings: 8 of 8 ready, 1 passed.");
   const s = state(
     { wrangler: "", safari: { version: "18.6", automation: "off", preview: false } },
     { left: [{ kind: "Worker", name: "erga-verify-3", unit: "3" }] }
   );
   expect(headline(s, {}, {})).toBe("Setup: 11 of 13 done. Settings: 4 of 8 ready, 0 passed. 1 left in the accounts.");
-  const html = view({ state: s });
-  expect(html).toContain("Setup: 11 of 13 done.");
-  // A prerequisite that is not done says what to do; an address is a link.
-  expect(rowOf(html, 'prereq="wrangler"')).toMatch(/Do:\s+Make the token again/);
-  expect(rowOf(html, 'prereq="wrangler"')).toContain("to do");
-  expect(rowOf(html, 'prereq="config"')).toContain("done");
-  expect(rowOf(html, 'prereq="safari-preview"')).toContain("optional");
-  expect(html).toContain('<a href="https://developer.apple.com/safari/technology-preview/" target="_blank" rel="noreferrer">');
-  // The sidebar's entry: how much is set up, and what is left.
-  expect(verifySide({ state: s, runs: [], kept: {}, busy: "", error: "" }, true).replace(/<[^>]+>/g, " ")).toMatch(
-    /Verify suite\s+11 of 13 set up\s+1 left/
-  );
-  expect(verifySide({ state: null, runs: [], kept: {}, busy: "", error: "" }, false)).toContain("not checked");
-  expect(view({ state: null })).toContain("The prerequisites are not checked yet.");
-});
-
-test("each setting shows its state, its last run by browser, and a Run button that is off when it can't run", () => {
-  const runs = [{ ...record({ rows }), result: "failed" as const }];
-  const html = view({ state: state({ wrangler: "" }), runs }, "3");
-  const row = (id: string) => rowOf(html, `unit="${id}"`);
-  const btn = (id: string) =>
-    new RegExp(`<span class="tip"( title="[^"]*")?><button class="btn" type="button" data-verify="run" data-unit="${id}"[^>]*>`).exec(
-      html
-    )?.[0] ?? "";
-  expect(row("3")).toContain("Blocked by: wrangler takes the suite&#39;s token");
-  expect(btn("3")).toContain("disabled");
-  // celld needs only AWS and the browsers: it is ready, and its question says the cost.
-  expect(row("celld")).toContain("Ready");
-  expect(btn("celld")).not.toContain("disabled");
-  expect(btn("celld")).toContain("Expected cost: under $0.50");
-  expect(row("6")).toContain("Ready");
-  expect(btn("6")).toContain("Expected cost: under $0.50");
-  // The last run of setting 3: failed, when, how long, and each browser's count.
-  expect(row("3")).toMatch(/failed 1 hour ago · 9 min 25 s\s+requests 1\/1\s+chromium 1\/1\s+webkit 0\/1/);
-  expect(row("1")).toContain("no run yet");
-  // Its detail: each check in each browser, a failed check with its note, and the links to the log and the record.
-  expect(html).toContain('<td class="bad" title="the nonce did not come back">FAIL</td>');
-  expect(html).toContain("<b>webkit:</b> the nonce did not come back");
-  expect(html).toContain('<td class="skip" title="">not run</td>');
-  expect(html).toContain('href="/verify/log/2026-11-05T11-00-00-000Z-3"');
-  expect(html).toContain('href="/verify/run/2026-11-05T11-00-00-000Z-3"');
-  expect(html).toContain("deploy 5 min 0 s · check 3 min 20 s · remove 1 min 5 s");
-  // While a run is on: its step, and no second run.
-  const on = view({
-    runs: [
-      {
-        ...record({ ended: undefined, steps: [{ step: "deploy", started: "2026-11-05T11:58:00.000Z" }], rows: [] }),
-        result: "running" as const,
-      },
-    ],
-  });
-  expect(on).toContain("setting 3 runs: deploy, 2 min 0 s");
-  expect(rowOf(on, 'unit="3"')).toContain("Running…");
-  expect(/data-verify="run" data-unit="2"[^>]*>/.exec(on)?.[0]).toContain("disabled");
-});
-
-test("what a run left shows with a Remove button for its setting, and blocks the setting's next run", () => {
-  const left = [
-    { kind: "Worker", name: "erga-verify-3", unit: "3" },
-    { kind: "D1 database", name: "erga-verify-3", unit: "3" },
-    { kind: "Worker", name: "erga-verify-safari-1", unit: null },
-  ];
-  const html = view({ state: state({}, { left, unread: ["AWS: no sign-in: its stacks were not listed."] }) });
-  expect(html.match(/data-verify="remove"/g)?.length).toBe(1);
-  expect(html).toContain('data-verify="remove" data-unit="3"');
-  expect(html).toContain("not the suite's");
-  expect(html).toContain("its stacks were not listed");
-  expect(rowOf(html, 'unit="3"')).toContain("Not removed yet: erga-verify-3");
-  expect(/data-verify="run" data-unit="3"[^>]*>/.exec(html)?.[0]).toContain("disabled");
-  expect(view()).toContain("Nothing of the suite is in the accounts.");
-});
-
-test("the page's server shows the suite at #verify, and its buttons run bun erga verify, one at a time", async () => {
-  const { serveOpsPage } = await import("../deploy/cli/ops-page");
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "erga-ops-verify-")));
-  execFileSync("git", ["init", "--quiet"], { cwd: dir });
-  mkdirSync(join(dir, ".erga/verify/runs"), { recursive: true });
-  writeFileSync(join(dir, ".erga/config.json"), JSON.stringify({ instances: [] }));
-  // (The token may not edit Access: setting 4 can't run.)
-  writeFileSync(join(dir, ".erga/verify/state.json"), JSON.stringify(state({ access: false })));
-  writeFileSync(join(dir, ".erga/verify/runs", `${record().id}.json`), JSON.stringify(record()));
-  writeFileSync(join(dir, ".erga/verify/runs", `${record().id}.log`), "the run's output\n");
-  const ran: string[][] = [];
-  let end = (_: { code: number; out: string }) => {};
-  const page = serveOpsPage({
-    dir: join(dir, ".erga"),
-    cwd: dir,
-    port: 0,
-    fetch: async () => null,
-    run: (args) => {
-      ran.push(args);
-      return { pid: 999_999, done: new Promise((done) => (end = done)) };
-    },
-  });
-  const at = `http://127.0.0.1:${page.server.port}`;
-  const post = (body: object, origin = at) =>
-    fetch(`${at}/api/verify`, {
-      method: "POST",
-      headers: { Origin: origin, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-  const html = async (hash = "verify") => (await fetch(`${at}/view?hash=${hash}`)).text();
-  try {
-    expect(await html()).toContain("Setup: 12 of 13 done. Settings: 7 of 8 ready, 1 passed.");
-    expect(await html("verify/3")).toContain("passed");
-    // The sidebar has the suite's entry on every page.
-    expect(await html("")).toContain('href="#verify"');
-    expect(await (await fetch(`${at}/verify/log/${record().id}`)).text()).toBe("the run's output\n");
-    expect((await (await fetch(`${at}/verify/run/${record().id}`)).json()).unit).toBe("3");
-    expect((await fetch(`${at}/verify/log/nothing`)).status).toBe(404);
-    expect((await fetch(`${at}/verify/log/..%2F..%2Fconfig`)).status).toBe(404);
-    // Another site starts nothing; a setting that a prerequisite blocks, or that no list has, does not run.
-    expect((await post({ action: "run", unit: "3" }, "https://evil.example")).status).toBe(403);
-    expect((await post({ action: "run", unit: "4" })).status).toBe(409);
-    expect((await post({ action: "run", unit: "7; rm" })).status).toBe(400);
-    expect((await post({ action: "deploy", unit: "3" })).status).toBe(400);
-    expect(ran).toEqual([]);
-    expect((await post({ action: "run", unit: "3" })).status).toBe(202);
-    expect(ran).toEqual([["verify", "3", "--yes"]]);
-    expect(await html()).toContain("<code>bun erga verify 3</code><span>runs · from this page</span>");
-    // While it runs: no second command.
-    const busy = await post({ action: "check" });
-    expect(busy.status).toBe(409);
-    expect((await busy.json()).error).toContain("Another command runs: bun erga verify 3");
-    // It stopped with no record: the page says the command's own words.
-    end({ code: 1, out: "FAIL  No setting is ready." });
-    for (let i = 0; i < 100 && !(await html()).includes("No setting is ready."); i++) await Bun.sleep(20);
-    expect(await html()).toContain("bun erga verify 3 stopped: FAIL  No setting is ready.");
-    expect((await post({ action: "remove", unit: "celld" })).status).toBe(202);
-    expect(ran.at(-1)).toEqual(["verify", "remove", "celld"]);
-    end({ code: 0, out: "" });
-    for (let i = 0; i < 100 && (await html()).includes("runs · from this page"); i++) await Bun.sleep(20);
-    expect((await post({ action: "check" })).status).toBe(202);
-    expect(ran.at(-1)).toEqual(["verify", "check"]);
-    end({ code: 0, out: "" });
-    for (let i = 0; i < 100 && (await html()).includes("runs · from this page"); i++) await Bun.sleep(20);
-    // A kept setting (bun erga verify 2 --keep): the page says so, Update runs its update, and it takes no new run.
-    expect((await post({ action: "update", unit: "2" })).status).toBe(409);
-    writeFileSync(
-      join(dir, ".erga/verify/kept.json"),
-      JSON.stringify({ "2": { since: "2026-11-05T10:00:00.000Z", hosts: ["s2.example"] } })
-    );
-    for (let i = 0; i < 400 && !(await html()).includes("Setting 2: kept since"); i++) await Bun.sleep(20);
-    expect(await html()).toContain("<code>s2.example</code>");
-    expect((await post({ action: "run", unit: "2" })).status).toBe(409);
-    expect((await post({ action: "update", unit: "2" })).status).toBe(202);
-    expect(ran.at(-1)).toEqual(["verify", "update", "2"]);
-    expect(await html()).toContain("<code>bun erga verify update 2</code><span>runs · from this page</span>");
-  } finally {
-    page.stop();
-    rmSync(dir, { recursive: true, force: true });
-  }
 });

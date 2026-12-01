@@ -9,7 +9,6 @@
 //
 // Deploy on a commit's row and Roll back on the live row ask a question first; then they are the operation deploy
 // (POST /api/tools/deploy), as the Auto-deploy switch is. The deployer in the cloud starts an ask at its next look.
-// (The ops page of a machine has the same view, with its own script: deploy/cli/ops-page.js.)
 //
 // A commit with no release says where its release is at GitHub (shared/release-run.ts): the script asks GitHub for
 // the commit's jobs, from the browser, and draws the row's cell with the answer after each draw of the server's.

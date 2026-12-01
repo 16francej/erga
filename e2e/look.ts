@@ -22,8 +22,6 @@ bun run look --path /documents [--out <file.png>] [tap:<selector> | type:<text> 
                                                             a page of the server by its path, signed in
                                                             (/admin/deploy: a made-up instance, whose deployer holds
                                                             no token until a step pastes one)
-bun run look --ops <host>[/<tab>] [--out <file.png>] [hover:<selector> | tap:<selector>]...
-                                                            the ops page (bun erga) of an instance, with made-up facts
 
 Opens a copy of the document in the editor, clicks at the end of its first text block, runs the steps,
 then saves a screenshot and prints the page as a person sees it: "|" is the caret, "[" "]" a selection.
@@ -135,156 +133,11 @@ const keep = flag("--keep"),
   real = flag("--real"),
   view = flag("--view");
 const pathArg = option("--path");
-const opsArg = option("--ops");
 const viewport = { width: Number(option("--width")) || 1100, height: Number(option("--height")) || 800 };
 const unknown = args.find((a) => a.startsWith("--"));
 if (unknown) {
   console.error(`unknown option ${unknown}\n\n${HELP}`);
   process.exit(2);
-}
-
-// The ops page of this checkout (deploy/cli/ops-page.ts), on a small clone of its own with three made-up instances:
-// example.net (each release) and staging.example.net (each commit) track main, notes.example.org tracks notes. No instance is asked, and nothing
-// deploys. The page is whole in this file: a proof runs this file in the folder of "before" too (deploy/cli/proof.ts).
-if (opsArg != undefined) {
-  const top = mkdtempSync(join(tmpdir(), "erga-look-ops-"));
-  const git = (...a: string[]) => spawnSync("git", a, { cwd: top, encoding: "utf8" }).stdout.trim();
-  const erga = join(top, ".erga");
-  let code = 0;
-  let stop = () => {};
-  const browser = await chromium.launch();
-  try {
-    git("init", "--quiet", "-b", "work");
-    const subjects = [
-      "The list shows each document's owner",
-      "A page keeps its place after a reload",
-      "Sign-in says why it refused",
-      "Search finds a document by its title",
-    ];
-    const more = ["A comment shows its author's picture", "The editor keeps the caret after an undo", "Export makes a PDF of a page"];
-    const now = Date.now();
-    const commit = (subject: string, ago: number) => {
-      const date = `${Math.round((now - ago * 60_000) / 1000)} +0000`;
-      writeFileSync(join(top, `${subject.length}-${ago}.txt`), subject);
-      git("add", "-A");
-      spawnSync("git", ["-c", "user.name=Sam Reed", "-c", "user.email=sam@example.com", "commit", "--quiet", "-m", subject], {
-        cwd: top,
-        env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
-      });
-      return git("rev-parse", "HEAD");
-    };
-    const shas = [...subjects.map((x, i) => commit(x, 3000 - i * 300)), ...more.map((x, i) => commit(x, 200 - i * 80))];
-    const main = shas[6],
-      release = shas[3],
-      notes = shas[2];
-    git("update-ref", "refs/remotes/origin/main", main);
-    git("update-ref", "refs/remotes/origin/notes", notes);
-    const feature = commit("A table sorts by a click on its head", 12);
-    git("update-ref", "refs/remotes/origin/sort-tables", feature);
-    const entry = (host: string, branch: string, upstream?: object) => ({
-      host,
-      repo: "example.net/team/erga",
-      branch,
-      ...(upstream ? { upstream } : {}),
-      account: "a",
-      worker: "w",
-      database: "d",
-      app: { kind: "workers.dev" },
-      pages: { kind: "shared" },
-      vars: {},
-    });
-    mkdirSync(join(erga, "jobs"), { recursive: true });
-    writeFileSync(
-      join(erga, "config.json"),
-      JSON.stringify({
-        instances: [
-          entry("example.net", "main"),
-          entry("staging.example.net", "main"),
-          entry("notes.example.org", "notes", { repo: "example.net/team/erga", branch: "main" }),
-        ],
-      })
-    );
-    const runs: Record<string, string> = { "example.net": release, "staging.example.net": shas[5], "notes.example.org": shas[1] };
-    /** A job of an instance's own record: a deploy of `sha` (a rollback with no commit), which ended well, or with `error`. */
-    const jobs: import("../deploy/cli/ops-view").JobRecord[] = [];
-    const job = (host: string, sha: string | null, ago: number, from: string, error?: string) =>
-      jobs.unshift({
-        kind: sha ? "deploy" : "rollback",
-        host,
-        commit: sha,
-        branch: null,
-        phase: error ? "failed" : "ok",
-        id: String(jobs.length + 1),
-        command: sha ? `bun erga deploy ${sha.slice(0, 12)} ${host}` : `bun erga rollback ${host}`,
-        from,
-        started: new Date(now - ago * 60_000).toISOString(),
-        ended: new Date(now - ago * 60_000 + 64_000).toISOString(),
-        ...(error ? { error } : {}),
-        out: [error ? `FAIL  ${error}` : `PASS  ${host} runs ${sha ? sha.slice(0, 12) : "the version from before"}.`],
-      });
-    // Each head has a job, so auto-deploy starts nothing and the buttons are on. example.net runs the last release.
-    // staging.example.net's deploy of main's head failed; notes.example.org took its head, and then a rollback.
-    job("example.net", release, 290, "auto-deploy");
-    job("staging.example.net", shas[5], 110, "auto-deploy");
-    job("staging.example.net", main, 38, "auto-deploy", `1 test failed on ${main.slice(0, 12)}.`);
-    job("notes.example.org", shas[1], 2300, "terminal");
-    job("notes.example.org", notes, 250, "auto-deploy");
-    job("notes.example.org", null, 240, "terminal");
-    const { serveOpsPage } = (await import(join(ROOT, "deploy/cli/ops-page.ts"))) as typeof import("../deploy/cli/ops-page");
-    const served = serveOpsPage({
-      dir: erga,
-      cwd: top,
-      port: 0,
-      autoDeploy: true,
-      ask: async (e) => ({ version: runs[e.host].slice(0, 12), healthy: true }),
-      jobs: async (e) => ({
-        jobs: jobs.filter((j) => j.host == e.host),
-        cloud: false,
-        autoMode: e.host == "staging.example.net" ? "commits" : "releases",
-      }),
-      fetch: async () => null,
-      heads: async (_cwd, _repo, branches) => ({
-        heads: Object.fromEntries(branches.map((b) => [b, b == "notes" ? notes : main])),
-        tags: [
-          { tag: "v0.4.0", sha: release },
-          { tag: "v0.3.0", sha: shas[1] },
-        ],
-        error: null,
-      }),
-      // No deploy and no rollback: a job that a step starts never ends, and does nothing.
-      run: () => ({ pid: 1, done: new Promise(() => {}) }),
-    });
-    stop = () => served.stop();
-    const page = await browser.newPage({ viewport });
-    await page.goto(`http://127.0.0.1:${served.server.port}/#${opsArg}`);
-    await page
-      .locator(".main .row")
-      .first()
-      .or(page.locator(".main .logs, .main .history, .main .note"))
-      .first()
-      .waitFor({ timeout: 15_000 });
-    await page
-      .locator(".dep.live")
-      .first()
-      .waitFor({ timeout: 15_000 })
-      .catch(() => {});
-    // The steps: the mouse over an element, or a click on it.
-    for (const step of args) {
-      const [, what, selector] = /^(hover|tap):(.+)$/.exec(step) ?? [];
-      if (!what) throw new Error(`the ops page has no step ${step}: hover:<selector> or tap:<selector>`);
-      await (what == "hover" ? page.hover(selector) : page.click(selector));
-    }
-    await page.screenshot({ path: out, fullPage: true });
-    console.log(`screenshot: ${out}`);
-  } catch (e) {
-    console.error((e as Error).message);
-    code = 1;
-  } finally {
-    await browser.close();
-    stop();
-    rmSync(top, { recursive: true, force: true });
-  }
-  process.exit(code);
 }
 
 // The document: a fixture's folder, or a file or folder of yours. A copy opens, so the steps never change the original.

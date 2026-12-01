@@ -1,0 +1,37 @@
+// Shared GitHub and GHCR registry protocol helpers (no Effect, no Node): Cloudflare's deployer (worker.ts) and the
+// Effect-based AWS/CLI readers (github.ts, registry.ts) share one source of truth for URLs, manifests and bundle hashes.
+
+import type { Spec } from "./spec";
+import { toHex } from "./worker-form";
+
+const GHCR = "https://ghcr.io";
+export const RELEASE_TYPE = "application/vnd.erga.release.v1+json";
+export const MAX_BYTES = 100_000_000;
+export const MANIFEST_ACCEPT = "application/vnd.oci.image.manifest.v1+json";
+export const DEPLOYER_AGENT = "erga-deployer";
+
+export type RepoBranch = Pick<Spec, "repo" | "branch">;
+export type ReleaseState = "released" | "none" | "refused";
+export interface ReleaseLayer {
+  mediaType: string;
+  digest: string;
+  size: number;
+}
+
+export const packageOf = (s: RepoBranch) => `${s.repo.slice(11).toLowerCase()}${s.branch == "verify" ? "-verify" : ""}`;
+export const releaseAddress = (s: RepoBranch, sha: string) => `ghcr.io/${packageOf(s)}:${sha}`;
+export const githubUrl = (s: RepoBranch, what: "refs" | "commits") =>
+  `https://${s.repo}${what == "refs" ? ".git/info/refs?service=git-upload-pack" : `/commits/${s.branch}.atom`}`;
+export const ghcrUrl = (name: string, what: "token" | "manifest" | "blob", ref = "") =>
+  what == "token"
+    ? `${GHCR}/token?service=ghcr.io&scope=repository:${name}:pull`
+    : `${GHCR}/v2/${name}/${what == "manifest" ? "manifests" : "blobs"}/${ref}`;
+
+export function releaseLayer(manifest: unknown): ReleaseLayer | null {
+  const [l, ...more] = ((manifest as { layers?: ReleaseLayer[] } | null)?.layers ?? []) as ReleaseLayer[];
+  return l && !more.length && l.mediaType == RELEASE_TYPE && /^sha256:[0-9a-f]{64}$/.test(l.digest) && l.size > 0 && l.size <= MAX_BYTES
+    ? l
+    : null;
+}
+
+export const sha256Hex = async (bytes: Uint8Array) => toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as BufferSource)));

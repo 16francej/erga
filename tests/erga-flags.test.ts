@@ -30,7 +30,17 @@ test("--help asks for the manual, and a flag that the command does not take is n
     unknown: [],
   });
   expect(asked("deploy", ["staging.example.com", "--no-test", "--yes"])).toEqual({ help: false, unknown: ["--no-test", "--yes"] });
-  expect(asked("", ["--auto-deploy", "--port", "4900", "--open"])).toEqual({ help: false, unknown: ["--open"] });
+  expect(asked("", ["--auto-deploy", "--port", "4900", "--open"])).toEqual({ help: false, unknown: ["--auto-deploy", "--port", "--open"] });
+});
+
+test("bare bun erga prints help and exits 0 without starting a server or opening a browser", () => {
+  const r = Bun.spawnSync(["bun", MAIN], { cwd: ROOT, stdout: "pipe", stderr: "pipe" });
+  expect(r.exitCode).toBe(0);
+  const out = r.stdout.toString();
+  expect(out).toContain("bun erga                            prints this help");
+  expect(out).toContain("bun erga status");
+  expect(out).not.toContain("ops page");
+  expect(out).not.toContain("bun erga proof");
 });
 
 test("an option's value is never a flag, whatever it starts with, and is no plain argument", () => {
@@ -40,12 +50,6 @@ test("an option's value is never a flag, whatever it starts with, and is no plai
     problems: [],
     words: ["a-branch"],
   });
-  expect(flagsOf("proof", ["A sentence.", "--look", "/ada/page --width 390", "--look", "/ada/other"])).toEqual({
-    help: false,
-    unknown: [],
-    problems: [],
-    words: ["A sentence."],
-  });
   expect(flagsOf("deploy", ["abc123", "staging.example.com", "--domain", "a.example.com", "--domain", "b.example.com"]).words).toEqual([
     "abc123",
     "staging.example.com",
@@ -54,7 +58,7 @@ test("an option's value is never a flag, whatever it starts with, and is no plai
 
 test("each command of bun erga is in the table, but setup, which reads its own options by the same rule", () => {
   const commands = [...readFileSync(MAIN, "utf8").matchAll(/^    case "([a-z-]*)":/gm)].map((m) => m[1]).filter((c) => !c.startsWith("-"));
-  expect(commands.length).toBeGreaterThan(15);
+  expect(commands.length).toBeGreaterThan(14);
   expect(commands.filter((c) => !(c in TAKES))).toEqual(["setup"]);
   // And the table names no command that is not there.
   expect(Object.keys(TAKES).filter((c) => !commands.includes(c))).toEqual([]);
@@ -90,7 +94,7 @@ test("no command ignores an argument: a flag it does not take, an option with no
     }
   }
   // Each option that can repeat is one whose every value the command applies.
-  expect(Object.values(TAKES).flatMap((t) => t.many ?? [])).toEqual(["--look", "-m", "--domain", "--remove-domain"]);
+  expect(Object.values(TAKES).flatMap((t) => t.many ?? [])).toEqual(["-m", "--domain", "--remove-domain"]);
   // merge: a branch has one text.
   expect(mergeProblem(["a", "-m", "one", "b", "-m", "two"])).toBeNull();
   expect(mergeProblem(["-m", "one", "a", "b", "-m", "two"])).toBeNull();
@@ -191,13 +195,15 @@ test("the command line: --help after a command prints the manual, and an argumen
   expect(manual.out).toStartWith("Erga's command line: `bun erga <command>`.");
   expect(manual.out).not.toContain("Instances (");
   expect(run("status", "--jsno")).toEqual(stopped("bun erga status takes no --jsno. Nothing ran."));
-  expect(run("--auto-deploy", "--nope")).toEqual(stopped("bun erga takes no --nope. Nothing ran."));
+  expect(run("--auto-deploy").code).toBe(2);
+  expect(run("--auto-deploy").out).toStartWith("No command --auto-deploy.\n");
   expect(run("status", "erga.example.com")).toEqual(
     stopped("bun erga status: it takes no plain argument, so not erga.example.com. Nothing ran.")
   );
   expect(run("skill", "--json")).toEqual(stopped("bun erga skill takes no --json. Nothing ran."));
   expect(run("track", "erga.example.com", "--branch")).toEqual(stopped("bun erga track: --branch needs a value. Nothing ran."));
-  expect(run("--port", "http")).toEqual(stopped("bun erga: --port http is no port: a number from 1 to 65535. Nothing ran."));
+  expect(run("--port", "http").code).toBe(2);
+  expect(run("--port", "http").out).toStartWith("No command --port.\n");
   expect(run("register", "erga.example.com", "--region", "us-east-1")).toEqual(
     stopped("bun erga register: --profile and --region go with --host aws only: leave them out. Nothing ran.")
   );

@@ -4,11 +4,9 @@
 // upload that the entry's Worker runs. Where something in front answers for the address (a sign-in), the reader takes
 // the health row that the server writes into its database each minute. On AWS: the parameter that each deploy and
 // rollback writes, and the machine's own check of its server on the loopback (the AWS CLI: Systems Manager).
-// `bun erga status`, the ops page and auto-deploy read through one reader (instanceReader);
+// `bun erga status` and `bun erga merge` read through one reader (instanceReader);
 // `bun erga register` finds an instance that has no entry yet from its platform (findInstance). The authority is the
-// platform's login, which a deploy needs already: no sign-in to the instance, and no token. The ops page reads each
-// instance's jobs the same way (jobsReader): its deploys and rollbacks, from the instance's own record of them
-// (deploy/deployer/instance.ts).
+// platform's login, which a deploy needs already: no sign-in to the instance, and no token.
 
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -16,13 +14,11 @@ import type { Aws, Where } from "../aws/cli";
 import { d1Api, healthRow, liveDeployment, liveRelease, readHealth } from "../deployer/cloudflare";
 import { Cloudflare, type Fetch } from "../deployer/cloudflare-api";
 import { readControl } from "../deployer/control";
-import { holds, type Job, readJobs, readLog, type Sql } from "../deployer/instance";
-import type { AutoMode } from "../deployer/tags";
+import { holds, readJobs } from "../deployer/instance";
 import { AwsFacts, CloudflareFacts, DEFAULT_BRANCH, DEFAULT_REPO, type Entry, isAws } from "./config";
 import { mocked, netOf } from "./deploy";
 import type { Answer, DeployRecord } from "./flow";
 import { entryFrom, reachOf, specOn, sqlOf } from "./instance";
-import type { JobRecord } from "./ops-view";
 
 /** Asks one registered instance's platform what the instance runs, and for its health. */
 export type Ask = (e: Entry) => Promise<Answer>;
@@ -81,9 +77,9 @@ export async function publicHealth(host: string, ask: Fetch, ms = PUBLIC_MS): Pr
 const CREDENTIAL_MS = 5 * 60_000;
 
 /**
- * A reader of the registered instances. It keeps what a long run (the ops page) asks again and again: the Cloudflare
- * credential, for some minutes, and each Worker's release by its deployment, so that an instance whose deployment did
- * not change costs two calls of Cloudflare's API: its deployments, and its health row.
+ * A reader of the registered instances. It caches the Cloudflare credential for some minutes, and each Worker's release
+ * by its deployment, so that an instance whose deployment did not change costs two calls of Cloudflare's API: its
+ * deployments, and its health row.
  */
 export function instanceReader(o: ReaderOptions = {}): Ask {
   const client = clientOf(o);
@@ -186,93 +182,6 @@ export function recordReader(o: ReaderOptions = {}): (e: Entry) => Promise<Deplo
       client.drop();
       throw new Error(err instanceof Error ? err.message : String(err));
     });
-  };
-}
-
-/** The lines of a job's log that the page keeps. */
-const OUT_LINES = 2000;
-/** The most parts of a log that one read takes (deploy/deployer/instance.ts, CHUNK): the next read takes the rest. */
-const PARTS = 40;
-
-/** A job of an instance's own record, as the ops page shows a job. `text`: its log. */
-export const recordOf = (host: string, job: Job, text: string, now: number): JobRecord => ({
-  kind: job.kind,
-  host,
-  commit: job.sha,
-  branch: null,
-  phase: holds(job, now) ? "running" : job.state.at == "running" ? "stopped" : job.state.at == "done" ? "ok" : "failed",
-  id: String(job.id),
-  command: job.command,
-  from: job.source,
-  started: new Date(job.started).toISOString(),
-  ...(job.state.at == "running" ? {} : { ended: new Date(job.alive).toISOString() }),
-  ...(job.state.at == "failed" ? { error: job.state.why } : {}),
-  out: text.split("\n").slice(0, -1).slice(-OUT_LINES),
-});
-
-/** How long after its last look a deployer in the instance's account still counts as there: it looks each minute. */
-const DEPLOYER_MS = 5 * 60_000;
-
-/**
- * What an instance's own database says of its deploys: its jobs, newest first, `cloud`: a deployer in its own account
- * deploys it now (it looked in the last minutes, and its auto-deploy is on), and `autoMode`: its deploy_control setting.
- */
-export interface OnInstance {
-  jobs: JobRecord[];
-  cloud: boolean;
-  autoMode?: AutoMode | null;
-}
-
-/**
- * A reader of the instances' jobs, newest first: each instance's last deploys and rollbacks, from its own database,
- * and whether a deployer in its account deploys it. It keeps each job's log as far as it read it, and a read asks
- * only for what the log has more. An instance with no table for its jobs yet has none, and no deployer.
- */
-export function jobsReader(o: ReaderOptions = {}): (e: Entry) => Promise<OnInstance> {
-  const client = clientOf(o);
-  /** By host and job: the log's text as far as it is read, how many bytes of the log that is, and the reader of its next bytes. */
-  const logs = new Map<string, { text: string; have: number; decoder: TextDecoder }>();
-  /** By host: the way to its database, for as long as the credential and the entry are the same (it knows which database the Worker is bound to). */
-  const ways = new Map<string, { cf: Cloudflare | null; entry: string; sql: Sql }>();
-  return async (e) => {
-    const cf = isAws(e) ? null : await client.get();
-    const entry = JSON.stringify(e);
-    const had = ways.get(e.host);
-    const way =
-      had && had.cf == cf && had.entry == entry
-        ? had
-        : { cf, entry, sql: await sqlOf(e, { cf: cf ?? new Cloudflare("", globalThis.fetch), aws: o.aws }) };
-    ways.set(e.host, way);
-    const sql = way.sql;
-    const { jobs, control } = await Effect.runPromise(
-      Effect.gen(function* () {
-        const jobs = yield* readJobs(sql);
-        const control = yield* readControl(sql);
-        for (const job of jobs) {
-          const key = `${e.host} ${job.id}`;
-          const log = logs.get(key) ?? { text: "", have: 0, decoder: new TextDecoder() };
-          logs.set(key, log);
-          for (let part = 0; log.have < job.size && part < PARTS; part++) {
-            const more = yield* readLog(sql, job.id, log.have);
-            if (!more.length) break;
-            // A part can end inside a character: the decoder keeps its first bytes for the next part.
-            log.text += log.decoder.decode(more, { stream: true });
-            log.have += more.length;
-          }
-        }
-        return { jobs, control };
-      }).pipe(Effect.catchTag("NoTable", () => Effect.succeed({ jobs: [] as Job[], control: null })))
-    ).catch((err) => {
-      client.drop();
-      throw new Error(err instanceof Error ? err.message : String(err));
-    });
-    for (const key of logs.keys()) if (key.startsWith(`${e.host} `) && !jobs.some((j) => key == `${e.host} ${j.id}`)) logs.delete(key);
-    const now = Date.now();
-    return {
-      jobs: jobs.map((job) => recordOf(e.host, job, logs.get(`${e.host} ${job.id}`)?.text ?? "", now)),
-      cloud: !!control?.auto && control.looked != null && control.looked > now - DEPLOYER_MS,
-      ...(control ? { autoMode: control.autoMode } : {}),
-    };
   };
 }
 

@@ -114,12 +114,13 @@ branch, and auto-deploy mode configured via `bun erga track`.
 
 ## The other commands
 
+- `bun erga` (no command): prints the CLI command help (no server, no browser).
 - `bun erga test [<branch>|<commit>]`: the gate's run, the suite's one
   run for a change. `bun run test` on a branch's merge onto main, or on a
-  commit (default: main's head), in a scratch folder: what the ops page
-  runs for each branch. Its record is `.erga/tests/<tree>.json`, under
-  the git tree it tested: code that ran before runs no more. One run at
-  a time on this machine: a second run waits.
+  commit (default: main's head), in a scratch folder. Its record is
+  `.erga/tests/<tree>.json`, under the git tree it tested: code that ran
+  before runs no more. One run at a time on this machine: a second run
+  waits.
 - `bun erga try <branch>`: GitHub's release of a pushed branch, before
   the merge. It puts the branch's merge with main, as one commit, on
   the branch `verify` on GitHub, and waits for GitHub's workflow there:
@@ -155,25 +156,6 @@ branch, and auto-deploy mode configured via `bun erga track`.
   nothing. It asks
   GitHub for its branches (`git ls-remote`) and leaves out a branch that a
   merge deleted; offline, it lists the clone's branches, with a note.
-- `bun erga`: the ops page on localhost. On the left: the instances of `.erga/config.json`, each with the branch
-  that it tracks and one word when it is not at its branch's head (`deploying`, `2 behind`, `failed`, `can't read`),
-  and whether auto-deploy is on. The right side is about the chosen instance only, and names no other one. Its job
-  line: the command that runs for it, or its last one. Its tabs: Deploys, Logs (a job's output, live) and History
-  (its deploys and rollbacks). Deploys shows the commits of its branch, as its repository has them now: a green dot
-  where the commit is live on the instance, an orange ring where it is not yet, and "live" at the commit that runs.
-  An instance that names an upstream (`bun erga track <host> --upstream <branch>`) shows, on top, the upstream's
-  commits that its branch lacks, as orange rows with no button, and a tag at each of the two branches' heads.
-  A commit row shows a Deploy button on hover (`bun erga deploy <commit> <host>`); the head's row shows it always
-  while the head is not live. The live row shows a Roll back button on hover (`bun erga rollback <host>`). Each
-  asks a question first, and runs the same command, with the same locks, and only one job at a time. Only when
-  Pete asks. Under the commits, one line says when the page last asked the instance's repository and the instance
-  itself (what it runs: from Cloudflare's API or AWS's; its health on Cloudflare: the server's own report at its
-  address, which must answer as the upload that the entry's Worker runs), and why one gave no answer. The page asks each
-  repository at most once a minute (`git ls-remote`), and each instance every 15 seconds. It shows no feature
-  branch and merges nothing: `bun erga status` lists the branches with their tests' state, and `bun erga merge`
-  merges. The page's server works the tests' queue all the same.
-  Under the instances, the list has the verify suite's entry: its prerequisites, each with its state and what
-  to do; each setting with its state, its last run and a Run button; and what a run left in the accounts.
 - `bun erga verify`: the verify suite, which is no part of `bun run test`. It deploys a fresh Erga behind the gate
   to real accounts (Cloudflare, AWS), checks it in real browsers, and removes it. A run takes minutes and can cost
   money: only when Pete asks. With no setting, it deploys nothing: it checks each prerequisite (the logins, the test
@@ -185,7 +167,7 @@ branch, and auto-deploy mode configured via `bun erga track`.
   check with no remove, so the setting stays in the accounts, kept (an AWS setting costs about $0.045 for each hour
   then; one AWS setting at a time). `bun erga verify update <setting>|all` deploys this checkout's code again on a
   kept setting, only the parts whose built code or settings changed, and checks it: it makes no infrastructure, and
-  works from any work folder. `bun erga verify` and the ops page list each kept setting, with its hosts and its
+  works from any work folder. `bun erga verify` lists each kept setting, with its hosts and its
   cost; `remove` ends it. The suite runs only on infrastructure of its own: a Cloudflare account (two test zones, a Zero Trust team)
   and an AWS account (two Route 53 zones), which `.erga/verify.json` of the main clone names (`dev/verify/config.ts`;
   the Cloudflare token is beside it, in `.erga/verify-cloudflare.token`, or it is the cf CLI's login). No code names
@@ -207,13 +189,6 @@ branch, and auto-deploy mode configured via `bun erga track`.
   chooses Admin power and approves (an agent can not; it never makes a token). The command keeps that sign-in in
   `.erga/feedback/<host>.json`, for 30 days at most; a revoke in Settings ends it. When it says that the sign-in
   ended, tell Pete, and wait for him to approve again.
-- `bun erga --auto-deploy`: the ops page with auto-deploy on. Pete starts it. It asks each repository that an instance
-  tracks for its branches' heads once a minute (`git ls-remote`). When an instance does not run its branch's head, it
-  starts `bun erga deploy <head> <host>`: one job at a time, with the same gate (the tests) as every deploy. The
-  list on the page shows each instance's word (`deploying`, `failed`), and one line under it says that auto-deploy is on.
-  A head is tried one time: a failed deploy stays failed, and the instance's page says why. A new commit on the branch, or
-  `bun erga deploy <host>`, starts it again. After `bun erga rollback`, it does not deploy the same commit again. A
-  branch that was written again (a force push) stops it, until `bun erga deploy <host>` accepts the new head.
 - `bun erga deploy [<commit>] <host>`: deploys a registered instance from
   this machine, with the facts in `.erga/config.json`. Only when Pete asks.
   It asks no question. Every instance deploys by the same steps, from its
@@ -250,8 +225,7 @@ branch, and auto-deploy mode configured via `bun erga track`.
   repository, or of another one (a fork names `main` of
   `github.com/koomen/erga`). `--no-upstream` removes it. `bun erga status`
   then says how many commits the instance's branch has that the upstream
-  lacks (ahead), and lacks of it (behind), and the ops page shows the
-  commits that it lacks. Nothing else reads the upstream:
+  lacks (ahead), and lacks of it (behind). Nothing else reads the upstream:
   no deploy, and no command that moves a branch. The numbers are git's
   history: a cherry-pick with the same patch counts on no side, and a
   branch that took its upstream as one squashed commit stays behind for
@@ -263,7 +237,7 @@ branch, and auto-deploy mode configured via `bun erga track`.
   the command reaches through the platform's API: the job's row is its log,
   and the instance's lock while it runs. A second job on the same instance
   stops, from any machine. A job that stopped with no end frees the instance
-  30 minutes after its last line. The ops page shows these jobs. On an
+  30 minutes after its last line. The instance's Deploy page (`/admin/deploy`) shows these jobs. On an
   instance whose database has no table for them yet (its first deploy), the
   job runs with no lock, and its row comes when it ends.
 - `bun erga register <host> [--repo <repo>] [--branch <branch>]`:
@@ -305,7 +279,7 @@ branch, and auto-deploy mode configured via `bun erga track`.
 - Never open a pull request. Pull requests are off on GitHub.
 - Report what you observed (a version, a health check, a run's result),
   never what you assumed.
-- When a deploy fails, read its output, or its job on the ops page (Logs,
+- When a deploy fails, read its output, or its job on `/admin/deploy` (Logs,
   History). A release whose own health row says that it fails for three
   minutes rolls the Worker back by itself.
 - No command of `bun erga` ignores an argument: it applies each one, or it

@@ -16,43 +16,30 @@
 // around a release that GitHub has but that this code could not check.
 
 import * as Effect from "effect/Effect";
-import { Hex } from "effect/encoding";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { DeployError, type Fetch } from "./cloudflare-api";
 import { TryLater } from "./github";
 import { type Release, unpackRelease } from "./release-format";
-import type { Spec } from "./spec";
+import {
+  DEPLOYER_AGENT,
+  ghcrUrl,
+  MANIFEST_ACCEPT,
+  MAX_BYTES,
+  packageOf,
+  RELEASE_TYPE,
+  releaseAddress,
+  releaseLayer,
+  type ReleaseState,
+  type RepoBranch,
+  sha256Hex,
+} from "./source";
 
-const REGISTRY = "https://ghcr.io";
-/** The bundle's media type (the workflow's RELEASE_TYPE). */
-const RELEASE_TYPE = "application/vnd.erga.release.v1+json";
-/** The most bytes that a release's bundle may have. (A bundle of 2026-11 has 8 MB.) */
-const MAX_BYTES = 100_000_000;
+export { releaseAddress, type ReleaseState } from "./source";
 
 const Token = Schema.Struct({ token: Schema.String });
-const Manifest = Schema.Struct({
-  layers: Schema.Array(
-    Schema.Struct({
-      mediaType: Schema.String,
-      digest: Schema.String.check(Schema.isPattern(/^sha256:[0-9a-f]{64}$/)),
-      size: Schema.Number,
-    })
-  ),
-});
-
-/** The package that holds the releases of the spec's branch: the repository's name in lower case; verify's commits have a package of their own. */
-const packageOf = (spec: Pick<Spec, "repo" | "branch">) =>
-  `${spec.repo.slice("github.com/".length).toLowerCase()}${spec.branch == "verify" ? "-verify" : ""}`;
-
-/** Where the release of `commit` is, for the log. */
-export const releaseAddress = (spec: Pick<Spec, "repo" | "branch">, commit: string) => `ghcr.io/${packageOf(spec)}:${commit}`;
-
-/** What GitHub's registry has for a commit: a release, none (its build is not done, or failed), or something that is no release. */
-export type ReleaseState = "released" | "none" | "refused";
 
 /** The registry's calls for one release, and what its manifest says: with a release, the one layer that is its bundle. */
-const manifestOf = (fetch: Fetch, spec: Pick<Spec, "repo" | "branch">, commit: string) =>
+const manifestOf = (fetch: Fetch, spec: RepoBranch, commit: string) =>
   Effect.gen(function* () {
     if (!/^[0-9a-f]{40}$/.test(commit))
       return yield* new DeployError({ message: `"${commit}" is not a commit's full name (40 hex characters).` });
@@ -61,10 +48,10 @@ const manifestOf = (fetch: Fetch, spec: Pick<Spec, "repo" | "branch">, commit: s
     const later = (why: string) =>
       new TryLater({ message: `GitHub's registry did not give the release ${at}: ${why}. Try again in a moment.` });
     /** One GET of the registry: its answer when it is 200 or 404; no answer, a limit or a fault of its own is TryLater. */
-    const get = (path: string, headers: Record<string, string>) =>
+    const get = (url: string, headers: Record<string, string>) =>
       Effect.gen(function* () {
         const r = yield* Effect.tryPromise({
-          try: () => fetch(`${REGISTRY}${path}`, { headers: { "User-Agent": "erga-deployer", ...headers } }),
+          try: () => fetch(url, { headers: { "User-Agent": DEPLOYER_AGENT, ...headers } }),
           catch: (e) => later(e instanceof Error ? e.message : String(e)),
         });
         if (r.status == 429 || r.status >= 500) return yield* later(`it answered ${r.status}`);
@@ -80,7 +67,7 @@ const manifestOf = (fetch: Fetch, spec: Pick<Spec, "repo" | "branch">, commit: s
     const json = (r: Response, what: string) => Effect.tryPromise({ try: () => r.json(), catch: () => later(`its ${what} stopped`) });
     const none = { state: "none" as const, at };
 
-    const asked = yield* get(`/token?service=ghcr.io&scope=repository:${name}:pull`, {});
+    const asked = yield* get(ghcrUrl(name, "token"), {});
     // No such package: no release of any commit.
     if (asked.status == 404) return none;
     const { token } = yield* Effect.flatMap(json(asked, "token"), (value) =>
@@ -90,31 +77,25 @@ const manifestOf = (fetch: Fetch, spec: Pick<Spec, "repo" | "branch">, commit: s
       )
     );
     const auth = { Authorization: `Bearer ${token}` };
-    const tagged = yield* get(`/v2/${name}/manifests/${commit}`, { ...auth, Accept: "application/vnd.oci.image.manifest.v1+json" });
+    const tagged = yield* get(ghcrUrl(name, "manifest", commit), { ...auth, Accept: MANIFEST_ACCEPT });
     if (tagged.status == 404) return none;
     // A release is one layer, the bundle: its type, a SHA-256 digest, and a size that a bundle can have.
-    const layers = Option.getOrNull(Schema.decodeUnknownOption(Manifest)(yield* json(tagged, "manifest")))?.layers ?? [];
-    const [layer, ...more] = layers;
-    if (!layer || more.length || layer.mediaType != RELEASE_TYPE || !(layer.size > 0 && layer.size <= MAX_BYTES))
-      return { state: "refused" as const, at };
-    return { state: "released" as const, at, layer, later, bundle: get(`/v2/${name}/blobs/${layer.digest}`, auth) };
+    const layer = releaseLayer(yield* json(tagged, "manifest"));
+    if (!layer) return { state: "refused" as const, at };
+    return { state: "released" as const, at, layer, later, bundle: get(ghcrUrl(name, "blob", layer.digest), auth) };
   });
 
 /**
  * Whether GitHub has the release of `commit` (its full name), from the release's manifest alone: nothing is fetched,
  * and nothing is checked against a digest. "refused": what is there is not one release's bundle; no deploy takes it.
  */
-export const releaseState = (fetch: Fetch, spec: Pick<Spec, "repo" | "branch">, commit: string): Effect.Effect<ReleaseState, DeployError> =>
+export const releaseState = (fetch: Fetch, spec: RepoBranch, commit: string): Effect.Effect<ReleaseState, DeployError> =>
   Effect.map(manifestOf(fetch, spec, commit), (found) => found.state);
 
 /**
  * The release of `commit` (its full name), fetched and checked. null: GitHub has no release of that commit.
  */
-export const fetchRelease = (
-  fetch: Fetch,
-  spec: Pick<Spec, "repo" | "branch">,
-  commit: string
-): Effect.Effect<Release | null, DeployError> =>
+export const fetchRelease = (fetch: Fetch, spec: RepoBranch, commit: string): Effect.Effect<Release | null, DeployError> =>
   Effect.gen(function* () {
     const found = yield* manifestOf(fetch, spec, commit);
     if (found.state == "none") return null;
@@ -128,7 +109,7 @@ export const fetchRelease = (
     if (blob.status == 404)
       return yield* new DeployError({ message: `GitHub's registry has the release ${at}, but not its bundle (${layer.digest}).` });
     const bytes = new Uint8Array(yield* Effect.tryPromise({ try: () => blob.arrayBuffer(), catch: () => later("its bundle stopped") }));
-    const digest = `sha256:${Hex.encode(new Uint8Array(yield* Effect.promise(() => crypto.subtle.digest("SHA-256", bytes))))}`;
+    const digest = `sha256:${yield* Effect.promise(() => sha256Hex(bytes))}`;
     if (bytes.byteLength != layer.size || digest != layer.digest)
       return yield* new DeployError({
         message: `The bundle of ${at} is not the one that its manifest names: ${bytes.byteLength} bytes with the digest ${digest}, not ${layer.size} bytes with ${layer.digest}. It is not deployed.`,

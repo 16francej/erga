@@ -27,7 +27,7 @@
 //
 // No Effect here, by Pete's word (2026-11-20): "the deployer as compact and dead simple as possible, so a bad Erga
 // deploy can't take it down". Plain TypeScript, and only the plain files of this folder (worker-form.ts, bindings.ts,
-// d1-binding.ts, health-wait.ts, store.ts, tags.ts, token.ts). A test holds its size, its lines and its calls
+// d1-binding.ts, health-wait.ts, source.ts, store.ts, tags.ts, token.ts). A test holds its size, its lines and its calls
 // (tests/deployer-worker.test.ts).
 //
 // Trap: its fetch handler takes a token to check, and nothing else (token.ts): it starts no deploy.
@@ -41,11 +41,22 @@ import { type D1, statementsOf } from "./d1-binding";
 import { type Health, startWait, stepWait, type WaitState } from "./health-wait";
 import { megabytes } from "./large";
 import type { Release, ReleaseIndex } from "./release-format";
+import {
+  DEPLOYER_AGENT,
+  ghcrUrl,
+  githubUrl,
+  MANIFEST_ACCEPT,
+  packageOf,
+  releaseLayer,
+  type ReleaseLayer,
+  type ReleaseState,
+  sha256Hex,
+} from "./source";
 import type { CloudflareTarget, Spec } from "./spec";
 import { type Store, storeOf } from "./store";
-import * as tags from "./tags";
+import { autoModeOf, type LatestRelease, parseCommitsFeed, parseRefs, pickAutoTarget, tagBySha } from "./tags";
 import { answer, open } from "./token";
-import { DEPLOYER_MODULE, deployerForm, deployerName, HEADERS_FILE, toHex, typeOf, workerMetadata } from "./worker-form";
+import { DEPLOYER_MODULE, deployerForm, deployerName, HEADERS_FILE, typeOf, workerMetadata } from "./worker-form";
 
 export { HEALTH_MS, PROPAGATE_MS } from "./health-wait";
 export { DeployerState, LOCK_MS } from "./store";
@@ -60,11 +71,8 @@ const LEASE_MS = 30 * 60_000;
 const COMMITS = 10;
 const ASKED = 3;
 const TRIES = 3;
-const RELEASE_TYPE = "application/vnd.erga.release.v1+json";
-const MAX_BYTES = 100_000_000;
 
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
-type ReleaseState = "released" | "none" | "refused";
 interface Commit {
   sha: string;
   title: string;
@@ -82,7 +90,7 @@ export interface State {
   /** The last look: the branch's head, commits and newest release tag. */
   head?: string;
   commits?: Commit[];
-  latestRelease?: tags.LatestRelease | null;
+  latestRelease?: LatestRelease | null;
   /** The last commit that auto-deploy tried: how often (TRIES: no more, as after the Worker's upload), and whether its deploy ended well. */
   tried?: { sha: string; n: number; ok: boolean };
   /**
@@ -137,7 +145,6 @@ const short = (sha: string) => sha.slice(0, 12);
 const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const quiet = (p: Promise<unknown>) => p.catch(() => undefined);
 const fromBase64 = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
-const sha256 = async (bytes: Uint8Array) => toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as BufferSource)));
 const rows = async (db: D1, sql: string, ...values: (string | number | null)[]) =>
   (
     await db
@@ -182,47 +189,19 @@ const hostOf = (t: CloudflareTarget) => (t.app.kind == "domain" ? t.app.hostname
 
 /** One page of GitHub's, with no credential. null: 404. */
 async function page(c: Run, url: string, headers: Record<string, string> = {}): Promise<Response | null> {
-  const r = await net(c, url, { headers: { "User-Agent": "erga-deployer", ...headers } });
+  const r = await net(c, url, { headers: { "User-Agent": DEPLOYER_AGENT, ...headers } });
   if (r.status == 404) return null;
   if (r.status != 200) throw new Error(`${new URL(url).host} answered ${r.status}. The deployer looks again in a minute.`);
   return r;
 }
-const textOf = async (c: Run, url: string) => (await (await page(c, url))?.text()) ?? "";
-
-/** The branch's head and semver release tags (newest first), from git's own list of the repository's refs. */
-async function refsOf(c: Run): Promise<{ head: string; tags: tags.ReleaseTag[] }> {
-  const { repo, branch } = c.spec;
-  const { head, tags: all } = tags.parseRefs(await textOf(c, `https://${repo}.git/info/refs?service=git-upload-pack`), branch);
-  if (head) return { head, tags: all };
-  throw new Error(`GitHub lists no branch ${branch} of ${repo}: the repository and the branch must be there, and public.`);
-}
-
-/** The branch's last commits, newest first, from its feed. The titles are a stranger's text: whatever shows them escapes them. */
-async function commitsOf(c: Run): Promise<Commit[]> {
-  const parsed = tags.parseCommitsFeed(await textOf(c, `https://${c.spec.repo}/commits/${c.spec.branch}.atom`));
-  if (parsed) return parsed;
-  throw new Error("The deployer can't read GitHub's feed of the branch's commits.");
-}
-
-/** The package that holds the branch's releases: verify's commits have one of their own. */
-const packageOf = (s: CloudSpec) => `${s.repo.slice("github.com/".length).toLowerCase()}${s.branch == "verify" ? "-verify" : ""}`;
 
 /** What the registry has for a commit: its release's one layer (the bundle), none, or something that is no release. */
-async function layerOf(c: Run, sha: string): Promise<{ digest: string; size: number } | "none" | "refused"> {
+async function layerOf(c: Run, sha: string): Promise<ReleaseLayer | "none" | "refused"> {
   const name = packageOf(c.spec);
-  // The package is public: the registry gives a token to read it with no login.
-  c.token ??= (
-    (await (await page(c, `https://ghcr.io/token?service=ghcr.io&scope=repository:${name}:pull`))?.json()) as { token?: string }
-  )?.token;
+  c.token ??= ((await (await page(c, ghcrUrl(name, "token")))?.json()) as { token?: string })?.token;
   if (!c.token) return "none";
-  const tagged = await page(c, `https://ghcr.io/v2/${name}/manifests/${sha}`, {
-    Authorization: `Bearer ${c.token}`,
-    Accept: "application/vnd.oci.image.manifest.v1+json",
-  });
-  if (!tagged) return "none";
-  const [layer, ...more] = ((await tagged.json()) as { layers?: { mediaType: string; digest: string; size: number }[] }).layers ?? [];
-  const one = layer && !more.length && layer.mediaType == RELEASE_TYPE && /^sha256:[0-9a-f]{64}$/.test(layer.digest);
-  return one && layer.size > 0 && layer.size <= MAX_BYTES ? layer : "refused";
+  const tagged = await page(c, ghcrUrl(name, "manifest", sha), { Authorization: `Bearer ${c.token}`, Accept: MANIFEST_ACCEPT });
+  return tagged ? (releaseLayer(await tagged.json()) ?? "refused") : "none";
 }
 
 /**
@@ -230,15 +209,15 @@ async function layerOf(c: Run, sha: string): Promise<{ digest: string; size: num
  * static files as the bundle holds them (base64), by path: they go up as they are. `self`: the deployer's own code.
  */
 async function releaseOf(c: Run, sha: string): Promise<{ release: Release; files: Record<string, string>; self?: string }> {
-  const at = `ghcr.io/${packageOf(c.spec)}:${sha}`;
-  const no = (why: string) => new Error(`${at} is not deployed: ${why}.`);
+  const name = packageOf(c.spec);
+  const no = (why: string) => new Error(`ghcr.io/${name}:${sha} is not deployed: ${why}.`);
   const layer = await layerOf(c, sha);
   if (layer == "none") throw new Error(`GitHub's registry has no release of ${short(sha)}.`);
   if (layer == "refused") throw no("it is not a release");
-  const blob = await page(c, `https://ghcr.io/v2/${packageOf(c.spec)}/blobs/${layer.digest}`, { Authorization: `Bearer ${c.token}` });
+  const blob = await page(c, ghcrUrl(name, "blob", layer.digest), { Authorization: `Bearer ${c.token}` });
   if (!blob) throw no("the registry does not have its bundle");
   const bytes = new Uint8Array(await blob.arrayBuffer());
-  if (bytes.byteLength != layer.size || `sha256:${await sha256(bytes)}` != layer.digest)
+  if (bytes.byteLength != layer.size || `sha256:${await sha256Hex(bytes)}` != layer.digest)
     throw no("its bundle is not the one that its manifest names");
   const { index, files } = JSON.parse(new TextDecoder().decode(bytes)) as { index: ReleaseIndex; files: Record<string, string> };
   if (!index || !files || typeof index.version != "string" || index.version.length < 12 || !sha.startsWith(index.version))
@@ -327,7 +306,7 @@ async function uploadFiles(c: Run, files: Record<string, string>): Promise<strin
   const manifest: Record<string, { hash: string; size: number }> = {};
   const byHash = new Map<string, string>();
   for (const [path, text] of Object.entries(files)) {
-    const hash = (await sha256(new TextEncoder().encode(text + (/\.([^./]+)$/.exec(path)?.[1] ?? "")))).slice(0, 32);
+    const hash = (await sha256Hex(new TextEncoder().encode(text + (/\.([^./]+)$/.exec(path)?.[1] ?? "")))).slice(0, 32);
     manifest[path] = { hash, size: (text.length * 3) / 4 - (text.endsWith("==") ? 2 : text.endsWith("=") ? 1 : 0) };
     byHash.set(hash, path);
   }
@@ -599,20 +578,24 @@ async function run(c: Run): Promise<string> {
   }
   if (state.job) await settle(c);
   const [control] = await rows(db, "SELECT auto, auto_mode, ask, ask_by, ask_at FROM deploy_control WHERE id = 1");
-  const mode = tags.autoModeOf(control?.auto as number | undefined, control?.auto_mode as string | undefined);
+  const mode = autoModeOf(control?.auto as number | undefined, control?.auto_mode as string | undefined);
 
   // GitHub: the head, the release tags, the commits when the head is new, and each commit's release.
+  const { branch, repo } = c.spec;
   let head: string;
   let release: ReleaseState;
   try {
-    const refs = await refsOf(c);
+    const refs = parseRefs((await (await page(c, githubUrl(c.spec, "refs")))?.text()) ?? "", branch);
+    if (!refs.head)
+      throw new Error(`GitHub lists no branch ${branch} of ${repo}: the repository and the branch must be there, and public.`);
     head = refs.head;
     if (state.commits?.[0]?.sha != head) {
       const known = new Map((state.commits ?? []).map((k) => [k.sha, k.release]));
-      const feed = await commitsOf(c);
+      const feed = parseCommitsFeed((await (await page(c, githubUrl(c.spec, "commits")))?.text()) ?? "");
+      if (!feed) throw new Error("The deployer can't read GitHub's feed of the branch's commits.");
       if (feed[0]?.sha == head) state.commits = feed.slice(0, COMMITS).map((k) => ({ ...k, release: known.get(k.sha) }));
     }
-    const bySha = tags.tagBySha(refs.tags);
+    const bySha = tagBySha(refs.tags);
     for (const k of state.commits ?? []) k.tag = bySha.get(k.sha);
     // The newest release tag (vX.Y.Z) of the repository, as its refs list it: GitHub is asked nothing more about it.
     const latestTag = refs.tags[0] ?? null;
@@ -638,7 +621,6 @@ async function run(c: Run): Promise<string> {
   } catch (e) {
     return stop(e);
   }
-  const { branch, repo } = c.spec;
   c.at = `${branch} on ${repo} is at ${short(head)}`;
 
   // An admin's ask: it runs one time. The job takes the instance's lock first, and then takes the ask off the row.
@@ -662,7 +644,7 @@ async function run(c: Run): Promise<string> {
     });
   }
 
-  const target = tags.pickAutoTarget(mode, head, release, state.latestRelease ?? null);
+  const target = pickAutoTarget(mode, head, release, state.latestRelease ?? null);
   if ("wait" in target) return `${c.at}. ${target.wait}`;
   if (!c.bearer) return `${c.at}. ${NO_TOKEN}`;
   const tried = state.tried?.sha == target.sha ? state.tried : null;

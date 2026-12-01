@@ -1,6 +1,5 @@
-// The view of one instance's deploys: pure, the facts in and HTML out. Two pages draw with it, so an instance looks
-// the same on both: the ops page of a machine (`bun erga`, deploy/cli/ops-view.ts, which adds the list of instances)
-// and the instance's own page in the app (/admin/deploy). Its look is assets/ops/ops-view.css.
+// The view of one instance's deploys on /admin/deploy (server/admin/deploy.ts): pure, the facts in and HTML out.
+// Its look is client/styles/deploy-view.css.
 //
 // Its tabs, its job line (the command that runs, or its last one), and the chosen tab. Deploys: the commits of its
 // branch, green where it is live and orange where it is not yet, with a Deploy button on a row; the live row has Roll
@@ -10,9 +9,9 @@
 // The page that draws it starts the jobs: a button here only carries what it asks for (data-deploy, data-rollback,
 // with data-host, data-sha, data-ask and data-note), and the page's script asks the question and sends it.
 
-import { esc } from "./html";
-import { githubRepo, releaseCell, releaseSays } from "./release-run";
-import { plural, timeAgo } from "./time";
+import { esc } from "../../shared/html.ts";
+import { githubRepo, releaseCell, releaseSays } from "../../shared/release-run.ts";
+import { plural, timeAgo } from "../../shared/time.ts";
 
 /** A commit of the instance's branch. `release`: GitHub's release of it, where the page knows (none yet, or refused: no deploy). `tag`: its vX.Y.Z release tag. */
 export interface ViewCommit {

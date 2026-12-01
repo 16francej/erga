@@ -1,11 +1,10 @@
-// The view of one instance's deploys (shared/ops-view.ts), as a page with no list of instances draws it (the app's
-// /admin/deploy): no heading of its own, a commit whose release GitHub does not have takes no deploy, and a job that the
-// app asked for says so. tests/ops-view.test.ts covers the rest, through the ops page of a machine. And its
-// stylesheet: every rule is under .ops-view, so that a page that loads it keeps its own look.
+// The view of one instance's deploys on /admin/deploy (server/admin/deploy-view.ts): no heading of its own, a commit
+// whose release GitHub does not have takes no deploy, and a job that the app asked for says so. And its stylesheet
+// (client/styles/deploy-view.css): every rule is under .ops-view, so that the admin pages keep their own look.
 
 import { readFileSync } from "node:fs";
 import { expect, test } from "bun:test";
-import { type InstanceView, instanceHtml, type ViewJob } from "../shared/ops-view";
+import { type InstanceView, instanceHtml, type ViewJob } from "../server/admin/deploy-view";
 
 const NOW = Date.parse("2026-11-05T12:00:00Z");
 const sha = (n: number) => String(n).repeat(40);
@@ -104,7 +103,7 @@ test("an ask that waits is the job line; the page with no commits says why, and 
 });
 
 test("every rule of the view's stylesheet is under .ops-view", () => {
-  const css = readFileSync(new URL("../assets/ops/ops-view.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const css = readFileSync(new URL("../client/styles/deploy-view.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   // Each rule's selectors: what is before a "{" that opens declarations (not an at-rule's block, not a keyframe's step).
   const loose: string[] = [];
   for (const m of css.replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, "").matchAll(/([^{}]+)\{/g))

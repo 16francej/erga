@@ -17,7 +17,6 @@ import {
 } from "./flow";
 import type { Ask } from "./running";
 import { releaseState } from "../deployer/registry";
-import { parseRefs, type ReleaseTag } from "../deployer/tags";
 import { ROOT, sh } from "../root";
 
 /** The GitHub repository of `origin` (owner/name), or null. */
@@ -31,7 +30,7 @@ const FETCH = ["fetch", "--quiet", "--prune", "--tags", "--force", "origin"];
 
 /**
  * Brings the checkout's view of GitHub up to date: branches (deleted ones too) and tags. Another fetch at the same
- * moment (the ops page's, each 30 seconds, or another worktree's) can hold a ref's lock: it tries once more.
+ * moment (another worktree's) can hold a ref's lock: it tries once more.
  */
 export const fetchOrigin = (cwd = ROOT) => {
   const r = sh(["git", ...FETCH], { cwd });
@@ -39,29 +38,6 @@ export const fetchOrigin = (cwd = ROOT) => {
   Bun.sleepSync(1000);
   return sh(["git", ...FETCH], { cwd });
 };
-
-/** fetchOrigin, for the ops page: it does not block, and stops after `timeout` ms. Null when it worked, else why not. */
-export async function fetchGitHub(cwd = ROOT, timeout = 30_000): Promise<string | null> {
-  try {
-    const p = Bun.spawn(["git", ...FETCH], {
-      cwd,
-      stdin: "ignore",
-      stdout: "ignore",
-      stderr: "pipe",
-      timeout,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-    });
-    const err = (await new Response(p.stderr).text()).trim();
-    const code = await p.exited;
-    if (code == 0) return null;
-    return p.signalCode
-      ? `git fetch took more than ${timeout / 1000} s`
-      : (err.split("\n").find((l) => /^(fatal|error):/i.test(l)) ?? err) || `git fetch: exit ${code}`;
-  } catch (e) {
-    // The clone went away (a test's), or git is not there.
-    return `git fetch: ${(e as Error).message}`;
-  }
-}
 
 export const headOf = (ref: string, cwd = ROOT): string | null => {
   const r = sh(["git", "rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { cwd });
@@ -119,9 +95,6 @@ export async function githubHeads(cwd = ROOT): Promise<Set<string> | null> {
     return null;
   }
 }
-
-/** git, for the ops page: it does not block, and stops after 30 seconds. */
-const gitAsync = (cwd: string, args: string[]) => spawned(["git", ...args], cwd);
 
 /** A command that does not block, and stops after 30 seconds: what it printed. */
 async function spawned(cmd: string[], cwd: string): Promise<{ ok: boolean; out: string; err: string }> {
@@ -231,38 +204,6 @@ export const trackedRef = (repo: string, branch: string) =>
     .replace(/[^\w.-]+/g, "-")
     .replace(/^[-.]+|[-.]+$/g, "")}/${branch}`;
 
-/**
- * The heads of `branches` and all semver release tags (vX.Y.Z, newest first) on `repo` now (one git ls-remote: a read),
- * for the ops page's commits and for auto-deploy. A head that the clone's own ref (trackedRef) is not at is fetched
- * into that ref, so that the page's log, a deploy and the checks have the commit, and git keeps it.
- */
-export async function repoHeads(
-  cwd: string,
-  repo: string,
-  branches: string[]
-): Promise<{ heads: Record<string, string>; tags?: ReleaseTag[]; error: string | null }> {
-  const remote = remoteOf(cwd, repo);
-  const r = await gitAsync(cwd, ["ls-remote", remote, ...branches.map((b) => `refs/heads/${b}`), "refs/tags/v*"]);
-  if (!r.ok) return { heads: {}, error: r.err.split("\n").find((l) => /^(fatal|error):/i.test(l)) ?? (r.err || "git ls-remote failed") };
-  const heads = Object.fromEntries(
-    r.out.split("\n").flatMap((l) => {
-      const m = /^([0-9a-f]{40})\trefs\/heads\/(.+)$/.exec(l);
-      return m ? [[m[2], m[1]]] : [];
-    })
-  );
-  const { tags } = parseRefs(r.out, branches[0] ?? "main");
-  for (const [branch, sha] of Object.entries(heads)) {
-    const ref = trackedRef(repo, branch);
-    if (sh(["git", "rev-parse", "--verify", "--quiet", ref], { cwd }).out != sha)
-      await gitAsync(cwd, ["fetch", "--quiet", "--no-tags", remote, `+refs/heads/${branch}:${ref}`]);
-  }
-  return { heads, ...(tags.length ? { tags } : {}), error: null };
-}
-
-/** Whether the clone has both commits, and `head` has `commit` in its history. */
-export const inHistory = (cwd: string, commit: string, head: string) =>
-  sh(["git", "merge-base", "--is-ancestor", commit, head], { cwd }).ok;
-
 /** The origin's branches that the clone remembers, less those that GitHub no longer has (`live`; null: no answer). */
 function rememberedBranches(cwd: string, live: Set<string> | null) {
   return sh(
@@ -347,7 +288,7 @@ export function compare(cwd: string, branch: string, upstream: string): { ahead:
   return { ahead: side("<"), behind: side(">"), same: Math.ceil(side("=").length / 2) };
 }
 
-/** The clone's ref of a branch of a repository: origin's when the repository is the clone's origin, else the clone's own (trackedRef), which the ops page keeps. */
+/** The clone's ref of a branch of a repository: origin's when the repository is the clone's origin, else the clone's own (trackedRef). */
 const refOf = (cwd: string, repo: string, branch: string) =>
   remoteOf(cwd, repo) == "origin" ? `origin/${branch}` : trackedRef(repo, branch);
 

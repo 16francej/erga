@@ -1,5 +1,5 @@
 // Where the release of a commit is while an instance has none of it, as the commit's row of the Deploy page says it
-// (shared/ops-view.ts): pure, GitHub's answer in and the row's words, its link and its cell out.
+// (server/admin/deploy-view.ts): pure, GitHub's answer in and the row's words, its link and its cell out.
 //
 // The instance knows only that GitHub has no release of the commit: its deployer asks GitHub's API nothing
 // (deploy/deployer/github.ts), since GitHub allows an address 60 calls an hour with no credential, and a cloud's

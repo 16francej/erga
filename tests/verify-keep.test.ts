@@ -1,14 +1,12 @@
 // The verify suite's fast way (`bun erga verify <setting> --keep`, `bun erga verify update <setting>`): what an update
-// deploys again (dev/verify/update.ts), the record of the kept settings (dev/verify/cli.ts), what each command does
-// from its words (dev/verify/suite.ts, commandOf), and the kept settings on the ops page (deploy/cli/verify-view.ts).
-// Nothing deploys, and no account is asked.
+// deploys again (dev/verify/update.ts), the record of the kept settings (dev/verify/cli.ts), and what each command does
+// from its words (dev/verify/suite.ts, commandOf). Nothing deploys, and no account is asked.
 
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Change } from "../deploy/aws/stack";
-import { type VerifyFacts, verifyHtml, verifySide } from "../deploy/cli/verify-view";
 import type { Release } from "../deploy/deployer/release-format";
 import { readKept, writeKept } from "../dev/verify/cli";
 import { issuerPart } from "../dev/verify/cloudflare";
@@ -25,13 +23,10 @@ import {
   type Mode,
   type RunRecord,
   resultOf,
-  type State,
   stepAfter,
   units,
 } from "../dev/verify/suite";
 import { bundleHash, hashOf, type Part, redeploy, releaseHash, remakes } from "../dev/verify/update";
-
-const NOW = Date.parse("2026-11-05T12:00:00Z");
 
 test("a deploy deploys again only the parts whose hash changed, and records each at once", async () => {
   const code: Record<string, string> = { idp: "a", erga: "b", gate: "c" };
@@ -390,41 +385,7 @@ test("each command of bun erga verify, from its words: run, --keep, update, remo
   expect(at("remove 5", { kept, open: ["aws"] })).toBe("remove 5");
   expect(at("remove all")).toBe("remove 1 2 3 4 5 6 celld deploys");
   expect(at("remove")).toBe("fail: Name the setting: bun erga verify remove <setting>|all.");
-});
-
-test("the page shows each kept setting: since when, its hosts, its cost for each hour, Update and Remove", () => {
-  const state: State = { at: "2026-11-05T11:30:00.000Z", prereqs: prereqs(), left: [...stacks, worker], unread: [] };
-  const v: VerifyFacts = { state, runs: [], kept: { "5": KEPT }, busy: "", error: "" };
-  const html = verifyHtml(v, "", NOW);
-  const text = html.replace(/<[^>]+>/g, " ");
-  expect(headline(state, {}, v.kept)).toContain("Kept: 5. 1 left in the accounts.");
-  expect(text).toContain("Kept in the accounts");
-  expect(text).toContain("Setting 5: kept since 2 hours ago");
-  for (const h of KEPT.hosts) expect(html).toContain(`<code>${h}</code>`);
-  expect(text).toContain("3 resources in the accounts");
-  // What each hour costs: the machines, the NAT's address, the web ACL; no NAT gateway.
-  expect(text).toMatch(/Cost:\s+About \$0\.045 for each hour \(\$1\.10 a day\)/);
-  expect(text).toContain("No NAT gateway");
-  // Its buttons: Update (no question) in its row, Remove (with a question) with what is kept. It has no Run button.
-  expect(html).toContain('data-verify="update" data-unit="5"');
-  expect(html).toContain('data-verify="remove" data-unit="5" data-ask="Remove setting 5, which is kept?"');
-  expect(html).not.toContain('data-verify="run" data-unit="5"');
-  expect(/data-unit="5">.*?<span class="u-state kept">([^<]*)/.exec(html)?.[1]).toBe(
-    "Kept since 2 hours ago: Update deploys its code again"
-  );
-  // Its resources are not under "Left in the accounts": setting 2's Worker is, and it blocks setting 2's run.
-  const left = html.slice(html.indexOf("Left in the accounts</h3>"));
-  expect(left).toContain("erga-verify-gate-2");
-  expect(left).not.toContain("erga-verify-5-aws");
-  expect(html.match(/data-verify="remove"/g)?.length).toBe(2);
-  // The sidebar says it always: a kept setting costs money by the hour.
-  expect(verifySide(v, false).replace(/<[^>]+>/g, " ")).toMatch(/1 kept\s+1 left/);
-  expect(verifySide({ ...v, state: { ...state, left: stacks } }, false).replace(/<[^>]+>/g, " ")).toMatch(/1 kept\s*$/);
-  // On Cloudflare a kept setting has no price by the hour.
-  const cf = verifyHtml({ ...v, kept: { "2": { since: KEPT.since, hosts: ["s2.verify-shell.example"] } } }, "", NOW);
-  expect(cf.replace(/<[^>]+>/g, " ")).toMatch(/Setting 2: kept since 2 hours ago.*Cost:\s+\$0 for each hour/);
-  // With nothing left but what is kept, the page says so.
-  expect(verifyHtml({ ...v, state: { ...state, left: stacks } }, "", NOW)).toContain(
-    "Nothing of the suite is left in the accounts: only what is kept."
-  );
+  expect(
+    headline({ at: "2026-11-05T11:30:00.000Z", prereqs: prereqs(), left: [...stacks, worker], unread: [] }, {}, { "5": KEPT })
+  ).toContain("Kept: 5. 1 left in the accounts.");
 });

@@ -7,10 +7,7 @@
 //
 // No command ignores an argument: it applies each one, or it stops before it does anything, and says why (flags.ts).
 //
-//   bun erga [--auto-deploy] [--port N] [--no-open]
-//                                       the ops page on localhost: the registered instances, deploys, logs, history;
-//                                       --auto-deploy: it checks the branch of each instance once a minute, and
-//                                       deploys a new commit to the instance (bun erga deploy), one job at a time
+//   bun erga                            prints this help (no server, no browser)
 //   bun erga skill                      how an agent works in this repository (the workflow and its rules)
 //   bun erga start <branch>             a new feature branch from GitHub's newest main, in a work folder of its
 //                                       own (worktrees/<branch> in the main clone), with its packages installed
@@ -19,9 +16,6 @@
 //   bun erga push                       before each push: formats the changed lines, builds the inline code's file, runs
 //                                       the quick check (bun run check), and pushes this branch only when it passes;
 //                                       it runs no browser test: the suite runs one time, at the gate (bun erga test)
-//   bun erga proof "<sentence>" [--look "<bun run look arguments>"]... [--no-picture "<the tests that prove it>"]
-//                                       the branch's proof page, for Pete before the merge: what changed, a picture
-//                                       before and after at desktop and phone width, the tests' result, the files
 //   bun erga status                     each registered instance's branch, commit and health, the feature branches, each
 //                                       with its tests' state (in the queue, running, passed, failed with the tests'
 //                                       names), and the commits, as text; it only reads (no fetch); for an instance
@@ -40,8 +34,7 @@
 //                                       it waits for that run and says its result; it merges and deploys nothing
 //   bun erga test [<branch>|<commit>]   the gate's run, the suite's one run for a change: bun run test on a branch's
 //                                       merge onto main, or on a commit (default: main's head), in a scratch folder,
-//                                       one run at a time; a tree that ran before runs no more; the ops page runs it
-//                                       for each pushed branch
+//                                       one run at a time; a tree that ran before runs no more
 //   bun erga release [vX.Y.Z|major|minor|patch] [--dry-run]   tags main and makes a GitHub release, when the tests
 //                                       passed on main's head and each instance that deploys every commit of main
 //                                       runs it, healthy
@@ -60,8 +53,8 @@
 //                    [--upstream <branch> [--upstream-repo <repo>] | --no-upstream]
 //                                       the repository, the branch and the auto-deploy mode (off, releases, commits)
 //                                       that a registered instance tracks (github.com/koomen/erga, main), and its
-//                                       upstream: a branch (of the same repository, or of --upstream-repo) that the
-//                                       ops page and status compare its branch with; with no option, it prints them
+//                                       upstream: a branch (of the same repository, or of --upstream-repo) that
+//                                       status compares its branch with; with no option, it prints them
 //   bun erga rollback <host> [--yes]    a registered instance's Worker version from before its last deploy
 //   bun erga register <host> [--repo <repo>] [--branch <branch>] [--upstream <branch> [--upstream-repo <repo>]]
 //                     [--host aws [--profile <name>] [--region <region>]]
@@ -81,7 +74,7 @@
 //                                       says the cost and asks first; with --keep it removes nothing: the setting
 //                                       stays, kept; bun erga verify update <setting>|all deploys only the code
 //                                       again on a kept setting, and checks it; bun erga verify remove <setting>|all
-//                                       removes a kept setting, and what a run left; the ops page shows all of it
+//                                       removes a kept setting, and what a run left
 //   bun erga feedback <host> [--no-open]
 //                                       watches the feedback that people send to an instance (a registered host, or
 //                                       any Erga server's address): it prints each unresolved one, with its
@@ -98,11 +91,6 @@ import { gateRefusal } from "./gate";
 import { ghRun, headOf, readState, releasedAt, repoOf } from "./observe";
 import { isAutoMode } from "../deployer/tags";
 import { fail, pass, ROOT, say, sh } from "../root";
-
-
-/** Where this command came from: ERGA_JOB_FROM=page or auto-deploy when the ops page runs it (ops-page.ts), else a terminal. */
-const fromOf = () =>
-  process.env.ERGA_JOB_FROM == "page" ? "page" : process.env.ERGA_JOB_FROM == "auto-deploy" ? "auto-deploy" : "terminal";
 
 const needRepo = () => repoOf() ?? fail("This checkout's origin is not a GitHub repository.", "git remote -v");
 
@@ -154,27 +142,6 @@ async function push() {
   }
 }
 
-// ------------------------------------------------------------------ proof
-
-async function proof(sentence: string | undefined, looks: string[], noPicture: string | undefined) {
-  const { ergaDir } = await import("./config");
-  const { makeProof, proofDir, proofName } = await import("./proof");
-  const dir = ergaDir();
-  try {
-    const p = makeProof({ dir, root: ROOT, sentence, looks, noPicture, log: say });
-    pass(`The proof of ${p.branch} at ${p.sha.slice(0, 12)}: ${join(proofDir(dir, p.branch), "index.html")}`);
-    let port = "4801";
-    try {
-      port = readFileSync(join(dir, "page.port"), "utf8").trim() || port;
-    } catch {}
-    say(
-      `NEXT  Look at it yourself. Then give Pete its address on the ops page (bun erga): http://127.0.0.1:${port}/proof/${proofName(p.branch)}/`
-    );
-  } catch (e) {
-    fail((e as Error).message);
-  }
-}
-
 // ------------------------------------------------------------------ merge
 
 async function merge(args: string[]) {
@@ -184,7 +151,7 @@ async function merge(args: string[]) {
   const { ergaDir } = await import("./config");
   const { mergeBranches } = await import("./merge");
   const dir = ergaDir();
-  const r = await mergeBranches({ dir, merges, from: fromOf() }).catch((e: Error) => fail(e.message));
+  const r = await mergeBranches({ dir, merges }).catch((e: Error) => fail(e.message));
   // What comes of the commit, with main's lock free again: its release on GitHub, and the instances that deploy it.
   const { readConfig, repoName } = await import("./config");
   const { watchRelease } = await import("./merge");
@@ -235,7 +202,7 @@ async function test(name: string | undefined) {
   const clone = dirname(dir);
   const has = (ref: string) => sh(["git", "rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { cwd: process.cwd() });
   const log = (line: string) => say(line);
-  // A feature branch: the tree of its merge onto main, as the ops page's queue and `bun erga merge` test it.
+  // A feature branch: the tree of its merge onto main, as `bun erga merge` tests it.
   if (name && !(PROTECTED as readonly string[]).includes(name) && has(`origin/${name}`).ok) {
     const m = mergeTree("origin/main", `origin/${name}`, clone);
     if (!m.tree) fail(`${name} conflicts with main in ${m.conflicts.join(", ")}.`, "Rebase it on origin/main, and push it.");
@@ -297,7 +264,6 @@ async function deploy(args: string[], noTests: boolean, domains: string[], write
     commit,
     noTests,
     command,
-    from: fromOf(),
     writeSpec,
     ...(domains.length ? { domains } : {}),
     ...(removeDomains.length ? { removeDomains } : {}),
@@ -311,7 +277,7 @@ async function rollback(arg: string | undefined, yes: boolean) {
   const { rollbackInstance } = await import("./deploy");
   const host = await hostOf(arg);
   const ask = yes ? undefined : (q: string) => /^y(es)?$/i.test(prompt(q)?.trim() ?? "");
-  await rollbackInstance({ dir: ergaDir(), host, ask, from: fromOf() }).catch((e: Error) => fail(e.message));
+  await rollbackInstance({ dir: ergaDir(), host, ask }).catch((e: Error) => fail(e.message));
   say("NOTE  The next deploy goes forward again.");
 }
 
@@ -392,7 +358,7 @@ interface UpstreamOptions {
 
 /**
  * `bun erga track <host> [--repo <repo>] [--branch <branch>] [--auto-deploy off|releases|commits] [--upstream <branch> [--upstream-repo <repo>] | --no-upstream]`:
- * what a registered instance tracks, its auto-deploy mode, and the upstream that the ops page and status compare its branch with. It deploys nothing.
+ * what a registered instance tracks, its auto-deploy mode, and the upstream that `bun erga status` compares its branch with. It deploys nothing.
  */
 async function track(arg: string | undefined, o: { repo?: string; branch?: string; autoDeploy?: string } & UpstreamOptions) {
   const { host } = await instanceOf(
@@ -458,15 +424,14 @@ async function track(arg: string | undefined, o: { repo?: string; branch?: strin
   say(
     moved
       ? `NEXT  Nothing deployed. To deploy the branch's head: bun erga deploy ${host}`
-      : "NOTE  Nothing deployed, and no branch moved. The ops page (bun erga) and bun erga status compare the two."
+      : "NOTE  Nothing deployed, and no branch moved. Run bun erga status to compare the two."
   );
 }
 
 // ------------------------------------------------------------------ the commands
 
 export async function main(argv: string[]) {
-  // No command, or only the ops page's options: the ops page.
-  const [cmd, ...rest] = argv[0] == undefined || /^--(auto-deploy|port|no-open)$/.test(argv[0]) ? ["", ...argv] : argv;
+  const [cmd, ...rest] = argv.length ? argv : [""];
   // Before anything runs: --help prints the manual only, and a flag that the command does not take stops it.
   // No argument is ignored: one that the command can't apply stops it here, with why (flags.ts).
   const asked = flagsOf(cmd, rest);
@@ -487,10 +452,6 @@ export async function main(argv: string[]) {
       return say(readFileSync(join(ROOT, "deploy/cli/SKILL.md"), "utf8"));
     case "start":
       return start(plain[0]);
-    case "proof": {
-      const all = (f: string) => rest.flatMap((x, i) => (x == f && rest[i + 1] != undefined ? [rest[i + 1]] : []));
-      return proof(plain[0], all("--look"), opt("--no-picture"));
-    }
     case "clean":
       return clean(flag("--yes"));
     case "push":
@@ -509,21 +470,8 @@ export async function main(argv: string[]) {
       });
       return say(flag("--json") ? JSON.stringify(s, null, 2) : statusText(s, (sha) => headOf(sha) != null));
     }
-    case "": {
-      const { startOpsPage } = await import("./ops-page");
-      const { ergaDir } = await import("./config");
-      const port = opt("--port");
-      if (port != undefined && !(/^\d{1,5}$/.test(port) && Number(port) > 0 && Number(port) < 65536))
-        idle(`--port ${port} is no port: a number from 1 to 65535.`);
-      startOpsPage({
-        dir: ergaDir(),
-        cwd: process.cwd(),
-        port: port == undefined ? undefined : Number(port),
-        open: !flag("--no-open"),
-        autoDeploy: flag("--auto-deploy"),
-      });
-      return;
-    }
+    case "":
+      return help();
     case "merge": {
       const wrong = mergeProblem(rest);
       if (wrong) idle(wrong);

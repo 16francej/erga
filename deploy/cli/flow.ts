@@ -5,8 +5,7 @@
 /** The branches that `bun erga` moves: main (merge) and verify (try). */
 export const PROTECTED = ["main", "verify"] as const;
 
-// A commit, a branch and an instance's answer, for `bun erga status` and for the ops page (ops-view.ts). git gives every
-// field (observe.ts); the ones that status does not read are optional here, and the page asks for them (ops-view.ts).
+// A commit, a branch and an instance's answer, for `bun erga status`. git gives every field (observe.ts).
 
 export interface Commit {
   sha: string;

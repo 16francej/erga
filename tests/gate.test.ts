@@ -1,8 +1,8 @@
-// The gate's decisions (deploy/cli/gate.ts), with no git and no suite: a branch's test from the records, the queue's
-// steps, and why a merge or a deploy must stop.
+// The gate's decisions (deploy/cli/gate.ts), with no git and no suite: a branch's test from the records, and why a
+// merge or a deploy must stop.
 
 import { expect, test } from "bun:test";
-import { gateRefusal, type Queue, stepQueue, testOf, testText } from "../deploy/cli/gate";
+import { gateRefusal, testOf, testText } from "../deploy/cli/gate";
 import { runOf } from "./helpers/pass.ts";
 
 const NOW = Date.parse("2026-11-05T12:00:00Z");
@@ -29,29 +29,6 @@ test("a run's line ends with its wall time: to its end, or to now while it runs"
   expect(testText({ at: "failed", run: { ...run, state: "failed", failed: ["x: breaks"] } }, NOW)).toBe("1 test failed in 24 s");
   expect(testText({ at: "failed", run: { ...run, state: "failed" } }, NOW)).toBe("Tests failed in 24 s");
   expect(testText({ at: "running", run: { ...run, state: "running", ended: undefined } }, NOW)).toBe("Tests run, 60 s");
-});
-
-test("the queue: one run at a time, the oldest branch first, and a tree with a record never runs again", () => {
-  const wanted = [
-    { branch: "new", tree: "t-new", at: 300 },
-    { branch: "old", tree: "t-old", at: 100 },
-    { branch: "done", tree: "t-done", at: 50 },
-  ];
-  const idle: Queue = { at: "idle" };
-  const first = stepQueue(idle, { type: "look", wanted, runs: [runOf("t-done")] });
-  expect(first).toEqual({ queue: { at: "running", tree: "t-old" }, start: wanted[1] });
-  // While its run is on, a look starts nothing; its end frees the queue, and the next look takes the next tree.
-  expect(stepQueue(first.queue, { type: "look", wanted, runs: [runOf("t-done")] }).start).toBeNull();
-  const after = stepQueue(first.queue, { type: "end" });
-  expect(after).toEqual({ queue: idle, start: null });
-  const runs = [runOf("t-done"), runOf("t-old", { state: "failed" })];
-  expect(stepQueue(after.queue, { type: "look", wanted, runs }).start?.branch).toBe("new");
-  // A run of another process (a merge's, or `bun erga full` in a terminal): the queue waits for it.
-  expect(stepQueue(idle, { type: "look", wanted, runs: [runOf("t-x", { state: "running" })] })).toEqual({ queue: idle, start: null });
-  // Each wanted tree has a record: nothing to do. A branch that changed is a new tree: it runs.
-  const all = [...runs, runOf("t-new")];
-  expect(stepQueue(idle, { type: "look", wanted, runs: all }).start).toBeNull();
-  expect(stepQueue(idle, { type: "look", wanted: [{ branch: "new", tree: "t-new-2", at: 400 }], runs: all }).start?.tree).toBe("t-new-2");
 });
 
 test("only a passed run opens the gate; a failed one names its tests, and says what the failed step said", () => {

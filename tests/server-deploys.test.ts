@@ -6,10 +6,9 @@
 import { expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
 import { opsOf, toolsFor } from "../agents/tools.ts";
-import { recordOf } from "../deploy/cli/running";
 import { DeployError } from "../deploy/deployer/cloudflare-api";
 import { type Commit, readControl, startOf, takeAsk, writeLook } from "../deploy/deployer/control";
-import { LEASE_MS, NoTable, openJob, readJobs, type Sql, writeSpec } from "../deploy/deployer/instance";
+import { holds, LEASE_MS, NoTable, openJob, readJobs, type Sql, writeSpec } from "../deploy/deployer/instance";
 import type { Spec } from "../deploy/deployer/spec";
 import { DEPLOYER_MS } from "../server/directory/index.ts";
 import { autoText, blocked, type Deployer, deployerOf, deploys, status, tokenText } from "../shared/deployer.ts";
@@ -494,9 +493,14 @@ test("a job's state is the one that the ops page of a machine reads from the sam
   await run(openJob(sql, start));
   const now = Date.now();
   const mine = (await s.dir.deploys.state({ login: "tester", admin: true }, now)).jobs;
-  const theirs = (await run(readJobs(sql))).map((j) => recordOf("localhost", j, "", now));
+  const theirs = await run(readJobs(sql));
   expect(mine.map((j) => [j.id, j.phase, j.error, j.from])).toEqual(
-    theirs.map((j) => [Number(j.id), j.phase as string, j.error ?? null, j.from])
+    theirs.map((j) => [
+      j.id,
+      holds(j, now) ? "running" : j.state.at == "running" ? "stopped" : j.state.at == "done" ? "ok" : "failed",
+      j.state.at == "failed" ? j.state.why : null,
+      j.source,
+    ])
   );
   expect(mine.map((j) => j.phase)).toEqual(["running", "stopped", "ok", "failed"]);
   expect(mine[3].error).toBe("the release was not healthy");

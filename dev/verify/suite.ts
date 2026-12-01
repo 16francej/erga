@@ -1,7 +1,6 @@
 // The verify suite (`bun erga verify`, dev/verify/cli.ts): the runs on real platforms as a list of units, each with
-// the prerequisites it needs (prereqs.ts), what it costs, and the record of its runs. Pure: the command does the IO,
-// and the ops page draws from the same values (deploy/cli/verify-view.ts). It is no part of `bun run test`: a run
-// deploys to real accounts, takes minutes, and can cost money.
+// the prerequisites it needs (prereqs.ts), what it costs, and the record of its runs. Pure: the command does the IO.
+// It is no part of `bun run test`: a run deploys to real accounts, takes minutes, and can cost money.
 //
 //   a unit      a setting of the plan (1 to 6: `bun dev/verify.ts <n>`), or celld (Erga's own deploy on AWS, with one
 //               journey: `bun dev/verify/celld.ts`; setting 6 is the same deploy, with the gate's checks). Each

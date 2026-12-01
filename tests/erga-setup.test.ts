@@ -16,9 +16,10 @@ import { Cloudflare } from "../deploy/deployer/cloudflare-api";
 import * as Effect from "effect/Effect";
 import { d1Sql } from "../deploy/deployer/cloudflare";
 import { readControl, writeAuto } from "../deploy/deployer/control";
+import { holds, readJobs, readLog } from "../deploy/deployer/instance";
 import { adminOn, adoptEntry, type First, firstDeploy, moveDeploy, removeOldPages, setDeployer, writeEntry } from "../deploy/own/first";
 import { specOn, sqlOf } from "../deploy/cli/instance";
-import { instanceReader, jobsReader } from "../deploy/cli/running";
+import { instanceReader } from "../deploy/cli/running";
 import { deployInstance } from "../deploy/cli/deploy";
 import { liveOf, observe } from "../deploy/own/facts";
 import { step } from "../deploy/own/flow";
@@ -54,8 +55,27 @@ afterAll(() => {
 });
 
 /** An instance's jobs, as its own database has them in the mock Cloudflare: the newest first. */
-const jobsOn = async (mock: { fetch: First["net"] }, host: string) =>
-  (await jobsReader({ net: mock.fetch })(readConfig(dir).instances.find((e) => e.host == host)!)).jobs;
+const jobsOn = async (mock: { fetch: First["net"] }, host: string) => {
+  const entry = readConfig(dir).instances.find((e) => e.host == host)!;
+  const sql = await sqlOf(entry, { cf: new Cloudflare("mock-machine-token", mock.fetch) });
+  const now = Date.now();
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      const jobs = yield* readJobs(sql);
+      return yield* Effect.forEach(jobs, (j) =>
+        Effect.map(readLog(sql, j.id, 0), (bytes) => ({
+          kind: j.kind,
+          command: j.command,
+          host: entry.host,
+          from: j.source,
+          commit: j.sha,
+          phase: holds(j, now) ? "running" : j.state.at == "running" ? "stopped" : j.state.at == "done" ? "ok" : "failed",
+          out: new TextDecoder().decode(bytes).split("\n").slice(0, -1),
+        }))
+      );
+    }).pipe(Effect.catchTag("NoTable", () => Effect.succeed([])))
+  );
+};
 
 /** What the build takes from the flow, for `host`: the answers, and what the command saw in the mock account. */
 const first = (mock: { state: MockState; fetch: First["net"] }, host: string, more: Partial<First["answers"]> = {}): First => ({

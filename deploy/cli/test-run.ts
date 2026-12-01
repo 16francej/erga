@@ -1,8 +1,8 @@
 // A run of the tests (bun run test: the one suite, about a minute) on a git tree, in a scratch worktree: the gate's IO
 // (gate.ts decides). Its record is .erga/tests/<tree>.json. A tree with an ended record never runs again: testRun gives
 // the record back. One run at a time on this machine (the lock .erga/jobs/tests.lock), so that one run's load does not
-// fail another's tests: a second run waits for the lock. `bun erga test [<branch>|<commit>]` runs it in a terminal; the
-// ops page's server runs it for each waiting branch (ops-page.ts), and a merge or a deploy for a tree with no record.
+// fail another's tests: a second run waits for the lock. `bun erga test [<branch>|<commit>]` runs it in a terminal, and
+// a merge or a deploy runs it for a tree with no record.
 //
 // Trap: the key is the tree, not the commit. A branch's merge has no commit before the merge: its tree comes from
 // git merge-tree (observe.ts, mergeTree), and is the tree of the commit that `git merge --squash` then makes.
@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { failureOf } from "./flow";
 import { gateRefusal, type TestRun } from "./gate";
-import { takeLock, testEnv } from "./jobs";
+import { takeLock } from "./jobs";
 import { alive, ownStart } from "./pid";
 import { scratchRoot, sh } from "../root";
 
@@ -59,9 +59,9 @@ export type Suite = (dir: string, log: string) => unknown;
 const suite: Suite = (dir, log) => {
   // No scripts: workerd's check of its binary takes 3 s of each run, and the tests start it all the same; and a folder
   // that goes after the run needs no git hook (package.json, prepare).
-  const i = sh(["bun", "install", "--frozen-lockfile", "--ignore-scripts"], { cwd: dir, env: testEnv() });
+  const i = sh(["bun", "install", "--frozen-lockfile", "--ignore-scripts"], { cwd: dir });
   if (!i.ok) writeFileSync(log, `bun install failed: ${i.err.slice(-600)}\n`);
-  else sh(["sh", "-c", 'exec bun run test > "$0" 2>&1', log], { cwd: dir, env: testEnv() });
+  else sh(["sh", "-c", 'exec bun run test > "$0" 2>&1', log], { cwd: dir });
   try {
     return JSON.parse(readFileSync(join(dir, ".e2e/report.json"), "utf8"));
   } catch {
