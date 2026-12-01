@@ -3,7 +3,7 @@
 //
 // The agent runs on the scripted model (agents/models.ts): a message with `@script [steps]` plays the tool calls and
 // the answers that it lists. No model is in the loop.
-import { expect, until, type Page, type Server } from "../helpers/fixtures";
+import { expect, settle, until, type Page, type Server } from "../helpers/fixtures";
 import { newToken } from "../helpers/new-token";
 import { runTool, textOf } from "../helpers/tools";
 
@@ -144,6 +144,64 @@ export const agentOn = (page: Page) =>
 /** Whether the agent's pane is open, and a person can use it. */
 export const paneOpen = (page: Page) =>
   page.evaluate(() => document.body.classList.contains("agent-open") && !document.getElementById("agent")!.inert);
+
+/**
+ * A step of turn.e2e.ts: the document at `address` as someone reads it, its pane open, loaded again two times. The
+ * pane shows the conversation's end; then, read back a little, that place.
+ *
+ * The bug: someone who reads has the stylesheet from a script (client/inline/viewer-style.ts), so the pane was drawn as
+ * the last page left it before the stylesheet, where its log scrolls nowhere. The agent's script, which started after
+ * the stylesheet, took the log's first line for the place the person had read back to. Here each load has that order.
+ */
+export async function readerLoadsAgain(page: Page, address: string) {
+  // The stylesheet and the agent's script wait for the test (routes for the tab's life: e2e/helpers/hold.ts).
+  let sheet: Promise<void> | null = null,
+    agent: Promise<void> | null = null;
+  await page.route(/\/_erga\/style-[^/]*\.css/, async (route) => (await sheet, route.continue()));
+  await page.route(/\/_erga\/person-agent-[^/]*\.js/, async (route) => (await agent, route.continue()));
+  const log = () =>
+    page.evaluate(() => {
+      const l = document.getElementById("agent-log")!;
+      return { n: l.children.length, top: Math.round(l.scrollTop), below: Math.round(l.scrollHeight - l.scrollTop - l.clientHeight) };
+    });
+  /** The page loaded again: the pane drawn as it was left, then the stylesheet, then the agent's script. */
+  const again = async () => {
+    let styled = () => {},
+      run = () => {};
+    sheet = new Promise((r) => (styled = r));
+    agent = new Promise((r) => (run = r));
+    await page.evaluate(() => ((window as unknown as { __before: boolean }).__before = true));
+    await page.reload({ waitUntil: "commit" });
+    const has = (what: string) => page.evaluate<boolean>(`!window.__before && !!(${what})`).catch(() => false);
+    await until(() => has(`window.ergaAgent`), 5000, "the pane is drawn");
+    styled();
+    await until(() => has(`getComputedStyle(document.getElementById("agent-log")).overflowY == "auto"`), 5000, "the stylesheet is in");
+    run();
+    await agentOn(page);
+    await settle(page);
+  };
+  await page.goto(address);
+  await page.keyboard.press("ControlOrMeta+j");
+  await agentOn(page);
+  await settle(page);
+  const end = await log();
+  expect(end.top, "the conversation is longer than the pane").toBeGreaterThan(300);
+  expect(end.below).toBe(0);
+
+  await again();
+  await expect.poll(log).toEqual(end);
+
+  // Read back a little: that place stays.
+  const box = (await page.locator("#agent-log").boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, -300);
+  await until(async () => (await log()).below > 200, 2000, "the wheel scrolls the log up", log);
+  await settle(page);
+  const back = await log();
+  await again();
+  // (The pane's height may differ by a few pixels from load to load: only its place counts.)
+  expect(await log(), "where it was read back to, after a reload").toMatchObject({ n: back.n, top: back.top });
+}
 
 /** The turn's line as the panel shows it: its text and its buttons; null while it is hidden. */
 export const turnLine = (page: Page) =>

@@ -114,7 +114,13 @@ export function chat(opts: ChatOptions): Chat {
   }
   // (A log drawn as the tab's last page left it has that page's width: it stays until the fonts are here.)
   if (!logEl.style.getPropertyValue("--time-w")) column();
-  void document.fonts?.ready.then(column);
+  // A font that comes after the lines are drawn makes them taller or shorter: a log at its end stays there.
+  const fonts = () => {
+    column();
+    if (following) pin();
+  };
+  void document.fonts?.ready.then(fonts);
+  document.fonts?.addEventListener("loadingdone", fonts);
 
   /** The stretches of the agent's work as the log has them now; each item's part in the panel; each step's stretch. */
   let roles: ReturnType<typeof role>[] = [],
@@ -230,8 +236,10 @@ export function chat(opts: ChatOptions): Chat {
   // event arrives, so text that wraps later or a screenshot that loads after
   // its event doesn't leave it behind.
   const atBottom = () => logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight <= 8;
-  // A log drawn as the last page left it, read back, stays read back.
-  let following = atBottom(),
+  // A log drawn as the last page left it, read back, stays read back: the page says so (data-back:
+  // client/inline/agent-toggle.ts). The log's place does not: the page's stylesheet and fonts may come after the
+  // drawing and move it, and before the stylesheet a log scrolls nowhere, so it stands at its first line.
+  let following = !logEl.hasAttribute("data-back"),
     lastScrollTop = logEl.scrollTop;
   function pin() {
     if (following) logEl.scrollTop = logEl.scrollHeight;
@@ -242,6 +250,7 @@ export function chat(opts: ChatOptions): Chat {
     if (on) jump.hidden = true;
     pin();
   }
+  if (following) pin();
   // A wheel or touch moving up is you reading back: stop following at once,
   // before the next pin can pull you down again.
   logEl.addEventListener("wheel", (e) => { if (e.deltaY < 0 && logEl.scrollHeight > logEl.clientHeight) following = false; }, { passive: true });

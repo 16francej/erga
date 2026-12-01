@@ -17,6 +17,7 @@ import {
   calls,
   edit,
   paneOpen,
+  readerLoadsAgain,
   say,
   script,
   tail,
@@ -562,6 +563,11 @@ journey("a turn of the agent in the editor", () => {
     expect(await ada.eval<string>(`document.getElementById("agent-fab").getAttribute("aria-expanded")`)).toBe("false");
     expect(await input()).toBe("");
   });
+
+  // Pete's report (erga.dev, 1 December): "Refreshing the page brings the agent pane all the way back to the beginning
+  // of its thread. It should show the latest."
+  test("a reader's page loaded again shows the conversation's end, or the place read back to, though its stylesheet comes after the pane is drawn", () =>
+    readerLoadsAgain(page, `${ada.address}?user=${ADA}`));
 });
 
 /**

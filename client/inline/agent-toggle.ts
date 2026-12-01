@@ -16,8 +16,8 @@ declare global {
 
 /**
  * The panel as the tab's last page left it, drawn before this page paints: its conversation, its model and its scroll
- * place, if it was this person's and this page's thread (the same document, or no document on both). The agent's
- * script then loads the conversation, and draws only what changed.
+ * place (its end, or where the person had read back to), if it was this person's and this page's thread (the same
+ * document, or no document on both). The agent's script then loads the conversation, and draws only what changed.
  */
 function drawAsLeft(kept: Drawn | null, doc: string | null) {
   try {
@@ -29,7 +29,21 @@ function drawAsLeft(kept: Drawn | null, doc: string | null) {
     log.style.setProperty("--time-w", kept.times);
     log.innerHTML = kept.log;
     model.innerHTML = kept.model;
-    log.scrollTop = kept.bottom ? log.scrollHeight : kept.top;
+    // Read back there, it stays so: else the agent's script follows the output, wherever the log stands as it starts
+    // (client/agent/agent-chat.ts).
+    log.toggleAttribute("data-back", !kept.bottom);
+    const place = () => (log.scrollTop = kept.bottom ? log.scrollHeight : kept.top);
+    place();
+    // Someone who reads has the stylesheet from a script (client/inline/viewer-style.ts), which this script does not
+    // wait for. Before it the log scrolls nowhere, and would stay at its first line: its place again when the
+    // stylesheet gives the log its box, before the page paints.
+    const scrolls = () => getComputedStyle(log).overflowY == "auto";
+    if (!scrolls())
+      new ResizeObserver((_, o) => {
+        if (!scrolls()) return;
+        o.disconnect();
+        place();
+      }).observe(log);
   } catch {
     /* a copy from an older page */
   }
