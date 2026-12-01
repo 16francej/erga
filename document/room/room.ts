@@ -26,6 +26,9 @@
 // before (400ms after the edits that make it), and now and then the whole
 // state becomes one snapshot in place of the log. A room opens from that
 // journal alone: the snapshot and the log after it, one read of storage.
+// A tab's edit may wait for that write: the tab holds it, and sends it again.
+// A change that the server makes (an operation's edit, the tree) is written
+// before its answer (`save`): nobody else holds it.
 //
 // The files are a view of the room, written from it, so an upload, the CLI
 // and git still see ordinary files. Over a journal they're written lazily
@@ -577,6 +580,14 @@ export class Room {
   }
 
   /**
+   * Writes the journal now (the files follow, lazily). A change that the server made and answered for is in storage
+   * before its answer: no tab holds it, and a server that stops (a deploy, a crash) writes nothing more.
+   */
+  get save(): Effect.Effect<void> {
+    return Semaphore.withPermit(this.turn, this.write(false));
+  }
+
+  /**
    * One write (inside the queue): the updates since the last one go to the
    * journal, with the files that are due (all of them with `all`, else
    * once they've waited `fileDelay`) and the files deleted, in one commit.
@@ -740,6 +751,10 @@ export class Room {
   // Files and folders made, moved and deleted as such (document/model/pages.ts checks what's
   // asked first): storage and the shared doc change together, in one turn
   // of the queue, so every participant sees the new tree at once.
+  //
+  // Trap: each of them ends with a write of the journal, after its last change of the shared doc. A room opens from
+  // its journal alone, and reads no folder of storage: a change that waits for the writer is lost when the server
+  // stops first (a folder made is gone; one moved or deleted is back, empty).
 
   /** Hears whenever the tree changes, from anyone (once per burst). Returns the way to stop. */
   onTree(listener: () => void): () => void {
@@ -788,7 +803,7 @@ export class Room {
 
   /** Makes a folder, and those it's in. */
   mkdir(path: string, by: Participant | null = null): Effect.Effect<void, StoreError> {
-    return this.inTurn(by, this.makeFolder(path));
+    return this.inTurn(by, Effect.andThen(this.makeFolder(path), this.write(false)));
   }
 
   private makeFolder(path: string): Effect.Effect<void, StoreError> {
@@ -828,12 +843,12 @@ export class Room {
       }
       const inside = `${path}/`;
       for (const p of self.paths()) if (p.startsWith(inside)) self.removeFile(p);
-      yield* self.write(true);
-      if (self.store.rmdir) yield* self.store.rmdir(path);
       const map = folders(self.doc);
       self.act(() => {
         for (const d of [...map.keys()]) if (d == path || d.startsWith(inside)) map.delete(d);
       });
+      yield* self.write(true);
+      if (self.store.rmdir) yield* self.store.rmdir(path);
     })
   );
   }
@@ -906,11 +921,11 @@ export class Room {
         yield* self.copyFile(p, to + p.slice(from.length));
         self.removeFile(p);
       }
-      yield* self.write(true);
-      if (self.store.rmdir) yield* self.store.rmdir(from);
       self.act(() => {
         for (const d of [...map.keys()]) if (d == from || d.startsWith(inside)) map.delete(d);
       });
+      yield* self.write(true);
+      if (self.store.rmdir) yield* self.store.rmdir(from);
     })
   );
   }

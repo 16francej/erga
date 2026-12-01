@@ -11,7 +11,7 @@ import { files, introduce } from "../document/model/content";
 import { type DocumentDeps } from "../document/life/document";
 import { DocumentHost } from "../document/api/host";
 import type { Tab, TabSocket } from "../document/room/participants";
-import { KEYS, MemoryStorage } from "../document/store/storage";
+import { Journal, KEYS, MemoryStorage } from "../document/store/storage";
 import { Directory } from "../server/directory/index.ts";
 import { testSandbox } from "./helpers/sandbox";
 import { sleep } from "../shared/time";
@@ -748,6 +748,17 @@ test("read by selector gives the element; edit by selector and by cssRule replac
       "background: rgb(0, 0, 200); }"
     )
   );
+});
+
+// Was a bug: the edit was in the journal a write delay after the answer, and nobody else held it.
+test("an agent's edit is in the journal as its call answers: a document stopped right after has it", async () => {
+  const world = setup();
+  world.deps.timing = { idleMs: 60_000, maxMs: 60_000, writeDelay: 60_000 };
+  const { doc, storage } = await madeOf("kept1234", { "index.html": "<h1>Garden</h1>" }, world);
+  expect((await tool(doc, "edit", { path: "index.html", edits: [{ oldText: "Garden", newText: "Orchard" }] })).ok).toBe(true);
+  const kept = new Y.Doc();
+  for (const u of (await new Journal(storage()).load())?.updates ?? []) Y.applyUpdate(kept, u);
+  expect(files(kept).get("index.html")?.toString()).toBe("<h1>Orchard</h1>");
 });
 
 test("restore_version, by the agent, is attributed to the person via their agent", async () => {

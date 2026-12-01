@@ -568,7 +568,10 @@ export class Participants<S extends TabSocket = TabSocket> {
       turn.version = await this.host.cutVersion().catch(() => null);
     }
     try {
-      return await run();
+      const answer = await run();
+      // What the call changed is in the journal before its answer: with nobody in the room, no tab holds it.
+      if (call.changes) await Effect.runPromise(room.save);
+      return answer;
     } finally {
       e.activity = "working";
       this.go(e, { on: "answered" });

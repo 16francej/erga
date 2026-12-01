@@ -2,9 +2,10 @@
 // times: as a deploy stops it (SIGTERM), as a crash does (SIGKILL), and as a crash that also loses the rooms' saved
 // history. Two people have a document open in the editor all along (the second came in by the viewer and the pencil,
 // and loads the tab again while the server is down), a third person with no browser edits another
-// document, and a document of several pages has an empty folder. After each start: all that was typed is there one
-// time, also what was typed while the server was down and what was not yet stored, and every page and folder is
-// still there. After the lost history, the rooms start again from the files, and refuse a replica of the old history.
+// document, and a document of several pages, which nobody has open, has an empty folder and an agent's edit, each
+// answered just before a stop. After each start: all that was typed is there one time, also what was typed while the
+// server was down and what was not yet stored, and every page, folder and answered edit is still there. After the
+// lost history, the rooms start again from the files, and refuse a replica of the old history.
 //
 // Until its second stop, the server writes nothing by itself (NEVER), so "not yet stored" holds for sure when it
 // stops; each check reads the file on disk first. Trap: a room writes all that it holds a write delay after its
@@ -26,7 +27,11 @@ const s = await servers.of("sync-restart", { env: { ERGA_AGENT_MODEL: "script", 
 const PAGE = (title: string) =>
   `<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>${title}</title>\n</head>\n<body>\n<h1>${title}</h1>\n<p>A page.</p>\n</body>\n</html>\n`;
 
-/** A document of several pages, with an empty folder, all of it in storage. Not linked to a folder on disk: the server alone has it. */
+/**
+ * A document of several pages, with an empty folder, made last. Not linked to a folder on disk: the server alone has
+ * it, and writes nothing of it as it stops. Was a bug: the folder was in the room's journal a write delay after the
+ * answer, and a server stopped meanwhile had lost it.
+ */
 async function site(): Promise<string> {
   const made = await runTool(s.root, "create_document", {
     title: "Restart",
@@ -42,13 +47,6 @@ async function site(): Promise<string> {
   await tool("write", { files: { "blog/post.html": PAGE("A post"), "about.html": PAGE("About") } });
   const folder = await treeOp(s.root, id, { op: "new_folder", path: "empty" });
   if (!folder.ok) throw new Error(`new_folder: ${folder.status} ${folder.error}`);
-  // A file that the room takes after the folder: a new file is stored at once, and the folder with it.
-  await tool("write", { files: { "notes.txt": "after the folder" } });
-  await until(
-    async () => (await (await fetch(`${s.root}/d/${id}/api/stored/notes.txt`)).text()).includes("after the folder"),
-    5000,
-    "the pages are stored"
-  );
   return id;
 }
 
@@ -115,6 +113,13 @@ journey("a restart, a kill, and a kill that loses the history", () => {
     await until(async () => (await room.served())?.includes("<h1>JUST-IN-TIME "), 3000, "the room has the edit");
     cy.leave();
     expect(readFileSync(file, "utf8"), "the edit is not stored yet").not.toContain("JUST-IN-TIME ");
+    // An agent's edit in the document that nobody has open: answered, so stored (was a bug: a write delay later).
+    const edit = await runTool(s.root, "edit", {
+      document: pages,
+      path: "about.html",
+      edits: [{ oldText: "A page.", newText: "LAST-CALL." }],
+    });
+    expect(edit.ok, edit.error).toBe(true);
     await s.halt("SIGTERM");
     expect(readFileSync(file, "utf8")).toContain("<h1>JUST-IN-TIME ");
   });
@@ -148,6 +153,7 @@ journey("a restart, a kill, and a kill that loses the history", () => {
     expect(cy.str()).toContain("<h1>JUST-IN-TIME ");
     expect((await room.stored())?.text).toContain("<h1>JUST-IN-TIME ");
     expect(await pagesOf(pages)).toEqual(expect.arrayContaining(["empty/", "blog/post.html", "about.html"]));
+    expect(textOf((await runTool(s.root, "read", { document: pages, path: "about.html" })).result)).toContain("LAST-CALL.");
   });
 
   test("the server is killed, with edits that are not yet stored", async () => {

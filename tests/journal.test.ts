@@ -219,6 +219,39 @@ test("files are written lazily: one stopped before writing them writes them as i
   await b.close();
 });
 
+// Was a bug (seen in a journey, 1 December): a folder was in storage at once, and in the journal only a write delay
+// later. A room opens from its journal alone, so a document stopped meanwhile (a deploy, a crash) had lost the folder;
+// one renamed or deleted came back, empty.
+test("a folder made, renamed or deleted is in the journal as the call ends: a room stopped right after opens with the same tree", async () => {
+  const s = new MemoryStorage();
+  await s.put(KEYS.file + "index.html", new TextEncoder().encode("<p>Hello</p>"));
+  /** The tree (files, then folders) after `change`, in the next room: the one that made it stopped with no last write. */
+  const stopped = async (change: (room: Room) => Effect.Effect<unknown, unknown>) => {
+    const a = await open(s, { writeDelay: 60_000 });
+    await Effect.runPromise(change(a.room));
+    const was = [a.room.paths(), a.room.folderPaths()];
+    a.drop();
+    const b = await open(s, { writeDelay: 60_000 });
+    const tree = [b.room.paths(), b.room.folderPaths()];
+    b.drop();
+    expect(tree).toEqual(was);
+    return tree;
+  };
+  expect(await stopped((r) => r.mkdir("drafts/old"))).toEqual([["index.html"], ["drafts", "drafts/old"]]);
+  expect(await stopped((r) => r.create("drafts/a.html", "<p>a</p>"))).toEqual([
+    ["drafts/a.html", "index.html"],
+    ["drafts", "drafts/old"],
+  ]);
+  expect(await stopped((r) => r.move("drafts", "notes"))).toEqual([
+    ["index.html", "notes/a.html"],
+    ["notes", "notes/old"],
+  ]);
+  expect(await stopped((r) => r.remove("notes/old"))).toEqual([["index.html", "notes/a.html"], ["notes"]]);
+  expect(await stopped((r) => r.remove("notes"))).toEqual([["index.html"], []]);
+  // The files and folders of storage are as the room's.
+  expect([...s.data.keys()].filter((k) => k.startsWith(KEYS.file) || k.startsWith(KEYS.dir))).toEqual(["files/index.html"]);
+});
+
 /** A copy of what storage holds now (another object opening the same document, the first never closed). */
 function cloneOf(s: MemoryStorage): MemoryStorage {
   const c = new MemoryStorage();
