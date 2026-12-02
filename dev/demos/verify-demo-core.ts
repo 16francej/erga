@@ -566,12 +566,7 @@ export async function verifyDemoSpec(spec: DemoSpec, opts: { trace?: boolean } =
     elidedCount += scene.elided?.length ?? 0;
     if (opts.trace === false || !scene.traceId) continue;
     tracesChecked++;
-    // Match trace against the combo matching the traceId suffix (e.g. device vs pkce) or first valid combo
-    const combo =
-      combos.find((c) => scene.traceId!.includes("device") && c.bridgeAuth == "device") ??
-      combos.find((c) => scene.traceId!.includes("pkce") && c.bridgeAuth == "pkce") ??
-      combos[0] ??
-      {};
+    const combo = combos[0] ?? {};
     const traceEvents = await captureErgaTrace(scene.traceId);
     const resolved = resolveSteps(scene.steps, combo);
     const conf = checkTraceConformance(scene, resolved, traceEvents, spec.projection);

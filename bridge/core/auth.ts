@@ -1,12 +1,10 @@
-// OAuth 2.1 + PKCE + Dynamic Client Registration against any Erga instance
-// (gate/core.ts, server/identity/authorize.ts). One shared token store
+// OAuth 2.1 + PKCE device-code sign-in against any Erga instance
+// (gate/core.ts, server/identity/device.ts). One shared token store
 // (~/.erga/state/auth.json, mode 0600) serves Yjs room sync, the local MCP proxy,
 // and the agent pane bridge so the user approves once per agent & server.
 
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { createServer, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -106,7 +104,8 @@ export function saveToken(entry: StoredToken): void {
 
 const b64url = (buf: Uint8Array) => Buffer.from(buf).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
-async function openBrowser(url: string): Promise<void> {
+/** Opens `url` in the system browser (best effort; callers always print the URL too). */
+export async function openBrowser(url: string): Promise<void> {
   const cmd =
     process.platform == "darwin" ? ["open", url] : process.platform == "win32" ? ["cmd", "/c", "start", "", url] : ["xdg-open", url];
   try {
@@ -118,7 +117,7 @@ async function openBrowser(url: string): Promise<void> {
 
 interface OAuthMeta {
   authorization_endpoint: string;
-  device_authorization_endpoint?: string;
+  device_authorization_endpoint: string;
   token_endpoint: string;
   registration_endpoint: string;
 }
@@ -138,12 +137,23 @@ export interface PendingDeviceAuth {
   tokenEndpoint: string;
 }
 
-/** True when running over SSH, inside herdr-core, or in a headless Linux shell without a desktop display. */
-export function isRemoteSession(): boolean {
-  if (process.env.ERGA_REMOTE == "1") return true;
-  if (process.env.SSH_CONNECTION || process.env.SSH_TTY || process.env.SSH_CLIENT || process.env.HC_TERMINAL_ID) return true;
-  if (process.platform == "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) return true;
-  return false;
+/** True when running over SSH, under ERGA_REMOTE=1, or without a desktop display (headless Linux). */
+export function isRemoteSession(
+  env: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  if (env.ERGA_REMOTE == "1") return true;
+  if (env.SSH_CONNECTION || env.SSH_TTY || env.SSH_CLIENT) return true;
+  if (platform == "darwin" || platform == "win32") return false;
+  return !env.DISPLAY && !env.WAYLAND_DISPLAY;
+}
+
+/** Whether sign-in should open the approval URL in the local browser (`open: false` always prints only). */
+export function shouldOpenBrowser(
+  opts: { open?: boolean; env?: Record<string, string | undefined>; platform?: NodeJS.Platform } = {}
+): boolean {
+  if (opts.open === false) return false;
+  return !isRemoteSession(opts.env, opts.platform);
 }
 
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
@@ -155,9 +165,18 @@ export interface OAuthTokens {
   expiresIn: number;
 }
 
+/** Thrown when interactive sign-in is cancelled with Ctrl-C (SIGINT). */
+export class LoginCancelledError extends Error {
+  constructor() {
+    super("Sign-in cancelled. Close the browser tab.");
+    this.name = "LoginCancelledError";
+  }
+}
+
 async function discover(origin: string, fetchFn: Fetch = globalThis.fetch, strict = false): Promise<OAuthMeta> {
   const fallback: OAuthMeta = {
     authorization_endpoint: `${origin}/oauth/authorize`,
+    device_authorization_endpoint: `${origin}/oauth/device_authorization`,
     token_endpoint: `${origin}/oauth/token`,
     registration_endpoint: `${origin}/oauth/register`,
   };
@@ -168,11 +187,11 @@ async function discover(origin: string, fetchFn: Fetch = globalThis.fetch, stric
       return fallback;
     }
     const j = (await r.json().catch(() => null)) as Partial<OAuthMeta> | null;
-    if (strict && (!j?.authorization_endpoint || !j.token_endpoint || !j.registration_endpoint))
+    if (strict && (!j?.device_authorization_endpoint || !j.token_endpoint))
       throw new Error(`${origin} has no sign-in for apps (it answered ${r.status}). Is it an Erga server?`);
     return {
       authorization_endpoint: j?.authorization_endpoint ?? fallback.authorization_endpoint,
-      ...(j?.device_authorization_endpoint ? { device_authorization_endpoint: j.device_authorization_endpoint } : {}),
+      device_authorization_endpoint: j?.device_authorization_endpoint ?? fallback.device_authorization_endpoint,
       token_endpoint: j?.token_endpoint ?? fallback.token_endpoint,
       registration_endpoint: j?.registration_endpoint ?? fallback.registration_endpoint,
     };
@@ -216,204 +235,6 @@ export async function oauthRefresh(
   };
 }
 
-/** Default wait limit for local loopback browser sign-in (10 minutes, matching device-code sign-in). */
-export const LOCAL_LOGIN_TIMEOUT_MS = 10 * 60_000;
-
-/** Thrown when local browser sign-in is cancelled with Ctrl-C (SIGINT). */
-export class LoginCancelledError extends Error {
-  constructor() {
-    super("Sign-in cancelled. Close the browser tab.");
-    this.name = "LoginCancelledError";
-  }
-}
-
-function formatWaitLimit(ms: number): string {
-  if (ms >= 60_000 && ms % 60_000 == 0) {
-    const mins = ms / 60_000;
-    return `${mins} ${mins == 1 ? "minute" : "minutes"}`;
-  }
-  const secs = Math.max(1, Math.ceil(ms / 1000));
-  return `${secs} ${secs == 1 ? "second" : "seconds"}`;
-}
-
-/**
- * Runs OAuth 2.1 + PKCE + Dynamic Client Registration over a local loopback HTTP callback server (works in both Bun
- * and Node). Calls `show(url)` once the approval URL is ready, exchanges the callback code before answering the
- * browser, and redirects the tab back to Erga's `/oauth/connected` confirmation page.
- */
-export async function oauthLoopback(
-  origin: string,
-  clientName: string,
-  opts: {
-    fetch?: Fetch;
-    show: (url: string) => void | Promise<void>;
-    timeoutMs?: number;
-    strictDiscovery?: boolean;
-    retryCommand?: string;
-    handleSignals?: boolean;
-    onTokens?: (tok: OAuthTokens) => void | Promise<void>;
-  }
-): Promise<OAuthTokens> {
-  const fetchFn = opts.fetch ?? globalThis.fetch;
-  const meta = await discover(origin, fetchFn, opts.strictDiscovery);
-  const verifier = b64url(randomBytes(32));
-  const challenge = b64url(createHash("sha256").update(verifier).digest());
-  const state = b64url(randomBytes(16));
-  const timeoutMs = opts.timeoutMs ?? LOCAL_LOGIN_TIMEOUT_MS;
-
-  let resolveDone!: (tokens: OAuthTokens) => void;
-  let rejectDone!: (err: Error) => void;
-  const done = new Promise<OAuthTokens>((res, rej) => {
-    resolveDone = res;
-    rejectDone = rej;
-  });
-
-  let clientId = "";
-  let redirectUri = "";
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let settled = false;
-  let handling = false;
-  let responded = false;
-
-  const finishOk = (tokens: OAuthTokens) => {
-    if (settled) return;
-    settled = true;
-    resolveDone(tokens);
-  };
-  const finishErr = (err: Error) => {
-    if (settled) return;
-    settled = true;
-    rejectDone(err);
-  };
-
-  const connectedUrl = (status?: "denied" | "error") => {
-    const q = new URLSearchParams();
-    if (status) q.set("status", status);
-    q.set("client", clientName);
-    return `${origin}/oauth/connected?${q.toString().replace(/\+/g, "%20")}`;
-  };
-
-  const sendRedirect = (response: ServerResponse, location: string) =>
-    new Promise<void>((resolve) => {
-      responded = true;
-      response.writeHead(302, { Location: location, Connection: "close" });
-      response.end("", () => resolve());
-    });
-
-  const server = createServer((request, response) => {
-    const url = new URL(request.url ?? "/", "http://127.0.0.1");
-    if (url.pathname != "/callback") return void response.writeHead(404, { Connection: "close" }).end("Not found");
-    if (url.searchParams.get("state") != state || handling) {
-      return void response
-        .writeHead(400, { "Content-Type": "text/html; charset=utf-8", Connection: "close" })
-        .end("<h1>Invalid callback</h1>");
-    }
-    const errCode = url.searchParams.get("error");
-    const code = url.searchParams.get("code");
-    if (!errCode && (!code || !clientId)) {
-      return void response
-        .writeHead(400, { "Content-Type": "text/html; charset=utf-8", Connection: "close" })
-        .end("<h1>Invalid callback</h1>");
-    }
-
-    handling = true;
-    clearTimeout(timer);
-    void (async () => {
-      if (errCode || !code) {
-        const status = errCode == "access_denied" ? "denied" : "error";
-        await sendRedirect(response, connectedUrl(status));
-        finishErr(
-          new Error(errCode == "access_denied" ? "Denied on the page: not signed in." : `The sign-in failed: ${errCode ?? "no code"}.`)
-        );
-        return;
-      }
-      try {
-        const tokBody = new URLSearchParams({
-          grant_type: "authorization_code",
-          code,
-          redirect_uri: redirectUri,
-          client_id: clientId,
-          code_verifier: verifier,
-        });
-        const tokRes = await fetchFn(meta.token_endpoint, {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: tokBody.toString(),
-          signal: AbortSignal.timeout(10_000),
-        });
-        const tok = (await tokRes.json().catch(() => null)) as {
-          access_token?: string;
-          refresh_token?: string;
-          expires_in?: number;
-        } | null;
-        if (!tokRes.ok || !tok?.access_token) throw new Error(`${origin} gave no token for the code (it answered ${tokRes.status}).`);
-        const tokens: OAuthTokens = {
-          clientId,
-          accessToken: tok.access_token,
-          refreshToken: tok.refresh_token ?? null,
-          expiresIn: tok.expires_in ?? 3600,
-        };
-        await opts.onTokens?.(tokens);
-        await sendRedirect(response, connectedUrl());
-        finishOk(tokens);
-      } catch (e) {
-        const fail = e instanceof Error ? e : new Error(String(e));
-        await sendRedirect(response, connectedUrl("error"));
-        finishErr(fail);
-      }
-    })();
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-
-  const onSigInt = () => finishErr(new LoginCancelledError());
-  try {
-    redirectUri = `http://127.0.0.1:${(server.address() as AddressInfo).port}/callback`;
-    const regRes = await fetchFn(meta.registration_endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        client_name: clientName,
-        redirect_uris: [redirectUri],
-        grant_types: ["authorization_code", "refresh_token"],
-        response_types: ["code"],
-        token_endpoint_auth_method: "none",
-      }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    const reg = (await regRes.json().catch(() => null)) as { client_id?: unknown; client_id_issued_at?: unknown } | null;
-    if (!regRes.ok || typeof reg?.client_id != "string")
-      throw new Error(`${origin} did not register the command (it answered ${regRes.status}).`);
-    clientId = reg.client_id;
-
-    // Anchor deadline to server's own registration timestamp so laptop clock skew does not break it.
-    const issuedAt = typeof reg.client_id_issued_at == "number" ? reg.client_id_issued_at : Math.floor(Date.now() / 1000);
-    const expiresAtSec = issuedAt + Math.max(1, Math.ceil(timeoutMs / 1000));
-
-    const authUrl = new URL(meta.authorization_endpoint);
-    authUrl.searchParams.set("response_type", "code");
-    authUrl.searchParams.set("client_id", clientId);
-    authUrl.searchParams.set("redirect_uri", redirectUri);
-    authUrl.searchParams.set("code_challenge", challenge);
-    authUrl.searchParams.set("code_challenge_method", "S256");
-    authUrl.searchParams.set("state", state);
-    authUrl.searchParams.set("expires", String(expiresAtSec));
-    await opts.show(authUrl.toString());
-
-    if (opts.handleSignals) process.once("SIGINT", onSigInt);
-    const timeoutMsg = opts.retryCommand
-      ? `Sign-in timed out. ${clientName} stopped waiting.\nRun again: ${opts.retryCommand}`
-      : `Sign-in timed out. ${clientName} stopped waiting.`;
-    timer = setTimeout(() => finishErr(new Error(timeoutMsg)), timeoutMs);
-    return await done;
-  } finally {
-    clearTimeout(timer);
-    process.off("SIGINT", onSigInt);
-    if (responded) server.closeIdleConnections?.();
-    else server.closeAllConnections?.();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  }
-}
-
 async function refresh(entry: StoredToken): Promise<StoredToken | null> {
   if (!entry.refreshToken) return null;
   const res = await oauthRefresh(entry.origin, entry.clientId, entry.refreshToken).catch(() => null);
@@ -428,11 +249,16 @@ async function refresh(entry: StoredToken): Promise<StoredToken | null> {
   return updated;
 }
 
-/** Starts an RFC 8628 device-code sign-in (works over SSH, herdr-core, headless servers, and locally). */
-export async function startDeviceLogin(rawOrigin: string, clientName: string): Promise<PendingDeviceAuth> {
+/** Starts an RFC 8628 device-code sign-in. */
+export async function startDeviceLogin(
+  rawOrigin: string,
+  clientName: string,
+  opts: { fetch?: Fetch; strictDiscovery?: boolean } = {}
+): Promise<PendingDeviceAuth> {
+  const fetchFn = opts.fetch ?? globalThis.fetch;
   const origin = normalizeOrigin(rawOrigin);
-  const meta = await discover(origin);
-  const deviceEndpoint = meta.device_authorization_endpoint ?? `${origin}/oauth/device_authorization`;
+  const meta = await discover(origin, fetchFn, opts.strictDiscovery);
+  const deviceEndpoint = meta.device_authorization_endpoint;
   const verifier = b64url(randomBytes(32));
   const challenge = b64url(createHash("sha256").update(verifier).digest());
   const clientId =
@@ -441,7 +267,7 @@ export async function startDeviceLogin(rawOrigin: string, clientName: string): P
       .replace(/^-+|-+$/g, "")
       .slice(0, 40) || "Agent";
 
-  const res = await fetch(deviceEndpoint, {
+  const res = await fetchFn(deviceEndpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ client_id: clientId, code_challenge: challenge, code_challenge_method: "S256" }),
@@ -475,12 +301,14 @@ export async function startDeviceLogin(rawOrigin: string, clientName: string): P
   };
 }
 
-/** Polls once for approval of `pending`; exchanges the PKCE code for tokens and saves to auth.json when approved. */
+/** Polls once for approval of `pending`; exchanges the PKCE code for tokens and saves to auth.json when approved (unless `save: false`). */
 export async function pollDeviceOnce(
-  pending: PendingDeviceAuth
+  pending: PendingDeviceAuth,
+  opts: { fetch?: Fetch; save?: boolean } = {}
 ): Promise<{ status: "pending" } | { status: "approved"; token: StoredToken } | { status: "denied" | "expired" }> {
+  const fetchFn = opts.fetch ?? globalThis.fetch;
   if (Date.now() >= pending.expiresAt) return { status: "expired" };
-  const res = await fetch(`${pending.deviceEndpoint}/poll`, {
+  const res = await fetchFn(`${pending.deviceEndpoint}/poll`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ device_code: pending.deviceCode, client_id: pending.clientId }),
@@ -501,7 +329,7 @@ export async function pollDeviceOnce(
     client_id: pending.clientId,
     code_verifier: pending.verifier,
   });
-  const tokRes = await fetch(pending.tokenEndpoint, {
+  const tokRes = await fetchFn(pending.tokenEndpoint, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: tokBody.toString(),
@@ -518,24 +346,28 @@ export async function pollDeviceOnce(
     refreshToken: tok.refresh_token,
     expiresAt: Date.now() + Math.max(60, (tok.expires_in ?? 3600) - 30) * 1000,
   };
-  saveToken(entry);
+  if (opts.save !== false) saveToken(entry);
   return { status: "approved", token: entry };
 }
 
 /** Polls until a pending device-code sign-in is approved, denied, expired, or aborted. */
 export async function waitForDeviceLogin(
   pending: PendingDeviceAuth,
-  opts: { signal?: AbortSignal; timeoutMs?: number } = {}
+  opts: { signal?: AbortSignal; timeoutMs?: number; fetch?: Fetch; save?: boolean; pollMs?: number } = {}
 ): Promise<StoredToken> {
   const deadline = Math.min(pending.expiresAt, Date.now() + (opts.timeoutMs ?? 600_000));
+  const interval = opts.pollMs ?? pending.intervalMs;
   while (Date.now() < deadline) {
-    if (opts.signal?.aborted) throw new Error("Sign-in canceled.");
-    const step = await pollDeviceOnce(pending);
+    if (opts.signal?.aborted) {
+      throw opts.signal.reason instanceof Error ? opts.signal.reason : new LoginCancelledError();
+    }
+    const step = await pollDeviceOnce(pending, { fetch: opts.fetch, save: opts.save });
     if (step.status == "approved") return step.token;
-    if (step.status == "denied") throw new Error("Authorization denied.");
-    if (step.status == "expired") throw new Error("Device sign-in code expired.");
+    if (step.status == "denied") throw new Error("Denied on the page: not signed in.");
+    if (step.status == "expired") throw new Error("Sign-in timed out.");
     await new Promise<void>((resolve) => {
-      const t = setTimeout(resolve, pending.intervalMs);
+      const wait = Math.max(1, Math.min(interval, deadline - Date.now()));
+      const t = setTimeout(resolve, wait);
       opts.signal?.addEventListener(
         "abort",
         () => {
@@ -546,59 +378,82 @@ export async function waitForDeviceLogin(
       );
     });
   }
-  throw new Error("Timed out waiting for browser approval.");
+  if (opts.signal?.aborted) {
+    throw opts.signal.reason instanceof Error ? opts.signal.reason : new LoginCancelledError();
+  }
+  throw new Error("Sign-in timed out.");
 }
 
-/** Runs Erga's OAuth 2.1 PKCE login flow (device-code by default when supported, else loopback) and saves the grant. */
+/** Runs a full device-code sign-in, calling `show(url, code)` once ready, and returns the exchanged token. */
+export async function oauthDevice(
+  rawOrigin: string,
+  clientName: string,
+  opts: {
+    fetch?: Fetch;
+    strictDiscovery?: boolean;
+    timeoutMs?: number;
+    pollMs?: number;
+    save?: boolean;
+    signal?: AbortSignal;
+    handleSignals?: boolean;
+    show: (url: string, code: string) => void | Promise<void>;
+  }
+): Promise<StoredToken> {
+  const pending = await startDeviceLogin(rawOrigin, clientName, { fetch: opts.fetch, strictDiscovery: opts.strictDiscovery });
+  await opts.show(pending.verificationUriComplete, pending.userCode);
+
+  const ac = new AbortController();
+  const onAbort = () => ac.abort(opts.signal?.reason ?? new LoginCancelledError());
+  const onSigInt = () => ac.abort(new LoginCancelledError());
+  if (opts.signal?.aborted) onAbort();
+  else opts.signal?.addEventListener("abort", onAbort, { once: true });
+  if (opts.handleSignals) process.once("SIGINT", onSigInt);
+
+  try {
+    return await waitForDeviceLogin(pending, {
+      signal: ac.signal,
+      timeoutMs: opts.timeoutMs,
+      fetch: opts.fetch,
+      save: opts.save,
+      pollMs: opts.pollMs,
+    });
+  } finally {
+    opts.signal?.removeEventListener("abort", onAbort);
+    process.off("SIGINT", onSigInt);
+  }
+}
+
+/** Runs Erga's device-code sign-in, opening the browser when available, printing the URL and code, and saving the grant. */
 export async function login(
   rawOrigin: string,
   clientName: string,
   opts: {
     open?: boolean;
     timeoutMs?: number;
+    pollMs?: number;
     log?: (line: string) => void;
-    mode?: "auto" | "device" | "local";
-    retryCommand?: string;
+    fetch?: Fetch;
+    openBrowser?: (url: string) => void | Promise<void>;
     handleSignals?: boolean;
+    env?: Record<string, string | undefined>;
+    platform?: NodeJS.Platform;
   } = {}
 ): Promise<StoredToken> {
   const origin = normalizeOrigin(rawOrigin);
   const log = opts.log ?? ((s) => console.error(s));
-  const meta = await discover(origin);
-  const useDevice = opts.mode == "device" || (opts.mode != "local" && !!meta.device_authorization_endpoint);
-  if (useDevice) {
-    const pending = await startDeviceLogin(origin, clientName);
-    log(`Open this URL in any browser to sign in to ${origin}:\n  ${pending.verificationUriComplete}\n\nCode: ${pending.userCode}`);
-    if (opts.open === true || (opts.open !== false && !isRemoteSession())) {
-      await openBrowser(pending.verificationUriComplete);
-    }
-    return waitForDeviceLogin(pending, { timeoutMs: opts.timeoutMs });
-  }
-  const timeoutMs = opts.timeoutMs ?? LOCAL_LOGIN_TIMEOUT_MS;
-  const retryCommand = opts.retryCommand ?? (opts.mode == "local" ? "erga-bridge login --local" : "erga-bridge login");
-  let saved: StoredToken | null = null;
-  const toEntry = (t: OAuthTokens): StoredToken => ({
-    origin,
-    clientName,
-    clientId: t.clientId,
-    accessToken: t.accessToken,
-    ...(t.refreshToken ? { refreshToken: t.refreshToken } : {}),
-    expiresAt: Date.now() + Math.max(60, t.expiresIn - 30) * 1000,
-  });
-  const tok = await oauthLoopback(origin, clientName, {
-    timeoutMs,
-    retryCommand,
+  const willOpen = shouldOpenBrowser({ open: opts.open, env: opts.env, platform: opts.platform });
+  const browser = opts.openBrowser ?? openBrowser;
+
+  return oauthDevice(origin, clientName, {
+    fetch: opts.fetch,
+    timeoutMs: opts.timeoutMs,
+    pollMs: opts.pollMs,
     handleSignals: opts.handleSignals ?? true,
-    show: async (authUrl) => {
-      log(`Approve in your browser within ${formatWaitLimit(timeoutMs)}:\n  ${authUrl}`);
-      if (opts.open !== false) await openBrowser(authUrl);
-    },
-    onTokens: (t) => {
-      saved = toEntry(t);
-      saveToken(saved);
+    show: async (url, code) => {
+      log(`${willOpen ? "Opening browser to sign in" : "Open this URL to sign in"} to ${origin}:\n  ${url}\nCode: ${code}`);
+      if (willOpen) await browser(url);
     },
   });
-  return saved ?? toEntry(tok);
 }
 
 /**

@@ -29,12 +29,9 @@ export default defineDemo({
       // How people sign in (the gate's `open`), and where the documents' origins are: neither is a control of the demo.
       mode: ["oauth", "sso"],
       site: ["same", "other"],
-      // The demo's two controls: how the bridge signs in, and who edits.
-      bridgeAuth: ["device", "pkce"],
+      // The demo's control: who edits.
       who: ["bridge", "remote", "erga", "human"],
     },
-    // (How the bridge signs in matters only where it does.)
-    valid: (c) => c.who == "bridge" || c.bridgeAuth == "device",
   },
   nodes: {
     sagent: {
@@ -273,7 +270,6 @@ export default defineDemo({
     acp: { from: "sagent", to: "sbridge", proto: "acp", label: "ACP · MCP, over stdio" },
     disk: { from: "sagent", to: "sclone", proto: "fs", label: "files" },
     sync: { from: "sclone", to: "sbridge", proto: "fs", label: "sync" },
-    cb: { from: "sshell", to: "sbridge", proto: "http", label: "loopback" },
     curl: { from: "sagent", to: "edge", proto: "http", label: "HTTPS" },
     link: { from: "sbridge", to: "edge", proto: "ws", label: "HTTPS · bridge socket" },
     room: { from: "sbridge", to: "edge", proto: "yjs", label: "room socket" },

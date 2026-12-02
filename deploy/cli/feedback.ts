@@ -2,12 +2,11 @@
 // prints each unresolved one as it arrives, with its context (shared/feedback-context.ts): for an agent that keeps the
 // command open, and repairs what each one reports. It only reads: it resolves nothing.
 //
-// The credential is the person's own. The first time, the command signs in as an MCP app does (server/identity/
-// authorize.ts: it registers itself at the instance, opens the approval page in the person's browser, and listens on
-// this computer for the code): the person approves there, with Admin power, since only an admin reads feedback. No
-// agent can do that part: the page takes only a person's own session. The command keeps the token and its refresh
-// grant in .erga/feedback/<host>.json of the main clone (a file of this user's only), for the next run. Revoke in the
-// person's Settings ends it at once.
+// The credential is the person's own. The first time, the command starts a device-code sign-in (server/identity/
+// device.ts: it prints the approval URL and code and opens the browser when available): the person approves there,
+// with Admin power, since only an admin reads feedback. No agent can do that part: the page takes only a person's own
+// session. The command keeps the token and its refresh grant in .erga/feedback/<host>.json of the main clone (a file
+// of this user's only), for the next run. Revoke in the person's Settings ends it at once.
 //
 // The watch is a state machine (`step`): it decides, with no IO; `watchFeedback` keeps the state and does what each
 // step asks (a read, a refresh, a sign-in, a wait, a line to print).
@@ -19,7 +18,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { dirname, join } from "node:path";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { type Fetch, oauthLoopback, oauthRefresh } from "../../bridge/core/auth";
+import { type Fetch, oauthDevice, oauthRefresh } from "../../bridge/core/auth";
 
 /** The time between two reads of the feedback. */
 export const READ_MS = 10_000;
@@ -209,17 +208,22 @@ export function keepTokens(path: string, tokens: Tokens | null): void {
 }
 
 /**
- * Signs the command in at `origin`, as an MCP app does (sharing bridge/core/auth.ts's loopback OAuth + PKCE client):
- * registers itself, shows the approval page's address, and exchanges the callback code for tokens.
+ * Signs the command in at `origin` with device-code OAuth + PKCE (sharing bridge/core/auth.ts's device sign-in):
+ * starts a pending device code, shows the approval page's address and code, and exchanges the approved code for tokens.
  */
-export async function signIn(origin: string, o: { fetch?: Fetch; show: (url: string) => void; waitMs?: number }): Promise<Tokens> {
-  const tok = await oauthLoopback(origin, "Erga feedback watch", {
+export async function signIn(
+  origin: string,
+  o: { fetch?: Fetch; show: (url: string, code: string) => void; waitMs?: number; pollMs?: number }
+): Promise<Tokens> {
+  const tok = await oauthDevice(origin, "Erga feedback watch", {
     fetch: o.fetch,
     show: o.show,
     timeoutMs: o.waitMs ?? APPROVE_MS,
+    pollMs: o.pollMs,
     strictDiscovery: true,
+    save: false,
   });
-  return { client: tok.clientId, access: tok.accessToken, refresh: tok.refreshToken };
+  return { client: tok.clientId, access: tok.accessToken, refresh: tok.refreshToken ?? null };
 }
 
 /** The refresh grant's answer, as an event of the watch: the next tokens, or null when the grant ended. */
@@ -253,16 +257,17 @@ export async function read(origin: string, token: string, fetch: Fetch = globalT
 }
 
 /**
- * The watch: it runs until `until` says stop (never, from the terminal). `show` gets the approval page's address at
- * each sign-in; `say` gets each line to print.
+ * The watch: it runs until `until` says stop (never, from the terminal). `show` gets the approval page's address and
+ * code at each sign-in; `say` gets each line to print.
  */
 export async function watchFeedback(o: {
   origin: string;
   path: string;
   say: (text: string) => void;
-  show: (url: string) => void;
+  show: (url: string, code: string) => void;
   fetch?: Fetch;
   sleep?: (ms: number) => Promise<void>;
+  pollMs?: number;
   until?: () => boolean;
 }): Promise<void> {
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
@@ -277,7 +282,8 @@ export async function watchFeedback(o: {
       else if (e.do == "keep") keepTokens(o.path, e.tokens);
       else if (e.do == "read") queue.push(await read(o.origin, e.token, o.fetch));
       else if (e.do == "refresh") queue.push(await refresh(o.origin, e.tokens, o.fetch));
-      else if (e.do == "sign-in") queue.push({ type: "signed-in", tokens: await signIn(o.origin, { fetch: o.fetch, show: o.show }) });
+      else if (e.do == "sign-in")
+        queue.push({ type: "signed-in", tokens: await signIn(o.origin, { fetch: o.fetch, show: o.show, pollMs: o.pollMs }) });
       else {
         await sleep(READ_MS);
         queue.push({ type: "waited" });

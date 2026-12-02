@@ -6,7 +6,7 @@
 // The second journey is on a server of this file's own, with no agent key: a token of a smaller scope reaches its
 // document and nothing else, the agent's panel says how to turn the agent on, and the admin saves the server's keys
 // on /admin/agents (they are the whole server's).
-// The feedback watch of `bun erga` (deploy/cli/feedback.ts) signs in the same way, and the person gives it Admin power.
+// The feedback watch of `bun erga` (deploy/cli/feedback.ts) signs in with device code, and the person gives it Admin power.
 // A test never makes a token by itself: it asks as the Settings dialog does (POST /tokens/new), or as an agent does.
 import { mkdtempSync, statSync } from "node:fs";
 import { createServer } from "node:http";
@@ -243,10 +243,10 @@ journey("a person approves an agent, and keeps their keys and tokens in Settings
     }
   });
 
-  test("bun erga feedback signs in the same way: documents only reads no feedback; with Admin power it prints the unresolved feedback, then each new one; the next run needs no sign-in; a revoke ends it, and Deny stops it", async () => {
+  test("bun erga feedback signs in with device code: documents only reads no feedback; with Admin power it prints the unresolved feedback, then each new one; the next run needs no sign-in; a revoke ends it, and Deny stops it", async () => {
     const path = tokensPath(mkdtempSync(join(tmpdir(), "erga-feedback-")), root);
     const said: string[] = [],
-      shown: string[] = [];
+      shown: { url: string; code: string }[] = [];
     /** The watch's wait between two reads ends when the test says so. */
     let tick = () => {};
     let stop = false;
@@ -255,18 +255,24 @@ journey("a person approves an agent, and keeps their keys and tokens in Settings
         origin: root,
         path,
         say: (text) => said.push(text),
-        show: (url) => shown.push(url),
+        show: (url, code) => shown.push({ url, code }),
         sleep: () => new Promise<void>((r) => (tick = r)),
+        pollMs: 50,
         until: () => stop,
       });
     const says = (text: string) => until(() => said.some((line) => line.includes(text)), 10_000, `the watch says "${text}"`);
-    /** The person opens the approval page that the command showed, and answers; the browser goes back to Erga. */
+    /** The person opens the device approval page that the command showed, sees the code and countdown, and answers. */
     const answer = async (i: number, click: (page: Page) => Promise<void>) => {
-      await page.goto(await until(() => shown[i], 10_000, "the approval page's address"));
+      const target = await until(() => shown[i], 10_000, "the approval page's address");
+      expect(new URL(target.url).pathname).toBe("/oauth/device");
+      expect(target.code).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+      await page.goto(target.url);
       expect(await page.textContent(".approve h2")).toContain("Erga feedback watch wants to act for you");
+      expect(await page.textContent(".approve .code")).toBe(target.code);
+      expect(await page.textContent("#handoff-left")).toMatch(/^\d+:\d{2}$/);
       await click(page);
-      await page.waitForURL((u) => u.pathname == "/oauth/connected");
-      return page.textContent(".card p");
+      await page.waitForURL((u) => u.pathname == "/oauth/device/done");
+      return { heading: await page.textContent(".card h2"), body: await page.textContent(".card p") };
     };
     const send = async (text: string) => expect((await runTool(root, "send_feedback", { text })).status).toBe(200);
     const before = `Before the watch ${Date.now()}`;
@@ -274,11 +280,19 @@ journey("a person approves an agent, and keeps their keys and tokens in Settings
 
     // Approve as it is (documents only): the command is signed in, and the server refuses its read. It says why, and asks again.
     let watch = run();
-    expect(await answer(0, (p) => p.click("button[value=approve]"))).toBe("Erga feedback watch is signed in. Close this tab.");
+    expect(await answer(0, (p) => p.click("button[value=approve]"))).toEqual({
+      heading: "Connected",
+      body: "Erga feedback watch is signed in. You can close this tab.",
+    });
     await says(NO_ADMIN);
-    await answer(1, async (p) => {
-      await p.getByLabel(/Admin power/).check();
-      await p.click("button[value=approve]");
+    expect(
+      await answer(1, async (p) => {
+        await p.getByLabel(/Admin power/).check();
+        await p.click("button[value=approve]");
+      })
+    ).toEqual({
+      heading: "Connected",
+      body: "Erga feedback watch is signed in. You can close this tab.",
     });
     // The feedback that waits, then one that arrives while it watches.
     await says("unresolved now. New ones print as they arrive.");
@@ -310,7 +324,10 @@ journey("a person approves an agent, and keeps their keys and tokens in Settings
       () => "it goes on",
       (e: Error) => e.message
     );
-    expect(await answer(2, (p) => p.click("button[value=deny]"))).toBe("Erga feedback watch was not signed in. Close this tab.");
+    expect(await answer(2, (p) => p.click("button[value=deny]"))).toEqual({
+      heading: "Denied",
+      body: "Erga feedback watch was not signed in. You can close this tab.",
+    });
     expect(await stopped).toBe("Denied on the page: not signed in.");
   });
 

@@ -11,7 +11,7 @@ import { join } from "node:path";
 import * as Y from "yjs";
 import type { ChatSql } from "../../agents/chat-store.ts";
 import { PersonAgents } from "../../agents/person/sessions.ts";
-import { login, pollDeviceOnce, saveToken, startDeviceLogin } from "../../bridge/core/auth.ts";
+import { pollDeviceOnce, saveToken, startDeviceLogin } from "../../bridge/core/auth.ts";
 import { ErgaDaemon } from "../../bridge/core/daemon.ts";
 import { sha256Hex, writePinnedOrigin } from "../../bridge/core/updater.ts";
 import { DriverEvents, type AgentDriver, type AgentHandle, type OpenSessionOptions } from "../../bridge/drivers/stdio.ts";
@@ -174,10 +174,6 @@ function makeFakeServer(opts: {
           registration_endpoint: `${u.origin}/oauth/register`,
         });
       }
-      if (req.method == "POST" && p == "/oauth/register") {
-        emit({ from: "sbridge", to: "edge", proto: "http", op: "POST", path: p, status: 201, milestone: true });
-        return Response.json({ client_id: "erga-bridge-1" }, { status: 201 });
-      }
       if (req.method == "POST" && p == DEVICE_AUTH) {
         emit({ from: "sbridge", to: "worker", proto: "http", op: "POST", path: p, status: 200, milestone: true });
         return Response.json({
@@ -321,7 +317,7 @@ async function waitBridgeReady(person: PersonAgents, origin: string): Promise<vo
   throw new Error("Timed out waiting for bridge to register with PersonAgents");
 }
 
-async function runConnectScenario(authMode: "device" | "pkce"): Promise<TraceEvent[]> {
+async function runConnectScenario(): Promise<TraceEvent[]> {
   const home = mkdtempSync(join(tmpdir(), "erga-trace-home-"));
   const prevHome = process.env.ERGA_HOME;
   process.env.ERGA_HOME = home;
@@ -341,33 +337,13 @@ async function runConnectScenario(authMode: "device" | "pkce"): Promise<TraceEve
       await fetch(`${origin}/bridge/bridge.js`);
       writePinnedOrigin(origin, home);
 
-      if (authMode == "device") {
-        const pending = await startDeviceLogin(origin, "Erga Bridge");
-        await fetch(pending.verificationUriComplete);
-        const appRes = await fetch(`${origin}/oauth/authorize`, { method: "POST", redirect: "manual" });
-        const doneLoc = appRes.headers.get("location");
-        if (doneLoc) await fetch(doneLoc);
-        const polled = await pollDeviceOnce(pending);
-        if (polled.status != "approved") throw new Error(`Expected approved device auth, got ${polled.status}`);
-      } else {
-        const loginDone = login(origin, "Erga Bridge", {
-          mode: "local",
-          open: false,
-          log: (line) => {
-            const m = /(https?:\/\/\S+)/.exec(line);
-            if (!m) return;
-            const authUrl = new URL(m[1]);
-            const redirect = authUrl.searchParams.get("redirect_uri")!;
-            const state = authUrl.searchParams.get("state")!;
-            void (async () => {
-              await fetch(`${origin}/oauth/authorize`, { method: "POST", redirect: "manual" });
-              emit({ from: "sshell", to: "sbridge", proto: "http", op: "GET", path: "/callback", status: 200, milestone: true });
-              await fetch(`${redirect}?code=pkce-code-1&state=${encodeURIComponent(state)}`);
-            })();
-          },
-        });
-        await loginDone;
-      }
+      const pending = await startDeviceLogin(origin, "Erga Bridge");
+      await fetch(pending.verificationUriComplete);
+      const appRes = await fetch(`${origin}/oauth/authorize`, { method: "POST", redirect: "manual" });
+      const doneLoc = appRes.headers.get("location");
+      if (doneLoc) await fetch(doneLoc);
+      const polled = await pollDeviceOnce(pending);
+      if (polled.status != "approved") throw new Error(`Expected approved device auth, got ${polled.status}`);
 
       const driver: AgentDriver = {
         id: "antigravity",
@@ -623,8 +599,7 @@ async function runUpdateScenario(): Promise<TraceEvent[]> {
 }
 
 const SCENARIOS: Record<string, () => Promise<TraceEvent[]>> = {
-  "chat-native-bridge/connect-device": () => runConnectScenario("device"),
-  "chat-native-bridge/connect-pkce": () => runConnectScenario("pkce"),
+  "chat-native-bridge/connect-device": runConnectScenario,
   "chat-native-bridge/stream": runStreamScenario,
   "chat-native-bridge/permission": runPermissionScenario,
   "chat-native-bridge/update": runUpdateScenario,

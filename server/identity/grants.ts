@@ -54,13 +54,11 @@ async function sha256Url(text: string): Promise<string> {
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-export interface DevicePending {
-  userCode: string;
-  approveState: string;
-  clientId: string;
-  challenge: string;
-  expires: number;
-}
+export type DeviceLookup =
+  | { state: "pending"; userCode: string; approveState: string; clientId: string; challenge: string; expires: number }
+  | { state: "approved" | "denied" | "expired"; clientId: string };
+
+export type DeviceCompleteResult = { outcome: "approved" | "denied" | "expired"; clientId: string } | { outcome: "missing" };
 
 export type DevicePollResult = { status: "approved"; code: string } | { status: "pending" | "denied" | "expired" | "invalid" };
 /** last_used is written at most this often, so an agent's request isn't a write every time. */
@@ -300,8 +298,8 @@ export class Grants {
     return { deviceCode, userCode: formatUserCode(userCode), expiresIn: DEVICE_TTL_MS / 1000, interval: DEVICE_INTERVAL_S };
   }
 
-  /** Finds a pending, unexpired device-code sign-in by its short human code. */
-  async findDevice(rawUserCode: string, now = Date.now()): Promise<DevicePending | null> {
+  /** Looks up a device-code sign-in by its short human code, including pending, expired, or already-answered states. */
+  async findDevice(rawUserCode: string, now = Date.now()): Promise<DeviceLookup | null> {
     const clean = normalizeUserCode(rawUserCode);
     if (!clean) return null;
     const [row] = await this.sql.all<{
@@ -309,38 +307,50 @@ export class Grants {
       approve_state: string;
       client_id: string;
       challenge: string;
+      status: string;
       expires: number;
     }>(
-      "SELECT user_code, approve_state, client_id, challenge, expires FROM device_codes WHERE user_code = ?1 AND status = 'pending' AND expires > ?2",
-      clean,
-      now
+      "SELECT user_code, approve_state, client_id, challenge, status, expires FROM device_codes WHERE user_code = ?1 ORDER BY created DESC LIMIT 1",
+      clean
     );
-    return row
-      ? {
-          userCode: row.user_code,
-          approveState: row.approve_state,
-          clientId: row.client_id,
-          challenge: row.challenge,
-          expires: Number(row.expires),
-        }
-      : null;
+    if (!row) return null;
+    const expires = Number(row.expires);
+    if (row.status == "approved" || row.status == "consumed") return { state: "approved", clientId: row.client_id };
+    if (row.status == "denied") return { state: "denied", clientId: row.client_id };
+    if (expires <= now) return { state: "expired", clientId: row.client_id };
+    return {
+      state: "pending",
+      userCode: row.user_code,
+      approveState: row.approve_state,
+      clientId: row.client_id,
+      challenge: row.challenge,
+      expires,
+    };
   }
 
-  /** Attaches the gate-signed PKCE authorization code (or denial) to a pending device-code sign-in. */
+  /** Attaches the gate-signed PKCE authorization code (or denial) to a pending device-code sign-in. Safe on reload. */
   async completeDevice(
     approveState: string,
     result: { ok: true; code: string } | { ok: false },
     now = Date.now()
-  ): Promise<"approved" | "denied" | "missing"> {
+  ): Promise<DeviceCompleteResult> {
     const status = result.ok ? "approved" : "denied";
-    const updated = await this.sql.all<{ status: string }>(
-      "UPDATE device_codes SET status = ?3, code = ?4 WHERE approve_state = ?1 AND status = 'pending' AND expires > ?2 RETURNING status",
+    const updated = await this.sql.all<{ client_id: string }>(
+      "UPDATE device_codes SET status = ?3, code = ?4 WHERE approve_state = ?1 AND status = 'pending' AND expires > ?2 RETURNING client_id",
       approveState,
       now,
       status,
       result.ok ? result.code : null
     );
-    return updated.length ? status : "missing";
+    if (updated.length) return { outcome: status, clientId: updated[0].client_id };
+    const [existing] = await this.sql.all<{ client_id: string; status: string }>(
+      "SELECT client_id, status FROM device_codes WHERE approve_state = ?1",
+      approveState
+    );
+    if (!existing) return { outcome: "missing" };
+    if (existing.status == "approved" || existing.status == "consumed") return { outcome: "approved", clientId: existing.client_id };
+    if (existing.status == "denied") return { outcome: "denied", clientId: existing.client_id };
+    return { outcome: "expired", clientId: existing.client_id };
   }
 
   /** Polls a device-code sign-in by its secret `deviceCode` and consumes an approved code atomically once. */

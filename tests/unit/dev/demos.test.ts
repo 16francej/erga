@@ -13,7 +13,6 @@ import { readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { deflateSync } from "node:zlib";
 import { MARK, WORDMARK } from "../../../shared/logo/logo.ts";
-import chatNativeBridge from "../../../dev/demos/chat-native-bridge.spec.ts";
 import {
   adaptErgaCssForViewport,
   buildAdaptedViewportCss,
@@ -201,7 +200,7 @@ test("L4 real trace conformance catches fabricated R2 hop in view_page and unack
     id: "bug-omit-start",
     title: "Silent /api/start omission",
     status: "proposal",
-    matrix: { axes: { mode: ["sso"], bridgeAuth: ["device"] } },
+    matrix: { axes: { mode: ["sso"] } },
     nodes: { sbridge: { title: "Bridge" }, doc: { title: "Doc" } },
     wires: { yjs: { from: "sbridge", to: "doc", proto: "ws" } },
     scenes: [
@@ -280,23 +279,6 @@ test("L2 catches malformed bridge frames and wrong *Step() machine expectations;
   expect(propRes.ok).toBe(true);
   expect(propRes.plannedCount).toBe(1);
   expect(propRes.plannedItems).toEqual(["node:future"]);
-});
-
-test("chat-native-bridge spec checks PKCE trace too", async () => {
-  const pkceSpec: DemoSpec = {
-    ...chatNativeBridge,
-    scenes: chatNativeBridge.scenes.map((s) =>
-      s.id == "connect"
-        ? {
-            ...s,
-            traceId: "chat-native-bridge/connect-pkce",
-          }
-        : { ...s, traceId: undefined }
-    ),
-  };
-  const res = await verifyDemoSpec(pkceSpec, { trace: true });
-  if (!res.ok) console.error(res.issues);
-  expect(res.ok).toBe(true);
 });
 
 /** Encodes a minimal 8-bit RGBA PNG using the requested filter type (0..4) for pure decoder tests. */

@@ -372,7 +372,7 @@ Mount it (prints the folder, "dir"):
   erga-bridge open <document-url>
 With an agent in Erga's chat pane:
   erga-bridge connect <document-url>
-Headless login: \`erga-bridge login --device\`
+Sign in: \`erga-bridge login\`
 Stdio MCP tools: \`erga-bridge mcp\`
 
 ## 2. Remote MCP (no shell, no copy)

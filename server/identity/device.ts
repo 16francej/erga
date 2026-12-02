@@ -1,12 +1,12 @@
-// Device authorization for remote and headless agents (RFC 8628 over Erga's existing PKCE OAuth flow):
+// Device authorization for CLI and bridge sign-in (RFC 8628 over Erga's PKCE OAuth flow):
 //
-//   POST /oauth/device_authorization       an unauthenticated remote agent starts a sign-in with its client_id and
+//   POST /oauth/device_authorization       an unauthenticated client starts a sign-in with its client_id and
 //                                          PKCE challenge, getting a short user_code and verification URL
-//   GET  /oauth/device[?user_code=...]     a signed-in person opens this URL in any browser, confirms the code, and
-//                                          submits Approve or Deny straight to /oauth/authorize (so the gate alone signs)
+//   GET  /oauth/device[?user_code=...]     a signed-in person opens this URL in any browser, sees the code and
+//                                          expiry countdown, and submits Approve or Deny to /oauth/authorize
 //   GET  /oauth/device/done?code=&state=   the gate redirects the person's browser here with the PKCE-bound code;
-//                                          we attach it to the matching pending device_codes row
-//   POST /oauth/device_authorization/poll  the remote agent polls until approved, receives the one-time PKCE code,
+//                                          we attach it to the matching pending device_codes row and show Connected
+//   POST /oauth/device_authorization/poll  the client polls until approved, receives the one-time PKCE code,
 //                                          and exchanges it with its code_verifier at /oauth/token
 
 import * as Effect from "effect/Effect";
@@ -14,7 +14,8 @@ import * as Schema from "effect/Schema";
 import { clientLabel, DEVICE_DONE } from "../../gate/core.ts";
 import { esc } from "../../shared/html.ts";
 import { call, ctx, html, json, NO_STORE, type Route, text } from "../http.ts";
-import { appPage, inlineStyle, pageBars, signInFirst } from "../pages/index.ts";
+import { appPage, inlineScript, inlineStyle, pageBars, signInFirst } from "../pages/index.ts";
+import { alreadyUsedCard, formatCountdown, isBridgeClient, timedOutCard } from "./authorize.ts";
 import { formatUserCode, GRANT_DAYS } from "./grants.ts";
 import { makerOf } from "./tokens-page.ts";
 
@@ -62,8 +63,8 @@ const page = (session: Parameters<typeof pageBars>[0], body: string) =>
 
 const codeForm = (value = "", error = "") => {
   const notice = error ? `<p class="notice error">${esc(error)}</p>` : "";
-  return `${notice}<section class="card approve"><h2>Enter the code shown in your agent</h2>
-<p>Sign in to a remote or terminal agent by entering its 8-character code.</p>
+  return `${notice}<section class="card approve"><h2>Enter the code shown in your terminal</h2>
+<p>Sign in to an agent by entering its 8-character code.</p>
 <form method="get" action="/oauth/device"><label class="field"><span>Code</span><input type="text" name="user_code" value="${esc(value)}" placeholder="XXXX-XXXX" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore required autofocus></label><div class="buttons"><button class="new" type="submit">Continue</button></div></form></section>`;
 };
 
@@ -133,35 +134,46 @@ export const devicePage: Route = Effect.gen(function* () {
   const askedCode = url.searchParams.get("user_code")?.trim() ?? "";
   if (!askedCode) return html(page(session, codeForm()), 200, NO_STORE);
 
-  const row = yield* call(() => platform.grants.findDevice(askedCode));
-  if (!row) {
-    return html(page(session, codeForm(askedCode, "That code is invalid or expired. Start sign-in again in your agent.")), 200, NO_STORE);
+  const now = Date.now();
+  const found = yield* call(() => platform.grants.findDevice(askedCode, now));
+  if (!found) {
+    return html(page(session, codeForm(askedCode, "That code is invalid or expired. Start sign-in again.")), 200, NO_STORE);
+  }
+
+  const label = (clientLabel(found.clientId) || "Agent").slice(0, 80);
+  const bridge = isBridgeClient(found.clientId, label);
+  if (found.state != "pending") {
+    const body = found.state == "expired" ? timedOutCard(label, bridge) : alreadyUsedCard(label, found.state, bridge);
+    return html(page(session, `${body}${bridge ? inlineScript("authorize", {}) : ""}`), 200, NO_STORE);
   }
 
   const admin = yield* call(() => platform.directory.users.isAdmin(session.login));
-  const label = clientLabel(row.clientId) || "Agent";
-  const formatted = formatUserCode(row.userCode);
+  const formatted = formatUserCode(found.userCode);
+  const remainingMs = Math.max(0, found.expires - now);
   const action = `/oauth/authorize?${new URLSearchParams({
     response_type: "code",
-    client_id: row.clientId,
+    client_id: found.clientId,
     redirect_uri: `${url.origin}${DEVICE_DONE}`,
-    code_challenge: row.challenge,
+    code_challenge: found.challenge,
     code_challenge_method: "S256",
-    state: row.approveState,
+    state: found.approveState,
+    expires: String(Math.floor(found.expires / 1000)),
   }).toString()}`;
   const choice = admin
     ? `<fieldset class="choice"><legend>Give it</legend>
 <label><input type="radio" name="scope" value="documents" checked><span><b>Documents only</b>: all your documents, but no admin power</span></label>
 <label><input type="radio" name="scope" value="admin"><span><b>Admin power</b>: all your documents, and the server's settings, users and sign-in</span></label></fieldset>`
     : "";
-  const card = `<section class="card approve"><h2><b>${esc(label.slice(0, 80))}</b> wants to act for you: reading and editing your documents.</h2>
-<dl class="grant"><dt>Code</dt><dd><span class="code">${esc(formatted)}</span></dd>${admin ? "" : `<dt>Scope</dt><dd class="scope-documents">All my documents</dd>`}<dt>Expires</dt><dd>${GRANT_DAYS} days from now</dd></dl>
-<p>Confirm that the code above matches your agent before you approve. You can revoke access at any time in Settings (the menu at your picture).</p>
-<form method="post" action="${esc(action)}">${choice}<div class="buttons"><button class="new" name="answer" value="approve">Approve</button><button class="deny" name="answer" value="deny">Deny</button></div></form></section>`;
+  const countdownRow = `<dt>Closes in</dt><dd id="handoff-left"${remainingMs <= 30_000 ? ' class="low"' : ""}>${esc(formatCountdown(remainingMs))}</dd>`;
+  const countdownTail = `<template id="handoff-expired">${timedOutCard(label, bridge)}</template>${inlineScript("authorize", { remainingMs })}`;
+  const card = `<section class="card approve"><h2><b>${esc(label)}</b> wants to act for you: reading and editing your documents.</h2>
+<dl class="grant"><dt>Code</dt><dd><span class="code">${esc(formatted)}</span></dd>${admin ? "" : `<dt>Scope</dt><dd class="scope-documents">All my documents</dd>`}<dt>Expires</dt><dd>${GRANT_DAYS} days from now</dd>${countdownRow}</dl>
+<p>Confirm that the code above matches your terminal before you approve. You can revoke access at any time in Settings (the menu at your picture).</p>
+<form method="post" action="${esc(action)}">${choice}<div class="buttons"><button class="new" name="answer" value="approve">Approve</button><button class="deny" name="answer" value="deny">Deny</button></div></form></section>${countdownTail}`;
   return html(page(session, card), 200, NO_STORE);
 });
 
-/** GET /oauth/device/done: stores the gate-signed PKCE code (or denial) for the polling remote agent. */
+/** GET /oauth/device/done: stores the gate-signed PKCE code (or denial) for the polling client and shows a plain done state. */
 export const deviceDone: Route = Effect.gen(function* () {
   const { request, platform, url } = yield* ctx;
   const session = yield* call(() => platform.sessionOf(request));
@@ -172,15 +184,26 @@ export const deviceDone: Route = Effect.gen(function* () {
   const state = url.searchParams.get("state") ?? "";
   const code = url.searchParams.get("code") ?? "";
   const err = url.searchParams.get("error") ?? "";
-  const outcome =
+  const done =
     state && (code || err)
       ? yield* call(() => platform.grants.completeDevice(state, code ? { ok: true, code } : { ok: false }))
-      : "missing";
-  const notice =
-    outcome == "approved"
-      ? "Approved. You can close this tab and return to your agent."
-      : outcome == "denied"
-        ? "Denied. You can close this tab."
-        : "This sign-in code expired or was already used.";
-  return html(page(session, `<p class="notice">${notice}</p>`), 200, NO_STORE);
+      : { outcome: "missing" as const };
+
+  if (done.outcome == "approved") {
+    const label = (clientLabel(done.clientId) || "Agent").slice(0, 80);
+    const card = `<section class="card done"><h2>Connected</h2><p>${esc(label)} is signed in. You can close this tab.</p></section>`;
+    return html(page(session, card), 200, NO_STORE);
+  }
+  if (done.outcome == "denied") {
+    const label = (clientLabel(done.clientId) || "Agent").slice(0, 80);
+    const card = `<section class="card done"><h2>Denied</h2><p>${esc(label)} was not signed in. You can close this tab.</p></section>`;
+    return html(page(session, card), 200, NO_STORE);
+  }
+  if (done.outcome == "expired") {
+    const label = (clientLabel(done.clientId) || "Agent").slice(0, 80);
+    const bridge = isBridgeClient(done.clientId, label);
+    return html(page(session, `${timedOutCard(label, bridge)}${bridge ? inlineScript("authorize", {}) : ""}`), 200, NO_STORE);
+  }
+  const card = `<section class="card expired"><h2>Sign-in timed out</h2><p>This sign-in expired or was already used. Start sign-in again, then close this tab.</p></section>`;
+  return html(page(session, card), 200, NO_STORE);
 });

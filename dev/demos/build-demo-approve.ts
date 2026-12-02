@@ -38,42 +38,9 @@ if (approved.status != 302) throw new Error(`approve: ${approved.status}`);
 const doneUrl = new URL(approved.headers.get("location")!);
 if (doneUrl.pathname != "/oauth/device/done") throw new Error(`approve went to ${doneUrl.pathname}`);
 const done = await (await s.fetch(doneUrl.pathname + doneUrl.search, { headers: { ...PAGE, Cookie: cookie } })).text();
-if (!done.includes("Approved. You can close this tab")) throw new Error("the done page does not say Approved");
+if (!done.includes("Connected") || !done.includes("You can close this tab")) throw new Error("the done page does not say Connected");
 
-// The other sign-in (erga-bridge login --local): the app registers, and its person approves on /oauth/authorize.
-const redirect = "http://127.0.0.1:53124/callback";
-const reg = (await (
-  await s.fetch("/oauth/register", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      client_name: "Erga Bridge",
-      redirect_uris: [redirect],
-      grant_types: ["authorization_code", "refresh_token"],
-      response_types: ["code"],
-      token_endpoint_auth_method: "none",
-    }),
-  })
-).json()) as { client_id: string };
-const query = new URLSearchParams({
-  response_type: "code",
-  client_id: reg.client_id,
-  redirect_uri: redirect,
-  code_challenge: challenge,
-  code_challenge_method: "S256",
-  state: "s1",
-});
-const authorizeRes = await s.fetch(`/oauth/authorize?${query}`, { headers: { ...PAGE, Cookie: cookie } });
-if (authorizeRes.status != 200) throw new Error(`authorize: ${authorizeRes.status}`);
-const authorize = await authorizeRes.text();
-const back = await s.fetch(`/oauth/authorize?${query}`, {
-  method: "POST",
-  headers: { "Content-Type": "application/x-www-form-urlencoded", Cookie: cookie, Origin: ROOT },
-  body: "answer=approve",
-});
-if (back.status != 302 || !back.headers.get("location")!.startsWith(`${redirect}?code=`))
-  throw new Error(`authorize's approve: ${back.status} ${back.headers.get("location")}`);
-// The same page for an outside agent on its own (Claude Code, over Erga's MCP): it registers too, with its own name.
+// The authorize page for an outside agent on its own (Claude Code, over Erga's MCP): it registers with its own loopback.
 const redirectCC = "http://localhost:53125/callback";
 const regCC = (await (
   await s.fetch("/oauth/register", {
@@ -99,11 +66,6 @@ const queryCC = new URLSearchParams({
 const authorizeCCRes = await s.fetch(`/oauth/authorize?${queryCC}`, { headers: { ...PAGE, Cookie: cookie } });
 if (authorizeCCRes.status != 200) throw new Error(`authorize (Claude Code): ${authorizeCCRes.status}`);
 const authorizeCC = await authorizeCCRes.text();
-// The page that the bridge's own loopback server answers the browser with (bridge/core/auth.ts): its text, as written there.
-const loopback = /"(<!doctype html><meta charset=utf-8><style>[^"]*<h1>Connected to Erga<\/h1>[^"]*)"/.exec(
-  readFileSync(join(W, "bridge/core/auth.ts"), "utf8")
-)?.[1];
-if (!loopback) throw new Error("bridge/core/auth.ts has no loopback page");
 
 const style = ["client/style.css", "client/styles/agent.css"].map((f) => readFileSync(join(W, f), "utf8")).join("\n");
 const range =
@@ -135,12 +97,9 @@ const cut = (h: string) => {
 };
 const [head, mainA, tail] = cut(a),
   [headD, mainD, tailD] = cut(d),
-  [headZ, mainZ, tailZ] = cut(own(authorize)),
   [headC, mainC, tailC] = cut(own(authorizeCC));
-if (head != headD || tail != tailD || head != headZ || tail != tailZ || head != headC || tail != tailC)
-  throw new Error("the pages differ outside <main>");
+if (head != headD || tail != tailD || head != headC || tail != tailC) throw new Error("the pages differ outside <main>");
 const sources = [
-  "bridge/core/auth.ts",
   "server/identity/device.ts",
   "server/identity/authorize.ts",
   "server/pages/chrome.ts",
@@ -159,15 +118,12 @@ const out = `// Erga's own approval pages, as the server answers them (GET /oaut
 window.ERGA_APPROVE = ${JSON.stringify({
   hash: hash.digest("hex").slice(0, 10),
   code: CODE,
-  client: reg.client_id,
   clientCC: regCC.client_id,
   head,
   approve: mainA,
   done: mainD,
-  authorize: mainZ,
   authorizeCC: mainC,
   tail,
-  loopback,
 })};
 `;
 writeFileSync(join(process.argv[2], "erga-approve.js"), out);

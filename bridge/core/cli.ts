@@ -6,13 +6,13 @@
 // Erga's native embedded chat pane.
 //
 // Subcommands:
-//   erga-bridge connect [doc-url] [--agent <preset>] [--acp "<cmd>"] [--cwd <dir>] [--resume <id>] [--model <id>] [--auto-approve] [--device] [--server <url>]
+//   erga-bridge connect [doc-url] [--agent <preset>] [--acp "<cmd>"] [--cwd <dir>] [--resume <id>] [--model <id>] [--auto-approve] [--server <url>]
 //   erga-bridge open    [doc-url] [--connect] [--agent <preset>] [--create] [--title <t>] [--from <dir>] [--server <url>]
 //   erga-bridge unmount <doc-id> [--server <url>]
 //   erga-bridge agents
 //   erga-bridge status
 //   erga-bridge update  [--check]
-//   erga-bridge login   [server-url] [--device|--local] [--no-open]
+//   erga-bridge login   [server-url] [--no-open]
 //   erga-bridge mcp     [--server <url>]
 //   erga-bridge daemon  [--server <url>]
 //   erga-bridge stop
@@ -72,7 +72,7 @@ export function selfCommand(home = ergaHome()): { command: string; prefix: strin
   return { command: process.execPath, prefix: [script] };
 }
 
-const BOOL_FLAGS = new Set(["create", "connect", "help", "device", "local", "no-open", "check", "version", "foreground", "auto-approve"]);
+const BOOL_FLAGS = new Set(["create", "connect", "help", "no-open", "check", "version", "foreground", "auto-approve"]);
 
 function parseFlags(argv: string[]): { cmd: string; pos: string[]; flags: Record<string, string | boolean> } {
   const flags: Record<string, string | boolean> = {};
@@ -198,7 +198,7 @@ async function main(): Promise<void> {
     console.log(`erga-bridge (${BRIDGE_VERSION}): live copies of Erga documents on this disk, and agents in Erga's chat pane
 
 Usage:
-  erga-bridge connect [doc-url] [--agent <name>] [--acp "<cmd>"] [--cwd <dir>] [--resume <id>] [--model <id>] [--auto-approve] [--device]
+  erga-bridge connect [doc-url] [--agent <name>] [--acp "<cmd>"] [--cwd <dir>] [--resume <id>] [--model <id>] [--auto-approve]
       Mounts the document, and starts an agent in its chat pane.
   erga-bridge open    [doc-url] [--connect] [--agent <name>] [--create] [--title <t>] [--from <dir>]
       Mounts the document: a live copy of its files in ~/.erga/docs/<host>/<owner>/<slug>/. Prints the folder ("dir").
@@ -208,7 +208,7 @@ Usage:
   erga-bridge status
       The mounted documents, each with its folder, and the connected agents.
   erga-bridge update  [--check]
-  erga-bridge login   [server-url] [--device|--local] [--no-open]
+  erga-bridge login   [server-url] [--no-open]
   erga-bridge mcp     [--server <url>]
       Erga's tools over MCP (stdio): the page, comments, versions, sharing.
   erga-bridge daemon  [--server <url>]
@@ -223,16 +223,7 @@ A file you delete there is deleted for everyone. What changes while the bridge i
 
   if (cmd == "login") {
     const target = pos[0] ? normalizeOrigin(pos[0]) : server;
-    const modeChoice = flags.device ? "device" : flags.local ? "local" : "auto";
-    const retryCommand =
-      modeChoice == "local"
-        ? pos[0]
-          ? `erga-bridge login ${pos[0]} --local`
-          : "erga-bridge login --local"
-        : pos[0]
-          ? `erga-bridge login ${pos[0]}`
-          : "erga-bridge login";
-    await login(target, CLIENT_NAME, { log, mode: modeChoice, retryCommand, ...(flags["no-open"] ? { open: false } : {}) });
+    await login(target, CLIENT_NAME, { log, ...(flags["no-open"] ? { open: false } : {}) });
     console.log(`Signed in to ${target}.`);
     return;
   }
@@ -290,7 +281,6 @@ A file you delete there is deleted for everyone. What changes while the bridge i
   if (cmd == "connect") {
     const docArg = pos[0];
     const targetOrigin = docArg ? parseDocumentRef(docArg, server).origin : server;
-    if (flags.device) await login(targetOrigin, CLIENT_NAME, { log, mode: "device", ...(flags["no-open"] ? { open: false } : {}) });
     const req = {
       origin: targetOrigin,
       ...(docArg ? { document: parseDocumentRef(docArg, targetOrigin).ref } : {}),

@@ -80,8 +80,9 @@
 //                                       any Erga server's address): it prints each unresolved one, with its
 //                                       context, and then each new one as it arrives, until it is stopped; it only
 //                                       reads; the first time, you sign it in: it opens the approval page in your
-//                                       browser (--no-open: it only prints the address), where you choose Admin
-//                                       power and approve; it keeps that sign-in in .erga/feedback/ for the next run
+//                                       browser and prints its link and code (--no-open: prints only), where you
+//                                       choose Admin power and approve; it keeps that sign-in in .erga/feedback/ for
+//                                       the next run
 
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -529,18 +530,18 @@ export async function main(argv: string[]) {
       if (!plain[0]) return fail("Name the instance: bun erga feedback <host>.");
       const { ergaDir, originOf } = await import("./config");
       const { tokensPath, watchFeedback } = await import("./feedback");
-      const { openBrowser } = await import("../own/browser");
+      const { openBrowser, shouldOpenBrowser } = await import("../../bridge/core/auth");
       const origin = originOf(plain[0]);
-      const open = !flag("--no-open");
+      const open = shouldOpenBrowser({ open: flag("--no-open") ? false : undefined });
       return watchFeedback({
         origin,
         path: tokensPath(ergaDir(), origin),
         say,
-        show: (url) => {
+        show: (url, code) => {
           say(
-            `NEXT  Sign in: approve this command in your browser, with Admin power.${open ? " The page opens now:" : " Open:"}\n      ${url}`
+            `NEXT  Sign in: approve this command in your browser, with Admin power.${open ? " The page opens now:" : " Open:"}\n      ${url}\n      Code: ${code}`
           );
-          if (open) openBrowser(url);
+          if (open) void openBrowser(url);
         },
       }).catch((e: Error) => fail(e.message));
     }
