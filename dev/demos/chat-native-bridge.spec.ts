@@ -81,7 +81,7 @@ export default defineDemo({
       title: "Document DO",
       zone: "worker",
       bindsTo: {
-        files: ["cloudflare/objects/document.ts", "document/api/api.ts", "document/api/page-operations.ts"],
+        files: ["cloudflare/objects/document.ts", "contracts/http/document.ts", "document/api/page-operations.ts"],
         bindings: ["DOCUMENTS", "BROWSER"],
       },
     },

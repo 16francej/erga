@@ -1,0 +1,84 @@
+// Specs and answer Schemas for comment operations (server/operations/comments.ts).
+
+import * as Schema from "effect/Schema";
+import { DOCUMENT, str, type ToolSpec } from "./types.ts";
+
+const PAGE = str('The page, e.g. "index.html".');
+export const COMMENT_ACTIONS = ["add", "reply", "resolve", "reopen", "edit", "delete"] as const;
+
+export const AnchorSchema = Schema.Struct({
+  start: Schema.String,
+  end: Schema.String,
+  quote: Schema.String,
+});
+
+export const CommentSchema = Schema.Struct({
+  id: Schema.String,
+  by: Schema.String,
+  via: Schema.optionalKey(Schema.String),
+  text: Schema.String,
+  at: Schema.String,
+  edited_at: Schema.optionalKey(Schema.String),
+});
+
+export const ThreadSchema = Schema.Struct({
+  id: Schema.String,
+  page: Schema.String,
+  quote: Schema.String,
+  anchor: Schema.NullOr(AnchorSchema),
+  state: Schema.Literals(["open", "resolved", "hidden"]),
+  created_at: Schema.String,
+  created_by: Schema.String,
+  resolved_at: Schema.optionalKey(Schema.String),
+  resolved_by: Schema.optionalKey(Schema.String),
+  comments: Schema.Array(CommentSchema),
+});
+
+export const AgentNoteSchema = Schema.Union([Schema.Struct({ working: Schema.Literal(true) }), Schema.Struct({ reason: Schema.String })]);
+
+export const COMMENT_TOOL_SPECS = {
+  comments: {
+    name: "comments",
+    label: "Read comments",
+    activity: "reading comments",
+    ui: "The editor: the comments beside the text",
+    description: "A document's comment threads: open ones, or all.",
+    parameters: Schema.Struct({
+      document: DOCUMENT,
+      page: Schema.optionalKey(str("Only this page's.")),
+      all: Schema.optionalKey(Schema.Boolean.annotate({ description: "Resolved and hidden ones too." })),
+    }),
+    result: Schema.Struct({
+      note: Schema.String,
+      threads: Schema.Array(ThreadSchema),
+    }),
+  },
+  comment: {
+    name: "comment",
+    label: "Comment",
+    activity: "commenting",
+    ui: "The editor: Comment on a selection, and a thread's reply, resolve, Undo, edit and delete",
+    description: "Adds, answers, resolves, reopens, edits or deletes a comment.",
+    parameters: Schema.Struct({
+      document: DOCUMENT,
+      action: Schema.Literals(COMMENT_ACTIONS).annotate({ description: "edit and delete: your own comment only." }),
+      page: Schema.optionalKey(PAGE),
+      quote: Schema.optionalKey(
+        str("add: the page's text it's on, exactly as in its source, found there one time only; none: on the whole page.")
+      ),
+      anchor: Schema.optionalKey(
+        AnchorSchema.annotate({
+          description: "add, the editor's: a selection. start, end: Y.encodeRelativePosition in base64; quote: its text.",
+        })
+      ),
+      text: Schema.optionalKey(str('add, reply, edit: what it says. "@erga" in a user\'s own comment asks their Erga agent.')),
+      thread: Schema.optionalKey(str("reply, resolve, reopen: the thread's id.")),
+      comment: Schema.optionalKey(str("edit, delete: the comment's id.")),
+    }),
+    result: Schema.Struct({
+      note: Schema.String,
+      thread: Schema.NullOr(ThreadSchema),
+      agent: Schema.optionalKey(AgentNoteSchema),
+    }),
+  },
+} as const satisfies Record<string, ToolSpec>;

@@ -21,6 +21,13 @@ export interface AnalyticsPerson {
 
 export type AnalyticsList = "active" | "newest";
 
+/** The spans of days the Analytics page offers; 30 at first. */
+export const SPANS = [7, 30, 90] as const;
+export type Span = (typeof SPANS)[number];
+export const isSpan = (n: unknown): n is Span => SPANS.includes(n as Span);
+/** The days the "most active" list counts. */
+export const ACTIVE_DAYS = 7;
+
 /** How many people a list shows, and Load more adds. */
 export const LIST_PAGE = 10;
 

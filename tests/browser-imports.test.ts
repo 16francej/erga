@@ -14,7 +14,13 @@ import { ENTRIES as BUILT } from "../client/build.ts";
 const ROOT = resolve(import.meta.dir, "..");
 const ENTRIES = Object.values(BUILT);
 /** Outside client/, page-runtime/, libs/, shared/ and browser contracts, the files the browser may have: document/model and Erga's logo (data). */
-const ALLOWED = new Set(["document/model/content.ts", "document/model/pages.ts", "document/model/merge.ts", "assets/logo/logo.ts"]);
+const ALLOWED = new Set([
+  "document/model/content.ts",
+  "document/model/pages.ts",
+  "document/model/merge.ts",
+  "contracts/http/agent-log.ts",
+  "assets/logo/logo.ts",
+]);
 
 /**
  * The specifiers of a file's value imports (`import type` and `export type` left out), and of its import()s (not with
@@ -78,6 +84,7 @@ test("the browser's bundles never import effect (import type only)", () => {
   // client/, page-runtime/, libraries and browser-contract files too: the inline scripts (build.ts --inline) aren't entries.
   const files = new Set([
     ...reached().keys(),
+    resolve(ROOT, "contracts/http/agent-log.ts"),
     ...new Bun.Glob("{client,page-runtime,libs,shared/browser,contracts/page,contracts/room}/**/*.ts").scanSync({
       cwd: ROOT,
       absolute: true,

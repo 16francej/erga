@@ -9,7 +9,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import type { AgentConfig } from "../agents/models";
 import { startLoop, type AgentTool } from "../agents/run";
-import type { LogEvent } from "../shared/agent-log";
+import type { LogEvent } from "../contracts/http/agent-log";
 import { MODELS, type ModelChoice } from "../shared/models";
 import { until } from "./helpers/until";
 

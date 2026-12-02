@@ -12,7 +12,7 @@ import { idShaped, OWNER } from "../server/directory/index.ts";
 import { slugify } from "../document/model/pages.ts";
 import { tick } from "../server/health.ts";
 import { call, ctx, fromWeb, plainJson, text, type Needs } from "../server/http.ts";
-import { DEV, routeFor, type RouteRow } from "../shared/routes.ts";
+import { DEV, routeFor, type RouteRow } from "../contracts/http/routes.ts";
 import { directoryOf } from "./d1";
 import type { Env } from "./env";
 import { isDev } from "./platform";

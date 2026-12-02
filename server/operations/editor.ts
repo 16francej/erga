@@ -8,9 +8,8 @@
 // document/api/operations.ts), not here. Two calls run there, as the person's agent, since only the host knows what
 // they need: write's one file (its differences, one undo step: documents.ts) and versions' diff (from "last_turn").
 
-import * as Schema from "effect/Schema";
 import type { DocRow } from "../directory/index.ts";
-import type { DocName } from "../../document/model/names.ts";
+import type { DocName } from "../../contracts/http/document.ts";
 import { EDITORS_READ_VERSIONS } from "../../document/model/content.ts";
 import { nameOf } from "../../document/model/names.ts";
 import { pageAddress, type TreeOp } from "../../document/model/pages.ts";
@@ -18,11 +17,11 @@ import { globToRegExp } from "../../shared/glob.ts";
 import { accessOf, cleanFilePath, viewersOf } from "./documents.ts";
 import { publishingOf } from "./publishing.ts";
 import { HEAD_FIELDS, headOf, withHead, type PageHead } from "../../shared/page-head.ts";
+import { EDITOR_TOOL_SPECS } from "../../contracts/tools/index.ts";
 import {
   isSharedDocument,
   type Caller,
   described,
-  DOCUMENT,
   findDocument,
   iso,
   type Operation,
@@ -30,7 +29,6 @@ import {
   platformOf,
   runInDocument,
   actOf,
-  str,
 } from "./operation.ts";
 import { copyShared, lsShared } from "./shared.ts";
 
@@ -62,11 +60,6 @@ async function treeOp(caller: Caller, ref: unknown, op: TreeOp) {
   if (!r.ok) throw new OperationError({ message: r.error, status: r.status });
   return { document: described(doc, caller), entries: r.entries };
 }
-
-const PATH = (what: string) => str(what);
-const TO = PATH("Its new path or folder.");
-const TO_DOCUMENT = Schema.optionalKey(str("Another document."));
-const VERSION = str('A version, e.g. "v3".');
 
 /**
  * cp, and mv into another document: `from` (a file; a folder with everything in it; "." for the whole document) to
@@ -120,16 +113,7 @@ async function copyFiles(caller: Caller, args: Record<string, unknown>, move: bo
 
 export const EDITOR_OPERATIONS: Operation[] = [
   {
-    name: "ls",
-    label: "Look at the document",
-    activity: "looking around",
-    ui: "The editor: the title and address; a document's tree (the documents list, the crumbs); the editor's settings: Viewer settings, Publishing; Share: who has access",
-    description: "A document's name, access, files and pages.",
-    parameters: Schema.Struct({
-      document: DOCUMENT,
-      path: Schema.optionalKey(PATH("Only what is in this folder")),
-      glob: Schema.optionalKey(str('Only matching paths, e.g. "**/*.css".')),
-    }),
+    ...EDITOR_TOOL_SPECS.ls,
     run: async (args, caller) => {
       if (isSharedDocument(args.document)) return lsShared(args, caller);
       const doc = await findDocument(caller, args.document, "open");
@@ -167,16 +151,7 @@ export const EDITOR_OPERATIONS: Operation[] = [
     },
   },
   {
-    name: "rename_document",
-    label: "Rename the document",
-    activity: "renaming the document",
-    ui: "The editor: the title, and the address under it (its pencil)",
-    description: "Sets a document's title, slug or both.",
-    parameters: Schema.Struct({
-      document: DOCUMENT,
-      title: Schema.optionalKey(str('"": the first heading.')),
-      slug: Schema.optionalKey(str('"": from the title.')),
-    }),
+    ...EDITOR_TOOL_SPECS.rename_document,
     run: async (args, caller) => {
       if (args.title === undefined && args.slug === undefined)
         throw new OperationError({ message: "Give a title, a slug, or both.", status: 400 });
@@ -192,15 +167,7 @@ export const EDITOR_OPERATIONS: Operation[] = [
     },
   },
   {
-    name: "new",
-    label: "New page or folder",
-    activity: "making a page",
-    ui: "The page tree: New page, New folder",
-    description: "Makes a page, or a folder (a path ending in /).",
-    parameters: Schema.Struct({
-      document: DOCUMENT,
-      path: PATH('e.g. "about.html" or "blog/".'),
-    }),
+    ...EDITOR_TOOL_SPECS.new,
     run: (args, caller) => {
       const path = String(args.path ?? "").trim();
       return treeOp(
@@ -211,59 +178,22 @@ export const EDITOR_OPERATIONS: Operation[] = [
     },
   },
   {
-    name: "mv",
-    label: "Move",
-    activity: "moving",
-    ui: "The page tree: Rename, and a drag to another folder",
-    description: "Moves or renames a file or folder.",
-    parameters: Schema.Struct({
-      document: DOCUMENT,
-      from: PATH("The file or folder."),
-      to: PATH("Its new path or folder."),
-      to_document: TO_DOCUMENT,
-    }),
+    ...EDITOR_TOOL_SPECS.mv,
     run: (args, caller) =>
       args.to_document != null && String(args.to_document).trim() != ""
         ? copyFiles(caller, args, true)
         : treeOp(caller, args.document, { op: "move", from: String(args.from ?? ""), to: String(args.to ?? "") }),
   },
   {
-    name: "cp",
-    label: "Copy",
-    activity: "copying",
-    ui: "None yet",
-    description: "Copies a file or folder.",
-    parameters: Schema.Struct({
-      document: DOCUMENT,
-      from: PATH('The file or folder ("." for all).'),
-      to: TO,
-      to_document: TO_DOCUMENT,
-    }),
+    ...EDITOR_TOOL_SPECS.cp,
     run: (args, caller) => (isSharedDocument(args.document) ? copyShared(args, caller) : copyFiles(caller, args, false)),
   },
   {
-    name: "rm",
-    label: "Delete",
-    activity: "deleting",
-    ui: "The page tree: Delete; an upload's Cancel (a file whose bytes haven't come waits no more)",
-    description: "Deletes a file or folder.",
-    parameters: Schema.Struct({ document: DOCUMENT, path: PATH("The file or folder") }),
+    ...EDITOR_TOOL_SPECS.rm,
     run: (args, caller) => treeOp(caller, args.document, { op: "delete", path: String(args.path ?? "") }),
   },
   {
-    name: "set_head",
-    label: "Set the page's details",
-    activity: "setting the page's details",
-    ui: "The editor's settings: Page, Details (the page's title, description, icon and link picture)",
-    description: "Sets a page's title, description, icon or link picture.",
-    parameters: Schema.Struct({
-      document: DOCUMENT,
-      path: Schema.optionalKey(PATH("The page (default: the document's own).")),
-      title: Schema.optionalKey(str("The browser tab's title, and a link's; \"\" removes it.")),
-      description: Schema.optionalKey(str("A sentence or two for search results and link previews.")),
-      icon: Schema.optionalKey(str("The tab's icon: a file of the document (relative to the page) or a URL.")),
-      image: Schema.optionalKey(str("The picture a link to the page shows (og:image): a file or a URL.")),
-    }),
+    ...EDITOR_TOOL_SPECS.set_head,
     run: async (args, caller) => {
       const doc = await findDocument(caller, args.document, "edit");
       const changes: PageHead = {};
@@ -290,20 +220,7 @@ export const EDITOR_OPERATIONS: Operation[] = [
     },
   },
   {
-    name: "versions",
-    label: "Versions",
-    activity: "looking at versions",
-    ui: "The editor's settings: Versions, and Show older versions",
-    description: "Lists versions; with from or to, a diff.",
-    parameters: Schema.Struct({
-      document: DOCUMENT,
-      before: Schema.optionalKey(str("Only older ones.")),
-      limit: Schema.optionalKey(Schema.Finite.annotate({ description: "How many (default 10)." })),
-      from: Schema.optionalKey(str('A version, or "last_turn" (the default).')),
-      to: Schema.optionalKey(str('A version, or "current" (the default).')),
-      path: Schema.optionalKey(str("Only this file or folder.")),
-      context: Schema.optionalKey(Schema.Finite),
-    }),
+    ...EDITOR_TOOL_SPECS.versions,
     run: async (args, caller) => {
       const doc = await findDocument(caller, args.document, "open");
       // A version may hold text that its authors removed before they shared the document: for those who may edit only.
@@ -322,16 +239,7 @@ export const EDITOR_OPERATIONS: Operation[] = [
     },
   },
   {
-    name: "restore_version",
-    label: "Restore a version",
-    activity: "restoring a version",
-    ui: "The editor's settings: Versions, a version's Restore",
-    description: "Brings back a version, or one file of it.",
-    parameters: Schema.Struct({
-      document: DOCUMENT,
-      version: VERSION,
-      path: Schema.optionalKey(str("Only this file.")),
-    }),
+    ...EDITOR_TOOL_SPECS.restore_version,
     run: async (args, caller) => {
       const doc = await findDocument(caller, args.document, "edit");
       const path = typeof args.path == "string" && args.path ? args.path : null;

@@ -16,8 +16,35 @@
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware } from "effect/http-api";
-import { PANEL, type Action, type Audit } from "../../shared/routes.ts";
-import { DocName } from "../model/names.ts";
+import { Audited, PANEL, type Action } from "./routes.ts";
+import { ToolContentList } from "../tools/types.ts";
+
+/** What the document is called: its title, and its address, /<owner>/<slug>. */
+export const DocName = Schema.Struct({
+  id: Schema.String,
+  owner: Schema.String,
+  title: Schema.String,
+  slug: Schema.String,
+  address: Schema.String,
+  /** Set by someone: the title no longer follows the page's first heading, or the slug the title. */
+  titleSet: Schema.Boolean,
+  slugSet: Schema.Boolean,
+});
+export type DocName = typeof DocName.Type;
+
+/** Headers exchanged between the server (server/documents/routes.ts, server/operations/operation.ts) and the document host. */
+export const DOC_HEADERS = {
+  person: "x-erga-person",
+  who: "x-erga-who",
+  via: "x-erga-via",
+  turn: "x-erga-turn",
+  checked: "x-erga-checked",
+  access: "x-erga-access",
+  shares: "x-erga-shares",
+  view: "x-erga-view",
+} as const;
+
+export { Audited };
 
 // ------------------------------------------------------------ failures
 
@@ -108,9 +135,6 @@ export interface Hello {
 
 // ------------------------------------------------------------ the API
 
-/** An endpoint's place in the audit (shared/routes.ts): what the person does there, and the agent tool that does it or why there's none. */
-export class Audited extends Context.Service<Audited, { readonly action: string } & Audit>()("erga/Audited") {}
-
 const PANEL_ROW = { domain: "none", exempt: PANEL } as const;
 const SERVER = "the server's own call, refused from outside (server/documents/routes.ts)";
 
@@ -196,7 +220,7 @@ export const Api = HttpApi.make("erga")
         HttpApiEndpoint.post("run", "/api/operations/:name", {
           params: { name: Schema.String },
           payload: Schema.Record(Schema.String, Schema.Unknown),
-          success: Schema.Struct({ ok: Schema.Literal(true), content: Schema.Any }),
+          success: Schema.Struct({ ok: Schema.Literal(true), content: ToolContentList }),
           error: [NoSuchOperation, OperationFailed],
         }).annotate(Audited, {
           action:

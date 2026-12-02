@@ -1,0 +1,263 @@
+// Specs and answer Schemas for operations on documents as wholes (server/operations/documents.ts).
+
+import * as Schema from "effect/Schema";
+import { MODELS, type ModelChoice } from "../../shared/models.ts";
+import {
+  AccessSchema,
+  ANY_DOCUMENT,
+  bool,
+  DescribedDoc,
+  DOCUMENT,
+  FILES,
+  PAGE_LLM_WHO,
+  RefusedFileSchema,
+  str,
+  ToolContentList,
+  type ToolSpec,
+  WRITE_FILES,
+} from "./types.ts";
+
+const TokenSummary = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String,
+  scope: Schema.String,
+  document: Schema.optionalKey(Schema.String),
+  expires: Schema.NullOr(Schema.String),
+});
+
+const ListedToken = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String,
+  scope: Schema.String,
+  document: Schema.optionalKey(Schema.String),
+  expires: Schema.NullOr(Schema.String),
+  created: Schema.NullOr(Schema.String),
+  lastUsed: Schema.NullOr(Schema.String),
+  yours: Schema.optionalKey(Schema.Literal(true)),
+});
+
+const PersonKeyEntry = Schema.Struct({
+  name: Schema.String,
+  label: Schema.String,
+  set: Schema.Boolean,
+  last4: Schema.NullOr(Schema.String),
+  updated: Schema.NullOr(Schema.String),
+  unreadable: Schema.optionalKey(Schema.String),
+});
+
+const SitePageEntry = Schema.Struct({
+  group: Schema.String,
+  label: Schema.String,
+  path: Schema.String,
+});
+
+const ListedDocument = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  address: Schema.String,
+  url: Schema.optionalKey(Schema.String),
+  owner: Schema.String,
+  role: Schema.optionalKey(Schema.String),
+  modified: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  expires: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  onDisk: Schema.optionalKey(Schema.String),
+  here: Schema.optionalKey(Schema.Literal(true)),
+});
+
+export const DOCUMENT_TOOL_SPECS = {
+  skill: {
+    name: "skill",
+    label: "Erga's manual",
+    description: "Erga's manual: how to name documents and files, edit pages and write HTML here. Read it first.",
+    parameters: Schema.Struct({}),
+    result: Schema.String,
+    ui: "None: a person learns Erga from its pages; this is the agents' manual",
+  },
+  whoami: {
+    name: "whoami",
+    label: "Who you are",
+    ui: "The account menu: who is signed in; Settings (/settings): your agent tokens and your API keys; the quick search (⌘K): its pages",
+    description: "Who you act for: your tokens, API keys and Erga's pages.",
+    parameters: Schema.Struct({
+      limit: Schema.optionalKey(Schema.Int),
+      offset: Schema.optionalKey(Schema.Int.annotate({ description: "whoami: tokens to skip, to list the next ones." })),
+    }),
+    result: Schema.Struct({
+      login: Schema.String,
+      name: Schema.optionalKey(Schema.String),
+      server: Schema.optionalKey(Schema.String),
+      via: Schema.optionalKey(Schema.String),
+      adminPower: Schema.Boolean,
+      token: Schema.optionalKey(TokenSummary),
+      tokens: Schema.optionalKey(Schema.Array(ListedToken)),
+      moreTokens: Schema.optionalKey(Schema.Number),
+      apiKeys: Schema.optionalKey(Schema.Array(PersonKeyEntry)),
+      pages: Schema.optionalKey(Schema.Array(SitePageEntry)),
+    }),
+  },
+  list_documents: {
+    name: "list_documents",
+    label: "List documents",
+    activity: "listing the documents",
+    wide: true,
+    ui: "Documents (/documents): the list; Archived (/documents/archived) and Scratch (/documents/scratch)",
+    description: "Your documents and those shared with you, newest first.",
+    parameters: Schema.Struct({
+      query: Schema.optionalKey(Schema.String),
+      all: bool("Everyone's (admins)."),
+      archived: bool("Only those you archived (archive_document); else none of them."),
+      scratch: bool("Only the scratch ones that still exist (expires: when each goes); else none of them."),
+      limit: Schema.optionalKey(Schema.Int),
+    }),
+    result: Schema.Struct({
+      documents: Schema.Array(ListedDocument),
+      moreDocuments: Schema.Number,
+    }),
+  },
+  create_document: {
+    name: "create_document",
+    label: "Make a document",
+    activity: "making a document",
+    wide: true,
+    loose: true,
+    ui: "Documents (/documents): New, from a template or a copy, and + Scratch (/scratch); the viewer's Clone; an upload of a folder of files",
+    description: "Makes a document from files, a template or a copy.",
+    parameters: Schema.Struct({
+      files: Schema.optionalKey(FILES),
+      index: Schema.optionalKey(str("The page, if not index.html.")),
+      title: Schema.optionalKey(str("Default: the first heading.")),
+      slug: Schema.optionalKey(str("Default: from the title.")),
+      template: Schema.optionalKey(str("Without files: blank, or a template id.")),
+      from: Schema.optionalKey(str("Without files: a document to copy.")),
+      scratch: bool("Not on the list; deleted delete_docs_after_hours after it's made (a setting), unless saved (save_document)."),
+    }),
+    result: Schema.Struct({
+      id: Schema.String,
+      title: Schema.String,
+      address: Schema.String,
+      url: Schema.optionalKey(Schema.String),
+      page: Schema.String,
+      files: Schema.Array(Schema.String),
+      from: Schema.optionalKey(Schema.String),
+      expires: Schema.optionalKey(Schema.String),
+    }),
+  },
+  save_document: {
+    name: "save_document",
+    label: "Save a scratch document",
+    activity: "saving a scratch document",
+    ui: "A scratch document's page, and Scratch (/documents/scratch): Save",
+    description: "Saves a scratch document: on the list, never deleted.",
+    parameters: Schema.Struct({ document: DOCUMENT, title: Schema.optionalKey(str("Default: the first heading.")) }),
+    result: Schema.Struct({ saved: DescribedDoc }),
+  },
+  delete_document: {
+    name: "delete_document",
+    label: "Delete a document",
+    activity: "deleting a document",
+    ui: "Documents (/documents): Delete",
+    description: "Deletes a document for good (owner only).",
+    parameters: Schema.Struct({ document: ANY_DOCUMENT }),
+    result: Schema.Struct({ deleted: DescribedDoc }),
+  },
+  archive_document: {
+    name: "archive_document",
+    label: "Archive a document",
+    activity: "archiving a document",
+    ui: "Documents (/documents): Archive",
+    description: "Moves a document off your list into your archive (/documents/archived), for you only.",
+    parameters: Schema.Struct({ document: DOCUMENT }),
+    result: Schema.Struct({ archived: DescribedDoc }),
+  },
+  unarchive_document: {
+    name: "unarchive_document",
+    label: "Unarchive a document",
+    activity: "unarchiving a document",
+    ui: "Archived documents (/documents/archived): Unarchive",
+    description: "Moves a document from your archive (/documents/archived) back onto your list.",
+    parameters: Schema.Struct({ document: DOCUMENT }),
+    result: Schema.Struct({ unarchived: DescribedDoc }),
+  },
+  request_access: {
+    name: "request_access",
+    label: "Ask for access",
+    activity: "asking for access",
+    wide: true,
+    ui: 'A document that isn\'t shared with you (its "no access" page): Ask its owner for access',
+    description: "Asks a document's owner for access to it: one request for each document.",
+    parameters: Schema.Struct({ document: DOCUMENT }),
+    result: Schema.Struct({ asked: Schema.String, note: Schema.String }),
+  },
+  share_document: {
+    name: "share_document",
+    label: "Share the document",
+    activity: "sharing the document",
+    ui: "Share (the documents list and the editor): give someone a role, change it, or stop sharing; Document settings (the editor): Viewer settings",
+    description: "Shares a document or answers a request for access (owner); sets its Document LLM API (editors).",
+    parameters: Schema.Struct({
+      document: DOCUMENT,
+      login: Schema.optionalKey(
+        str(
+          'A login, or "*" for anyone with the link (signed out, they view it): only while the server lets users share publicly (ls: access.publicSharing).'
+        )
+      ),
+      role: Schema.optionalKey(Schema.Literals(["editor", "commenter", "viewer", "none"]).annotate({ description: "none stops sharing." })),
+      llm_api: bool("The Document LLM API: its script may call a model as each viewer (window.ergaLLM)."),
+      llm_api_model: Schema.optionalKey(
+        Schema.Literals(Object.keys(MODELS) as ModelChoice[]).annotate({
+          description: "Only one the server offers now (ls: access.llmApi.models).",
+        })
+      ),
+      llm_api_who: Schema.optionalKey(
+        Schema.Literals(PAGE_LLM_WHO).annotate({
+          description:
+            "Who may call it: signed_in viewers, or all (signed out too, with a smaller limit, where the server lets them: ls's access.llmApi.guests).",
+        })
+      ),
+    }),
+    result: Schema.Struct({
+      document: DescribedDoc,
+      ...AccessSchema.fields,
+    }),
+  },
+  write: {
+    name: "write",
+    label: "Write",
+    activity: "writing",
+    loose: true,
+    ui: "An HTTP client's upload (POST /api/upload); the page tree's upload (PUT /api/files/<path>); a file dropped, pasted or picked in the editor (its bytes follow: PUT /api/blobs/<sha-256>)",
+    description: "Writes one file (path), or many (files).",
+    parameters: Schema.Struct({
+      document: DOCUMENT,
+      path: Schema.optionalKey(str("The file.")),
+      content: Schema.optionalKey(str("Its text (prefer edit for a change).")),
+      content_base64: Schema.optionalKey(Schema.String),
+      files: Schema.optionalKey(WRITE_FILES),
+      replace: bool("With files: delete the other files."),
+    }),
+    result: Schema.Union([
+      ToolContentList,
+      Schema.Struct({
+        ...DescribedDoc.fields,
+        written: Schema.Array(Schema.String),
+        removed: Schema.Array(Schema.String),
+        refused: Schema.Array(RefusedFileSchema),
+        waiting: Schema.optionalKey(Schema.Array(Schema.String)),
+        upload: Schema.optionalKey(Schema.String),
+      }),
+    ]),
+  },
+  revoke: {
+    name: "revoke",
+    label: "Revoke a token or a key",
+    activity: "revoking",
+    wide: true,
+    ui: "Settings (/settings): Revoke a token; Settings, Agent: Remove a key",
+    description: "Turns off a token, or removes an API key.",
+    parameters: Schema.Struct({
+      token: Schema.optionalKey(Schema.String),
+      api_key: Schema.optionalKey(str("anthropic, openai, google or openrouter.")),
+    }),
+    result: Schema.Union([Schema.Struct({ removed: Schema.String, label: Schema.String }), Schema.Struct({ revoked: Schema.String })]),
+  },
+} as const satisfies Record<string, ToolSpec>;

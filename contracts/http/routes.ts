@@ -12,7 +12,9 @@
 // anyone who acts through an agent (Tokens.mint, NOT_FOR_AGENTS). And the agents act only on what their person
 // asks in the conversation, never on text found in tool results (their system prompts say so).
 
-import { escapeRe } from "./html";
+import * as Context from "effect/Context";
+import { HttpApi } from "effect/http-api";
+import { escapeRe } from "../../shared/html.ts";
 
 /** "WS": a WebSocket's address. "UI": what a person does on a page with no route of its own. */
 export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "WS" | "UI";
@@ -75,3 +77,20 @@ export function routeFor<R extends Action>(
 /** The first row at `path`, whatever the method: for a file whose functions answer the other methods themselves (a preflight, a 405). */
 export const routeAt = <R extends Action>(rows: readonly R[], path: string): R | null =>
   rows.find((r) => pathPattern(r.path).re.test(path)) ?? null;
+
+/** An HttpApi endpoint's place in the audit: what the person does there, and the agent tool that does it or why there's none. */
+export class Audited extends Context.Service<Audited, { readonly action: string } & Audit>()("erga/Audited") {}
+
+/** Reflects every endpoint of an HttpApi into audit rows (`prefix`: e.g. "/d/<id>" for the document host API). */
+export function auditOf(api: HttpApi.Constraint, prefix = ""): (Action | { readonly method: string; readonly path: string })[] {
+  const out: (Action | { readonly method: string; readonly path: string })[] = [];
+  HttpApi.reflect(api as HttpApi.HttpApi<string, never>, {
+    onGroup: () => {},
+    onEndpoint: ({ endpoint }) => {
+      const audit = Context.getOption(endpoint.annotations, Audited);
+      const at = { method: endpoint.method, path: `${prefix}${endpoint.path}` };
+      out.push(audit._tag == "Some" ? ({ ...at, ...audit.value } as Action) : at);
+    },
+  });
+  return out;
+}

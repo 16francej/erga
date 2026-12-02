@@ -23,34 +23,18 @@
 // that needs Anyone's level to be public at least (sharingOn): the directory refuses the share, and ignores one made
 // before, while it is off (Directory.share, decide).
 
+import { ACCESS_LABEL, ANYONE_LABEL, ANYONE_LEVELS, type Access, type Anyone } from "../../contracts/tools/index.ts";
 import { changeLogEntry } from "../../shared/attribution.ts";
 import { groupsOf } from "./identities.ts";
 import type { Sql } from "./model.ts";
 import { type Actor, NotAllowed, type Users } from "./users.ts";
 
-/** What a person may do on the server. A rule gives read or write: none is what nothing gives. */
-export type Access = "none" | "read" | "write";
-/** How each access shows, wherever it shows (the Access page, the changelog, the admin agent). */
-export const ACCESS_LABEL: Record<Access, string> = {
-  none: "No access",
-  read: "Can view documents",
-  write: "Can create, edit and comment",
-};
+export { ACCESS_LABEL, ANYONE_LABEL, ANYONE_LEVELS, type Access, type Anyone };
 export type RuleKind = "workspace" | "github_org";
 export const RULE_KINDS: readonly RuleKind[] = ["workspace", "github_org"];
 const RANK: Record<Access, number> = { none: 0, read: 1, write: 2 };
 /** The higher of two accesses. */
 export const higher = (a: Access, b: Access): Access => (RANK[a] >= RANK[b] ? a : b);
-
-/** Anyone's level: what everyone may do whom no group rule and no role of their own covers. */
-export type Anyone = "none" | "public" | "read" | "write";
-export const ANYONE_LEVELS: readonly Anyone[] = ["none", "public", "read", "write"];
-export const ANYONE_LABEL: Record<Anyone, string> = {
-  none: "No access",
-  public: "Can view public documents",
-  read: "Can view documents shared with them",
-  write: "Can create and edit documents",
-};
 /** Anyone's level as given, checked; a NotAllowed says what's wrong. */
 export function anyoneValue(raw: unknown): Anyone {
   const a = String(raw ?? "")

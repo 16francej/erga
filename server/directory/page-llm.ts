@@ -9,6 +9,7 @@
 import type { Sql, Statement } from "./model.ts";
 import { ADD_COUNT, DAY_MS } from "./activity.ts";
 import { countedTokens, type CallState, type Tokens } from "./page-llm-call.ts";
+import { PAGE_LLM_WHO, type PageLlmWho } from "../../contracts/tools/index.ts";
 import { MODELS, type ModelChoice } from "../../shared/models.ts";
 
 /**
@@ -112,9 +113,7 @@ const COST_SQL = `(CASE model ${Object.entries(PAGE_LLM_PRICES)
 /** How long the log keeps a call: a month and a day, so this month's use is whole on its last day. */
 const KEEP_MS = 32 * 86_400_000;
 
-/** Who may call a document's API: its signed-in viewers, or all of them (someone signed out too, with the guest limit). */
-export const PAGE_LLM_WHO = ["signed_in", "all"] as const;
-export type PageLlmWho = (typeof PAGE_LLM_WHO)[number];
+export { PAGE_LLM_WHO, type PageLlmWho };
 
 /** A document's setting: on or off, the model (a key of shared/models.ts's MODELS; null: none chosen yet), and who. */
 export interface PageLlmSetting {

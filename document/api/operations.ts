@@ -22,7 +22,7 @@ import { IMAGE_TYPES } from "../../shared/attach";
 import { pictureSize, tooLarge } from "../../shared/picture";
 import { unifiedDiff, type Version, type VersionsState } from "../history/versions";
 import { EDITORS_READ_VERSIONS } from "../model/content";
-import { EDITS, WorkspaceError, modelPath, type Workspace } from "../room/workspace";
+import { WorkspaceError, modelPath, type Workspace } from "../room/workspace";
 import { PAGE_OPERATIONS } from "./page-operations";
 import { readLines, type TextEdit } from "../../shared/text-edits";
 import { findInSource } from "../../shared/source-select";
@@ -30,6 +30,7 @@ import { textApi } from "../../libs/text/api/edits";
 import { inputProblem } from "./edit-input";
 import { applyPageEdit, describePageApi, type PageEdits, type Sandbox } from "./page-api";
 import { apiPathOf } from "../../contracts/page/ops";
+import { DOCUMENT_HOST_TOOL_SPECS, type DocumentToolSpec, type ToolContent } from "../../contracts/tools/index";
 import { checkNewName, cleanTreePath, isPage, parentsOf, TreeError, type TreeOp } from "../model/pages";
 import type { Participant, Room } from "../room/room";
 import type { StoreError } from "../store/storage";
@@ -40,9 +41,6 @@ const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 const IMAGE_READ_MAX = 3_750_000;
 /** The most bytes a write of bytes takes in one call (base64 in the tool's arguments). */
 const WRITE_BYTES_MAX = 25_000_000;
-
-/** What an operation answers: text, and for read on an image or view_page, a picture. */
-export type ToolContent = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 
 /** What the file operations reach beyond the shared text: every file's size, time and kind, and a write of bytes. */
 export interface FilesAccess {
@@ -97,18 +95,9 @@ export interface Reach {
   during<A>(call: { activity: string; changes: boolean }, run: () => Promise<A>): Promise<A>;
 }
 
-/** One operation of the document. */
-export interface DocumentOperation {
-  readonly name: string;
-  readonly description: string;
-  /** What the participant does while it runs ("editing"): its presence shows it. */
-  readonly activity: string;
-  /** It changes the document: someone who may only view it (and their agent, and their token) has none of these. */
-  readonly changes?: true;
-  /** Its arguments. */
-  readonly parameters: Schema.Top;
+/** One operation of the document (its wire contract lives in contracts/tools/document-ops.ts). */
+export interface DocumentOperation extends DocumentToolSpec {
   /** Runs with its arguments decoded; throws (an Error whose message the caller reads) when it fails. */
-  // biome-ignore lint/suspicious/noExplicitAny: each operation names its own arguments, which `parameters` decoded
   run(c: Reach, p: any): Promise<ToolContent[]>;
 }
 
@@ -215,23 +204,7 @@ async function editMany(c: Reach, glob: string, edits: readonly TextEdit[]): Pro
 /** The operations on the files' text. */
 const FILE_OPERATIONS: DocumentOperation[] = [
   {
-    name: "read",
-    activity: "reading",
-    description: "Reads a file: text or an image.",
-    parameters: Schema.Struct({
-      path: Schema.String.annotate({
-        description: `The file (text: ${MAX_LINES} lines at most); or a glob ("*.html"): each text file it matches, one after another.`,
-      }),
-      offset: Schema.optionalKey(Schema.Finite),
-      limit: Schema.optionalKey(Schema.Finite),
-      selector: Schema.optionalKey(
-        Schema.String.annotate({
-          description: 'Only this element, e.g. "svg g#logo".',
-        })
-      ),
-      css_rule: Schema.optionalKey(Schema.String.annotate({ description: 'Only this CSS rule, e.g. ".legible h2".' })),
-      version: Schema.optionalKey(Schema.String.annotate({ description: "As in this version." })),
-    }),
+    ...DOCUMENT_HOST_TOOL_SPECS.read,
     run: async (c, p: { path: string; offset?: number; limit?: number; selector?: string; css_rule?: string; version?: string }) => {
       if (/[*?{]/.test(p.path) && p.version == null) return text(readMany(c, p.path));
       const path = run(modelPath(p.path));
@@ -264,18 +237,7 @@ const FILE_OPERATIONS: DocumentOperation[] = [
     },
   },
   {
-    name: "edit",
-    activity: "editing",
-    changes: true,
-    description: "Replaces text, an element or a CSS rule in a file.",
-    parameters: Schema.Struct({
-      path: Schema.String.annotate({
-        description: 'The file; or a glob ("**/*.html"): each oldText, everywhere in each file it matches',
-      }),
-      edits: EDITS.annotate({
-        description: "Replacements, all at once, each unique unless replaceAll",
-      }),
-    }),
+    ...DOCUMENT_HOST_TOOL_SPECS.edit,
     run: async (c, p: { path: string; edits: readonly TextEdit[] }) => {
       if (/[*?{]/.test(p.path)) return text(await editMany(c, p.path, p.edits));
       const r = await Effect.runPromise(Effect.match(c.ws.edit(p.path, p.edits), { onFailure: (e) => e, onSuccess: (r) => r }));
@@ -286,16 +248,7 @@ const FILE_OPERATIONS: DocumentOperation[] = [
     },
   },
   {
-    name: "document_api",
-    activity: "reading the page's edits",
-    description: "Lists a page's own edits: use them first for its text.",
-    parameters: Schema.Struct({
-      path: Schema.optionalKey(
-        Schema.String.annotate({
-          description: 'The page (default "index.html")',
-        })
-      ),
-    }),
+    ...DOCUMENT_HOST_TOOL_SPECS.document_api,
     run: async (c, p: { path?: string }) => {
       const { own } = await apisOf(c, run(modelPath(p.path ?? "index.html")));
       const apis = [
@@ -306,17 +259,7 @@ const FILE_OPERATIONS: DocumentOperation[] = [
     },
   },
   {
-    name: "call_edit",
-    activity: "editing",
-    changes: true,
-    description: "Runs one of a page's edits (document_api).",
-    parameters: Schema.Struct({
-      path: Schema.optionalKey(Schema.String.annotate({ description: 'The page (default "index.html")' })),
-      edit: Schema.String.annotate({ description: 'The edit\'s name, e.g. "replace_text".' }),
-      input: Schema.Record(Schema.String, Schema.Unknown).annotate({
-        description: "Its input, as its schema says.",
-      }),
-    }),
+    ...DOCUMENT_HOST_TOOL_SPECS.call_edit,
     run: async (c, p: { path?: string; edit: string; input: Record<string, unknown> }) => {
       const path = run(modelPath(p.path ?? "index.html"));
       const { html, own, code } = await apisOf(c, path);
@@ -344,16 +287,7 @@ const FILE_OPERATIONS: DocumentOperation[] = [
     },
   },
   {
-    name: "write",
-    activity: "writing",
-    changes: true,
-    // The operation write's one file (HOST_ONLY): its arguments are described there (server/operations/documents.ts).
-    description: "Writes one file: text (only the differences apply), or bytes.",
-    parameters: Schema.Struct({
-      path: Schema.String,
-      content: Schema.optionalKey(Schema.String),
-      content_base64: Schema.optionalKey(Schema.String),
-    }),
+    ...DOCUMENT_HOST_TOOL_SPECS.write,
     run: async (c, p: { path: string; content?: string; content_base64?: string }) => {
       if ((p.content == null) == (p.content_base64 == null)) throw new Error("Give the file's content as text (content) or as bytes (content_base64): one of them.");
       if (p.content_base64 != null) return text(await writeBytes(c, p.path, p.content_base64));
@@ -363,17 +297,7 @@ const FILE_OPERATIONS: DocumentOperation[] = [
     },
   },
   {
-    name: "grep",
-    activity: "searching",
-    description: "Searches the text files for a regex.",
-    parameters: Schema.Struct({
-      pattern: Schema.String.annotate({
-        description: "A regex, or text with literal.",
-      }),
-      glob: Schema.optionalKey(Schema.String.annotate({ description: 'Only matching paths, e.g. "**/*.css".' })),
-      ignoreCase: Schema.optionalKey(Schema.Boolean),
-      literal: Schema.optionalKey(Schema.Boolean),
-    }),
+    ...DOCUMENT_HOST_TOOL_SPECS.grep,
     run: async (c, p: { pattern: string; glob?: string; ignoreCase?: boolean; literal?: boolean }) => {
       let re: RegExp;
       try {
@@ -404,15 +328,7 @@ const FILE_OPERATIONS: DocumentOperation[] = [
  * file's unified diff (binary files only say they changed), cut at about 50KB.
  */
 const DIFF_VERSIONS: DocumentOperation = {
-  name: "diff_versions",
-  activity: "comparing versions",
-  description: "Shows what changed between two versions, as a unified diff of each file.",
-  parameters: Schema.Struct({
-    from: Schema.optionalKey(Schema.String),
-    to: Schema.optionalKey(Schema.String),
-    path: Schema.optionalKey(Schema.String),
-    context: Schema.optionalKey(Schema.Finite),
-  }),
+  ...DOCUMENT_HOST_TOOL_SPECS.diff_versions,
   run: async (c, p: { from?: string; to?: string; path?: string; context?: number }) => {
     if (!c.canEdit()) throw new Error(EDITORS_READ_VERSIONS);
     const { versions } = c;
@@ -441,15 +357,7 @@ const DIFF_VERSIONS: DocumentOperation = {
 
 /** open_page: moves the user's open editor to another page of the document (the pages themselves: ls, an operation of the server). */
 const OPEN_PAGE: DocumentOperation = {
-  name: "open_page",
-  activity: "opening a page",
-  description: "Opens another page in your user's editor tabs.",
-  parameters: Schema.Struct({
-    path: Schema.String.annotate({
-      description:
-        'The page\'s file ("blog/post.html") or its address under the document ("blog/post", "" for the home page). With no tab open, the answer gives its address',
-    }),
-  }),
+  ...DOCUMENT_HOST_TOOL_SPECS.open_page,
   run: async (c, p: { path: string }) => text((await c.open(p.path)).message),
 };
 

@@ -6,9 +6,9 @@
 // the open page with their message (Caller.page: its address, its HTML near the caret, the last keys): the admins and
 // their agents read it with the feedback, and repair the problem with no question. The answer tells the sender.
 
-import * as Schema from "effect/Schema";
 import { ANYONE, contextOf, FEEDBACK_MAX, FEEDBACK_STATUSES, type FeedbackRow, type FeedbackStatus } from "../directory/index.ts";
-import { iso, type Operation, OperationError, said, str } from "./operation.ts";
+import { FEEDBACK_TOOL_SPECS } from "../../contracts/tools/index.ts";
+import { iso, type Operation, OperationError, said } from "./operation.ts";
 
 /** The path of the page it was sent from: a path on this site, short; a URL gives its path. */
 export function pageOf(page: unknown): string | null {
@@ -21,8 +21,6 @@ export function pageOf(page: unknown): string | null {
   }
   return path.startsWith("/") ? path.slice(0, 300) : null;
 }
-
-const STATUS = Schema.Literals(FEEDBACK_STATUSES);
 
 /** What the sender hears when their feedback went with its context. */
 export const WITH_CONTEXT =
@@ -48,17 +46,8 @@ const answerOf = (f: FeedbackRow) => ({
 
 export const FEEDBACK_OPERATIONS: Operation[] = [
   {
-    name: "send_feedback",
-    ui: "The account menu (every page): Send feedback",
-    label: "Send feedback",
-    activity: "sending feedback",
-    wide: true,
+    ...FEEDBACK_TOOL_SPECS.send_feedback,
     off: async (caller) => ((await caller.dir.config.get("feedback")) ? null : "Feedback is off on this server."),
-    description: "Sends feedback about Erga to this server's admins, who see that it is from you.",
-    parameters: Schema.Struct({
-      text: str(`The feedback, in the user's words (at most ${FEEDBACK_MAX} characters).`),
-      page: Schema.optionalKey(str("The page it is about (a path or URL); your own agent may leave it out: the open one.")),
-    }),
     run: async (args, caller) => {
       // (Every caller is someone signed in, or their agent: the API takes no other. This holds it here too.)
       if (!caller.who.login || caller.who.login == ANYONE) throw new OperationError({ message: "Sign in to send feedback.", status: 401 });
@@ -80,31 +69,14 @@ export const FEEDBACK_OPERATIONS: Operation[] = [
     },
   },
   {
-    name: "feedback",
-    ui: "Feedback (/admin/feedback)",
-    label: "Read the feedback",
-    activity: "reading the feedback",
-    admin: true,
-    description: "The feedback people sent, newest first, each with who sent it and its context: the unresolved ones, or the resolved.",
-    parameters: Schema.Struct({
-      status: Schema.optionalKey(STATUS.annotate({ description: "Which ones: unresolved (the default) or resolved." })),
-    }),
+    ...FEEDBACK_TOOL_SPECS.feedback,
     run: async (args, caller) => ({
       feedback: (await caller.dir.feedback.list(caller.who, statusOf(args.status, "unresolved"))).map(answerOf),
     }),
   },
   {
-    name: "set_feedback",
-    ui: "Feedback (/admin/feedback): Resolve, Reopen",
-    label: "Resolve feedback",
-    activity: "changing a feedback's status",
-    admin: true,
-    description: "Marks one feedback as resolved, or as unresolved again.",
+    ...FEEDBACK_TOOL_SPECS.set_feedback,
     asks: (args) => `Mark the feedback ${said(args.id)} as ${said(args.status)}`,
-    parameters: Schema.Struct({
-      id: str("The feedback's id (feedback lists them), e.g. fb-a1b2c3d4."),
-      status: STATUS.annotate({ description: "Its new status." }),
-    }),
     run: async (args, caller) => answerOf(await caller.dir.feedback.setStatus(caller.who, String(args.id ?? ""), statusOf(args.status))),
   },
 ];

@@ -1,6 +1,6 @@
 // The rule: an embedded agent can do everything its person
-// can do in its domain. Every route is a row of its file's list (shared/routes.ts),
-// every endpoint of the document API carries its audit, and every operation is a tool.
+// can do in its domain. Every route is a row of its file's list (contracts/http/routes.ts),
+// every endpoint of every HttpApi (contracts/http/) carries its audit, and every operation is a tool.
 // Each one is the admin agent's or the document agent's with a tool that agent has,
 // or says why there's none (a secret, or not a person's action): the row's type
 // demands one of the two. A file that answers routes without a list here, a route a
@@ -9,14 +9,11 @@
 
 import { expect, mock, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
-import * as Context from "effect/Context";
-import { HttpApi } from "effect/http-api";
-import { documentTools } from "../agents/tools";
+import { allTools, documentTools } from "../agents/tools";
 import { systemPrompt } from "../agents/person/prompt";
-import { allTools, KINDS, toolOf } from "../agents/tools";
-import { ACTIONS as DOCUMENT_ACTIONS, Api, Audited } from "../document/api/api";
+import { auditOf, DOCUMENT_ACTIONS, HTTP_APIS, routeFor, type Action } from "../contracts/http/index.ts";
+import { KINDS, toolOf } from "../contracts/tools/index.ts";
 import { OPERATIONS } from "../server/operations/index.ts";
-import { type Action, routeFor } from "../shared/routes";
 
 // cloudflare/dev.ts reaches the Worker's platform, which only Vite loads (import.meta.glob): no test can import it.
 mock.module("../cloudflare/platform", () => ({ isDev: () => false, platform: () => null, signInOfEnv: () => null }));
@@ -28,7 +25,7 @@ const listsOf = async (file: string): Promise<Action[]> => {
   return [...(m.ROUTES ?? []), ...(m.PAGES ?? [])];
 };
 
-/** The files that answer routes: each one's list (ROUTES; server/documents/routes.ts has PAGES too). */
+/** The files that answer routes from a RouteRow list (ROUTES; server/documents/routes.ts has PAGES too). */
 const ROUTE_FILES = [
   "server/app.ts",
   "server/api.ts",
@@ -37,24 +34,14 @@ const ROUTE_FILES = [
   "server/identity/tokens-page.ts",
   "server/news/routes.ts",
   "agents/person/routes.ts",
-  "agents/page-llm.ts",
-  "cloudflare/deploy-routes.ts",
   "cloudflare/dev.ts",
 ];
 const ROUTES: Record<string, Action[]> = Object.fromEntries(
   await Promise.all(ROUTE_FILES.map(async (f) => [f, await listsOf(f)] as const))
 );
 
-/** The document API's endpoints, under a document's address, each with the audit it carries. */
-const API: (Action | { method: string; path: string })[] = [];
-HttpApi.reflect(Api, {
-  onGroup: () => {},
-  onEndpoint: ({ endpoint }) => {
-    const audit = Context.getOption(endpoint.annotations, Audited);
-    const at = { method: endpoint.method, path: `/d/<id>${endpoint.path}` };
-    API.push(audit._tag == "Some" ? ({ ...at, ...audit.value } as Action) : at);
-  },
-});
+/** Every HttpApi endpoint across contracts/http/ (DocumentApi, AgentApi, PageLlmApi, NewsRowsApi, DeployViewApi, HealthApi, ReleaseApi). */
+const API = HTTP_APIS.flatMap(({ api, prefix }) => auditOf(api, prefix));
 
 /** The audit: every route, the document's API and its other actions, and each operation, which is its own tool. */
 const AUDIT: Action[] = [
@@ -110,14 +97,14 @@ test("every file that answers routes from a list is read here", () => {
   const files = ["server", "agents", "cloudflare", "document"].flatMap((dir) =>
     (readdirSync(ROOT + dir, { recursive: true }) as string[]).filter((f) => f.endsWith(".ts")).map((f) => `${dir}/${f}`)
   );
-  expect(files.filter((f) => /import \{[^}]*\broute(For|At)\b[^}]*\} from "[^"]*shared\/routes/.test(read(f))).sort()).toEqual(
+  expect(files.filter((f) => /import \{[^}]*\broute(For|At)\b[^}]*\} from "[^"]*contracts\/http\//.test(read(f))).sort()).toEqual(
     [...ROUTE_FILES].sort()
   );
   for (const [file, rows] of Object.entries(ROUTES)) expect(`${file}: ${rows.length > 0}`).toBe(`${file}: true`);
 });
 
-test("every endpoint of the document API carries its audit", () => {
-  expect(API.length).toBeGreaterThan(5);
+test("every endpoint of every HttpApi carries its audit", () => {
+  expect(API.length).toBeGreaterThan(20);
   expect(API.filter((a) => !("action" in a))).toEqual([]);
 });
 
@@ -148,7 +135,7 @@ test("every route a page's script calls is in the audit", () => {
     }
   }
   expect(seen).toBeGreaterThan(5);
-  if (calls.length) console.log(`Called by a page, but a row of no list (shared/routes.ts):\n${calls.join("\n")}`);
+  if (calls.length) console.log(`Called by a page, but a row of no list (contracts/http/routes.ts):\n${calls.join("\n")}`);
   expect(calls).toEqual([]);
 });
 

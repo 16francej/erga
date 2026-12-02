@@ -1,9 +1,21 @@
 // A document's versions as the settings popover shows them: the contract's
 // shapes, and a version's time of day (how long ago is shared/time.ts's timeAgo).
 
-export interface Version { id: string; n: number; at: string; authors: string[]; description: string | null }
+export interface Version {
+  readonly id: string;
+  readonly n: number;
+  readonly at: string;
+  readonly authors: readonly string[];
+  readonly description: string | null;
+}
 /** versions's answer. `pending`: edits since the current version, not cut into one yet. */
-export interface Versions { current: Version; versions: Version[]; total: number; canEdit: boolean; pending?: boolean }
+export interface Versions {
+  readonly current: Version;
+  readonly versions: readonly Version[];
+  readonly total: number;
+  readonly canEdit: boolean;
+  readonly pending?: boolean;
+}
 
 /** How many versions the popover shows at first, and loads at a time after. */
 export const RECENT = 10;

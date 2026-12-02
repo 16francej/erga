@@ -25,6 +25,7 @@ import type { TreeOp } from "../../document/model/pages";
 import type { FileList, NameAnswer, TreeAnswer, TreeState } from "../../document/api/http";
 import type { Tab } from "../../document/room/participants";
 import { PING, PONG } from "../../contracts/room/socket";
+import { DOC_HEADERS } from "../../contracts/http/document";
 import type { Who } from "../../server/directory/index.ts";
 import { askerFrom, personOf, viaOf, type Role } from "../../document/model/access";
 import type { NamedRow } from "../../document/model/names";
@@ -246,10 +247,10 @@ export class DocumentObject extends DurableObject<Env> {
     const shell = !watch && url.searchParams.get("shell") == "1";
     const opened = watch ? null : await run(this.document.admit(request));
     if (!watch && !opened) return new Response("No such document", { status: 404 });
-    const via = viaOf(request.headers.get("x-erga-via"));
+    const via = viaOf(request.headers.get(DOC_HEADERS.via));
     const tab: Tab = {
       id: crypto.randomUUID(),
-      readOnly: request.headers.get("x-erga-access") != "edit",
+      readOnly: request.headers.get(DOC_HEADERS.access) != "edit",
       epoch: shell ? null : url.searchParams.get("epoch") || null,
       person: personOf(request.headers),
       ...(via ? { via } : {}),

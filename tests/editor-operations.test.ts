@@ -4,7 +4,8 @@
 
 import * as Effect from "effect/Effect";
 import { expect, test } from "bun:test";
-import { agentTools, allTools, runTool, toolsFor, toolOf } from "../agents/tools";
+import { agentTools, allTools, runTool, toolsFor } from "../agents/tools";
+import { toolOf } from "../contracts/tools/index";
 import { roomInfo } from "../document/model/content";
 import type { Room } from "../document/room/room";
 import type { Caller } from "../server/operations/index.ts";

@@ -12,8 +12,14 @@
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import type { FileSystem } from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import type { Path } from "effect/Path";
+import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
-import { HttpEffect, HttpServerRequest, HttpServerResponse } from "effect/http";
+import type * as Etag from "effect/http/Etag";
+import type { HttpPlatform } from "effect/http/HttpPlatform";
+import { HttpEffect, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
 import type { Platform } from "./platform.ts";
 
 /** The Platform the app runs on (server/platform.ts), for every route. */
@@ -117,3 +123,33 @@ export const runOn = <A, E>(effect: Effect.Effect<A, E, Needs>, request: Request
       Effect.provideService(CurrentPlatform, p)
     )
   );
+
+const apiServices = Layer.mergeAll(HttpServer.layerServices, Layer.succeed(Scheduler.Scheduler, new Scheduler.MixedScheduler("sync")));
+
+const noStoreLayer = HttpRouter.middleware((effect) => Effect.map(effect, HttpServerResponse.setHeader("Cache-Control", "no-store")), {
+  global: true,
+});
+
+type ApiServices = HttpRouter.HttpRouter | HttpPlatform | Etag.Generator | FileSystem | Path;
+
+/**
+ * Turns an Effect HttpApi layer (built once at module scope, per Effect's Workers rule) into a function that serves
+ * one web Request with per-request services in `context` and answers as an HttpServerResponse. Every response carries
+ * `Cache-Control: no-store` unless `noStore` is false.
+ */
+export function apiHandler<ReqR = never>(
+  apiLayer: Layer.Layer<never, never, ApiServices | HttpRouter.Request<"Requires", ReqR>>,
+  options?: { readonly noStore?: boolean }
+): (request: Request, context: Context.Context<ReqR>) => Effect.Effect<HttpServerResponse.HttpServerResponse> {
+  const full = (options?.noStore === false ? apiLayer : Layer.mergeAll(apiLayer, noStoreLayer)).pipe(Layer.provideMerge(apiServices));
+  const web = HttpRouter.toWebHandler(full as Layer.Layer<never, never, HttpRouter.HttpRouter | HttpRouter.Request<"Requires", ReqR>>, {
+    disableLogger: true,
+  }) as {
+    readonly handler: (request: Request, context: Context.Context<ReqR>) => Promise<Response>;
+  };
+  return (request, context) =>
+    Effect.map(
+      call(() => web.handler(request, context)),
+      fromWeb
+    );
+}

@@ -3,7 +3,7 @@
 
 import { runTool } from "../common/tools";
 import { type LoadEffect, type LoadEvent, type LoadMore, step } from "../common/load-more";
-import { type AnalyticsList, type AnalyticsPerson, LIST_PAGE, personRow } from "../../shared/analytics";
+import { type AnalyticsList, LIST_PAGE, personRow } from "../../shared/analytics";
 import times from "../inline/times";
 
 export default function adminAnalytics(): void {
@@ -27,10 +27,8 @@ export default function adminAnalytics(): void {
     };
     const run = async (fx: LoadEffect) => {
       try {
-        const page = (await runTool("analytics", { list, offset: fx.offset, limit: LIST_PAGE })) as {
-          people: AnalyticsPerson[];
-          more: boolean;
-        };
+        const page = await runTool("analytics", { list, offset: fx.offset, limit: LIST_PAGE });
+        if (!("people" in page)) return;
         rows.insertAdjacentHTML("beforeend", page.people.map((p) => personRow(p, list)).join(""));
         times();
         send({ e: "loaded", count: page.people.length, more: page.more });

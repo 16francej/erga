@@ -19,7 +19,8 @@
 // single file on its own (`only`) is the only file such a document has.
 
 import * as Effect from "effect/Effect";
-import { nameOf, UNTITLED, type DocName, type NamedRow, type NamesDirectory } from "../model/names.ts";
+import type { DocName } from "../../contracts/http/document.ts";
+import { nameOf, UNTITLED, type NamedRow, type NamesDirectory } from "../model/names.ts";
 import type { Asker, Person, Role } from "../model/access.ts";
 import type { ViewRequest, ViewResult } from "../../shared/view-page.ts";
 import { isBlobRef, isText, storeBlob, type BlobRef, type BlobStore } from "../store/blobs.ts";

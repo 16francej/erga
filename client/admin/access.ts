@@ -4,6 +4,7 @@
 // refused, the value stays, with the server's reason under it. A change that would stop the usernames rule that is set
 // (the Sign-in page) asks first (proceeds).
 
+import type { ToolArgs } from "../../contracts/tools/index";
 import { proceeds, runTool, say } from "../common/admin-post";
 import { saveMark } from "../common/admin-save";
 import { autosave } from "../common/autosave";
@@ -28,7 +29,12 @@ export default function adminAccess(): void {
       read: () => select.value,
       saved: select.value,
       async save(value) {
-        if (await proceeds((proceed) => runTool("set_access", { action: "anyone", level: value, ...proceed }))) return;
+        if (
+          await proceeds((proceed) =>
+            runTool("set_access", { action: "anyone", level: value as ToolArgs<"set_access">["level"], ...proceed })
+          )
+        )
+          return;
         // Cancel: the menu goes back. A refused save whose field shows the saved value is no failure (autosave).
         select.value = auto.saved;
         auto.changed(true);
@@ -101,14 +107,14 @@ export default function adminAccess(): void {
       const rule = await proceeds((proceed) =>
         runTool("set_access", {
           action: "add",
-          kind: field("kind").value,
+          kind: field("kind").value as ToolArgs<"set_access">["kind"],
           value: field("value").value.trim(),
-          access: field("access").value,
+          access: field("access").value as ToolArgs<"set_access">["access"],
           ...proceed,
         })
       );
       say(rulesHint, "");
-      if (!rule) return;
+      if (!rule || !("kind" in rule)) return;
       field("value").value = "";
       refresh(`rule:${rule.kind}:${rule.value}`);
     } catch (err) {
@@ -127,7 +133,8 @@ export default function adminAccess(): void {
       row: li,
       read: () => select.value,
       saved: select.value,
-      save: (value) => runTool("set_access", { action: "change", id: Number(li.dataset.id), access: value }),
+      save: (value) =>
+        runTool("set_access", { action: "change", id: Number(li.dataset.id), access: value as ToolArgs<"set_access">["access"] }),
       ended(why) {
         say(rulesHint, why ?? "", !!why);
         select.toggleAttribute("aria-invalid", !!why);

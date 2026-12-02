@@ -8,7 +8,7 @@
 // (agents/person/sessions.ts, cloudflare/objects/person-agent.ts), so it keeps working when the tab closes.
 //
 // The rule: the agent can do everything its person can do in Erga, when they ask. Each route's row names the action's
-// tool (shared/routes.ts), and tests/agent-actions.test.ts fails when one has none. The one exception is a secret: an API key or
+// tool (contracts/http/routes.ts), and tests/agent-actions.test.ts fails when one has none. The one exception is a secret: an API key or
 // a new token is pasted or made only on its page, never in a conversation; the agent can clear or revoke them.
 //
 // Every tool acts as the person (their login), via their agent, so the changelog (/admin/changes), a document's
@@ -22,7 +22,7 @@ import type { AgentConfig, ModelChoice } from "../models";
 import type { Usable } from "../../shared/models";
 import { providerName } from "../../shared/sign-in";
 import type { Attachment } from "../../shared/attach";
-import type { Log, LogEvent } from "../../shared/agent-log";
+import type { Log, LogEvent } from "../../contracts/http/agent-log";
 import type { ChatMessage, ChatStore, StoredChat } from "../checkpoint";
 import { startLoop, type AgentTool, type LoopHooks } from "../run";
 import { systemPrompt } from "./prompt";

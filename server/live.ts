@@ -12,8 +12,12 @@
 //
 // A document's pages origin never gets any of it.
 
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import { json, platform } from "./http.ts";
+import * as Layer from "effect/Layer";
+import { HttpApiBuilder } from "effect/http-api";
+import { ReleaseApi } from "../contracts/http/server.ts";
+import { apiHandler, ctx, CurrentPlatform, type Route } from "./http.ts";
 import { assetManifest, scriptTag } from "./pages/index.ts";
 import { hex, sha256 } from "../shared/bytes.ts";
 
@@ -23,12 +27,24 @@ export const BUILD_HEADER = "x-erga-build";
 /** This isolate's start, made at its first request (a Worker may not make random numbers as it loads): the release where the deploy names none (local development: a restart is a new release). */
 let boot = "";
 
+const releaseGroup = HttpApiBuilder.group(ReleaseApi, "build", (h) =>
+  h.handle("current", () =>
+    CurrentPlatform.use((p) =>
+      Effect.succeed({
+        files: assetManifest()?.files ?? {},
+        version: p.deploy.version ?? `boot-${(boot ||= crypto.randomUUID().slice(0, 8))}`,
+      })
+    )
+  )
+);
+
+const serveRelease = apiHandler<CurrentPlatform>(HttpApiBuilder.layer(ReleaseApi).pipe(Layer.provide(releaseGroup)));
+
 /** GET /api/release: the files' addresses, and the release (the deploy's version, ERGA_VERSION). */
-export const releaseApi = Effect.map(platform, (p) => {
-  return json({
-    files: assetManifest()?.files ?? {},
-    version: p.deploy.version ?? `boot-${(boot ||= crypto.randomUUID().slice(0, 8))}`,
-  });
+export const releaseApi: Route = Effect.gen(function* () {
+  const { request, platform } = yield* ctx;
+  const req = request.method == "HEAD" ? new Request(request.url, { method: "GET", headers: request.headers }) : request;
+  return yield* serveRelease(req, Context.make(CurrentPlatform, platform));
 });
 
 /** The digest of a page's code: its inline scripts and the scripts it loads, in order (not its text or data). */

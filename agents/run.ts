@@ -22,8 +22,8 @@ import * as Stream from "effect/Stream";
 import { type AiError, LanguageModel, Prompt, Tool, type Response, type Toolkit } from "effect/ai";
 import { fileRefs, messageContent, type Attachment } from "../shared/attach";
 import { noMarks } from "../shared/page-report";
-import { emptyLog, reduce, stamp, type Log, type LogEvent } from "../shared/agent-log";
-import type { ToolContent } from "../document/api/operations";
+import { emptyLog, reduce, stamp, type Log, type LogEvent } from "../contracts/http/agent-log";
+import type { ToolContent } from "../contracts/tools/index";
 import {
   ASK_LOST,
   CUT,
@@ -74,7 +74,7 @@ export interface AgentTool {
   /**
    * What the person must approve before this call runs, in words for the panel ("Delete /ada/notes for good"); null
    * for a call that runs at once. The run stops at such a call until the person answers (agents/turn.ts, asking). The
-   * panel's card shows these words and, under them, the call itself (shared/agent-log.ts, asked).
+   * panel's card shows these words and, under them, the call itself (contracts/http/agent-log.ts, asked).
    */
   asks?(params: Record<string, unknown>): string | null;
   /** Runs with its arguments decoded; throws (an Error whose message the model reads) when it fails. */

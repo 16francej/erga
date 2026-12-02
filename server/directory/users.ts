@@ -22,19 +22,13 @@
 // is seen at once.
 
 import * as Schema from "effect/Schema";
+import { ROLE_LABEL, USER_ROLES, type UserRole } from "../../contracts/tools/index.ts";
 import { changeLogEntry } from "../../shared/attribution.ts";
 import type { Sql, Statement } from "./model.ts";
 import { safeAvatar } from "../../shared/avatars.ts";
 
 export type ServerRole = "user" | "admin";
-/** A user's one role, as the Access page and the admin agent name it. */
-export type UserRole = "admin" | "write" | "read";
-export const USER_ROLES: readonly UserRole[] = ["admin", "write", "read"];
-export const ROLE_LABEL: Record<UserRole, string> = {
-  admin: "Admin",
-  write: "Can create, edit and comment",
-  read: "Can view documents",
-};
+export { ROLE_LABEL, USER_ROLES, type UserRole };
 /** A role as given, checked; a NotAllowed says what's wrong. */
 export function roleValue(raw: unknown): UserRole {
   const r = String(raw ?? "")

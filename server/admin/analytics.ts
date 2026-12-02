@@ -7,18 +7,23 @@
 
 import type { Actor, DayActivity, Directory, PersonActivity } from "../directory/index.ts";
 import { esc } from "../../shared/html.ts";
-import { type AnalyticsList, type AnalyticsPerson, compact, LIST_PAGE, personRow } from "../../shared/analytics.ts";
+import {
+  ACTIVE_DAYS,
+  type AnalyticsList,
+  type AnalyticsPerson,
+  compact,
+  isSpan,
+  LIST_PAGE,
+  personRow,
+  type Span,
+  SPANS,
+} from "../../shared/analytics.ts";
 import { link } from "../pages/index.ts";
 import type { Platform, Session } from "../platform.ts";
 import { whoOf } from "../platform.ts";
 import { adminPage } from "./layout.ts";
 
-/** The spans of days the page offers; 30 at first. */
-export const SPANS = [7, 30, 90] as const;
-export type Span = (typeof SPANS)[number];
-export const isSpan = (n: unknown): n is Span => SPANS.includes(n as Span);
-/** The days the "most active" list counts. */
-export const ACTIVE_DAYS = 7;
+export { ACTIVE_DAYS, isSpan, type Span, SPANS };
 
 /** A day as the operation answers it. */
 export interface AnalyticsDay {

@@ -4,7 +4,7 @@
 // /api/doc when the socket is refused). A socket that never gets in says nothing either way (the browser gives no
 // status for it).
 
-import type { Hello } from "../../document/api/api";
+import type { Hello } from "../../contracts/http/document";
 import { ms } from "../../shared/browser/timescale";
 import { $ } from "./shell";
 

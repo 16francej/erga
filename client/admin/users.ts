@@ -3,6 +3,7 @@
 // is now. A role saves as it changes, with no Save button (client/common/autosave.ts): the save mark left of the
 // buttons' bar says how far it is; refused, the role stays as chosen, with the server's reason over the list.
 
+import type { ToolArgs } from "../../contracts/tools/index";
 import { runTool, say } from "../common/admin-post";
 import { saveMark } from "../common/admin-save";
 import { autosave } from "../common/autosave";
@@ -21,17 +22,18 @@ export default function adminUsers(c: UsersConfig): void {
     addForm = document.querySelector<HTMLFormElement>("form.add-user")!;
   const field = <T extends HTMLElement = HTMLInputElement>(name: string) => addForm.elements.namedItem(name) as unknown as T;
   /** An operation on a user or a waiting person; their row shows it (theirs is `login` or `person` in args, else in the answer). */
-  async function change(args: Record<string, unknown>, saying: string, undo?: () => void) {
+  async function change(args: ToolArgs<"set_user">, saying: string, undo?: () => void) {
     say(hint, saying);
     try {
       const answer = await runTool("set_user", args);
-      if (answer.note) {
-        say(hint, answer.note);
+      const note = "note" in answer ? answer.note : undefined;
+      if (note) {
+        say(hint, note);
         undo?.();
       } else {
         say(hint, "");
-        const login = args.login ?? answer.user?.login,
-          person = args.person ?? answer.person?.person;
+        const login = args.login ?? ("user" in answer ? answer.user?.login : undefined),
+          person = args.person ?? ("person" in answer && typeof answer.person == "object" ? answer.person?.person : undefined);
         refresh(...(login ? [`user:${login}`] : []), ...(person != null ? [`person:${person}`] : []));
         if (args.action == "add") field("handle").value = "";
       }
@@ -47,7 +49,12 @@ export default function adminUsers(c: UsersConfig): void {
   addForm.addEventListener("submit", (e) => {
     e.preventDefault();
     change(
-      { action: "add", provider: provider.value, handle: field("handle").value.trim(), role: field<HTMLSelectElement>("role").value },
+      {
+        action: "add",
+        provider: provider.value as ToolArgs<"set_user">["provider"],
+        handle: field("handle").value.trim(),
+        role: field<HTMLSelectElement>("role").value as ToolArgs<"set_user">["role"],
+      },
       "Adding…"
     );
   });
@@ -57,7 +64,7 @@ export default function adminUsers(c: UsersConfig): void {
       person = li.dataset.person,
       role = li.querySelector<HTMLSelectElement>("select.role")!,
       remove = li.querySelector(".remove")!;
-    const whom: Record<string, unknown> = login ? { login } : { person: Number(person) };
+    const whom: Pick<ToolArgs<"set_user">, "login" | "person"> = login ? { login } : { person: Number(person) };
     const live = li.dataset.live!;
     mark.set(live, "saved");
     const auto = autosave({
@@ -69,8 +76,8 @@ export default function adminUsers(c: UsersConfig): void {
       saved: role.value,
       async save(value) {
         // (A note: the server left the role as it was, and says why.)
-        const answer = await runTool("set_user", { action: "role", ...whom, role: value });
-        if (answer.note) throw new Error(answer.note);
+        const answer = await runTool("set_user", { action: "role", ...whom, role: value as ToolArgs<"set_user">["role"] });
+        if ("note" in answer && answer.note) throw new Error(answer.note);
       },
       ended(why) {
         say(hint, why ?? "", !!why);

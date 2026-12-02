@@ -1,9 +1,8 @@
 // The room: the connection's state, and the events on the document's socket.
 
 import type { RoomStatus, SocketEvent } from "./shell-room";
-import type { Hello } from "../../document/api/api";
-import type { DocName } from "../../document/model/names";
-import type { LogEvent } from "../../shared/agent-log";
+import type { DocName, Hello } from "../../contracts/http/document";
+import type { LogEvent } from "../../contracts/http/agent-log";
 import type { LiveRequest } from "../../shared/live-page";
 import { live } from "../live/client";
 import type { Shell } from "./shell";

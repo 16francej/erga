@@ -9,19 +9,7 @@
 
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-
-/** What the document is called: its title, and its address, /<owner>/<slug>. */
-export const DocName = Schema.Struct({
-  id: Schema.String,
-  owner: Schema.String,
-  title: Schema.String,
-  slug: Schema.String,
-  address: Schema.String,
-  /** Set by someone: the title no longer follows the page's first heading, or the slug the title. */
-  titleSet: Schema.Boolean,
-  slugSet: Schema.Boolean,
-});
-export type DocName = typeof DocName.Type;
+import type { DocName } from "../../contracts/http/document.ts";
 
 /** A rename that can't be done; the message says why, for a person or an agent to act on. */
 export class NameError extends Schema.TaggedError<NameError>()("NameError", { message: Schema.String }) {}

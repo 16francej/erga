@@ -37,7 +37,7 @@ export default function scratch(doc: string, tip: string): void {
       b.disabled = true;
       b.textContent = "Saving…";
     });
-    const saved = await runTool<{ saved?: { address?: unknown } }>("save_document", { document: doc }).catch((e: Error) => e);
+    const saved = await runTool("save_document", { document: doc }).catch((e: Error) => e);
     busy = false;
     if (saved instanceof Error) {
       all().forEach((b) => {

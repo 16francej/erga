@@ -5,6 +5,7 @@
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { auditOf, HTTP_APIS } from "../../contracts/http/index.ts";
 import { ergaDir, readConfig } from "../../deploy/cli/config.ts";
 import { hostsOf, type Local, readLocal } from "./config.ts";
 import { hostProblem, under } from "./safe.ts";
@@ -272,7 +273,7 @@ const MORE = [
   { method: "WS", path: "/t/pass/room" },
 ];
 
-/** Every route of Erga's lists (shared/routes.ts), read from the source: its method and an address that matches. */
+/** Every route of Erga's lists (contracts/http/routes.ts) and HttpApis (contracts/http/), its method and a matching address. */
 export function routes(): { method: string; path: string }[] {
   const out = new Map<string, { method: string; path: string }>();
   for (const file of routeFiles()) {
@@ -281,6 +282,9 @@ export function routes(): { method: string; path: string }[] {
     if (!rows.length) throw new Error(`${file}: no route's row parsed.`);
     for (const m of rows) out.set(`${m[1]} ${m[3]}`, { method: m[1], path: m[3].replace(/<[^>]+>|:\w+/g, "x1") });
   }
+  for (const { api, prefix } of HTTP_APIS)
+    for (const r of auditOf(api, prefix))
+      out.set(`${r.method} ${r.path}`, { method: r.method, path: r.path.replace(/<[^>]+>|:\w+/g, "x1") });
   for (const r of MORE) out.set(`${r.method} ${r.path}`, r);
   return [...out.values()];
 }

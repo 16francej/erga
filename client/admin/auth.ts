@@ -4,6 +4,7 @@
 // leaves the form. The save mark left of the buttons' bar says how far it is; refused, the value stays, with the
 // server's reason under it. A switch that would stop the usernames rule that is set asks first (proceeds).
 
+import type { ToolArgs } from "../../contracts/tools/index";
 import { post, proceeds, reload, runTool, say } from "../common/admin-post";
 import { saveMark } from "../common/admin-save";
 import { autosave } from "../common/autosave";
@@ -56,7 +57,12 @@ export default function adminAuth(): void {
       saved: String(box.checked),
       async save(value) {
         const action = value == "true" ? "on" : "off";
-        if (await proceeds((proceed) => runTool("set_sign_in", { provider: box.dataset.provider!, action, ...proceed }))) return;
+        if (
+          await proceeds((proceed) =>
+            runTool("set_sign_in", { provider: box.dataset.provider as ToolArgs<"set_sign_in">["provider"], action, ...proceed })
+          )
+        )
+          return;
         // Cancel: the switch goes back. A refused save whose field shows the saved value is no failure (autosave).
         box.checked = on.saved == "true";
         on.changed(true);
@@ -75,7 +81,7 @@ export default function adminAuth(): void {
   }
   function wireCard(card: HTMLElement) {
     const hint = card.querySelector(".hint")!,
-      provider = card.dataset.provider!;
+      provider = card.dataset.provider as ToolArgs<"set_sign_in">["provider"];
     for (const b of card.querySelectorAll<HTMLButtonElement>("button.copy"))
       b.addEventListener("click", async () => {
         try {
@@ -155,7 +161,7 @@ export default function adminAuth(): void {
       say(hint, "Clearing…");
       try {
         const result = await runTool("set_sign_in", { provider, action: "clear" });
-        await changed(provider, result.message);
+        await changed(provider, "message" in result ? result.message : "");
       } catch (err) {
         const message = (err as Error).message;
         if (!/force/.test(message) || !confirm(message + "\n\nClear anyway?")) {
@@ -164,7 +170,7 @@ export default function adminAuth(): void {
         }
         try {
           const result = await runTool("set_sign_in", { provider, action: "clear", force: true });
-          await changed(provider, result.message);
+          await changed(provider, "message" in result ? result.message : "");
         } catch (err2) {
           say(hint, (err2 as Error).message, true);
         }

@@ -7,6 +7,10 @@ import { esc } from "./html.ts";
 /** The provider of everyone a gate in front of the server signs in (server/identity/mode.ts): the organization's own sign-in. */
 export const SSO = "sso";
 
+/** The OAuth providers Erga can sign people in with (server/identity/providers.ts). */
+export const OAUTH_PROVIDERS = ["github", "google"] as const;
+export type OAuthProviderId = (typeof OAUTH_PROVIDERS)[number];
+
 /**
  * Each way to sign in, as the app names it. The app reads this table by a provider's id and never asks which provider it
  * is: an OAuth provider (server/identity/providers.ts), or the gate in front of the server (server/identity/mode.ts).

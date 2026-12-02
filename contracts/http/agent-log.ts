@@ -15,7 +15,7 @@
 // the agent is in a stretch, each of its steps has a line. When it ended, the steps fold behind one line, "Worked
 // for 7m 14s · 9 steps", which the person can open (client/agent/agent-chat.ts).
 
-import type { FileRef } from "./attach";
+import type { FileRef } from "../../shared/attach";
 
 /** A tool call's state; "asking": it waits for the person's Approve (`detail` says what it would do, `call` is the call). */
 export type ToolStatus = "running" | "asking" | "done" | "error";
@@ -328,11 +328,11 @@ export function reduce(log: Log, ev: LogEvent): number {
         name: ev.name,
         path: ev.path,
         status: ev.status,
-        detail: ev.detail,
-        call: ev.call,
+        ...(ev.detail !== undefined ? { detail: ev.detail } : {}),
+        ...(ev.call !== undefined ? { call: ev.call } : {}),
         ...(ev.status == "asking" && ev.choices?.length ? { choices: ev.choices } : {}),
-        image: ev.image,
-        via: ev.via,
+        ...(ev.image !== undefined ? { image: ev.image } : {}),
+        ...(ev.via !== undefined ? { via: ev.via } : {}),
         ...callTimes(old, ev),
       };
       if (i >= 0) {

@@ -6,11 +6,11 @@
 // "Not sent" and a way to try again): sends.ts has each message's states. The
 // styles are style.css's (.agent-log, .msg-*), so both panels look the same.
 //
-// While the agent works and the log's last line does not show it (shared/agent-log.ts, showsWork), the log ends with
+// While the agent works and the log's last line does not show it (contracts/http/agent-log.ts, showsWork), the log ends with
 // "Working…": from the moment a message is sent, before the server has it, until the answer's first word, its first
 // call, or its failure. Before, a sent message showed nothing more until the model's first word, however long that took.
 //
-// The agent's work (shared/agent-log.ts, stretches): while the agent is in a stretch, each of its steps has a line (a
+// The agent's work (contracts/http/agent-log.ts, stretches): while the agent is in a stretch, each of its steps has a line (a
 // call; a thought, cut to one line). When the reply lands, the steps fold behind one line ("Worked for 7m 14s · 9
 // steps"), a button: a click shows the steps again, and a second click hides them. Each line has its time, at the
 // log's right edge, in the browser's own form: the element's data-time, which the stylesheet draws, so a line's text
@@ -35,7 +35,7 @@ import {
   type LogEvent,
   type LogItem,
   type Stretch,
-} from "../../shared/agent-log";
+} from "../../contracts/http/agent-log";
 import type { FileRef } from "../../shared/attach";
 import { fileChip } from "./attach-ui";
 import { sendStep, type SendEvent, type SendState } from "./sends";

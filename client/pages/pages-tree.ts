@@ -28,7 +28,7 @@
 
 import { baseName, encodePath, joinPath, pageUrl, parentOf, readable, slugify } from "../../document/model/pages";
 import { afterPress } from "../common/pressed";
-import { runTool } from "../common/tools";
+import { runTool, type ToolRunner } from "../common/tools";
 import { ICONS, STYLE } from "./pages-tree-style";
 
 export type EntryType = "page" | "folder" | "file";
@@ -68,7 +68,7 @@ export interface TreeOptions {
   /** The tree as the caller last saw it (Documents keeps each one's last answer): shown at once, then read again. */
   initial?: { entries: Entry[]; canEdit: boolean } | null;
   /** Runs an operation (Documents answers ls from what it read ahead); default runTool. */
-  run?: <T>(name: string, args: Record<string, unknown>) => Promise<T>;
+  run?: ToolRunner;
   /** The label for the tree, for screen readers. */
   label?: string;
   /** Files dragged from the computer (the editor's: client/shell/tree-files.ts): over a folder (`row`), dropped into it; and those on their way. */
@@ -176,7 +176,6 @@ type Node_ = globalThis.Node;
 const svg = (html: string) => { const t = document.createElement("template"); t.innerHTML = html; return t.content.firstElementChild!; };
 
 /** Each change's operation (server/operations/editor.ts). */
-const TOOLS: Record<string, string> = { new_page: "new", new_folder: "new", move: "mv", delete: "rm" };
 
 /** Plain words for whatever went wrong talking to the server. */
 const plain = (e: unknown) => {
@@ -279,12 +278,12 @@ export function mountTree(container: HTMLElement, opts: TreeOptions): TreeHandle
   async function load() {
     const at = asked;
     try {
-      const body = await run<TreeAnswer>("ls", { document: opts.id });
+      const body = await run("ls", { document: opts.id });
       if (at != asked) {
         stale = true;
         return;
       }
-      set(body.entries ?? [], !!body.canEdit);
+      set(body.entries as Entry[], !!body.canEdit);
       loadError = null;
     } catch (e) {
       loadError = plain(e);
@@ -315,16 +314,21 @@ export function mountTree(container: HTMLElement, opts: TreeOptions): TreeHandle
     const { op: name, ...args } = op;
     // A new folder is new's path that ends with "/".
     if (name == "new_folder") args.path += "/";
-    const body = await run<Partial<TreeAnswer>>(TOOLS[name] ?? name, { document: opts.id, ...args });
+    const body =
+      name == "move"
+        ? await run("mv", { document: opts.id, from: args.from, to: args.to })
+        : name == "delete"
+          ? await run("rm", { document: opts.id, path: args.path })
+          : await run("new", { document: opts.id, path: args.path });
     await steady();
-    let next = body.entries ?? entries ?? [];
+    let next: Entry[] = "entries" in body ? (body.entries as Entry[]) : (entries ?? []);
     // A moved document keeps its title while the server catches up with its text at the new path.
     if (op.op == "move" && entries) {
       const was = new Map(entries.filter((e) => e.title).map((e) => [e.path, e.title!]));
       const back = (p: string) => (p == op.to ? op.from : p.startsWith(op.to + "/") ? op.from + p.slice(op.to.length) : null);
       next = next.map((e) => { const b = !e.title && back(e.path); return b && was.has(b) ? { ...e, title: was.get(b) } : e; });
     }
-    set(next, body.canEdit ?? canEdit);
+    set(next, canEdit);
   }
 
   /** The entries as a change leaves them, to show before the server answers. */

@@ -2,7 +2,7 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "types": [] },
-  "include": ["client", "page-runtime", "libs", "shared", "contracts/page", "contracts/room"],
+  "include": ["client", "page-runtime", "libs", "shared", "contracts/page", "contracts/room", "contracts/http/agent-log.ts"],
   // The build scripts run under Bun: tsconfig.json checks them.
   "exclude": ["client/build.ts", "client/build-shared.ts"]
 }

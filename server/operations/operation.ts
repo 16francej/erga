@@ -11,7 +11,11 @@
 // for a caller with it, and the directory checks again on every call
 // (Users.mustAdmin).
 
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { FetchHttpClient, HttpClient, HttpClientError } from "effect/http";
+import { HttpApiClient } from "effect/http-api";
+import { Api as DocumentApi, BadRequest, DOC_HEADERS, NoSuchOperation, OperationFailed } from "../../contracts/http/document.ts";
 import {
   ConfigError,
   CredentialError,
@@ -31,7 +35,7 @@ import { AuthError, type AuthOps, type Grant } from "../identity/index.ts";
 import { forwardedAs } from "../documents/index.ts";
 import { DocumentBehind, type Platform } from "../platform.ts";
 import { SHARED_DOCUMENT } from "../pages/index.ts";
-import type { ToolContent } from "../../document/api/operations.ts";
+import { ANY_DOCUMENT, DOCUMENT, LOGIN, str, type ToolContent, type ToolSpec } from "../../contracts/tools/index.ts";
 import type { Act } from "../../shared/attribution.ts";
 import type { Role } from "../../document/model/access.ts";
 import { HOME_OWNER, HOME_SLUG, nameOf } from "../../document/model/names.ts";
@@ -74,22 +78,8 @@ export interface Caller {
   readonly turn?: string;
 }
 
-/** One operation, for the front end and every agent alike. */
-export interface Operation {
-  readonly name: string;
-  /** For the agent panel (the name, if not given). */
-  readonly label?: string;
-  /** What the agent is doing while it runs ("sharing the document"): the agent's panel shows it. */
-  readonly activity?: string;
-  readonly description: string;
-  /** Its arguments (outside agents get their JSON Schema). */
-  readonly parameters: Schema.Top;
-  /** Only for a caller with admin power. */
-  readonly admin?: boolean;
-  /** Reaches beyond one document (lists or makes documents, manages tokens): never for a document token. */
-  readonly wide?: boolean;
-  /** Checks its own arguments (files take more than their schema says): only the required ones are checked first. */
-  readonly loose?: boolean;
+/** One operation, for the front end and every agent alike (its wire contract lives in contracts/tools/). */
+export interface Operation extends ToolSpec {
   /** Why nobody may use it now (a setting turned it off), or null: then no agent has it, and it refuses with these words. */
   readonly off?: (caller: Caller) => Promise<string | null>;
   /**
@@ -98,8 +88,6 @@ export interface Operation {
    * person clicks Approve there (agents/turn.ts, asking). The pages and outside agents with a token run it at once.
    */
   readonly asks?: (args: Record<string, unknown>) => string | null;
-  /** Where a person does it in the UI ("Users: Add user"): the audit lists it (tests/agent-actions.test.ts). */
-  readonly ui: string;
   /** Its answer: text, JSON, or content items. Throws an OperationError (or NotAllowed, ConfigError) to act on. */
   run(args: Record<string, unknown>, caller: Caller): Promise<string | object | ToolContent[]>;
 }
@@ -156,14 +144,7 @@ export async function runOperation(op: Operation, args: Record<string, unknown>,
 
 // ---------------------------------------------------------------- what the operations share
 
-export const str = (description: string) => Schema.String.annotate({ description });
-/** A document, by any of its names; the person's own agent may leave it out for the document open on their page. */
-export const DOCUMENT = Schema.optionalKey(
-  str("The document: /<owner>/<slug>, its URL or id, or one of your slugs. Your own agent may leave it out: the open one.")
-);
-/** The same, always given. */
-export const ANY_DOCUMENT = str("The document: /<owner>/<slug>, its URL or id, or one of your slugs.");
-export const LOGIN = str("A GitHub login");
+export { ANY_DOCUMENT, DOCUMENT, LOGIN, str };
 
 /** A value the agent gave, as the person reads it in the question their panel asks (an operation's `asks`). */
 export const said = (v: unknown) => (typeof v == "string" ? v : (JSON.stringify(v) ?? "(none)")).slice(0, 200);
@@ -277,23 +258,60 @@ export async function callDocument(caller: Caller, doc: Route, path: string, ini
   const person = { login: caller.who.login, name: caller.name ?? caller.who.login };
   caller.ranIn?.(doc);
   const request = forwardedAs(new Request(url, init), url, path, person, caller.who);
-  if (caller.turn) request.headers.set("x-erga-turn", caller.turn);
+  if (caller.turn) request.headers.set(DOC_HEADERS.turn, caller.turn);
   return platform.docs.fetch(doc, request);
+}
+
+/** A typed HttpApiClient for one document's host API (contracts/http/document.ts), forwarding as `caller`. */
+function documentClient(caller: Caller, doc: Route) {
+  const origin = caller.origin ?? "https://erga.invalid";
+  const docFetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), origin);
+    return callDocument(caller, doc, url.pathname + url.search, init ?? {});
+  }) as typeof fetch;
+  return HttpApiClient.make(DocumentApi, { baseUrl: origin }).pipe(
+    Effect.provide(FetchHttpClient.layer),
+    Effect.provideService(FetchHttpClient.Fetch, docFetch),
+    Effect.provideService(HttpClient.TracerPropagationEnabled, false)
+  );
 }
 
 /** One of a document's operations, run in the document as the caller (POST /api/operations/<name> there, which only the server reaches). */
 export async function runInDocument(caller: Caller, doc: Route, name: string, args: Record<string, unknown>): Promise<ToolContent[]> {
-  const r = await callDocument(caller, doc, `/api/operations/${encodeURIComponent(name)}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(args),
-  });
-  const body = (await r.json().catch(() => ({ ok: false, error: `The document answered ${r.status}.` }))) as {
-    ok: boolean;
-    content?: ToolContent[];
-    error?: string;
-  };
-  if (!body.ok)
-    throw new OperationError({ message: body.error ?? "The tool failed.", status: r.status >= 400 && r.status < 500 ? r.status : 500 });
-  return body.content ?? [];
+  // Drop undefined keys (matching JSON.stringify) before Effect's JSON codec encodes the payload.
+  const payload = Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined));
+  const res = await Effect.runPromise(
+    Effect.result(
+      Effect.gen(function* () {
+        const client = yield* documentClient(caller, doc);
+        const { content } = yield* client.operations.run({ params: { name }, payload });
+        return [...content];
+      })
+    )
+  );
+  if (res._tag == "Success") return res.success;
+  const e = res.failure;
+  if (e instanceof NoSuchOperation) throw new OperationError({ message: e.error, status: 404 });
+  if (e instanceof OperationFailed || e instanceof BadRequest) throw new OperationError({ message: e.error, status: 400 });
+  if (HttpClientError.isHttpClientError(e)) {
+    if (e.reason._tag == "TransportError" && e.reason.cause instanceof DocumentBehind) throw e.reason.cause;
+    const status = "response" in e.reason ? e.reason.response.status : 500;
+    const body = "response" in e.reason ? await Effect.runPromise(Effect.orElseSucceed(e.reason.response.json, () => null)) : null;
+    const msg =
+      typeof (body as { error?: unknown } | null)?.error == "string"
+        ? (body as { error: string }).error
+        : `The document answered ${status}.`;
+    throw new OperationError({ message: msg, status: status >= 400 && status < 500 ? status : 500 });
+  }
+  throw new OperationError({ message: e instanceof Error ? e.message : String(e), status: 500 });
+}
+
+/** Tells a document's host that an agent's turn is done (POST /api/turn-done), ending presence and cutting a version. */
+export async function turnDone(caller: Caller, doc: Route): Promise<void> {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const client = yield* documentClient(caller, doc);
+      yield* client.operations.done({});
+    }).pipe(Effect.ignore)
+  );
 }

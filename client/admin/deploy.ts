@@ -13,6 +13,7 @@
 // A commit with no release says where its release is at GitHub (shared/release-run.ts): the script asks GitHub for
 // the commit's jobs, from the browser, and draws the row's cell with the answer after each draw of the server's.
 
+import type { DeployViewResponse } from "../../contracts/http/server";
 import { type AutoMode, autoText, type DeployerAt, tokenText } from "../../shared/deployer";
 import { ASKED, askAgain, checksApi, type CommitRun, releaseCell, runOf, runSays } from "../../shared/release-run";
 import { runTool, say } from "../common/admin-post";
@@ -81,8 +82,7 @@ export default function adminDeploy(): void {
   }
   async function drawNow(n: number) {
     const r = await fetch(asUser(`/admin/deploy/view${location.search}`), { headers: { Accept: "application/json" } }).catch(() => null);
-    type Parts = { html?: string; status?: string; token?: string | null };
-    const got = r?.ok ? ((await r.json().catch(() => null)) as Parts | null) : null;
+    const got = r?.ok ? ((await r.json().catch(() => null)) as Partial<DeployViewResponse> | null) : null;
     const html = got?.html;
     if (html == null || view.signal.aborted || n != asked || html + got!.status + got!.token == last) return;
     last = html + got!.status + got!.token;

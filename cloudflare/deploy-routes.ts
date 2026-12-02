@@ -1,42 +1,44 @@
-// The app Worker's own route beside the app's: its health check. It runs in the app Worker only: it reads its
-// documents. The routes are ROUTES, below.
+// The app Worker's own route beside the app's: its health check (declared in contracts/http/server.ts, HealthApi).
+// It runs in the app Worker only: it reads its documents.
 
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { HttpApiBuilder } from "effect/http-api";
+import { HealthApi } from "../contracts/http/server.ts";
 import { health } from "../server/health";
-import type { Env } from "./env";
-import { call, ctx, json, plainJson } from "../server/http.ts";
-import type { HttpServerResponse } from "effect/http";
+import { apiHandler, call, ctx, plainJson } from "../server/http.ts";
 import type { Platform } from "../server/platform.ts";
-import { routeFor, type RouteRow } from "../shared/routes.ts";
 
 /** Whether this path is one of these routes. */
 export const isDeploysPath = (path: string) => path == "/api/health";
 
-type Answer = HttpServerResponse.HttpServerResponse;
-type Run = (env: Env, request: Request, platform: Platform) => Promise<Answer>;
+type HealthEnv = { readonly ERGA_UPLOAD?: string };
+class HealthCall extends Context.Service<HealthCall, { readonly env: HealthEnv; readonly platform: Platform }>()("erga/HealthCall") {}
 
-export const ROUTES: readonly RouteRow<Run>[] = [
-  {
-    method: "GET",
-    path: "/api/health",
-    // anyone: {ok, version, checks, upload}: the app works (server/health.ts); 503 when it doesn't. `upload`: which
-    // upload of the Worker answers (env.ts, ERGA_UPLOAD), or null where the deploy named none.
-    run: async (env, _request, platform) => {
-      const h = await health(platform, env.ERGA_UPLOAD ?? null);
-      return json(h, h.ok ? 200 : 503);
-    },
-    action: "The server's own health report",
-    domain: "none",
-    exempt: "anyone's read of the server's own report: on AWS, the load balancer's and the machine's deploy script's",
-  },
-];
+const healthGroup = HttpApiBuilder.group(HealthApi, "status", (h) =>
+  h.handle("check", () =>
+    Effect.gen(function* () {
+      const { env, platform } = yield* HealthCall;
+      const report = yield* call(() => health(platform, env.ERGA_UPLOAD ?? null));
+      return report.ok ? report : yield* Effect.fail(report);
+    })
+  )
+);
 
-export const deploysRoutes = (env: Env) =>
+const serveHealth = apiHandler<HealthCall>(HttpApiBuilder.layer(HealthApi).pipe(Layer.provide(healthGroup)));
+
+export const deploysRoutes = (env: HealthEnv) =>
   Effect.gen(function* () {
     const { request, url, platform } = yield* ctx;
     const path = url.pathname.replace(/\/+$/, "") || "/";
     const method = request.method;
-    const found = routeFor(ROUTES, method == "HEAD" ? "GET" : method, path);
-    if (found) return yield* call(() => found.route.run(env, request, platform));
+    if (path == "/api/health" && (method == "GET" || method == "HEAD")) {
+      const req =
+        method == "HEAD" || url.pathname != path
+          ? new Request(`${url.origin}${path}${url.search}`, { method: "GET", headers: request.headers })
+          : request;
+      return yield* serveHealth(req, Context.make(HealthCall, { env, platform }));
+    }
     return plainJson({ error: `There's nothing at ${method} ${path}.` }, 404);
   });

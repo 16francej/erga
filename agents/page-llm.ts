@@ -3,7 +3,8 @@
 // around it (client/viewer/viewer.ts), which calls this with the visitor's session. A published site's page, on its
 // domain itself, calls it directly (server/sites/).
 //
-// The routes are ROUTES, below: /api/llm, and the same on a custom domain, for the document published there only.
+// The routes are declared in contracts/http/llm.ts (PageLlmApi): /api/llm, and /_erga/api/llm on a custom domain, for
+// the document published there only.
 //
 // The pages origin never gets the session or a key: only this site's own pages may call this (their Origin), with the
 // visitor's cookie, for the one document they show. Each call is logged, and counted against the visitor's limits and
@@ -25,12 +26,14 @@
 // document that domain serves only. The visitor there is that domain's cookie (server/identity/domain-pass.ts), never
 // the Erga domain's session.
 
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
+import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { LanguageModel, Prompt } from "effect/ai";
-import { call, ctx, json, type Route } from "../server/http.ts";
-import { PAGE_SCRIPT, routeFor, type RouteRow } from "../shared/routes.ts";
+import { HttpApiBuilder, HttpApiMiddleware } from "effect/http-api";
+import { DOMAIN_LLM_PATH, ExplainLlmBadRequest, PageLlmApi, type LlmAskBody } from "../contracts/http/llm.ts";
+import { apiHandler, call, ctx, json, type Route } from "../server/http.ts";
 import { hex, sha256 } from "../shared/bytes.ts";
 import { callerAddress } from "../shared/http.ts";
 import {
@@ -51,24 +54,8 @@ import { domainOf, ERGA, liveDoc, tokenOk } from "../server/sites/index.ts";
 import { DEFAULT_PAGE_LLM_MODEL, isModelChoice, MODELS, type ModelChoice } from "../shared/models.ts";
 import { modelError, pageModel } from "./models.ts";
 
+export { DOMAIN_LLM_PATH };
 export const isPageLlmPath = (path: string) => path == "/api/llm";
-
-/** The API's path on a custom domain. */
-export const DOMAIN_LLM_PATH = "/_erga/api/llm";
-
-const Message = Schema.Struct({ role: Schema.Literals(["user", "assistant"]), content: Schema.String });
-const Ask = Schema.Struct({
-  document: Schema.String,
-  token: Schema.optionalKey(Schema.String),
-  system: Schema.optionalKey(Schema.String),
-  messages: Schema.Array(Message),
-  max_tokens: Schema.optionalKey(Schema.Finite),
-});
-type Ask = typeof Ask.Type;
-
-type Code = "sign_in" | "off" | "limit" | "error";
-const STATUS: Record<Code, number> = { sign_in: 401, off: 403, limit: 429, error: 400 };
-const fail = (code: Code, error: string, status = STATUS[code]) => json({ error, code }, status);
 
 /** The visitor, in person: agents' tokens have no model here. */
 const visitorOf = (s: Session | null) => (s && !s.agent ? s : null);
@@ -104,6 +91,7 @@ async function decide(
 }
 
 const NOT_ON = "The author of this document didn't turn the Document LLM API on.";
+const BAD_BODY = "The body must be { document, system?, messages: [{ role, content }], max_tokens? }.";
 
 /** Who a signed-out visitor is counted as: "ip:" and a hash of their IP address (the log never keeps the address). */
 async function guestOf(request: Request): Promise<string> {
@@ -115,34 +103,16 @@ async function guestOf(request: Request): Promise<string> {
 export const capped = (asked: number | undefined, most: number) => Math.max(1, Math.min(most, Math.floor(asked ?? most)));
 
 /** The characters an ask sends: its system prompt and messages. */
-const charsOf = (a: Ask) => (a.system ?? "").length + a.messages.reduce((n, m) => n + m.content.length, 0);
+const charsOf = (a: LlmAskBody) => (a.system ?? "").length + a.messages.reduce((n, m) => n + m.content.length, 0);
 
 /** What's wrong with an ask's size, or null. */
-function tooBig(a: Ask): string | null {
+function tooBig(a: LlmAskBody): string | null {
   if (!a.messages.length || a.messages[a.messages.length - 1].role != "user") return "messages must end with the user's.";
   if (a.messages.length > PAGE_LLM_LIMITS.messages) return `At most ${PAGE_LLM_LIMITS.messages} messages.`;
   return charsOf(a) > PAGE_LLM_LIMITS.inputChars
     ? `At most ${PAGE_LLM_LIMITS.inputChars} characters in the system prompt and messages.`
     : null;
 }
-
-/** The route, with the visitor from `whoAsks`. On a custom domain, only the document it serves may call its model. */
-const pageLlm = (whoAsks: (p: Platform, request: Request) => Promise<Session | null>): Route =>
-  Effect.gen(function* () {
-  const { request, url, platform } = yield* ctx;
-  // Only this site's own pages, with the visitor's sign-in: never another origin (the pages origin is one), and never
-  // an agent's token (the gate keeps the token, and names its agent: `visitorOf` takes an agent for nobody).
-  // (A same-origin GET sends no Origin; another site's can't read the answer, which has no CORS.)
-  const from = request.headers.get("origin");
-  if (from != url.origin && !(request.method == "GET" && from == null)) return fail("error", "Forbidden", 403);
-  const visitor = visitorOf(yield* call(() => whoAsks(platform, request)));
-  const live = yield* call(() => liveDoc(platform, url));
-  const found = routeFor(ROUTES, request.method, url.pathname);
-  if (!found) return fail("error", "GET or POST", 405);
-  // On a custom domain, the model of the document it serves alone.
-  const allowed = (id: string) => domainOf(platform, url) == ERGA || live == id;
-  return yield* found.route.run({ request, url, platform, visitor, allowed, live });
-  });
 
 /** The visitor who asks (null: signed out), checked to come from this site's own page. */
 interface Asked {
@@ -156,126 +126,165 @@ interface Asked {
   readonly live: string | null;
 }
 
-/**
- * ?document=<id>: { on, model, signedIn }: whether the page may call the model now (on: the owner turned it on, the
- * server's keys run the model, and the visitor may open it), its name, and whether the visitor is signed in (signed
- * out: and providers, as below).
- */
-const status = ({ url, platform, visitor, allowed, live }: Asked): Route =>
+class LlmCall extends Context.Service<LlmCall, Asked>()("erga/LlmCall") {}
+
+const explainBadRequest = HttpApiMiddleware.layerSchemaErrorTransform(ExplainLlmBadRequest, (e) =>
+  e.kind == "Params" || e.kind == "Headers" || e.kind == "Query" || e.kind == "Payload"
+    ? Effect.fail({ status: 400 as const, error: BAD_BODY, code: "error" as const })
+    : Effect.die(e)
+);
+
+const statusHandler = ({ query }: { readonly query: { readonly document?: string } }) =>
   Effect.gen(function* () {
-    const id = url.searchParams.get("document") ?? "";
+    const { platform, visitor, allowed, live } = yield* LlmCall;
+    const id = query.document ?? "";
     const now = allowed(id)
       ? yield* call(() => decide(platform, id, visitor, live))
       : { off: "This site's pages call only its own model." };
-    const providers = visitor ? {} : { providers: yield* call(() => signInChoices(platform)) };
-    return json({ on: "model" in now, model: "model" in now ? MODELS[now.model].label : null, signedIn: !!visitor, ...providers });
+    const providers = visitor ? undefined : yield* call(() => signInChoices(platform));
+    return {
+      on: "model" in now,
+      model: "model" in now ? MODELS[now.model].label : null,
+      signedIn: !!visitor,
+      ...(providers ? { providers } : {}),
+    };
   });
 
-/**
- * { document, token?, system?, messages: [{ role: "user" | "assistant", content }], max_tokens? }: { text }; or
- * { error, code }: "sign_in" (401), "off" (403), "limit" (429), "error". "sign_in" has providers: [{ id, label }], the
- * sign-in providers that are on, for the sign-in dialog (client/common/sign-in-dialog.ts).
- */
-const askModel = ({ request, platform, visitor, allowed, live }: Asked): Route =>
+const askHandler = ({ payload: ask }: { readonly payload: LlmAskBody }) =>
   Effect.gen(function* () {
-  const ask = yield* call(() => request.text()).pipe(
-    Effect.flatMap((t) => Schema.decodeUnknownEffect(Schema.fromJsonString(Ask))(t)),
-    Effect.orElseSucceed(() => null)
-  );
-  if (!ask) return fail("error", "The body must be { document, system?, messages: [{ role, content }], max_tokens? }.");
-  if (!allowed(ask.document)) return fail("off", "This site's pages call only its own model.");
-  const now = yield* call(() => decide(platform, ask.document, visitor, live));
-  // Signed out: a guest (their IP address), only where the owner lets all viewers call it and anyone may open the page,
-  // from the page itself (its token).
-  const guest = !visitor;
-  const guestsOn = guest && (yield* call(() => platform.directory.config.get("document_llm_guests")));
-  if (guest && (!guestsOn || ("off" in now ? now.unseen : now.who != "all")))
-    return json(
-      { error: "Sign in to use this document's LLM API.", code: "sign_in", providers: yield* call(() => signInChoices(platform)) },
-      401
+    const { request, platform, visitor, allowed, live } = yield* LlmCall;
+    if (!allowed(ask.document))
+      return yield* Effect.fail({ status: 403 as const, error: "This site's pages call only its own model.", code: "off" as const });
+    const now = yield* call(() => decide(platform, ask.document, visitor, live));
+    // Signed out: a guest (their IP address), only where the owner lets all viewers call it and anyone may open the page,
+    // from the page itself (its token).
+    const guest = !visitor;
+    const guestsOn = guest && (yield* call(() => platform.directory.config.get("document_llm_guests")));
+    if (guest && (!guestsOn || ("off" in now ? now.unseen : now.who != "all")))
+      return yield* Effect.fail({
+        error: "Sign in to use this document's LLM API.",
+        code: "sign_in" as const,
+        providers: yield* call(() => signInChoices(platform)),
+      });
+    if ("off" in now) return yield* Effect.fail({ status: 403 as const, error: now.off, code: "off" as const });
+    if (guest) {
+      const site = request.headers.get("sec-fetch-site");
+      if (site != null && site != "same-origin")
+        return yield* Effect.fail({ status: 403 as const, error: "Forbidden", code: "error" as const });
+      if (!(yield* call(() => tokenOk(platform.secret, ask.token, ask.document, Date.now()))))
+        return yield* Effect.fail({ status: 403 as const, error: "Reload this page to use the Document LLM API.", code: "error" as const });
+    }
+    const wrong = tooBig(ask);
+    if (wrong) return yield* Effect.fail({ status: 400 as const, error: wrong, code: "error" as const });
+    const pageLlm = platform.directory.pageLlm,
+      at = Date.now();
+    const login = visitor ? visitor.login : yield* call(() => guestOf(request));
+    const [mine, guests, all, budget] = yield* call(() =>
+      Promise.all([
+        pageLlm.used(at, login),
+        guest ? pageLlm.usedByGuests(at) : null,
+        pageLlm.used(at),
+        platform.directory.config.get("document_llm_daily_usd"),
+      ])
     );
-  if ("off" in now) return fail("off", now.off);
-  if (guest) {
-    const site = request.headers.get("sec-fetch-site");
-    if (site != null && site != "same-origin") return fail("error", "Forbidden", 403);
-    if (!(yield* call(() => tokenOk(platform.secret, ask.token, ask.document, Date.now()))))
-      return fail("error", "Reload this page to use the Document LLM API.", 403);
-  }
-  const wrong = tooBig(ask);
-  if (wrong) return fail("error", wrong);
-  const pageLlm = platform.directory.pageLlm,
-    at = Date.now();
-  const login = visitor ? visitor.login : yield* call(() => guestOf(request));
-  const [mine, guests, all, budget] = yield* call(() =>
-    Promise.all([
-      pageLlm.used(at, login),
-      guest ? pageLlm.usedByGuests(at) : null,
-      pageLlm.used(at),
-      platform.directory.config.get("document_llm_daily_usd"),
-    ])
-  );
-  if (!underLimit(mine, visitor ? PAGE_LLM_LIMITS.visitor : PAGE_LLM_LIMITS.guest))
-    return fail("limit", "You reached this hour's limit for the Document LLM API. Try again later.", 429);
-  if (guests && !underLimit(guests, PAGE_LLM_LIMITS.guests))
-    return fail(
-      "limit",
-      "The Document LLM API reached this hour's limit for viewers who aren't signed in. Try again later, or sign in.",
-      429
+    if (!underLimit(mine, visitor ? PAGE_LLM_LIMITS.visitor : PAGE_LLM_LIMITS.guest))
+      return yield* Effect.fail({
+        status: 429 as const,
+        error: "You reached this hour's limit for the Document LLM API. Try again later.",
+        code: "limit" as const,
+      });
+    if (guests && !underLimit(guests, PAGE_LLM_LIMITS.guests))
+      return yield* Effect.fail({
+        status: 429 as const,
+        error: "The Document LLM API reached this hour's limit for viewers who aren't signed in. Try again later, or sign in.",
+        code: "limit" as const,
+      });
+    if (!underLimit(all, PAGE_LLM_LIMITS.server))
+      return yield* Effect.fail({
+        status: 429 as const,
+        error: "The Document LLM API reached this server's limit for this hour. Try again later.",
+        code: "limit" as const,
+      });
+    const cfg = yield* call(() => platform.agentSettings());
+    const maxTokens = capped(ask.max_tokens, yield* call(() => platform.directory.config.get("document_llm_max_tokens")));
+    const layer = "missing" in cfg ? null : pageModel(cfg, now.model, maxTokens);
+    if (!layer)
+      return yield* Effect.fail({
+        status: 403 as const,
+        error: `The server has no API key that runs ${MODELS[now.model].label} now.`,
+        code: "off" as const,
+      });
+    // The call reserves the most it can cost, under the day's spend limit (server/directory/page-llm-call.ts).
+    const reserved = reserve(charsOf(ask), maxTokens);
+    const id = yield* call(() => pageLlm.start({ login, docId: now.doc.id, model: now.model, now: at, reserved, budget }));
+    if (!id)
+      return yield* Effect.fail({
+        status: 429 as const,
+        error: "The Document LLM API reached this server's spend limit for today. Try again after midnight UTC.",
+        code: "limit" as const,
+      });
+    const prompt = Prompt.make([
+      ...(ask.system ? [{ role: "system" as const, content: ask.system }] : []),
+      ...ask.messages.map((m) => ({ role: m.role, content: [{ type: "text" as const, text: m.content }] })),
+    ]);
+    // The answer's text and the tokens it used, from the model's stream (as the agents read it: agents/run.ts).
+    const answer = yield* LanguageModel.streamText({ prompt }).pipe(
+      Stream.runFold(
+        () => ({ text: "", input: 0, output: 0 }),
+        (got, part) =>
+          part.type == "text-delta"
+            ? { ...got, text: got.text + part.delta }
+            : part.type == "finish"
+              ? { ...got, input: part.usage.inputTokens.total ?? 0, output: part.usage.outputTokens.total ?? 0 }
+              : got
+      ),
+      Effect.provide(layer),
+      Effect.result
     );
-  if (!underLimit(all, PAGE_LLM_LIMITS.server))
-    return fail("limit", "The Document LLM API reached this server's limit for this hour. Try again later.", 429);
-  const cfg = yield* call(() => platform.agentSettings());
-  const maxTokens = capped(ask.max_tokens, yield* call(() => platform.directory.config.get("document_llm_max_tokens")));
-  const layer = "missing" in cfg ? null : pageModel(cfg, now.model, maxTokens);
-  if (!layer) return fail("off", `The server has no API key that runs ${MODELS[now.model].label} now.`);
-  // The call reserves the most it can cost, under the day's spend limit (server/directory/page-llm-call.ts).
-  const reserved = reserve(charsOf(ask), maxTokens);
-  const id = yield* call(() => pageLlm.start({ login, docId: now.doc.id, model: now.model, now: at, reserved, budget }));
-  if (!id) return fail("limit", "The Document LLM API reached this server's spend limit for today. Try again after midnight UTC.", 429);
-  const prompt = Prompt.make([
-    ...(ask.system ? [{ role: "system" as const, content: ask.system }] : []),
-    ...ask.messages.map((m) => ({ role: m.role, content: [{ type: "text" as const, text: m.content }] })),
-  ]);
-  // The answer's text and the tokens it used, from the model's stream (as the agents read it: agents/run.ts).
-  const answer = yield* LanguageModel.streamText({ prompt }).pipe(
-    Stream.runFold(
-      () => ({ text: "", input: 0, output: 0 }),
-      (got, part) =>
-        part.type == "text-delta"
-          ? { ...got, text: got.text + part.delta }
-          : part.type == "finish"
-            ? { ...got, input: part.usage.inputTokens.total ?? 0, output: part.usage.outputTokens.total ?? 0 }
-            : got
-    ),
-    Effect.provide(layer),
-    Effect.result
-  );
-  const state: CallState = callStep(
-    { state: "started", reserved },
-    answer._tag == "Failure"
-      ? { type: "failed" }
-      : { type: "answered", used: { input: answer.success.input, output: answer.success.output } }
-  );
-  yield* call(() => pageLlm.write(id, state));
-  if (answer._tag == "Failure") {
-    console.log(`document LLM API: ${login} on ${now.doc.id} (${now.model}) failed: ${modelError(answer.failure)}`);
-    return fail("error", `The model failed: ${modelError(answer.failure)}`, 502);
-  }
-  const { text, input, output } = answer.success;
-  console.log(`document LLM API: ${login} on ${now.doc.id} (${now.model}): ${input} in, ${output} out`);
-  return json({ text });
+    const state: CallState = callStep(
+      { state: "started", reserved },
+      answer._tag == "Failure"
+        ? { type: "failed" }
+        : { type: "answered", used: { input: answer.success.input, output: answer.success.output } }
+    );
+    yield* call(() => pageLlm.write(id, state));
+    if (answer._tag == "Failure") {
+      console.log(`document LLM API: ${login} on ${now.doc.id} (${now.model}) failed: ${modelError(answer.failure)}`);
+      return yield* Effect.fail({
+        status: 502 as const,
+        error: `The model failed: ${modelError(answer.failure)}`,
+        code: "error" as const,
+      });
+    }
+    const { text, input, output } = answer.success;
+    console.log(`document LLM API: ${login} on ${now.doc.id} (${now.model}): ${input} in, ${output} out`);
+    return { text };
   });
 
-const STATUS_ACTION = "Whether a document's script may call the Document LLM API as its viewer (window.ergaLLM.status)";
-const ASK_ACTION = "A document's script calls the Document LLM API as its viewer (window.ergaLLM.ask)";
-const ROW = { domain: "none", exempt: PAGE_SCRIPT } as const;
+const llmGroup = HttpApiBuilder.group(PageLlmApi, "llm", (h) =>
+  h.handle("status", statusHandler).handle("ask", askHandler).handle("domainStatus", statusHandler).handle("domainAsk", askHandler)
+);
 
-export const ROUTES: readonly RouteRow<(a: Asked) => Route>[] = [
-  { method: "GET", path: "/api/llm", run: status, action: STATUS_ACTION, ...ROW },
-  { method: "POST", path: "/api/llm", run: askModel, action: ASK_ACTION, ...ROW },
-  { method: "GET", path: DOMAIN_LLM_PATH, run: status, action: `${STATUS_ACTION}, on a custom domain`, ...ROW },
-  { method: "POST", path: DOMAIN_LLM_PATH, run: askModel, action: `${ASK_ACTION}, on a custom domain`, ...ROW },
-];
+const servePageLlm = apiHandler<LlmCall>(
+  HttpApiBuilder.layer(PageLlmApi).pipe(Layer.provide(llmGroup.pipe(Layer.provide(explainBadRequest))))
+);
+
+/** The route, with the visitor from `whoAsks`. On a custom domain, only the document it serves may call its model. */
+const pageLlm = (whoAsks: (p: Platform, request: Request) => Promise<Session | null>): Route =>
+  Effect.gen(function* () {
+    const { request, url, platform } = yield* ctx;
+    // Only this site's own pages, with the visitor's sign-in: never another origin (the pages origin is one), and never
+    // an agent's token (the gate keeps the token, and names its agent: `visitorOf` takes an agent for nobody).
+    // (A same-origin GET sends no Origin; another site's can't read the answer, which has no CORS.)
+    const from = request.headers.get("origin");
+    if (from != url.origin && !(request.method == "GET" && from == null)) return json({ error: "Forbidden", code: "error" }, 403);
+    if (request.method != "GET" && request.method != "POST") return json({ error: "GET or POST", code: "error" }, 405);
+    const visitor = visitorOf(yield* call(() => whoAsks(platform, request)));
+    const live = yield* call(() => liveDoc(platform, url));
+    // On a custom domain, the model of the document it serves alone.
+    const allowed = (id: string) => domainOf(platform, url) == ERGA || live == id;
+    return yield* servePageLlm(request, Context.make(LlmCall, { request, url, platform, visitor, allowed, live }));
+  });
 
 /** /api/llm, on the app's domain: the visitor is the session. */
 export const pageLlmApi = pageLlm((p, request) => p.sessionOf(request));

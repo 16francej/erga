@@ -7,16 +7,15 @@
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { Base64 } from "effect/encoding";
-import { ADMIN_OFF, ANYONE, type DocRow, type Grant, modelOff, NO_WRITE, PAGE_LLM_WHO, type PageLlmWho } from "../directory/index.ts";
+import { ADMIN_OFF, ANYONE, type DocRow, type Grant, modelOff, NO_WRITE, type PageLlmWho } from "../directory/index.ts";
 import { forgetDecisions, makeDoc, startingFiles } from "../documents/index.ts";
 import { TEMPLATES, templateById } from "../pages/index.ts";
 import type { FileData } from "../../document/life/document.ts";
 import { cleanRel } from "../../document/model/pages.ts";
+import { DOCUMENT_TOOL_SPECS } from "../../contracts/tools/index.ts";
 import {
-  ANY_DOCUMENT,
   type Caller,
   described,
-  DOCUMENT,
   findDocument,
   iso,
   said,
@@ -26,32 +25,11 @@ import {
   namedDocument,
   runInDocument,
   actOf,
-  str,
 } from "./operation.ts";
 import { sitePages } from "./pages.ts";
 import { addressOf } from "../../document/model/names.ts";
 import { WAIT_MINUTES } from "../../document/api/waits.ts";
 import { DEFAULT_PAGE_LLM_MODEL, isModelChoice, MODELS, pageLlmChoices, PROVIDERS, type ModelChoice } from "../../shared/models.ts";
-
-/** Files as a caller gives them: by path, each text or base64. */
-const FILES = Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Struct({ base64: Schema.String })])).annotate({
-  description: 'Each path\'s text, or {"base64": "..."} for bytes.',
-});
-/**
- * Files to write: as FILES, or a file by the sha-256 of its bytes: one Erga keeps already (an image sent to your
- * agent), or, with its size, one on the agent's own disk, whose bytes it then sends (document/api/waits.ts).
- */
-const WRITE_FILES = Schema.Record(
-  Schema.String,
-  Schema.Union([
-    Schema.String,
-    Schema.Struct({ base64: Schema.String }),
-    Schema.Struct({ blob: Schema.String, size: Schema.optionalKey(Schema.Finite) }),
-  ])
-).annotate({
-  description:
-    'Each path\'s text, {"base64": "..."} for bytes, or {"blob": "<sha-256>"} for a file Erga keeps (an image sent to your agent); with "size" (bytes), a file on your disk: the answer says where to send its bytes.',
-});
 
 /**
  * How to write a page people can keep editing by hand (agents/document/PROMPT.md, short): in the manual (guideFor),
@@ -102,26 +80,13 @@ const TOKENS_SHOWN = 20;
 /** How many documents list_documents gives, if not told (all: at most 100). */
 const DOCUMENTS_SHOWN = 20;
 
-const bool = (description: string) => Schema.optionalKey(Schema.Boolean.annotate({ description }));
-
 export const DOCUMENT_OPERATIONS: Operation[] = [
   {
-    name: "skill",
-    label: "Erga's manual",
-    description: "Erga's manual: how to name documents and files, edit pages and write HTML here. Read it first.",
-    parameters: Schema.Struct({}),
-    ui: "None: a person learns Erga from its pages; this is the agents' manual",
+    ...DOCUMENT_TOOL_SPECS.skill,
     run: (_, caller) => guideFor(caller),
   },
   {
-    name: "whoami",
-    label: "Who you are",
-    ui: "The account menu: who is signed in; Settings (/settings): your agent tokens and your API keys; the quick search (⌘K): its pages",
-    description: "Who you act for: your tokens, API keys and Erga's pages.",
-    parameters: Schema.Struct({
-      limit: Schema.optionalKey(Schema.Int),
-      offset: Schema.optionalKey(Schema.Int.annotate({ description: "whoami: tokens to skip, to list the next ones." })),
-    }),
+    ...DOCUMENT_TOOL_SPECS.whoami,
     run: async (args, caller) => {
       const { who, token, dir } = caller;
       // A document token reaches one document: not its person's tokens, keys or pages.
@@ -176,19 +141,7 @@ export const DOCUMENT_OPERATIONS: Operation[] = [
     },
   },
   {
-    name: "list_documents",
-    label: "List documents",
-    activity: "listing the documents",
-    wide: true,
-    ui: "Documents (/documents): the list; Archived (/documents/archived) and Scratch (/documents/scratch)",
-    description: "Your documents and those shared with you, newest first.",
-    parameters: Schema.Struct({
-      query: Schema.optionalKey(Schema.String),
-      all: bool("Everyone's (admins)."),
-      archived: bool("Only those you archived (archive_document); else none of them."),
-      scratch: bool("Only the scratch ones that still exist (expires: when each goes); else none of them."),
-      limit: Schema.optionalKey(Schema.Int),
-    }),
+    ...DOCUMENT_TOOL_SPECS.list_documents,
     run: async (args, caller) => {
       const { dir, who } = caller;
       const query = typeof args.query == "string" ? args.query : "";
@@ -223,26 +176,15 @@ export const DOCUMENT_OPERATIONS: Operation[] = [
     },
   },
   {
-    name: "create_document",
-    label: "Make a document",
-    activity: "making a document",
-    wide: true,
-    loose: true,
-    ui: "Documents (/documents): New, from a template or a copy, and + Scratch (/scratch); the viewer's Clone; an upload of a folder of files",
-    description: "Makes a document from files, a template or a copy.",
+    ...DOCUMENT_TOOL_SPECS.create_document,
     parameters: Schema.Struct({
-      files: Schema.optionalKey(FILES),
-      index: Schema.optionalKey(str("The page, if not index.html.")),
-      title: Schema.optionalKey(str("Default: the first heading.")),
-      slug: Schema.optionalKey(str("Default: from the title.")),
+      ...DOCUMENT_TOOL_SPECS.create_document.parameters.fields,
       template: Schema.optionalKey(
         Schema.String.annotate({
           enum: ["blank", ...TEMPLATES.map((t) => t.id)],
           description: `Without files: ${["blank", ...TEMPLATES.map((t) => t.id)].join(", ")}.`,
         })
       ),
-      from: Schema.optionalKey(str("Without files: a document to copy.")),
-      scratch: bool("Not on the list; deleted delete_docs_after_hours after it's made (a setting), unless saved (save_document)."),
     }),
     run: async (args, caller) => {
       const { who } = caller,
@@ -288,12 +230,7 @@ export const DOCUMENT_OPERATIONS: Operation[] = [
     },
   },
   {
-    name: "save_document",
-    label: "Save a scratch document",
-    activity: "saving a scratch document",
-    ui: "A scratch document's page, and Scratch (/documents/scratch): Save",
-    description: "Saves a scratch document: on the list, never deleted.",
-    parameters: Schema.Struct({ document: DOCUMENT, title: Schema.optionalKey(str("Default: the first heading.")) }),
+    ...DOCUMENT_TOOL_SPECS.save_document,
     run: async (args, caller) => {
       const doc = await findDocument(caller, args.document, "edit");
       if (!(await caller.dir.may(caller.who, "delete", doc)))
@@ -316,12 +253,7 @@ export const DOCUMENT_OPERATIONS: Operation[] = [
     },
   },
   {
-    name: "delete_document",
-    label: "Delete a document",
-    activity: "deleting a document",
-    ui: "Documents (/documents): Delete",
-    description: "Deletes a document for good (owner only).",
-    parameters: Schema.Struct({ document: ANY_DOCUMENT }),
+    ...DOCUMENT_TOOL_SPECS.delete_document,
     asks: (args) => `Delete ${named(args.document)} for good`,
     run: async (args, caller) => {
       const doc = await findDocument({ ...caller, here: undefined }, args.document, "delete");
@@ -338,14 +270,7 @@ export const DOCUMENT_OPERATIONS: Operation[] = [
   },
   ...([true, false] as const).map(
     (archived): Operation => ({
-      name: archived ? "archive_document" : "unarchive_document",
-      label: archived ? "Archive a document" : "Unarchive a document",
-      activity: archived ? "archiving a document" : "unarchiving a document",
-      ui: archived ? "Documents (/documents): Archive" : "Archived documents (/documents/archived): Unarchive",
-      description: archived
-        ? "Moves a document off your list into your archive (/documents/archived), for you only."
-        : "Moves a document from your archive (/documents/archived) back onto your list.",
-      parameters: Schema.Struct({ document: DOCUMENT }),
+      ...(archived ? DOCUMENT_TOOL_SPECS.archive_document : DOCUMENT_TOOL_SPECS.unarchive_document),
       run: async (args, caller) => {
         const doc = await findDocument(caller, args.document, "open");
         await caller.dir.lists.archive(doc.id, caller.who.login, archived);
@@ -354,13 +279,7 @@ export const DOCUMENT_OPERATIONS: Operation[] = [
     })
   ),
   {
-    name: "request_access",
-    label: "Ask for access",
-    activity: "asking for access",
-    wide: true,
-    ui: 'A document that isn\'t shared with you (its "no access" page): Ask its owner for access',
-    description: "Asks a document's owner for access to it: one request for each document.",
-    parameters: Schema.Struct({ document: DOCUMENT }),
+    ...DOCUMENT_TOOL_SPECS.request_access,
     run: async (args, caller) => {
       const doc = await namedDocument(caller, args.document);
       if (await caller.dir.may(caller.who, "open", doc))
@@ -370,37 +289,12 @@ export const DOCUMENT_OPERATIONS: Operation[] = [
     },
   },
   {
-    name: "share_document",
-    label: "Share the document",
-    activity: "sharing the document",
-    ui: "Share (the documents list and the editor): give someone a role, change it, or stop sharing; Document settings (the editor): Viewer settings",
-    description: "Shares a document or answers a request for access (owner); sets its Document LLM API (editors).",
+    ...DOCUMENT_TOOL_SPECS.share_document,
     // Only a share with anyone: a person is named, and sees it in their list.
     asks: (args) =>
       args.login == "*" && args.role != "none"
         ? `Share ${named(args.document)} with anyone who has the link${typeof args.role == "string" ? ` (${args.role})` : ""}`
         : null,
-    parameters: Schema.Struct({
-      document: DOCUMENT,
-      login: Schema.optionalKey(
-        str(
-          'A login, or "*" for anyone with the link (signed out, they view it): only while the server lets users share publicly (ls: access.publicSharing).'
-        )
-      ),
-      role: Schema.optionalKey(Schema.Literals(["editor", "commenter", "viewer", "none"]).annotate({ description: "none stops sharing." })),
-      llm_api: bool("The Document LLM API: its script may call a model as each viewer (window.ergaLLM)."),
-      llm_api_model: Schema.optionalKey(
-        Schema.Literals(Object.keys(MODELS) as ModelChoice[]).annotate({
-          description: "Only one the server offers now (ls: access.llmApi.models).",
-        })
-      ),
-      llm_api_who: Schema.optionalKey(
-        Schema.Literals(PAGE_LLM_WHO).annotate({
-          description:
-            "Who may call it: signed_in viewers, or all (signed out too, with a smaller limit, where the server lets them: ls's access.llmApi.guests).",
-        })
-      ),
-    }),
     run: async (args, caller) => {
       const { dir } = caller;
       const login = String(args.login ?? "")
@@ -434,20 +328,7 @@ export const DOCUMENT_OPERATIONS: Operation[] = [
     },
   },
   {
-    name: "write",
-    label: "Write",
-    activity: "writing",
-    loose: true,
-    ui: "An HTTP client's upload (POST /api/upload); the page tree's upload (PUT /api/files/<path>); a file dropped, pasted or picked in the editor (its bytes follow: PUT /api/blobs/<sha-256>)",
-    description: "Writes one file (path), or many (files).",
-    parameters: Schema.Struct({
-      document: DOCUMENT,
-      path: Schema.optionalKey(str("The file.")),
-      content: Schema.optionalKey(str("Its text (prefer edit for a change).")),
-      content_base64: Schema.optionalKey(Schema.String),
-      files: Schema.optionalKey(WRITE_FILES),
-      replace: bool("With files: delete the other files."),
-    }),
+    ...DOCUMENT_TOOL_SPECS.write,
     run: async (args, caller) => {
       const doc = await findDocument(caller, args.document, "edit");
       const one = args.path != null;
@@ -479,17 +360,8 @@ export const DOCUMENT_OPERATIONS: Operation[] = [
     },
   },
   {
-    name: "revoke",
-    label: "Revoke a token or a key",
-    activity: "revoking",
-    wide: true,
-    ui: "Settings (/settings): Revoke a token; Settings, Agent: Remove a key",
-    description: "Turns off a token, or removes an API key.",
+    ...DOCUMENT_TOOL_SPECS.revoke,
     asks: (args) => (args.api_key != null ? `Remove your ${said(args.api_key)} API key` : `Revoke the token ${said(args.token)}`),
-    parameters: Schema.Struct({
-      token: Schema.optionalKey(Schema.String),
-      api_key: Schema.optionalKey(str("anthropic, openai, google or openrouter.")),
-    }),
     run: async (args, caller) => {
       const { dir, who } = caller;
       if ((args.token == null) == (args.api_key == null))

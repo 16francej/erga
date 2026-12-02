@@ -6,31 +6,14 @@
 // document has, and a domain left while it serves something, ask first, in the panel (confirmStep). Only an admin
 // changes any of it: anyone else sees it grey, with a tip that says why.
 
+import type { ToolArgs, ToolResult } from "../../contracts/tools/index";
 import { clock } from "./versions";
 import { runTool } from "../common/tools";
 import { esc } from "../../shared/html";
 
-/** A domain of "Publish to": its name, whether it is the Erga domain, and the document that has it now (null: free). */
-interface Choice {
-  domain: string;
-  erga: boolean;
-  document: { id: string; title: string } | null;
-}
 /** ls's publishing (server/operations/publishing.ts, publishingOf). */
-export interface Publishing {
-  domains: Choice[];
-  /** This document's domain, or null: not published. */
-  domain: string | null;
-  bars: boolean;
-  state: "free" | "linked" | "publishing" | "published" | "failed";
-  /** This document's live version there, and when it went live. */
-  at: string | null;
-  version: number | null;
-  /** The domain serves something now: this document's version, or still the one before's. */
-  serving: boolean;
-  error: string | null;
-  canPublish: boolean;
-}
+export type Publishing = NonNullable<ToolResult<"ls">["publishing"]>;
+type Choice = Publishing["domains"][number];
 
 export const PUBLISHING_CSS = `/* Publishing: "Publish to" and its menu, the header bar, and one line with Publish. */
 .ds-field { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; font-size: 13px; color: var(--fg); position: relative; }
@@ -219,12 +202,12 @@ export function publishingSection(host: PublishingHost): PublishingSection {
     else pubDomain.removeAttribute("aria-activedescendant");
   }
   /** The server's answer to a change says what holds now. */
-  async function setPublishing(args: Record<string, unknown>) {
+  async function setPublishing(args: Omit<ToolArgs<"set_publishing">, "document">) {
     pubBusy = true;
     pubError.textContent = "";
     renderPub();
     try {
-      pub = (await runTool<{ publishing: Publishing }>("set_publishing", { document: host.docId, ...args })).publishing;
+      pub = (await runTool("set_publishing", { document: host.docId, ...args })).publishing;
     } catch (e) {
       pubError.textContent = `Couldn't change it: ${(e as Error).message}`;
     }
@@ -302,7 +285,7 @@ export function publishingSection(host: PublishingHost): PublishingSection {
     if (pub) pub = { ...pub, state: "publishing", error: null };
     renderPub();
     try {
-      pub = (await runTool<{ publishing: Publishing }>("publish_document", { document: host.docId })).publishing;
+      pub = (await runTool("publish_document", { document: host.docId })).publishing;
     } catch (e) {
       pubError.textContent = `Couldn't publish: ${(e as Error).message}`;
     }

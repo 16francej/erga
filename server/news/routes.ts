@@ -1,8 +1,13 @@
-// Live pages, the routes (hub.ts has the design): ROUTES, below.
+// Live pages, the routes (hub.ts has the design): the WebSocket is in ROUTES below, and GET /api/news/rows is declared
+// in contracts/http/server.ts (NewsRowsApi).
 //
 // Both are for a person signed in, in their browser: an agent acts with tools, and has no page to keep live.
 
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { HttpApiBuilder } from "effect/http-api";
+import { NewsRowsApi, routeFor, STREAM, type RouteRow } from "../../contracts/http/index.ts";
 import { NotAllowed } from "../directory/index.ts";
 import {
   accessRows,
@@ -20,8 +25,7 @@ import {
 } from "../admin/index.ts";
 import { documentsRows } from "../pages/index.ts";
 import { type LiveRows, type Platform, type Session, whoOf } from "../platform.ts";
-import { call, ctx, fromWeb, json, text, type Route } from "../http.ts";
-import { routeFor, STREAM, type RouteRow } from "../../shared/routes.ts";
+import { apiHandler, call, ctx, fromWeb, json, text, type Route } from "../http.ts";
 
 /** Each live list's rows, by its data-live-view: the page's own (each checks who may see them, as its page does). */
 const VIEWS: Record<string, LiveRows> = {
@@ -45,22 +49,54 @@ const VIEWS: Record<string, LiveRows> = {
 /** At most this many keys in one ask. */
 const MAX_KEYS = 100;
 
-export const newsRoutes = Effect.gen(function* () {
-  const { request, url, platform } = yield* ctx;
-  const session = yield* call(() => platform.sessionOf(request));
-  if (!session) return json({ error: "Sign in first." }, 401);
-  if (session.agent) return json({ error: "Live pages are for a user's open pages: an agent reads with tools (/mcp)." }, 403);
-  const found = routeFor(ROUTES, url.pathname == "/api/news" ? "WS" : request.method, url.pathname);
-  if (!found) return json({ error: "Not found" }, 404);
-  return yield* found.route.run({ request, url, platform, session });
-});
-
 interface Asked {
   readonly request: Request;
   readonly url: URL;
   readonly platform: Platform;
   readonly session: Session;
 }
+
+class NewsCall extends Context.Service<NewsCall, Asked>()("erga/NewsCall") {}
+
+const newsGroup = HttpApiBuilder.group(NewsRowsApi, "live", (h) =>
+  h.handle("rows", ({ query }) =>
+    Effect.gen(function* () {
+      const { url, platform, session } = yield* NewsCall;
+      const view = VIEWS[query.view ?? ""];
+      if (!view) return yield* Effect.fail({ status: 400 as const, error: `No such view: ${Object.keys(VIEWS).join(", ")}.` });
+      const keys = [...new Set((query.keys ?? "").split(",").filter(Boolean))].slice(0, MAX_KEYS);
+      if (!keys.length) return { rows: {} };
+      // The settings as the database has them now, for every view: a row is asked for because it just changed, likely
+      // in another isolate, and this one's memory of the settings (some seconds old) would draw it as it was before.
+      platform.directory.config.forget();
+      const rows = yield* Effect.tryPromise({ try: () => view(platform, session, keys, url.origin), catch: (e) => e }).pipe(
+        Effect.catchIf(
+          (e): e is NotAllowed => e instanceof NotAllowed,
+          (e) => Effect.fail({ status: 403 as const, error: e.message })
+        ),
+        Effect.catchIf(
+          (e): e is Exclude<typeof e, { status: 403; error: string }> => !(typeof e == "object" && e != null && "status" in e),
+          (e) => Effect.die(e)
+        )
+      );
+      return { rows };
+    })
+  )
+);
+
+const serveNewsRows = apiHandler<NewsCall>(HttpApiBuilder.layer(NewsRowsApi).pipe(Layer.provide(newsGroup)));
+
+export const newsRoutes = Effect.gen(function* () {
+  const { request, url, platform } = yield* ctx;
+  const session = yield* call(() => platform.sessionOf(request));
+  if (!session) return json({ error: "Sign in first." }, 401);
+  if (session.agent) return json({ error: "Live pages are for a user's open pages: an agent reads with tools (/mcp)." }, 403);
+  const asked: Asked = { request, url, platform, session };
+  if (url.pathname == "/api/news/rows" && request.method == "GET") return yield* serveNewsRows(request, Context.make(NewsCall, asked));
+  const found = routeFor(ROUTES, url.pathname == "/api/news" ? "WS" : request.method, url.pathname);
+  if (!found) return json({ error: "Not found" }, 404);
+  return yield* found.route.run(asked);
+});
 
 export const ROUTES: readonly RouteRow<(a: Asked) => Route>[] = [
   {
@@ -79,34 +115,6 @@ export const ROUTES: readonly RouteRow<(a: Asked) => Route>[] = [
         return fromWeb(yield* call(() => platform.news.fetch(new Request(url.origin + "/api/news", { headers }))));
       }),
     action: "An open page's live updates",
-    domain: "none",
-    exempt: STREAM,
-  },
-  {
-    method: "GET",
-    path: "/api/news/rows",
-    // ?view=&keys=: those rows, rendered as the person by the full page's own row function: each key's HTML and place,
-    // or null for a row they no longer see.
-    run: ({ url, platform, session }) =>
-      Effect.gen(function* () {
-        const view = VIEWS[url.searchParams.get("view") ?? ""];
-        if (!view) return json({ error: `No such view: ${Object.keys(VIEWS).join(", ")}.` }, 400);
-        const keys = [...new Set((url.searchParams.get("keys") ?? "").split(",").filter(Boolean))].slice(0, MAX_KEYS);
-        if (!keys.length) return json({ rows: {} });
-        // The settings as the database has them now, for every view: a row is asked for because it just changed, likely
-        // in another isolate, and this one's memory of the settings (some seconds old) would draw it as it was before.
-        platform.directory.config.forget();
-        const rows = yield* Effect.tryPromise({ try: () => view(platform, session, keys, url.origin), catch: (e) => e }).pipe(
-          Effect.catchIf(
-            (e): e is NotAllowed => e instanceof NotAllowed,
-            (e) => Effect.succeed(e)
-          ),
-          Effect.orDie
-        );
-        if (rows instanceof NotAllowed) return json({ error: rows.message }, 403);
-        return json({ rows });
-      }),
-    action: "The rows an open page shows, after they changed",
     domain: "none",
     exempt: STREAM,
   },

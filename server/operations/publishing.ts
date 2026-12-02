@@ -3,12 +3,12 @@
 // everyone who may edit the document. The link is the domain's own state (server/sites/state.ts): the Sites row of
 // /admin/documents reads the same.
 
-import * as Schema from "effect/Schema";
 import type { DocRow } from "../directory/index.ts";
 import { domainName, domainNamed, ERGA, ergaName, forgetSite, isServed, LIVE_FILES, sitesOf, type SiteStatus } from "../sites/index.ts";
+import { PUBLISHING_TOOL_SPECS } from "../../contracts/tools/index.ts";
 import { byLine } from "../../shared/attribution.ts";
 import { addressOf } from "../../document/model/names.ts";
-import { type Caller, described, DOCUMENT, findDocument, iso, type Operation, OperationError, platformOf, said, str } from "./operation.ts";
+import { type Caller, described, findDocument, iso, type Operation, OperationError, platformOf, said } from "./operation.ts";
 
 /** A domain as "Publish to" lists it: its name, and the document that has it now (null: free). */
 interface Choice {
@@ -65,12 +65,7 @@ const named = (document: unknown) => (typeof document == "string" && document.tr
 
 export const PUBLISHING_OPERATIONS: Operation[] = [
   {
-    name: "set_publishing",
-    ui: 'Document settings (the editor), Publishing: "Publish to", and "Show the Erga header bar"',
-    label: "Set the document's publishing",
-    activity: "setting the document's domain",
-    admin: true,
-    description: "Sets the document's domain, or none, and the Erga header bar on the published site.",
+    ...PUBLISHING_TOOL_SPECS.set_publishing,
     // Each change is the user's to approve: above all "Not published", which takes a site down, and a replace, which
     // takes a domain from another document.
     asks: (args) =>
@@ -81,16 +76,6 @@ export const PUBLISHING_OPERATIONS: Operation[] = [
           : typeof args.bars == "boolean"
             ? `Turn ${args.bars ? "on" : "off"} the Erga header bar on the published site of ${named(args.document)}`
             : `Change the publishing of ${named(args.document)}`,
-    parameters: Schema.Struct({
-      document: DOCUMENT,
-      domain: Schema.optionalKey(str('One of the server\'s domains (ls: publishing.domains); "": not published.')),
-      bars: Schema.optionalKey(
-        Schema.Boolean.annotate({ description: "The Erga header bar on the published site: only on the Erga domain." })
-      ),
-      replace: Schema.optionalKey(
-        Schema.Boolean.annotate({ description: "Take the domain from the document that has it: only after your user says so." })
-      ),
-    }),
     run: async (args, caller) => {
       const platform = platformOf(caller);
       const doc = await findDocument(caller, args.document, "edit");
@@ -127,14 +112,7 @@ export const PUBLISHING_OPERATIONS: Operation[] = [
     },
   },
   {
-    name: "publish_document",
-    ui: "Document settings (the editor), Publishing: Publish",
-    label: "Publish the document",
-    activity: "publishing the document",
-    admin: true,
-    description:
-      "Puts the document's current version live on its domain: answers when it is live, with each file's live address (live.files).",
-    parameters: Schema.Struct({ document: DOCUMENT }),
+    ...PUBLISHING_TOOL_SPECS.publish_document,
     asks: (args) => `Publish ${named(args.document)} to its domain as it is now`,
     run: async (args, caller) => {
       const platform = platformOf(caller);

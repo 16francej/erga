@@ -27,6 +27,7 @@
 // { type: "versions" }, { type: "publishing" } and { type: "tree" } (main.ts passes them on), open or not.
 // Someone who can't edit sees it all read-only.
 
+import type { ToolArgs, ToolResult } from "../../contracts/tools/index";
 import { RECENT, type Version, type Versions } from "./versions";
 import { runTool } from "../common/tools";
 import { esc } from "../../shared/html";
@@ -35,7 +36,7 @@ import { EDITORS_READ_VERSIONS } from "../../document/model/content";
 import { isModelChoice, MODELS, PROVIDER_LABEL } from "../../shared/models";
 import { openPageHead } from "./page-head";
 import { headUrl, tabTitle, type PageHead } from "../../shared/page-head";
-import { type Publishing, PUBLISHING_CSS, PUBLISHING_HTML, publishingSection } from "./settings-publishing";
+import { PUBLISHING_CSS, PUBLISHING_HTML, publishingSection } from "./settings-publishing";
 
 /** ls's answer, as far as this panel reads it. */
 interface Tree {
@@ -46,17 +47,7 @@ interface Tree {
   title?: string;
 }
 /** ls's access, as far as Viewer settings need it (for anyone who may edit it). */
-type Access = {
-  /**
-   * enabled: the server's admin has the API on. models: the ones the author may choose now. guests: viewers who
-   * aren't signed in may call it on this server. note: why it doesn't work now.
-   */
-  llmApi: { enabled: boolean; on: boolean; model: string; models: string[]; who: "signed_in" | "all"; guests: boolean; note?: string };
-};
-interface Doc extends Tree {
-  publishing?: Publishing;
-  access?: Access;
-}
+type Access = NonNullable<ToolResult<"ls">["access"]>;
 
 export interface SettingsHost {
   /** The document's id (its /d/<id>). */
@@ -278,14 +269,16 @@ ${PUBLISHING_HTML}    <section class="ds-history" aria-labelledby="ds-history-ti
   let access: Access | null = null;
   let agentBusy = false;
 
-  const add = (vs: Version[]) => { for (const v of vs) loaded.set(v.n, v); };
+  const add = (vs: readonly Version[]) => {
+    for (const v of vs) loaded.set(v.n, v);
+  };
   /** The loaded versions, newest first. */
   const shown = () => [...loaded.values()].sort((a, b) => b.n - a.n);
   async function loadVersions() {
     const seq = ++loadSeq;
     try {
-      const d = await runTool<Versions>("versions", { document: host.docId });
-      if (seq != loadSeq) return;
+      const d = await runTool("versions", { document: host.docId });
+      if (seq != loadSeq || !("versions" in d)) return;
       // What was loaded before stays (older versions shown), with the fresh copies over it.
       if (data && d.total < data.total) loaded = new Map();
       add(d.versions); add([d.current]);
@@ -314,12 +307,12 @@ ${PUBLISHING_HTML}    <section class="ds-history" aria-labelledby="ds-history-ti
     if (!data || !oldest || oldest.n <= 1 || loadingOlder) return;
     loadingOlder = true;
     render();
-    const r = await runTool<Versions>("versions", { document: host.docId, before: oldest.id, limit: RECENT }).catch((e: Error) => {
+    const r = await runTool("versions", { document: host.docId, before: oldest.id, limit: RECENT }).catch((e: Error) => {
       histError.textContent = `Couldn't load older versions: ${e.message}`;
       return null;
     });
     loadingOlder = false;
-    if (r) add(r.versions);
+    if (r && "versions" in r) add(r.versions);
     render();
   }
   olderBtn.addEventListener("click", () => loadOlder());
@@ -342,20 +335,20 @@ ${PUBLISHING_HTML}    <section class="ds-history" aria-labelledby="ds-history-ti
     const d = apart();
     if (d == null || loaded.has(d)) return;
     const seq = ++aroundSeq;
-    const r = await runTool<Versions>("versions", { document: host.docId, before: `v${d + 3}`, limit: 5 }).catch((e: Error) => {
+    const r = await runTool("versions", { document: host.docId, before: `v${d + 3}`, limit: 5 }).catch((e: Error) => {
       histError.textContent = `Couldn't load the published version: ${e.message}`;
       return null;
     });
-    if (!r || seq != aroundSeq) return;
+    if (!r || !("versions" in r) || seq != aroundSeq) return;
     add(r.versions);
     render();
   }
   /** The document as ls answers it: its tree, and its publishing and access (for whoever may edit it). */
   async function loadDoc() {
     const seq = ++docSeq;
-    const d = await runTool<Doc>("ls", { document: host.docId }).catch(() => null);
+    const d = await runTool("ls", { document: host.docId }).catch(() => null);
     if (seq != docSeq) return;
-    if (d) tree = d;
+    if (d) tree = { ...d, entries: d.entries.map((e) => ({ ...e })) };
     publishing.set(d?.publishing ?? null);
     access = d?.access ?? null;
     renderPub();
@@ -406,7 +399,7 @@ ${PUBLISHING_HTML}    <section class="ds-history" aria-labelledby="ds-history-ti
     llmOn.checked = api.on;
     // The choices, and the model chosen now even when the server no longer offers it.
     const { model, models } = api;
-    const shown = models.includes(model) ? models : [model, ...models];
+    const shown = models.includes(model) ? [...models] : [model, ...models];
     if ([...llmModel.options].map((o) => o.value).join() != shown.join()) llmModel.innerHTML = modelOptions(shown);
     llmModel.value = model;
     llmWho.value = api.who;
@@ -420,12 +413,12 @@ ${PUBLISHING_HTML}    <section class="ds-history" aria-labelledby="ds-history-ti
     llmNote.textContent = api.note ?? "";
   }
   /** One of the switches (share_document's options): the server's answer says what holds now. */
-  async function setReader(options: Record<string, boolean | string>) {
+  async function setReader(options: Pick<ToolArgs<"share_document">, "llm_api" | "llm_api_model" | "llm_api_who">) {
     agentBusy = true;
     agentError.textContent = "";
     renderAgent();
     try {
-      access = await runTool<Access>("share_document", { document: host.docId, ...options });
+      access = await runTool("share_document", { document: host.docId, ...options });
     } catch (e) {
       agentError.textContent = `Couldn't change it: ${(e as Error).message}`;
     }
@@ -434,8 +427,8 @@ ${PUBLISHING_HTML}    <section class="ds-history" aria-labelledby="ds-history-ti
   }
   // Each sends only its own change: a model the server no longer offers stays chosen (share_document refuses it).
   llmOn.addEventListener("change", () => setReader({ llm_api: llmOn.checked }));
-  llmModel.addEventListener("change", () => setReader({ llm_api_model: llmModel.value }));
-  llmWho.addEventListener("change", () => setReader({ llm_api_who: llmWho.value }));
+  llmModel.addEventListener("change", () => setReader({ llm_api_model: llmModel.value as ToolArgs<"share_document">["llm_api_model"] }));
+  llmWho.addEventListener("change", () => setReader({ llm_api_who: llmWho.value as ToolArgs<"share_document">["llm_api_who"] }));
 
   /** How long "Restored v3. Undo" stays. */
   const UNDO_MS = 10_000;
@@ -469,7 +462,7 @@ ${PUBLISHING_HTML}    <section class="ds-history" aria-labelledby="ds-history-ti
     restored(null, null);
     render();
     try {
-      const r = await runTool<{ current: Version }>("restore_version", { document: host.docId, version: id });
+      const r = await runTool("restore_version", { document: host.docId, version: id });
       restoring = null;
       // (The restore cut a version of the document as it was, when it had edits since the last: the one before the new one.)
       if (!undo && v && r.current.n > before) restored(v.n, `v${r.current.n - 1}`);

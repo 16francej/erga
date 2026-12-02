@@ -8,7 +8,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import type { ChatMessage, ChatStore, StoredChat } from "../agents/checkpoint";
 import { startLoop, toolMessage, type AgentTool } from "../agents/run";
-import type { LogEvent } from "../shared/agent-log";
+import type { LogEvent } from "../contracts/http/agent-log";
 import { fromBase64 } from "../shared/bytes";
 import { pictureSize } from "../shared/picture";
 import { pngOf } from "./helpers/png";

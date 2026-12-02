@@ -7,7 +7,7 @@
 // does not look) takes no ask either: the operation refuses as the page's controls are off, with the same words
 // (shared/deployer.ts).
 
-import * as Schema from "effect/Schema";
+import { DEPLOY_TOOL_SPECS } from "../../contracts/tools/index.ts";
 import { blocked, deployerOf, status } from "../../shared/deployer.ts";
 import { checksUrl, githubRepo, RELEASE_FAILED, releaseFailed } from "../../shared/release-run.ts";
 import { deployerNow, machineAuto } from "../admin/index.ts";
@@ -34,16 +34,7 @@ const running = (s: DeployState) => s.jobs.find((j) => j.phase == "running");
 
 export const DEPLOY_OPERATIONS: Operation[] = [
   {
-    name: "deploys",
-    ui: "Deploy (/admin/deploy): Deploys, Logs and History",
-    label: "Read the server's deploys",
-    activity: "reading the server's deploys",
-    admin: true,
-    description:
-      "This server's deploys: the commit it runs, its branch's last commits, auto-deploy, its deploys and rollbacks; or one job's log.",
-    parameters: Schema.Struct({
-      job: Schema.optionalKey(Schema.Int.annotate({ description: "A job's id: that job with its log, instead of the list" })),
-    }),
+    ...DEPLOY_TOOL_SPECS.deploys,
     run: async (args, caller) => {
       const { dir, who } = caller;
       const state = await dir.deploys.state(who);
@@ -103,11 +94,7 @@ export const DEPLOY_OPERATIONS: Operation[] = [
     },
   },
   {
-    name: "deploy",
-    ui: "Deploy (/admin/deploy): Deploy on a commit's row, Roll back on the live row, and the Auto-deploy setting",
-    label: "Deploy the server",
-    activity: "asking the deployer",
-    admin: true,
+    ...DEPLOY_TOOL_SPECS.deploy,
     // (Whether the deployer holds its token is asked when an ask runs, not for each list of the tools.)
     off: async (caller) =>
       (await caller.dir.deploys.hasDeployer())
@@ -117,7 +104,6 @@ export const DEPLOY_OPERATIONS: Operation[] = [
               .at,
             hostOf(caller)
           ),
-    description: "Asks this server's deployer to deploy a commit or to roll back, or sets auto-deploy (off, releases, commits).",
     asks: (args) =>
       args.action == "auto"
         ? args.mode == "off"
@@ -128,22 +114,6 @@ export const DEPLOY_OPERATIONS: Operation[] = [
         : args.action == "rollback"
           ? "Roll this server back to the version from before its last deploy"
           : `Deploy ${args.commit ? `the commit ${said(args.commit)}` : "the head of its branch"} to this server`,
-    parameters: Schema.Struct({
-      action: Schema.Literals(["deploy", "rollback", "auto"]).annotate({
-        description: "deploy (commit), rollback (to the version from before the last deploy), auto (mode: off, releases, or commits)",
-      }),
-      commit: Schema.optionalKey(
-        Schema.String.annotate({
-          description:
-            "deploy: one of deploys' commits (its name, its first 7+ characters, or a release tag like v0.2.0); default: the head",
-        })
-      ),
-      mode: Schema.optionalKey(
-        Schema.Literals(["off", "releases", "commits"]).annotate({
-          description: "auto: off, releases (tagged vX.Y.Z releases only), or commits (every commit on the branch)",
-        })
-      ),
-    }),
     run: async (args, caller) => {
       const { dir, who } = caller;
       const why = blocked((await deployerNow(caller.platform, true)).at, hostOf(caller));

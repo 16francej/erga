@@ -3,7 +3,7 @@
 // its decoder both come from it. Browser code may only use `import type` from this file (tests/imports.test.ts).
 
 import * as Schema from "effect/Schema";
-import type { Log, LogEvent } from "../../shared/agent-log.ts";
+import type { Log, LogEvent } from "../http/agent-log.ts";
 import type { Attachment } from "../../shared/attach.ts";
 
 /** Prefix for a connected local agent in the panel's model/agent dropdown. */
@@ -26,7 +26,7 @@ export interface PanelOption {
 }
 
 const { String: Str, Boolean: Bool, NullOr, optionalKey: opt, Literal, Struct } = Schema;
-/** A value that the decoder takes as any JSON object, and the code reads as `T` (shared/agent-log.ts, shared/attach.ts). */
+/** A value that the decoder takes as any JSON object, and the code reads as `T` (contracts/http/agent-log.ts, shared/attach.ts). */
 const objectAs = <T>() => Schema.Record(Str, Schema.Unknown) as unknown as Schema.Codec<T>;
 const doc = NullOr(Str);
 

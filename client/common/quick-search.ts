@@ -136,15 +136,14 @@ export function installQuickSearch(fromFrame: (e: MessageEvent) => boolean = () 
   // On a document's page: the document (its project's pages come first).
   const doc = document.querySelector<HTMLMetaElement>('meta[name="erga-doc"]')?.content;
   if (doc) keep({ visits: [doc, ...(kept().visits ?? []).filter((v) => v != doc)].slice(0, FEW + 1) });
-  type Ls = { title?: string; index?: string; entries?: { type: string; path: string; title?: string; address?: string }[] };
   const read = () =>
     (reading ??= Promise.all([
-      doc ? runTool<Ls>("ls", { document: doc }).catch(() => null) : null,
-      runTool<{ documents: { id: string; title: string; address: string }[] }>("list_documents", WHOLE_LIST).then(
+      doc ? runTool("ls", { document: doc }).catch(() => null) : null,
+      runTool("list_documents", WHOLE_LIST).then(
         (l) => l.documents,
         () => null
       ),
-      runTool<{ pages?: { group: string; label: string; path: string }[] }>("whoami").then(
+      runTool("whoami").then(
         (w) => w.pages ?? [],
         () => null
       ),

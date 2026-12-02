@@ -40,7 +40,7 @@ import {
   encodeAwarenessUpdate,
 } from "../../contracts/room/yjs.ts";
 import type { ChangeSet } from "@codemirror/state";
-import type { Hello } from "../../document/api/api";
+import type { Hello } from "../../contracts/http/document";
 import {
   applyChanges,
   assets,

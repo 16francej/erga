@@ -7,7 +7,7 @@
 // on a socket that has never sent a client frame. Sending PING when the socket opens primes it (answered by
 // setWebSocketAutoResponse without waking the Durable Object).
 
-import type { Hello } from "../../document/api/api";
+import type { Hello } from "../../contracts/http/document";
 import type { Author } from "../../shared/author";
 import { PING, PONG } from "../../contracts/room/socket";
 import { SIGNED_OUT, socketStep, type PhaseEffect, type PhaseEvent, type SocketPhase } from "../../shared/socket-phase";

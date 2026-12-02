@@ -3,14 +3,12 @@
 // which read and act on the page as it runs in the user's open tabs (shared/live-page.ts). operations.ts lists them
 // with the others.
 
-import * as Schema from "effect/Schema";
-import type { DocumentOperation, Reach, ToolContent } from "./operations";
+import type { DocumentOperation, Reach } from "./operations";
+import { DOCUMENT_HOST_TOOL_SPECS, type ToolContent } from "../../contracts/tools/index";
 import type { TextEdit } from "../../shared/text-edits";
-import { EDITS } from "../room/workspace";
 import { stepSpec } from "../../contracts/page/steps";
 import { FRAMES, type ColorScheme, type Shot, type StepShown, type ViewResult } from "../../shared/view-page";
 import {
-  CONSOLE_LEVELS,
   describeAct,
   describeConsole,
   describeEvents,
@@ -28,29 +26,7 @@ const text = (s: string): ToolContent[] => [{ type: "text", text: s }];
 function viewOperations(): DocumentOperation[] {
   return [
     {
-      name: "view_page",
-      activity: "looking at the page",
-      description: "Pictures of the page, with its script errors.",
-      parameters: Schema.Struct({
-        selector: Schema.optionalKey(
-          Schema.Union([Schema.String, Schema.Array(Schema.String)]).annotate({
-            description: "Elements to picture: one picture each.",
-          })
-        ),
-        full_page: Schema.optionalKey(
-          Schema.Boolean.annotate({
-            description: "Not only the top screenful: the page's top 4000 px, a tall page in parts.",
-          })
-        ),
-        ...RENDER,
-        step: Schema.optionalKey(
-          Schema.Union([Schema.String, Schema.Finite, Schema.Array(Schema.Union([Schema.String, Schema.Finite]))]).annotate({
-            description: `${STEP_WORDS} A list: one picture each.`,
-          })
-        ),
-        ...TIME_FIELDS,
-        ...PREVIEW,
-      }),
+      ...DOCUMENT_HOST_TOOL_SPECS.view_page,
       run: async (
         c,
         p: { selector?: string | readonly string[]; full_page?: boolean; step?: StepArg | readonly StepArg[] } & RenderArgs &
@@ -85,30 +61,7 @@ function viewOperations(): DocumentOperation[] {
       },
     },
     {
-      name: "eval_in_page",
-      activity: "running code in the page",
-      description: "Runs JavaScript in a copy of the page.",
-      parameters: Schema.Struct({
-        expression: Schema.String.annotate({
-          description: "JavaScript; await works, statements need a return.",
-        }),
-        live: Schema.optionalKey(
-          Schema.Boolean.annotate({
-            description: "In the user's open page instead, only when they ask.",
-          })
-        ),
-        frame: FRAME,
-        shell: Schema.optionalKey(
-          Schema.Boolean.annotate({
-            description: "In Erga's viewer around the page (its window; the page is in iframe#frame), not in the page.",
-          })
-        ),
-        ...RENDER,
-        timeout: Schema.optionalKey(Schema.Finite),
-        step: Schema.optionalKey(Schema.Union([Schema.String, Schema.Finite]).annotate({ description: STEP_WORDS })),
-        ...TIME_FIELDS,
-        ...PREVIEW,
-      }),
+      ...DOCUMENT_HOST_TOOL_SPECS.eval_in_page,
       run: async (
         c,
         p: { expression: string; live?: boolean; frame?: string; shell?: boolean; timeout?: number; step?: StepArg } & RenderArgs &
@@ -147,12 +100,6 @@ function viewOperations(): DocumentOperation[] {
   ];
 }
 
-const FRAME = Schema.optionalKey(
-  Schema.String.annotate({
-    description: "Live page: an iframe's selector or name.",
-  })
-);
-
 /** A request to the live page, in the person's tabs: its answer, or an error that says why there's none. */
 async function ask(c: Reach, req: LiveRequest): Promise<LiveResult> {
   const v = await c.live(req);
@@ -186,25 +133,7 @@ type LogArgs = {
 function liveOperations(): DocumentOperation[] {
   return [
     {
-      name: "page_log",
-      activity: "reading the live page",
-      description: "The user's open page: its console, requests, events, frames.",
-      parameters: Schema.Struct({
-        kind: Schema.Literals(["console", "network", "events", "frames"]).annotate({
-          description:
-            "console: also each problem the editor shows the user; events: pointer and key events; frames: each frame's sandbox.",
-        }),
-        level: Schema.optionalKey(Schema.Array(Schema.Literals(CONSOLE_LEVELS))),
-        pattern: Schema.optionalKey(
-          Schema.String.annotate({
-            description: "Only what matches.",
-          })
-        ),
-        failed: Schema.optionalKey(Schema.Boolean),
-        since: Schema.optionalKey(Schema.String.annotate({ description: 'Since then: a time, or "5m" ago.' })),
-        limit: Schema.optionalKey(Schema.Finite),
-        frame: FRAME,
-      }),
+      ...DOCUMENT_HOST_TOOL_SPECS.page_log,
       run: async (c, p: LogArgs) => {
         const since = parseSince(p.since) ?? undefined;
         if (p.kind == "console") {
@@ -227,21 +156,7 @@ function liveOperations(): DocumentOperation[] {
       },
     },
     {
-      name: "page_input",
-      activity: "acting on the page",
-      description: "Clicks or presses a key in the user's open page, when they ask.",
-      parameters: Schema.Struct({
-        selector: Schema.optionalKey(
-          Schema.String.annotate({
-            description: "CSS selector: the element to click at its center, or to send the key to (default: the focus).",
-          })
-        ),
-        x: Schema.optionalKey(Schema.Finite.annotate({ description: "Or click at x, y (CSS px)." })),
-        y: Schema.optionalKey(Schema.Finite),
-        key: Schema.optionalKey(Schema.String.annotate({ description: 'A key instead, e.g. "Enter".' })),
-        modifiers: Schema.optionalKey(Schema.Array(Schema.Literals(MODIFIERS))),
-        frame: FRAME,
-      }),
+      ...DOCUMENT_HOST_TOOL_SPECS.page_input,
       run: async (c, p: { selector?: string; x?: number; y?: number; key?: string; modifiers?: readonly Modifier[]; frame?: string }) => {
         if (p.key == null) {
           if (p.modifiers?.length) throw new Error("modifiers apply to a key: give key with them.");
@@ -267,15 +182,6 @@ function liveOperations(): DocumentOperation[] {
   ];
 }
 
-/** The render's size and mode, as view_page and eval_in_page take them. */
-const RENDER = {
-  width: Schema.optionalKey(Schema.Finite),
-  height: Schema.optionalKey(Schema.Finite),
-  color_scheme: Schema.optionalKey(Schema.Literals(["light", "dark"])),
-  editor: Schema.optionalKey(
-    Schema.Boolean.annotate({ description: "Opened in the editor (?edit), with its controls, not in the viewer." })
-  ),
-};
 type RenderArgs = { width?: number; height?: number; color_scheme?: ColorScheme; editor?: boolean };
 const renderReq = (p: RenderArgs) => ({
   width: p.width,
@@ -285,31 +191,11 @@ const renderReq = (p: RenderArgs) => ({
 });
 
 type StepArg = string | number;
-const STEP_WORDS = 'A presentation step to show first, e.g. "3.2".';
-/** at_ms and frames: when, after the step or the load. */
-const TIME_FIELDS = {
-  at_ms: Schema.optionalKey(
-    Schema.Finite.annotate({
-      description: `ms after the step or load. Default: 1000 after a step; after the load, 600 for a picture and 0 for code (give more for a page that draws itself late).`,
-    })
-  ),
-  frames: Schema.optionalKey(
-    Schema.Array(Schema.Finite).annotate({
-      description: `Several at_ms times, for a transition.`,
-    })
-  ),
-};
 type TimeArgs = { at_ms?: number; frames?: readonly number[] };
 function timeReq(p: TimeArgs): { atMs?: number; frames?: number[] } {
   if (p.at_ms != null && p.frames?.length) throw new Error("Give at_ms or frames, not both.");
   return { atMs: p.at_ms, ...(p.frames?.length ? { frames: [...p.frames] } : {}) };
 }
-const PREVIEW = {
-  edits: Schema.optionalKey(
-    EDITS.annotate({ description: "A preview: edits as the edit tool takes them, on a copy, for this render only." })
-  ),
-  path: Schema.optionalKey(Schema.String.annotate({ description: 'Another page, e.g. "notes.html".' })),
-};
 type PreviewArgs = { edits?: readonly TextEdit[]; path?: string };
 function previewReq(p: PreviewArgs): { path?: string; preview?: { edits: TextEdit[] } } {
   return {

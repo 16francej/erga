@@ -6,7 +6,8 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "bun:test";
 import { Directory, LOCAL_DEFAULTS, type Who } from "../server/directory/index.ts";
-import { agentTools, allTools, documentTools, documentToolsHere, jsonSchemaOf, KINDS, opsOf, runTool, toolsFor } from "../agents/tools";
+import { agentTools, allTools, documentTools, documentToolsHere, jsonSchemaOf, opsOf, runTool, toolsFor } from "../agents/tools";
+import { KINDS } from "../contracts/tools/index";
 import { type Caller, OPERATIONS, OperationError } from "../server/operations/index.ts";
 import { VIA } from "../shared/attribution";
 import type { Platform } from "../server/platform";

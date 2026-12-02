@@ -8,7 +8,8 @@
 //   ergaLLM.ask({ system, messages, max_tokens })  { text }; else an Error with .code: "sign_in" | "off" | "limit" | "error"
 //   ergaLLM.signIn()                               Erga's sign-in dialog, and back to the same page
 
-import type { LlmAnswer, LlmCode, LlmOp, LlmStatus } from "../../contracts/page/llm";
+import type { LlmStatusResponse } from "../../contracts/http/llm";
+import type { LlmAnswer, LlmCode, LlmOp } from "../../contracts/page/llm";
 import type { SignInChoice } from "../../shared/sign-in";
 import { showSignIn } from "./sign-in-dialog";
 import { asUser } from "./tools";
@@ -24,8 +25,8 @@ const failed = (error: string, code: LlmCode = "error"): LlmAnswer => ({ ok: fal
 export async function llmFetch(doc: string, o: LlmOp, back: string, token?: string, base = ""): Promise<LlmAnswer> {
   if (o.op == "sign-in") {
     const s = await route(doc, { op: "status" }, undefined, base);
-    const providers = s.ok && (s.result as { providers?: SignInChoice[] }).providers;
-    if (providers) showSignIn(providers, back, base);
+    const providers = s.ok && (s.result as LlmStatusResponse).providers;
+    if (providers) showSignIn([...providers], back, base);
     return { ok: true, result: null };
   }
   const a = await route(doc, o, token, base);
@@ -34,7 +35,7 @@ export async function llmFetch(doc: string, o: LlmOp, back: string, token?: stri
     return failed(a.error, a.code);
   }
   if (o.op != "status") return a;
-  const { on, model, signedIn } = a.result as LlmStatus;
+  const { on, model, signedIn } = a.result as LlmStatusResponse;
   return { ok: true, result: { on, model, signedIn } };
 }
 

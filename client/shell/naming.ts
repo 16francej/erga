@@ -1,8 +1,7 @@
 // The document's title and address, the naming card that renames it, and the pages card with its tree.
 
 import { treeFiles } from "./tree-files";
-import type { Hello } from "../../document/api/api";
-import type { DocName } from "../../document/model/names";
+import type { DocName, Hello } from "../../contracts/http/document";
 import { pageUrl, slugify } from "../../document/model/pages";
 import { keepWrite } from "../../shared/browser/offline";
 import { live } from "../live/client";
@@ -166,7 +165,7 @@ export function mountNaming(shell: Shell) {
     }
     toggleNaming(false);
     if (!("slug" in patch)) return;
-    const r = await runTool<DocName>("rename_document", { document: was.id, slug: patch.slug }).then(
+    const r = await runTool("rename_document", { document: was.id, slug: patch.slug }).then(
       (name) => ({ name }),
       (err: Error) => ({ error: err.message })
     );

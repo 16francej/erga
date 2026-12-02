@@ -12,23 +12,12 @@
 // {ok, version, upload, checks: {<name>: {ok, ms, error?}}}: 200 when every
 // check passes, 503 when one fails. It holds no data and needs no sign-in.
 
+import type { HealthCheck, HealthReport } from "../contracts/http/server.ts";
 import { makeHome } from "./documents/index.ts";
 import type { Platform } from "./platform.ts";
 import { ERGA, unpublishRemoved } from "./sites/index.ts";
 
-export interface HealthCheck {
-  ok: boolean;
-  ms: number;
-  error?: string;
-  note?: string;
-}
-export interface HealthReport {
-  ok: boolean;
-  version: string | null;
-  /** Which upload of the server's code answers: the name that the deploy gave it (ERGA_UPLOAD), or null. */
-  upload: string | null;
-  checks: Record<string, HealthCheck>;
-}
+export type { HealthCheck, HealthReport };
 
 /**
  * The health report: every check runs, so the answer says all that's wrong. `upload`: the name of this upload of the

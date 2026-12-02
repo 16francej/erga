@@ -3,6 +3,7 @@
 // directory pushes every change; D1 stays the truth) and asks that rule itself, so a request asks the database
 // nothing. The document's host runs one (host.ts).
 
+import { DOC_HEADERS } from "../../contracts/http/document.ts";
 import { accessOf, askerFrom, type Asker, type PersonRole, type Role } from "../model/access.ts";
 import type { Storage } from "../store/storage.ts";
 
@@ -64,14 +65,14 @@ export class Permissions {
    */
   async authorize(request: Request): Promise<Request | Response> {
     const headers = new Headers(request.headers);
-    headers.delete("x-erga-access");
+    headers.delete(DOC_HEADERS.access);
     const url = new URL(request.url);
     const read = request.method == "GET" || request.method == "HEAD";
-    if (headers.has("x-erga-checked")) {
-      headers.delete("x-erga-who");
+    if (headers.has(DOC_HEADERS.checked)) {
+      headers.delete(DOC_HEADERS.who);
       if (!read || !url.pathname.startsWith("/doc/") || headers.get("upgrade")) return new Response("Not allowed", { status: 403 });
       // The pass is from before a share ended (x-erga-shares: its counter).
-      if (Number(headers.get("x-erga-shares")) != (await this.shares()))
+      if (Number(headers.get(DOC_HEADERS.shares)) != (await this.shares()))
         return new Response("This link has expired: reload the page.", {
           status: 403,
           headers: { "Content-Type": "text/plain; charset=utf-8" },
@@ -84,7 +85,7 @@ export class Permissions {
     if (!info) return new Response("No such document", { status: 404 });
     const access = accessOf(await this.roleOf(who));
     if (!access) return new Response("Not allowed", { status: 403 });
-    headers.set("x-erga-access", access);
+    headers.set(DOC_HEADERS.access, access);
     return new Request(request, { headers });
   }
 

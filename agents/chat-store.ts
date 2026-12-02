@@ -7,7 +7,7 @@
 // state. A SQLite value is at most 2 MB, so long ones (a screenshot) go in
 // parts.
 
-import type { LogItem } from "../shared/agent-log";
+import type { LogItem } from "../contracts/http/agent-log";
 import type { ChatMessage, ChatSave, ChatState, ChatStore, StoredChat } from "./checkpoint";
 
 /** A Durable Object's SQLite, as the tables need it (bun:sqlite stands in for the tests). */

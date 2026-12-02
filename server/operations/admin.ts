@@ -3,12 +3,10 @@
 // set only on the page), the users, and the access rules. Each needs admin power (`admin`), and the directory checks
 // who's asking itself (Users.mustAdmin). Reads stay apart from changes: an app may allow the reads with no prompt.
 
-import * as Schema from "effect/Schema";
 import {
   ACCESS_LABEL,
   type AccessRule,
   ANYONE_LABEL,
-  ANYONE_LEVELS,
   anyoneValue,
   type ConfigEntry,
   ConfigError,
@@ -34,31 +32,15 @@ import {
   type UsernameFacts,
   whyNot,
 } from "../identity/index.ts";
-import { SIGN_IN_PROVIDERS, SSO } from "../../shared/sign-in.ts";
-import { aboutOf, aboutRead, ACTIVE_DAYS, analytics, analyticsList, isSpan, pageLlmUsage, SPANS } from "../admin/index.ts";
-import { type Caller, iso, LOGIN, type Operation, OperationError, said } from "./operation.ts";
+import { SSO } from "../../shared/sign-in.ts";
+import { ADMIN_TOOL_SPECS } from "../../contracts/tools/index.ts";
+import { aboutOf, aboutRead, analytics, analyticsList, isSpan, pageLlmUsage } from "../admin/index.ts";
+import { type Caller, iso, type Operation, OperationError, said } from "./operation.ts";
 
 const OAUTH = Object.keys(PROVIDERS) as Provider[];
-/** An OAuth provider (the OAuth mode's: set_sign_in). */
-const PROVIDER = Schema.Literals(OAUTH).annotate({ description: OAUTH.join(" or ") });
-/** The provider of a person's account: an OAuth provider, or sso on a server with a gate in front (sign_in says the mode). */
-const ACCOUNT_PROVIDER = Schema.Literals(Object.keys(SIGN_IN_PROVIDERS)).annotate({
-  description: `${OAUTH.join(" or ")}; sso on a server whose sign-in mode is gate (sign_in)`,
-});
-const ACCESS = Schema.Literals(["read", "write"]).annotate({
-  description: `add, change: read ('${ACCESS_LABEL.read}') or write ('${ACCESS_LABEL.write}'). No access: remove the rule`,
-});
-/** A change that stops the usernames rule that is set is made only with this (keepsUsernames). */
-const PROCEED = Schema.optionalKey(
-  Schema.Boolean.annotate({
-    description:
-      "true: also when the change stops the usernames rule that is set (the refusal says so): the rule then becomes choose. Only after the user agreed",
-  })
-);
 /** What an agent's question says of it. */
 const proceeds = (args: Record<string, unknown>) =>
   args.proceed === true ? ", and let new users choose their usernames if that stops the usernames rule" : "";
-const PERSON = Schema.Int.annotate({ description: "For a user who hasn't signed in yet: their waiting id, as people lists it" });
 
 /** US dollars to a tenth of a cent. */
 const round = (usd: number) => Math.round(usd * 1000) / 1000;
@@ -72,22 +54,7 @@ function need<T>(args: Record<string, unknown>, key: string, action: unknown): T
 export const ADMIN_OPERATIONS: Operation[] = [
   // ------------------------------------------------------------ the server's settings and API keys (admins)
   {
-    name: "settings",
-    ui: "The settings on Sign-in (/admin/auth), Access (/admin/access), Documents (/admin/documents), Agents and models (/admin/agents) and Feedback (/admin/feedback), Changelog (/admin/changes) and About (/admin/about)",
-    label: "Read the server's settings",
-    activity: "reading the server's settings",
-    admin: true,
-    description:
-      "The server's settings, API keys, version (about) and the Document LLM API's use this month, or the settings' changelog (changes).",
-    parameters: Schema.Struct({
-      changes: Schema.optionalKey(
-        Schema.Boolean.annotate({
-          description: "true: the changelog, newest first, instead of the settings and API keys (never a key)",
-        })
-      ),
-      limit: Schema.optionalKey(Schema.Int.annotate({ description: "The changelog: how many (default 20, at most 100)" })),
-      before: Schema.optionalKey(Schema.Int.annotate({ description: "The changelog: only changes numbered lower than this" })),
-    }),
+    ...ADMIN_TOOL_SPECS.settings,
     run: async (args, { dir, who, platform }) => {
       if (args.changes === true) {
         const { versions, total } = await dir.config.history(who, {
@@ -151,27 +118,11 @@ export const ADMIN_OPERATIONS: Operation[] = [
     },
   },
   {
-    name: "set_setting",
-    ui: "Sign-in (/admin/auth), Access (/admin/access), Documents (/admin/documents), Agents and models (/admin/agents) and Feedback (/admin/feedback): change a setting, or Reset to the default",
-    label: "Change a server setting",
-    activity: "changing a server setting",
-    admin: true,
-    description: "Sets one of the server's settings, or puts it back to its default (reset).",
+    ...ADMIN_TOOL_SPECS.set_setting,
     asks: (args) =>
       args.reset === true
         ? `Put the server's setting ${said(args.key)} back to its default${proceeds(args)}`
         : `Set the server's setting ${said(args.key)} to ${said(args.value)}${proceeds(args)}`,
-    parameters: Schema.Struct({
-      key: Schema.String.annotate({ description: "The setting's key, e.g. delete_docs_after_hours (settings lists them)" }),
-      value: Schema.optionalKey(
-        Schema.Unknown.annotate({
-          description:
-            "Its new value, as JSON: a number, string, boolean or null, as the setting takes (its values say; null is never or no limit, e.g. agent_daily_tokens: null). A locked setting can't change",
-        })
-      ),
-      reset: Schema.optionalKey(Schema.Boolean.annotate({ description: "true: back to its default (no value)" })),
-      proceed: PROCEED,
-    }),
     run: async (args, caller) => {
       const { dir, who, platform } = caller;
       const key = String(args.key ?? "");
@@ -214,14 +165,8 @@ export const ADMIN_OPERATIONS: Operation[] = [
     },
   },
   {
-    name: "clear_api_key",
-    ui: "Agents (/admin/agents): Clear an API key",
-    label: "Clear an API key",
-    activity: "clearing an API key",
-    admin: true,
-    description: "Clears one of the server's API keys; its Worker secret, if any, stands in.",
+    ...ADMIN_TOOL_SPECS.clear_api_key,
     asks: (args) => `Clear the server's API key ${said(args.name)}`,
-    parameters: Schema.Struct({ name: Schema.String.annotate({ description: "The key's name, e.g. anthropic (settings lists them)" }) }),
     run: async (args, { dir, who }) => {
       const c = await dir.credentials.clear(who, String(args.name ?? ""));
       return { cleared: c.name, label: c.label, stored: c.set, workerSecret: c.fallback };
@@ -230,13 +175,7 @@ export const ADMIN_OPERATIONS: Operation[] = [
 
   // ------------------------------------------------------------ sign-in (admins)
   {
-    name: "sign_in",
-    ui: "Authentication (/admin/auth): how people sign in",
-    label: "Read how people sign in",
-    activity: "reading how people sign in",
-    admin: true,
-    description: "How people sign in: the mode (oauth or gate); the providers on, each OAuth app and a live check of each.",
-    parameters: Schema.Struct({}),
+    ...ADMIN_TOOL_SPECS.sign_in,
     run: async (_args, caller) => {
       const status = await authOf(caller).status(caller.who);
       if (status.mode == "gate")
@@ -253,12 +192,7 @@ export const ADMIN_OPERATIONS: Operation[] = [
     },
   },
   {
-    name: "set_sign_in",
-    ui: "Authentication (/admin/auth): each provider's switch, Clear, and Discard",
-    label: "Change how people sign in",
-    activity: "changing how people sign in",
-    admin: true,
-    description: "Turns a sign-in provider on or off, or clears its app values set on /admin/auth.",
+    ...ADMIN_TOOL_SPECS.set_sign_in,
     asks: (args) => {
       const provider = PROVIDERS[providerOf(args.provider) ?? OAUTH[0]].label;
       if (args.action == "clear")
@@ -266,20 +200,6 @@ export const ADMIN_OPERATIONS: Operation[] = [
       if (args.action == "discard") return `Discard the ${provider} sign-in app's new values`;
       return `Turn sign-in with ${provider} ${said(args.action)}${proceeds(args)}`;
     },
-    parameters: Schema.Struct({
-      provider: PROVIDER,
-      action: Schema.Literals(["on", "off", "clear", "discard"]).annotate({
-        description:
-          "on, off (only while its app works, or the other one does). clear: back to the deploy's app values. discard: the new values that wait for a test sign-in",
-      }),
-      force: Schema.optionalKey(
-        Schema.Boolean.annotate({
-          description:
-            "clear: even when the page's values work and the deploy's don't (nobody could sign in). Only after you told the user",
-        })
-      ),
-      proceed: PROCEED,
-    }),
     run: async (args, caller) => {
       const provider = providerOf(args.provider);
       if (!provider) throw new OperationError({ message: `provider: ${OAUTH.map((id) => `"${id}"`).join(" or ")}.`, status: 400 });
@@ -302,13 +222,7 @@ export const ADMIN_OPERATIONS: Operation[] = [
 
   // ------------------------------------------------------------ the server's people (admins)
   {
-    name: "people",
-    ui: "Access (/admin/access): the group rules, the users, and everyone else (Anyone, public sharing)",
-    label: "Read the users and access rules",
-    activity: "reading the users and access rules",
-    admin: true,
-    description: "The users with a role, the group rules, Anyone's level, and whether public sharing is on.",
-    parameters: Schema.Struct({}),
+    ...ADMIN_TOOL_SPECS.people,
     run: async (_args, { dir, who }) => {
       const [users, people, ids, rules, suggestions, everyone] = await Promise.all([
         dir.users.list(who),
@@ -336,22 +250,7 @@ export const ADMIN_OPERATIONS: Operation[] = [
     },
   },
   {
-    name: "analytics",
-    ui: "Analytics (/admin): the charts of each day (7, 30 or 90 days), and Load more under each list",
-    label: "Read the analytics",
-    activity: "reading the analytics",
-    admin: true,
-    description: "Each day's active people, document views and edits, and models' tokens; the most active and newest users.",
-    parameters: Schema.Struct({
-      days: Schema.optionalKey(Schema.Literals(SPANS).annotate({ description: "How many days up to today (UTC): 7, 30 (default) or 90" })),
-      list: Schema.optionalKey(
-        Schema.Literals(["active", "newest"]).annotate({
-          description: `Only this list's next people: active (the most edits and views in the last ${ACTIVE_DAYS} days) or newest (the accounts made last)`,
-        })
-      ),
-      offset: Schema.optionalKey(Schema.Int.annotate({ description: "With list: how many to skip (default 0)" })),
-      limit: Schema.optionalKey(Schema.Int.annotate({ description: "With list: how many (default 10, at most 50)" })),
-    }),
+    ...ADMIN_TOOL_SPECS.analytics,
     run: async (args, { dir, who }) => {
       if (args.list === "active" || args.list === "newest")
         return analyticsList(
@@ -368,33 +267,13 @@ export const ADMIN_OPERATIONS: Operation[] = [
     },
   },
   {
-    name: "set_user",
-    ui: "Access (/admin/access), Users: Add user, a user's role, and Remove",
-    label: "Change a user",
-    activity: "changing a user",
-    admin: true,
-    description: "Adds a user, changes a user's role, or removes a user's role.",
+    ...ADMIN_TOOL_SPECS.set_user,
     asks: (args) => {
       const whom = said(args.handle ?? args.login ?? `person ${args.person}`);
       if (args.action == "add") return `Add the user ${whom} with the role ${said(args.role ?? "none")}`;
       if (args.action == "remove") return `Remove the user ${whom}: their groups decide their access`;
       return `Change the role of the user ${whom} to ${said(args.role)}`;
     },
-    parameters: Schema.Struct({
-      action: Schema.Literals(["add", "role", "remove"]).annotate({
-        description:
-          "add (provider, handle, role; before they ever signed in too), role (role), remove (takes their own role away: their groups and Anyone decide their access; their account and documents stay. A person who waits: gone)",
-      }),
-      provider: Schema.optionalKey(ACCOUNT_PROVIDER),
-      handle: Schema.optionalKey(Schema.String.annotate({ description: "add: the account's login (github), or its email (google, sso)" })),
-      login: Schema.optionalKey(LOGIN),
-      person: Schema.optionalKey(PERSON),
-      role: Schema.optionalKey(
-        Schema.Literals(["admin", "write", "read"]).annotate({
-          description: `admin ('${ROLE_LABEL.admin}'), write ('${ROLE_LABEL.write}') or read ('${ROLE_LABEL.read}'). No role: remove`,
-        })
-      ),
-    }),
     run: async (args, { dir, who }) => {
       const action = args.action;
       if (action == "add") {
@@ -429,12 +308,7 @@ export const ADMIN_OPERATIONS: Operation[] = [
     },
   },
   {
-    name: "set_access",
-    ui: "Access (/admin/access): Add group, a group's access, Remove a rule; Everyone else: Anyone, and Users can share publicly",
-    label: "Change the access rules",
-    activity: "changing the access rules",
-    admin: true,
-    description: "Adds, changes or removes a group rule, sets Anyone's level, or turns public sharing on or off.",
+    ...ADMIN_TOOL_SPECS.set_access,
     asks: (args) => {
       if (args.action == "public") return `Turn public sharing ${args.on ? "on" : "off"} for the whole server`;
       if (args.action == "anyone")
@@ -443,32 +317,6 @@ export const ADMIN_OPERATIONS: Operation[] = [
       if (args.action == "remove") return `Remove the access rule ${said(args.id)}${proceeds(args)}`;
       return `Change the access rule ${said(args.id)} to ${said(args.access)}`;
     },
-    parameters: Schema.Struct({
-      action: Schema.Literals(["add", "change", "remove", "anyone", "public"]).annotate({
-        description:
-          "add (kind, value, access; a rule for the same group changes it), change (id, access), remove (id: the group gives no access), anyone (level), public (on)",
-      }),
-      kind: Schema.optionalKey(
-        Schema.Literals(["workspace", "github_org"]).annotate({
-          description: "add: workspace (a Google Workspace domain) or github_org (a GitHub organization). A single user: set_user",
-        })
-      ),
-      value: Schema.optionalKey(Schema.String.annotate({ description: "add: the domain or the organization's login" })),
-      access: Schema.optionalKey(ACCESS),
-      id: Schema.optionalKey(Schema.Int.annotate({ description: "change, remove: the rule's id (people)" })),
-      level: Schema.optionalKey(
-        Schema.Literals(ANYONE_LEVELS).annotate({
-          description: `anyone: what everyone may do whom no group rule and no user's role covers; each level has all of the one before it. ${ANYONE_LEVELS.map((l) => `${l} ('${ANYONE_LABEL[l]}')`).join(", ")}. public: signed out, they view documents shared with anyone with the link. read, write: every account signs in. none turns public sharing off too`,
-        })
-      ),
-      on: Schema.optionalKey(
-        Schema.Boolean.annotate({
-          description:
-            "public: true lets users share a document with anyone with the link (signed out, they view it); it needs Anyone at public or higher. false: nobody can share so, and such shares made before stop working until it is on again",
-        })
-      ),
-      proceed: PROCEED,
-    }),
     run: async (args, caller) => {
       const { dir, who } = caller;
       const action = args.action;

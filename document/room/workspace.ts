@@ -25,20 +25,12 @@ import { applyChanges, assets, files, folders } from "../model/content";
 import { cleanPath } from "../model/pages";
 import { aligned, type Change } from "./minimal";
 import { aimEdits, type TextEdit } from "../../shared/text-edits";
+import { EDITS } from "../../contracts/tools/types";
 import { broke } from "./faults";
 import { filesNote, nearestNote } from "./nearest";
 import type { Participant, Room } from "./room";
 
-/** The edits' form, as the edit tool takes them, and view_page's and eval_in_page's preview. */
-export const EDITS = Schema.Array(
-  Schema.Struct({
-    oldText: Schema.optionalKey(Schema.String.annotate({ description: "Exact, unique text; or give selector or cssRule" })),
-    selector: Schema.optionalKey(Schema.String),
-    cssRule: Schema.optionalKey(Schema.String),
-    newText: Schema.String,
-    replaceAll: Schema.optionalKey(Schema.Boolean.annotate({ description: "Every match of oldText" })),
-  })
-);
+export { EDITS };
 
 /** Where an edit landed: the first changed position, for the agent's cursor. */
 export interface EditResult { path: string; at: number; summary: string }

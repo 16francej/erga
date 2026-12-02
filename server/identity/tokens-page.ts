@@ -5,7 +5,7 @@
 
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { routeFor, type RouteRow, SECRET } from "../../shared/routes.ts";
+import { routeFor, type RouteRow, SECRET } from "../../contracts/http/routes.ts";
 import { call, ctx, json, NO_STORE, type Route, text } from "../http.ts";
 import { page } from "../pages/index.ts";
 import { whoOf } from "../platform.ts";

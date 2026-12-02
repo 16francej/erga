@@ -29,10 +29,11 @@ import {
   runOperation,
   sharedTool,
 } from "../server/operations/index.ts";
-import { OPERATIONS as DOCUMENT_OPERATIONS, type DocumentOperation, type ToolContent } from "../document/api/operations.ts";
+import { OPERATIONS as DOCUMENT_OPERATIONS, type DocumentOperation } from "../document/api/operations.ts";
+import { KINDS, type ToolContent, type ToolKind } from "../contracts/tools/index.ts";
 
 /** A tool, for any agent: an operation, or a document tool for any document. */
-export type Tool = Omit<Operation, "ui"> & { readonly ui?: string };
+export type Tool = Omit<Operation, "ui" | "result"> & { readonly ui?: string; readonly result?: Schema.Top };
 
 const DOCUMENT = "Its address, URL or id";
 const ANY_DOCUMENT = Schema.String.annotate({ description: DOCUMENT });
@@ -76,6 +77,7 @@ function docTool(spec: DocumentOperation, document: Schema.Top): Tool {
     loose: true,
     description: spec.description,
     parameters: Schema.Struct({ document, ...fields, ...(spec.name != "edit" && "edits" in fields ? { edits: PREVIEW } : {}) }),
+    result: spec.result,
     // (No `document`: the one open on the person's page, if their agent has one: findDocument.)
     // (Erga's shared parts, named as a document: read and grep read them there, and nothing changes them.)
     run: async ({ document: ref, ...rest }, caller) =>
@@ -94,107 +96,7 @@ export const jsonSchemaOf = (t: Tool): JsonSchema => {
   return s;
 };
 
-// ---------------------------------------------------------------- the agents' tools: a few, each a kind of action
-
-/** Files by path, as a kind shows them: create_document and write check each one. */
-const FILES = Schema.Record(Schema.String, Schema.Unknown).annotate({
-  description:
-    'Each path: its text, or {"base64": "..."}. Only in edit\'s write (never in create_document), also {"blob": "<sha-256>"}: an image sent to you; or, with "size" (bytes), a file on your disk, of any size: the answer says where to send its bytes.',
-});
-
-/**
- * The tools an agent sees: a few, each a kind of thing a person does, with `op` to pick the operation or document
- * tool (the first, when left out). Claude Code and other MCP apps hide a long list of tools behind a search, and an
- * agent then spends turns to load them. Each operation stays reachable: it is an `op` of one of these, and
- * POST /api/tools/<name> runs it by its own name too (the pages call them so).
- */
-export const KINDS: readonly {
-  readonly name: string;
-  readonly description: string;
-  readonly ops: readonly string[];
-  /**
-   * One description for a field that several of its ops take, each in its own words; or a simpler schema to show for
-   * it (the op it goes to checks it in full).
-   */
-  readonly fields?: Readonly<Record<string, string | Schema.Top>>;
-}[] = [
-  {
-    name: "skill",
-    description: "Erga's manual: how to name documents and files, edit pages and write HTML here. Read it first.",
-    ops: ["skill"],
-  },
-  {
-    name: "documents",
-    description: "Lists, makes, renames, shares, publishes, archives and deletes documents.",
-    ops: [
-      "list_documents",
-      "create_document",
-      "save_document",
-      "rename_document",
-      "share_document",
-      "set_publishing",
-      "publish_document",
-      "request_access",
-      "archive_document",
-      "unarchive_document",
-      "delete_document",
-      "whoami",
-      "revoke",
-      "send_feedback",
-    ],
-    fields: {
-      title: 'Default or "": the first heading.',
-      slug: 'Its address after /<owner>/; default or "": from the title.',
-      limit: "How many documents, or whoami's tokens (default 20); the answer says how many more there are (moreDocuments, moreTokens).",
-      files: FILES,
-    },
-  },
-  {
-    name: "read",
-    description: "Reads a document: a file, its files, a search, its versions, its comments.",
-    ops: ["read", "ls", "grep", "versions", "document_api", "comments"],
-    fields: {
-      path: 'A file, folder or page; read takes a glob too ("*.html"), to read many files at once.',
-      limit: "How many lines or versions.",
-    },
-  },
-  {
-    name: "edit",
-    description: "Changes a document: a file's text, files, pages, a version, a comment.",
-    ops: ["edit", "write", "call_edit", "set_head", "new", "mv", "cp", "rm", "restore_version", "comment"],
-    fields: {
-      path: 'A file, folder or page; edit takes a glob too ("**/*.html"), to change many files at once.',
-      from: 'A file or folder ("." for all, with cp).',
-      to: "Its new path or folder.",
-      files: FILES,
-    },
-  },
-  {
-    name: "page",
-    description: "The page as it runs: pictures, JavaScript, its console, input.",
-    ops: ["view_page", "eval_in_page", "page_log", "page_input", "open_page"],
-    fields: {
-      selector: "CSS selector: what to picture (a list: one picture each), or where to click.",
-      step: Schema.Union([Schema.String, Schema.Finite, Schema.Array(Schema.Unknown)]).annotate({
-        description: 'A presentation step to show first, e.g. "3.2"; view_page takes a list.',
-      }),
-      path: 'Another page, e.g. "notes.html".',
-    },
-  },
-  {
-    name: "settings",
-    description: "The server's settings, API keys, changelog and feedback, how people sign in, its deploys (admins).",
-    ops: ["settings", "set_setting", "clear_api_key", "sign_in", "set_sign_in", "feedback", "set_feedback", "deploys", "deploy"],
-  },
-  {
-    name: "people",
-    description: "The server's users, their roles, the group rules and the analytics (admins).",
-    ops: ["people", "analytics", "set_user", "set_access"],
-  },
-];
-
-/** The agents' tool that has the operation or document tool `name` (its kind's name). */
-export const toolOf = (name: string): string | undefined => KINDS.find((k) => k.ops.includes(name))?.name;
+// ---------------------------------------------------------------- the agents' tools: a few, each a kind of action (contracts/tools/kinds.ts)
 
 /** A tool of several: `pick` finds the one its arguments name, with the rest of them. */
 type Kind = Tool & {
@@ -228,7 +130,7 @@ const bare = (f: Schema.Top): Schema.Top =>
  * but where every one needs it (`document`, for an agent with no page open), and the one picked checks its own. A
  * field several have is one field, with all of their values, and the kind's own words for it (`fields`).
  */
-function kindOf(k: (typeof KINDS)[number], members: Tool[], open: boolean): Kind {
+function kindOf(k: ToolKind, members: Tool[], open: boolean): Kind {
   const ops = members.map((t) => t.name);
   const seen = new Map<string, { op: string; schema: Schema.Top; shape: string; description?: string; required: boolean }[]>();
   for (const t of members)

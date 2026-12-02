@@ -18,7 +18,7 @@
 // checkpoint is gone, and the model writes its turn again.
 
 import type { Prompt } from "effect/ai";
-import type { Log, LogItem } from "../shared/agent-log";
+import type { Log, LogItem } from "../contracts/http/agent-log";
 
 /** One message of a conversation, as the model has it: Effect AI's prompt message, as JSON. */
 export type ChatMessage = Prompt.MessageEncoded;

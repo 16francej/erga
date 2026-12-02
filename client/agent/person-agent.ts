@@ -22,7 +22,8 @@ import { chat } from "./agent-chat";
 import { classify, fileRefs, type Attachment } from "../../shared/attach";
 import { attachments } from "./attach-ui";
 import { canSend, type SendPath } from "./send-gate";
-import { turnEnded, type Log, type LogEvent } from "../../shared/agent-log";
+import { turnEnded, type Log, type LogEvent } from "../../contracts/http/agent-log";
+import type { AgentState } from "../../contracts/http/agent";
 import { backoff, live, transient } from "../live/client";
 import { liveSocket } from "../live/socket";
 import { restoredFor } from "../live/restore";
@@ -55,17 +56,6 @@ import { mountLayout } from "./layout";
 import { mountPicker, type PickerOption } from "./agent-picker";
 import { mountTurn, type TurnFacts } from "./turn-summary";
 import { mountVoice, type VoiceControl } from "./voice";
-
-interface AgentState {
-  enabled: boolean;
-  reason?: string;
-  model?: string | null;
-  choice?: string | null;
-  thread?: string;
-  disconnected?: boolean;
-  models?: PickerOption[];
-  log?: Log;
-}
 
 const $ = (id: string) => document.getElementById(id)!;
 watchViewport();

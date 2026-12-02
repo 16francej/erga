@@ -164,7 +164,7 @@ export function openPageHead(host: PageHeadHost): void {
     status.classList.remove("error");
     status.textContent = "Saving…";
     try {
-      const r = await runTool<{ head: PageHead }>("set_head", { document: host.docId, path: host.page, ...changes() });
+      const r = await runTool("set_head", { document: host.docId, path: host.page, ...changes() });
       host.onSaved(r.head);
       close();
     } catch (err) {

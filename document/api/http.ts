@@ -16,11 +16,7 @@ import { headOf } from "../../shared/page-head.ts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Etag from "effect/http/Etag";
-import * as FileSystem from "effect/FileSystem";
-import * as HttpPlatform from "effect/http/HttpPlatform";
-import * as Path from "effect/Path";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { HttpApiBuilder, HttpApiMiddleware } from "effect/http-api";
 import {
   NoSuchOperation as UnknownOperation,
@@ -45,9 +41,9 @@ import {
   Person,
   PersonFromRequest,
   type DocInfo,
+  type DocName,
   type Hello,
-} from "./api";
-import { type DocName } from "../model/names";
+} from "../../contracts/http/document.ts";
 import type { Naming } from "../model/names";
 import { digest, type Participant, type Room } from "../room/room";
 import { type FileStore } from "../store/storage";
@@ -123,12 +119,7 @@ export interface Asking {
 
 
 /** HttpApi's platform needs, none of which a document served from storage uses. */
-const fromStorage = Layer.mergeAll(
-  HttpPlatform.layer.pipe(Layer.provide(FileSystem.layerNoop({}))),
-  Etag.layerWeak,
-  FileSystem.layerNoop({}),
-  Path.layer,
-);
+const fromStorage = HttpServer.layerServices;
 
 export function makeHttp(opts: HostOptions) {
   const { room, files, doc, participants } = opts;
@@ -502,9 +493,18 @@ export function makeHttp(opts: HostOptions) {
     })),
   ];
 
-  const app = Layer.mergeAll(api, HttpRouter.addAll(routes.map((r) => HttpRouter.route(r.method, r.path, Effect.catch(r.handler, (e) => Effect.succeed(failed(e))))))) as Layer.Layer<
-    never, never, HttpRouter.HttpRouter | HttpPlatform.HttpPlatform | Etag.Generator | FileSystem.FileSystem | Path.Path
-  >;
+  const app = Layer.mergeAll(
+    api,
+    HttpRouter.addAll(
+      routes.map((r) =>
+        HttpRouter.route(
+          r.method,
+          r.path,
+          Effect.catch(r.handler, (e) => Effect.succeed(failed(e)))
+        )
+      )
+    )
+  ) as Layer.Layer<never, never, HttpRouter.HttpRouter | Layer.Success<typeof fromStorage>>;
   const web = HttpRouter.toWebHandler(app.pipe(Layer.provide(fromStorage)), { disableLogger: true });
 
   return {

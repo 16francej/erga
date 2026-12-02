@@ -26,11 +26,11 @@ import {
 import { ChatTables, tableStore, wakeRuns, type ChatSql } from "../chat-store.ts";
 import { restoredLog } from "../checkpoint.ts";
 import { agentTools, opsOf, toolsFor } from "../tools.ts";
-import { callDocument, type Caller } from "../../server/operations/index.ts";
+import { turnDone, type Caller } from "../../server/operations/index.ts";
 import { roleMay, type Directory, type Route as DocRoute } from "../../server/directory/index.ts";
 import { assetManifest } from "../../server/pages/index.ts";
 import { isModelChoice, type AgentSettings } from "../models.ts";
-import { emptyLog, reduce, stamp, type Log, type LogEvent } from "../../shared/agent-log.ts";
+import { emptyLog, reduce, stamp, type Log, type LogEvent } from "../../contracts/http/agent-log.ts";
 import { checkAttachments, fileRefs } from "../../shared/attach.ts";
 import { VIA } from "../../shared/attribution.ts";
 import {
@@ -260,11 +260,7 @@ export class PersonAgents {
     });
     agent.subscribe((ev) => {
       if (ev.t != "busy" || ev.busy) return;
-      for (const d of touched.values())
-        callDocument(as(), d, "/api/turn-done", { method: "POST" }).then(
-          (r) => r.body?.cancel(),
-          () => {}
-        );
+      for (const d of touched.values()) void turnDone(as(), d);
       touched.clear();
       state.turn = null;
     });
@@ -955,10 +951,7 @@ export class PersonAgents {
             auth: authOps(this.platform, info.origin),
           };
           const route: DocRoute = { id: found.doc.id, owner: found.doc.owner };
-          return callDocument(caller, route, "/api/turn-done", { method: "POST" }).then(
-            (r) => void r.body?.cancel(),
-            () => {}
-          );
+          return turnDone(caller, route);
         })
         .catch(() => {});
     }

@@ -103,7 +103,7 @@ export function mountCommentBox(doc: string, page: () => string, on: () => boole
       if (root.activeElement == area) ergaFrames.frame.focus();
     } else if (f.do == "tell") tell(f.message);
     else if (f.do == "read") {
-      runTool<{ threads: { comments: { id: string; text: string }[] }[] }>("comments", { document: doc, page: page() }).then(
+      runTool("comments", { document: doc, page: page() }).then(
         (r) => {
           const c = r.threads.flatMap((t) => t.comments).find((x) => x.id == f.comment);
           if (c) send({ type: "loaded", card: f.card, text: c.text });
@@ -115,11 +115,11 @@ export function mountCommentBox(doc: string, page: () => string, on: () => boole
       const { ask, text } = f;
       const args =
         ask.act == "add"
-          ? { action: "add", page: page(), anchor: ask.anchor, text }
+          ? { action: "add" as const, page: page(), anchor: ask.anchor, text }
           : ask.act == "reply"
-            ? { action: "reply", thread: ask.thread, text }
-            : { action: "edit", comment: ask.comment, text };
-      runTool<{ thread?: unknown; agent?: { working: true } | { reason: string } }>("comment", { document: doc, ...args }).then(
+            ? { action: "reply" as const, thread: ask.thread, text }
+            : { action: "edit" as const, comment: ask.comment, text };
+      runTool("comment", { document: doc, ...args }).then(
         (r) =>
           send({
             type: "answered",

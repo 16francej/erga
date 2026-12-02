@@ -14,27 +14,12 @@
 // A key or a token is never in the page's address, its storage or the conversation. Its class names stay clear of the
 // app pages' own (client/inline/app.css: header, .new, .empty): the dialog is on all of them.
 
+import type { ToolResult } from "../../contracts/tools/index";
 import { asUser, runTool, WHOLE_LIST } from "../common/tools";
 import { showCopied } from "../common/copied";
 import { esc } from "../../shared/html";
 
-interface Key {
-  name: string;
-  label: string;
-  set: boolean;
-  last4: string | null;
-  updated: string | null;
-  unreadable?: string;
-}
-interface Token {
-  id: string;
-  label: string;
-  scope: string;
-  document?: string;
-  expires: string | null;
-  created: string;
-  lastUsed: string | null;
-}
+type Token = NonNullable<ToolResult<"whoami">["tokens"]>[number];
 
 const SCOPES: Record<string, string> = {
   document: "One document",
@@ -98,8 +83,8 @@ const $ = <T extends Element = HTMLElement>(sel: string) => dialog!.querySelecto
 
 async function keys() {
   const list = $("section.keys ul");
-  const rows = await runTool<{ apiKeys: Key[] }>("whoami").then(
-    (w) => w.apiKeys,
+  const rows = await runTool("whoami").then(
+    (w) => w.apiKeys ?? [],
     (e: Error) => e
   );
   if (rows instanceof Error) {
@@ -159,7 +144,6 @@ const changed = () => window.dispatchEvent(new Event("erga:agent-keys"));
 /** How many tokens show at first, and how many more each Show 10 more adds. */
 const SHOWN = 5,
   MORE = 10;
-type Mine = { adminPower?: boolean; tokens: Token[]; moreTokens: number };
 
 /** The loads of the list so far. The rows of the last time stay while one runs: Show 10 more waits for its end. */
 let loads = 0;
@@ -170,8 +154,8 @@ async function tokens() {
   const load = ++loads;
   moreButton().disabled = true;
   const [me, docs] = await Promise.all([
-    runTool<Mine>("whoami", { limit: SHOWN }).catch((e: Error) => e),
-    runTool<{ documents: { id: string; title: string; address: string }[] }>("list_documents", WHOLE_LIST).then(
+    runTool("whoami", { limit: SHOWN }).catch((e: Error) => e),
+    runTool("list_documents", WHOLE_LIST).then(
       (l) => l.documents,
       () => []
     ),
@@ -188,9 +172,10 @@ async function tokens() {
     moreTokens(0);
     return;
   }
-  list.innerHTML = me.tokens.length ? "" : `<li class="none">No tokens yet.</li>`;
-  addTokens(me.tokens);
-  moreTokens(me.moreTokens);
+  const rows = me.tokens ?? [];
+  list.innerHTML = rows.length ? "" : `<li class="none">No tokens yet.</li>`;
+  addTokens(rows);
+  moreTokens(me.moreTokens ?? 0);
 }
 
 /** Show 10 more: the next tokens after the rows shown, from the server. */
@@ -200,13 +185,14 @@ async function showMore() {
   button.disabled = true;
   const shown = $("section.tokens ul.rows").querySelectorAll("li[data-id]").length;
   try {
-    const me = await runTool<Mine>("whoami", { limit: MORE, offset: shown });
+    const me = await runTool("whoami", { limit: MORE, offset: shown });
     // (The list loaded again meanwhile: these rows are after others than its rows.)
     if (load != loads) return;
-    const first = addTokens(me.tokens);
-    moreTokens(me.moreTokens);
+    const first = addTokens(me.tokens ?? []);
+    const more = me.moreTokens ?? 0;
+    moreTokens(more);
     // The keyboard stays on the button, or goes to the first new row when there's no more.
-    if (!me.moreTokens) first?.querySelector<HTMLElement>(".revoke")?.focus();
+    if (!more) first?.querySelector<HTMLElement>(".revoke")?.focus();
   } catch (err) {
     alert((err as Error).message);
   } finally {
@@ -223,7 +209,7 @@ function moreTokens(n: number) {
 }
 
 /** Rows for `rows` at the end of the list, each with Revoke; the first of them. */
-function addTokens(rows: Token[]): HTMLElement | null {
+function addTokens(rows: readonly Token[]): HTMLElement | null {
   const list = $("section.tokens ul.rows");
   let first: HTMLElement | null = null;
   for (const t of rows) {

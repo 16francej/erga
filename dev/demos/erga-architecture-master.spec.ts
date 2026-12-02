@@ -161,7 +161,7 @@ export default defineDemo({
       bindsTo: {
         files: ["agents/tools.ts"],
         exports: [
-          { file: "agents/tools.ts", symbol: "KINDS" },
+          { file: "contracts/tools/kinds.ts", symbol: "KINDS" },
           { file: "agents/tools.ts", symbol: "documentTools" },
         ],
       },

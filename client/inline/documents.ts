@@ -7,7 +7,8 @@ import { fastClick } from "../common/fast-click";
 import { findRows } from "../common/find-rows";
 import { liveList } from "../common/live-rows";
 import { shareList } from "../common/share-list";
-import { runTool } from "../common/tools";
+import type { ToolArgs, ToolName, ToolResult } from "../../contracts/tools/index";
+import { runTool, type ToolRunner } from "../common/tools";
 import type { TreeHandle } from "../pages/pages-tree";
 import times from "./times";
 
@@ -51,7 +52,7 @@ export default function docs(c: DocsConfig): void {
     row.hidden = true;
     counted();
     try {
-      await runTool(op, { document: id });
+      await runTool(op as "archive_document" | "unarchive_document" | "save_document" | "delete_document", { document: id ?? "" });
       // (With the document go the messages half typed to the agent on it.)
       if (op == "delete_document" && id) forgetDrafts(id);
       going.delete(key);
@@ -123,7 +124,7 @@ export default function docs(c: DocsConfig): void {
   (window.requestIdleCallback ?? setTimeout)(() => loadTree().catch(() => {}));
   const treeQuery = c.query;
   // A tree read ahead of the click, handed to the tree for its first read (once), if it's still fresh.
-  const ahead = new Map<string, { at: number; answer: Promise<unknown> }>();
+  const ahead = new Map<string, { at: number; answer: Promise<ToolResult<"ls">> }>();
   const readAhead = (id: string) => {
     const a = ahead.get(id);
     if (a && Date.now() - a.at < 10000) return;
@@ -131,20 +132,19 @@ export default function docs(c: DocsConfig): void {
     answer.catch(() => {});
     ahead.set(id, { at: Date.now(), answer });
   };
-  const runFor =
-    (id: string) =>
-    <T>(name: string, args: Record<string, unknown>): Promise<T> => {
+  const runFor = (id: string): ToolRunner =>
+    (<K extends ToolName>(name: K, args?: ToolArgs<K>): Promise<ToolResult<K>> => {
       const a = ahead.get(id);
       if (a && name == "ls") {
         ahead.delete(id);
         if (Date.now() - a.at < 10000)
           return a.answer.then(
-            (r) => r as T,
-            () => runTool<T>(name, args)
+            (r) => r as ToolResult<K>,
+            () => (runTool as (n: K, a?: ToolArgs<K>) => Promise<ToolResult<K>>)(name, args)
           );
       }
-      return runTool<T>(name, args);
-    };
+      return (runTool as (n: K, a?: ToolArgs<K>) => Promise<ToolResult<K>>)(name, args);
+    }) as ToolRunner;
   const keptKey = (id: string) => "erga:docs-tree:" + id;
   const kept = (id: string) => {
     try {

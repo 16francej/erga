@@ -6,17 +6,13 @@
 
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { FEEDBACK_MAX, FEEDBACK_STATUSES, type FeedbackStatus } from "../../contracts/tools/index.ts";
 import { randomString } from "../../shared/bytes.ts";
 import { CONTEXT_MAX, type FeedbackContext } from "../../shared/feedback-context.ts";
 import { ALPHABET, type Sql } from "./model.ts";
 import { type Actor, NotFound, type Users } from "./users.ts";
 
-/** The most characters one feedback keeps. */
-export const FEEDBACK_MAX = 5000;
-
-/** A feedback's status: unresolved as it comes, resolved when an admin says so. */
-export const FEEDBACK_STATUSES = ["unresolved", "resolved"] as const;
-export type FeedbackStatus = (typeof FEEDBACK_STATUSES)[number];
+export { FEEDBACK_MAX, FEEDBACK_STATUSES, type FeedbackStatus };
 
 /** A context as a page sends it, and as its row keeps it. */
 const Context = Schema.Struct({

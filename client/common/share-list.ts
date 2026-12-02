@@ -4,16 +4,12 @@
 // reads the list), and shows before the server answers. Two pages have it, each with its own elements and look: the
 // documents list's Share dialog (client/inline/documents.ts) and the editor's Share card (client/shell/sharing.ts).
 
+import type { ToolArgs, ToolResult } from "../../contracts/tools/index";
 import { safeAvatar } from "../../shared/avatars";
 import { runTool } from "./tools";
 
 /** Who a document is shared with: ls's `access`, and share_document's answer. */
-interface Shared {
-  permissions: { login: string; role: string }[];
-  notUsers?: string[];
-  avatars?: Record<string, string>;
-  publicSharing?: boolean;
-}
+type Shared = NonNullable<ToolResult<"ls">["access"]>;
 
 export interface ShareList {
   /** The document it shows now (its id): a page with one list for many documents changes it. */
@@ -61,9 +57,13 @@ export function shareList(o: ShareList) {
   /** Who it's shared with (ls's access), or that after a change (share_document). */
   const call = (change?: { login: string; role: string }): Promise<Shared> =>
     change
-      ? runTool("share_document", { document: o.doc(), ...change })
-      : runTool<{ access: Shared }>("ls", { document: o.doc() }).then((r) => r.access);
-  function draw({ permissions, notUsers, avatars, publicSharing }: Shared) {
+      ? runTool("share_document", {
+          document: o.doc(),
+          login: change.login,
+          role: change.role as ToolArgs<"share_document">["role"],
+        })
+      : runTool("ls", { document: o.doc() }).then((r) => r.access!);
+  function draw({ permissions = [], notUsers, avatars, publicSharing }: Shared) {
     o.people.replaceChildren();
     const pending = new Set(notUsers ?? []);
     let all = "none";
@@ -109,9 +109,10 @@ export function shareList(o: ShareList) {
     const doc = o.doc(),
       before = last();
     if (before) {
-      const others = before.permissions.filter((p) => p.login != login);
-      const at = before.permissions.findIndex((p) => p.login == login);
-      if (role != "none") others.splice(at < 0 ? others.length : at, 0, { login, role });
+      const perms = before.permissions ?? [];
+      const others = perms.filter((p) => p.login != login);
+      const at = perms.findIndex((p) => p.login == login);
+      if (role != "none") others.splice(at < 0 ? others.length : at, 0, { login, role, granted: null });
       draw({ ...before, permissions: others });
     }
     tell(before ? "" : "Saving…");

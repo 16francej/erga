@@ -24,6 +24,7 @@ export {
   OperationError,
   platformOf,
   runInDocument,
+  turnDone,
   actOf,
   runOperation,
 } from "./operation.ts";

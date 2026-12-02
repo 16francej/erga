@@ -3,7 +3,7 @@
 // with backoff, replays document bindings with `reconnect: true`, streams
 // chat-native LogEvents, and dispatches incoming prompt/reset/answer/update frames.
 
-import type { LogEvent } from "../../shared/agent-log.ts";
+import type { LogEvent } from "../../contracts/http/agent-log.ts";
 import { parseToBridge, type FromBridge, type ToBridge } from "../../contracts/bridge/protocol.ts";
 import { PING, PONG } from "../../contracts/room/socket.ts";
 import { BRIDGE_VERSION } from "./updater.ts";

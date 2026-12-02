@@ -7,7 +7,7 @@
 
 import * as Effect from "effect/Effect";
 import type * as Y from "yjs";
-import type { DocName } from "../model/names.ts";
+import type { DocName } from "../../contracts/http/document.ts";
 import { assets, files as texts, isTextPath as isTextFile } from "../model/content.ts";
 import { resolvePage } from "../model/pages.ts";
 import { headOf, type PageHead } from "../../shared/page-head.ts";

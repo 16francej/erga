@@ -1,4 +1,5 @@
-// The routes of a person's agent panel (/api/agent...): ROUTES, below. Each asks the person's own agent object
+// The routes of a person's agent panel (/api/agent...): JSON endpoints are declared in contracts/http/agent.ts
+// (AgentApi) and served here; the two WebSocket routes stay in ROUTES below. Each asks the person's own agent object
 // (PersonAgents, sessions.ts) and answers its page. A page of a document names it on each request (?doc=<its id>):
 // the request is about that document's thread. Without it, the thread for the rest of Erga.
 //
@@ -6,11 +7,13 @@
 // names its agent, server/identity). An outside agent calls the same tools itself (MCP, POST /api/tools/<name>,
 // server/api.ts).
 
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
-import { call, ctx, fromWeb, json, type Route } from "../../server/http.ts";
+import * as Layer from "effect/Layer";
+import { HttpApiBuilder } from "effect/http-api";
+import { AgentApi, AGENT_SIGN_IN, routeFor, STREAM, type RouteRow } from "../../contracts/http/index.ts";
+import { apiHandler, call, ctx, fromWeb, json, statusOf, type Route } from "../../server/http.ts";
 import type { Platform } from "../../server/platform.ts";
-import { AGENT_SIGN_IN, PANEL, routeFor, SECRET, STREAM, type RouteRow } from "../../shared/routes.ts";
 import { docOf } from "./sessions.ts";
 
 /** Someone signed in, in person (in a browser: for their own agent panel, which is no agent's). */
@@ -23,24 +26,81 @@ const personOf = (platform: Platform, request: Request) =>
 
 export const isAgentPath = (path: string) => path == "/api/agent" || path.startsWith("/api/agent/");
 
-/** The bodies the panel sends: a message, a model. */
-const Prompt = Schema.Struct({
-  text: Schema.optionalKey(Schema.Unknown),
-  context: Schema.optionalKey(Schema.Unknown),
-  files: Schema.optionalKey(Schema.Unknown),
-  id: Schema.optionalKey(Schema.Unknown),
-  page: Schema.optionalKey(Schema.Unknown),
-});
-const ModelBody = Schema.Struct({ model: Schema.optionalKey(Schema.String) });
-const AnswerBody = Schema.Struct({ id: Schema.optionalKey(Schema.String), choice: Schema.optionalKey(Schema.String) });
-const KeyBody = Schema.Struct({ name: Schema.optionalKey(Schema.String), value: Schema.optionalKey(Schema.String) });
+/** The person who asks, checked, and their agent's object. */
+interface Asked {
+  readonly request: Request;
+  readonly url: URL;
+  readonly platform: Platform;
+  readonly me: { login: string; name: string };
+  readonly h: ReturnType<Platform["personAgent"]>;
+}
 
-/** The body as JSON, as `schema` has it; else `fallback` (a body that isn't JSON counts as none, as before). */
-const body = <S extends Schema.Top>(request: Request, schema: S, fallback: S["Type"]) =>
-  call(() => request.text()).pipe(
-    Effect.flatMap((t) => Schema.decodeUnknownEffect(Schema.fromJsonString(schema as unknown as Schema.Codec<S["Type"]>))(t)),
-    Effect.orElseSucceed(() => fallback)
-  );
+class AgentCall extends Context.Service<AgentCall, Asked>()("erga/AgentCall") {}
+
+const control = (what: "reset" | "model" | "approve" | "deny", model?: string, choice?: string) =>
+  Effect.gen(function* () {
+    const a = yield* AgentCall;
+    const r = yield* call(() => a.h.agentControl(a.me.login, docOf(a.url), what, model, choice));
+    return r.ok ? { ...r, ok: true as const } : yield* Effect.fail({ ok: false as const, reason: r.reason });
+  });
+
+const agentGroup = HttpApiBuilder.group(AgentApi, "panel", (h) =>
+  h
+    .handle("state", ({ query }) =>
+      AgentCall.use((a) => call(() => a.h.agentState(a.me.login, docOf(a.url), a.url.origin, a.me.name, query.fresh !== undefined)))
+    )
+    .handle("prompt", ({ payload: b }) =>
+      Effect.gen(function* () {
+        const a = yield* AgentCall;
+        const r = yield* call(() =>
+          a.h.agentPrompt(
+            a.me.login,
+            a.url.origin,
+            String(b.text ?? ""),
+            typeof b.context == "string" ? b.context : null,
+            b.files,
+            docOf(a.url),
+            a.me.name,
+            typeof b.id == "string" && /^[\w-]{1,64}$/.test(b.id) ? b.id : undefined,
+            b.page
+          )
+        );
+        return r.ok ? { ok: true as const } : yield* Effect.fail({ ok: false as const, reason: r.reason });
+      })
+    )
+    .handle("reset", () => control("reset"))
+    .handle("model", ({ payload }) => control("model", payload.model))
+    .handle("disconnect", ({ payload }) =>
+      Effect.gen(function* () {
+        const a = yield* AgentCall;
+        const r = yield* call(() => a.h.disconnectAgent(a.me.login, docOf(a.url), payload.model ?? ""));
+        return r.ok ? r : yield* Effect.fail({ ok: false as const, reason: r.reason });
+      })
+    )
+    .handle("approve", ({ payload }) => control("approve", payload.id, payload.choice))
+    .handle("deny", ({ payload }) => control("deny", payload.id, payload.choice))
+    .handle("conversation", () =>
+      AgentCall.use((a) => call(() => a.h.conversation(a.me.login, docOf(a.url))).pipe(Effect.map((log) => ({ log }))))
+    )
+    .handle("clearConversation", () =>
+      AgentCall.use((a) =>
+        call(() => a.h.clearConversation(a.me.login, docOf(a.url))).pipe(Effect.map((log) => ({ ok: true as const, log })))
+    )
+  )
+  .handle("saveKey", ({ payload }) =>
+      Effect.gen(function* () {
+        const a = yield* AgentCall;
+        // A key that its provider refuses isn't kept: the answer has the provider's own reason.
+        const key = yield* Effect.tryPromise({
+          try: () => a.platform.directory.personKeys.set({ login: a.me.login }, payload.name ?? "", payload.value ?? ""),
+          catch: (e) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }),
+        });
+        return { ok: true as const, key };
+      })
+    )
+);
+
+const serveAgent = apiHandler<AgentCall>(HttpApiBuilder.layer(AgentApi).pipe(Layer.provide(agentGroup)));
 
 /** /api/agent...: the person's own agent panel, on this site's pages. Only this site's own origin may talk to it, or listen. */
 export const agentApi: Route = Effect.gen(function* () {
@@ -76,93 +136,16 @@ const agentRoutes = (origin: string): Route =>
     if (!me)
       return json({ error: "Sign in as yourself to talk to your agent." }, (yield* call(() => platform.sessionOf(request))) ? 403 : 401);
     if (request.method != "GET" && request.headers.get("origin") != origin) return json({ error: "Forbidden" }, 403);
-    const found = routeFor(ROUTES, request.method, path);
-    if (!found) return json({ error: "Not found" }, 404);
-    return yield* found.route.run({ request, url, platform, me, h: platform.personAgent(me.login) });
+    const asked: Asked = { request, url, platform, me, h: platform.personAgent(me.login) };
+    const ws = routeFor(ROUTES, request.method, path);
+    if (ws) return yield* ws.route.run(asked);
+    const normalized = url.pathname == path ? request : new Request(`${url.origin}${path}${url.search}`, request);
+    const res = yield* serveAgent(normalized, Context.make(AgentCall, asked));
+    return statusOf(res) == 404 ? json({ error: "Not found" }, 404) : res;
   });
 
-/** The person who asks, checked, and their agent's object. */
-interface Asked {
-  readonly request: Request;
-  readonly url: URL;
-  readonly platform: Platform;
-  readonly me: { login: string; name: string };
-  readonly h: ReturnType<Platform["personAgent"]>;
-}
-
-/**
- * Starts a new conversation, switches the model ({ model }: one the person can use, from the next
- * turn), or gives the person's answer ({ id }) to the tool call `id` that waits for it (a delete, a share with anyone,
- * a token's revoke, an admin change: an operation's `asks`): run it, or not.
- */
-const control = (what: "reset" | "model" | "approve" | "deny") => (a: Asked) =>
-  Effect.gen(function* () {
-    const b = what == "model" ? yield* body(a.request, ModelBody, {}) : {};
-    const answered = what == "approve" || what == "deny" ? yield* body(a.request, AnswerBody, {}) : {};
-    const r = yield* call(() => a.h.agentControl(a.me.login, docOf(a.url), what, b.model ?? answered.id, answered.choice));
-    return json(r, r.ok ? 200 : 409);
-  });
-
-const PANEL_ROW = { domain: "none", exempt: PANEL } as const;
-
-/** The agent panel's routes. */
+/** The agent panel's WebSocket routes (its JSON endpoints are in contracts/http/agent.ts). */
 export const ROUTES: readonly RouteRow<(a: Asked) => Route>[] = [
-  {
-    method: "GET",
-    path: "/api/agent",
-    // { enabled, reason?, model, models, choice, log }
-    run: (a) =>
-      call(() => a.h.agentState(a.me.login, docOf(a.url), a.url.origin, a.me.name, a.url.searchParams.has("fresh"))).pipe(
-        Effect.map((state) => json(state))
-      ),
-    action: "Your agent's panel",
-    ...PANEL_ROW,
-  },
-  {
-    method: "POST",
-    path: "/api/agent",
-    // { text, context, files?, id?, page? }: a message (it steers a turn that is running). context is the page note (the
-    // page open, what is selected there), page the editor's context for a feedback (shared/feedback-context.ts), id
-    // the tab's own id for the message: its copy in the transcript carries it, and a second message with the same id
-    // (Try again, after the first got there) is not sent again.
-    run: (a) =>
-      Effect.gen(function* () {
-        const b = yield* body(a.request, Prompt, {});
-        const r = yield* call(() =>
-          a.h.agentPrompt(
-            a.me.login,
-            a.url.origin,
-            String(b.text ?? ""),
-            typeof b.context == "string" ? b.context : null,
-            b.files,
-            docOf(a.url),
-            a.me.name,
-            typeof b.id == "string" && /^[\w-]{1,64}$/.test(b.id) ? b.id : undefined,
-            b.page
-          )
-        );
-        return json(r, r.ok ? 200 : 409);
-      }),
-    action: "A message to your agent",
-    ...PANEL_ROW,
-  },
-  { method: "POST", path: "/api/agent/reset", run: control("reset"), action: "Start a new conversation with your agent", ...PANEL_ROW },
-  { method: "POST", path: "/api/agent/model", run: control("model"), action: "Switch your agent's model", ...PANEL_ROW },
-  {
-    method: "POST",
-    path: "/api/agent/disconnect",
-    // { model }: a connected agent of the menu ("local:<id>"). Its bridge ends the session and forgets it; the answer is the panel's state after it.
-    run: (a) =>
-      Effect.gen(function* () {
-        const b = yield* body(a.request, ModelBody, {});
-        const r = yield* call(() => a.h.disconnectAgent(a.me.login, docOf(a.url), b.model ?? ""));
-        return json(r, r.ok ? 200 : 409);
-      }),
-    action: "Disconnect a connected agent",
-    ...PANEL_ROW,
-  },
-  { method: "POST", path: "/api/agent/approve", run: control("approve"), action: "Approve a call your agent asks for", ...PANEL_ROW },
-  { method: "POST", path: "/api/agent/deny", run: control("deny"), action: "Deny a call your agent asks for", ...PANEL_ROW },
   {
     method: "GET",
     path: "/api/agent/events",
@@ -186,41 +169,5 @@ export const ROUTES: readonly RouteRow<(a: Asked) => Route>[] = [
     action: "A local agent bridges prompts and streamed responses for the person's panel",
     domain: "none",
     exempt: AGENT_SIGN_IN,
-  },
-  {
-    method: "GET",
-    path: "/api/agent/conversation",
-    // { log: { items, busy, undoable } }
-    run: (a) => call(() => a.h.conversation(a.me.login, docOf(a.url))).pipe(Effect.map((log) => json({ log }))),
-    action: "Your agent's conversation, kept",
-    ...PANEL_ROW,
-  },
-  {
-    method: "DELETE",
-    path: "/api/agent/conversation",
-    run: (a) => call(() => a.h.clearConversation(a.me.login, docOf(a.url))).pipe(Effect.map((log) => json({ ok: true, log }))),
-    action: "A new conversation with your agent",
-    ...PANEL_ROW,
-  },
-  {
-    method: "POST",
-    path: "/api/agent/keys",
-    // { name, value }: the person's own API key for a provider (Settings, Agent), in place of the one there was; a
-    // secret, so set only here (whoami, revoke list and remove them). The answer has its last four characters, never the key.
-    run: (a) =>
-      Effect.gen(function* () {
-        const b = yield* body(a.request, KeyBody, {});
-        // A key that its provider refuses isn't kept: the answer has the provider's own reason.
-        return yield* Effect.tryPromise({
-          try: () => a.platform.directory.personKeys.set({ login: a.me.login }, b.name ?? "", b.value ?? ""),
-          catch: (e) => (e instanceof Error ? e.message : String(e)),
-        }).pipe(
-          Effect.map((key) => json({ ok: true, key })),
-          Effect.catch((error) => Effect.succeed(json({ ok: false, error }, 400)))
-        );
-      }),
-    action: "Add or replace your own API key (Settings, Agent)",
-    domain: "none",
-    exempt: SECRET,
   },
 ];

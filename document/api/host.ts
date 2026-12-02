@@ -24,13 +24,13 @@ import { versionNumber } from "../history/versions.ts";
 import { Document, type DocumentDeps, type DocumentInfo, type FileData, type Open, type RenderJob } from "../life/document.ts";
 import { personOf, viaOf, type Asker, type Person, type Role } from "../model/access.ts";
 import { assets, files as texts } from "../model/content.ts";
-import { namingFor, type DocName, type Naming } from "../model/names.ts";
+import { namingFor, type Naming } from "../model/names.ts";
 import { cleanRel, pageCandidates, resolvePage, titleOf } from "../model/pages.ts";
 import { openRoom, type Opened } from "../room/open.ts";
 import { Participants, type Sockets, type TabSocket } from "../room/participants.ts";
 import { blobPointer, isBlobRef, type BlobRef } from "../store/blobs.ts";
 import { io, KEYS, NoSuchDocument, StoreError } from "../store/storage.ts";
-import type { Hello } from "./api.ts";
+import { DOC_HEADERS, type DocName, type Hello } from "../../contracts/http/document.ts";
 import { makeHttp, relativeUrl, type EditorCalls } from "./http.ts";
 import { Permissions } from "./permissions.ts";
 import { isArrival, isUpload, unwait, Uploads, uploadsNow, type Written } from "./uploads.ts";
@@ -192,10 +192,10 @@ export class DocumentHost<S extends TabSocket = TabSocket> extends Document<Serv
       // the turn of the agent that the call is part of.
       personOf: (req) => ({
         ...personOf(new Headers(req.headers as Record<string, string>)),
-        ...(viaOf(req.headers["x-erga-via"]) ? { via: viaOf(req.headers["x-erga-via"])! } : {}),
-        ...(req.headers["x-erga-turn"] ? { turn: req.headers["x-erga-turn"] } : {}),
+        ...(viaOf(req.headers[DOC_HEADERS.via]) ? { via: viaOf(req.headers[DOC_HEADERS.via])! } : {}),
+        ...(req.headers[DOC_HEADERS.turn] ? { turn: req.headers[DOC_HEADERS.turn] } : {}),
       }),
-      mayPut: (req) => req.headers["x-erga-access"] == "edit",
+      mayPut: (req) => req.headers[DOC_HEADERS.access] == "edit",
       avatarOf: deps.avatarOf,
       // Its title and address (the app decided who may rename it: rename_document).
       naming: () => naming,

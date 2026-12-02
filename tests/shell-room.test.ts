@@ -1,7 +1,7 @@
 // Unit tests for ShellRoom (client/shell/shell-room.ts): lightweight JSON-only room socket for the editor shell.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import type { Hello } from "../document/api/api";
+import type { Hello } from "../contracts/http/document";
 import { PING, PONG } from "../contracts/room/socket";
 import { ShellRoom, type EarlySocket, type RoomStatus, type ShellPresence, type SocketEvent } from "../client/shell/shell-room";
 import { until } from "./helpers/until";

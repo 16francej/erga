@@ -7,10 +7,10 @@
 //                     by non-browser code).
 //                     gate/ too (the auth gate: its core and its mounts): it imports nothing of ours, and runs apart
 //                     from Erga where the deploy puts it in front. gate/build.ts is a tool.
-//   1.5 contracts/    cross-runtime boundaries (page/, room/, bridge/). Imports only shared/ (non-browser), contracts/
-//                     and packages. contracts/page/ and contracts/room/ are plain TS (never value-import Effect) so
-//                     browsers can use them. Browser code may import Effect-using contracts (e.g. contracts/bridge/)
-//                     with `import type` only.
+//   1.5 contracts/    cross-runtime boundaries (page/, room/, tools/, http/, bridge/). Imports only shared/
+//                     (non-browser), contracts/ and packages. contracts/page/, contracts/room/, and
+//                     contracts/http/agent-log.ts are plain TS (never value-import Effect) so browsers can use them.
+//                     Browser code may import Effect-using contracts (tools/, http/, bridge/) with `import type` only.
 //   2. document/      shared/ and contracts/. It gets the directory and the sandbox through DocumentDeps. It knows no
 //                     agent. One documented exception: document/api/operations.ts imports libs/text/api/edits.ts
 //                     directly (benchmarking Worker Loader sandboxing showed a 129 KB duplicated bundle, a Change[] vs
@@ -36,8 +36,9 @@
 //        libs/          in-document libraries (text editor and steps: libs/<name>/api/ needs no browser and never
 //                       imports libs/*/ui/ or shared/browser/; libs/<name>/ui/ never imports page-runtime/ or client/).
 //                     All three may import shared/ (including shared/browser/ for browser UI), browser contracts
-//                     (contracts/page/, contracts/room/), and of document/ only model/ (content.ts, pages.ts, merge.ts;
-//                     names.ts's types) and api/api.ts's types (client/ only).
+//                     (contracts/page/, contracts/room/, contracts/http/agent-log.ts), Effect contracts with `import type`
+//                     only (client/ and page-runtime/), and of document/ only model/ (content.ts, pages.ts, merge.ts;
+//                     names.ts's types).
 //                     (tests/browser-imports.test.ts follows what the bundles reach)
 //   8. deploy/, dev/, tests/, e2e/, client/build.ts (with build-shared.ts) and the scripts at the top: anything. Nothing imports them.
 //      But deploy/deployer/ (the code that deploys with a credential in someone's cloud account) imports only its own
@@ -95,7 +96,8 @@ function imports(file: string): { spec: string; type: boolean; dynamic: boolean 
   return out;
 }
 
-const BROWSER_CONTRACTS = ["contracts/page/", "contracts/room/"];
+const BROWSER_CONTRACTS = ["contracts/page/", "contracts/room/", "contracts/http/agent-log"];
+const isBrowserContract = (path: string) => BROWSER_CONTRACTS.some((p) => (p.endsWith("/") ? path.startsWith(p) : path == p));
 const isEffect = (spec: string) => spec == "effect" || spec.startsWith("effect/") || spec.startsWith("@effect/");
 const isBrowserShared = (path: string) => path.startsWith("shared/browser/");
 const isLibApi = (path: string) => path.startsWith("libs/") && path.split("/")[2] == "api";
@@ -126,7 +128,7 @@ function wrong(from: string, to: string, type: boolean, dynamic = false): string
   if (to.startsWith("cloudflare:")) return from.startsWith("cloudflare/") ? null : "only cloudflare/ imports cloudflare:workers";
   const mine = layer(from);
   // Effect stays on the server: browser code and browser-imported contracts may use `import type` only.
-  if (!type && isEffect(to) && (mine == 7 || BROWSER_CONTRACTS.some((p) => from.startsWith(p))))
+  if (!type && isEffect(to) && (mine == 7 || isBrowserContract(from)))
     return "browser code and browser contracts may import Effect with `import type` only";
   if (!REPO.includes(to.split("/")[0])) return null;
   const theirs = layer(to);
@@ -140,30 +142,19 @@ function wrong(from: string, to: string, type: boolean, dynamic = false): string
   if (mine == 7) {
     // Browser-shared helpers: shared/, browser contracts, and browser document/model/ only.
     if (isBrowserShared(from)) {
-      if (to.startsWith("shared/") || BROWSER_CONTRACTS.some((p) => to.startsWith(p)) || BROWSER_DOCUMENT.includes(to)) return null;
+      if (to.startsWith("shared/") || isBrowserContract(to) || BROWSER_DOCUMENT.includes(to)) return null;
       return "shared/browser/ imports only shared/, browser contracts, and browser document/model/";
     }
     // Library pure APIs (libs/<name>/api/): no DOM, no UI, no shared/browser/, no page-runtime/, no client/.
     if (isLibApi(from)) {
       const lib = from.split("/")[1];
-      if (
-        (to.startsWith("shared/") && !isBrowserShared(to)) ||
-        BROWSER_CONTRACTS.some((p) => to.startsWith(p)) ||
-        to.startsWith(`libs/${lib}/api/`)
-      )
-        return null;
+      if ((to.startsWith("shared/") && !isBrowserShared(to)) || isBrowserContract(to) || to.startsWith(`libs/${lib}/api/`)) return null;
       return "libs/<name>/api/ imports only non-browser shared/, browser contracts, and its own api/";
     }
     // Library UIs (libs/<name>/ui/): never import page-runtime/ or client/.
     if (isLibUi(from)) {
       const lib = from.split("/")[1];
-      if (
-        to.startsWith(`libs/${lib}/`) ||
-        to.startsWith("shared/") ||
-        BROWSER_CONTRACTS.some((p) => to.startsWith(p)) ||
-        BROWSER_DOCUMENT.includes(to)
-      )
-        return null;
+      if (to.startsWith(`libs/${lib}/`) || to.startsWith("shared/") || isBrowserContract(to) || BROWSER_DOCUMENT.includes(to)) return null;
       return "libs/<name>/ui/ imports only its own library, shared/, browser contracts, and browser document/model/ (never page-runtime/ or client/)";
     }
     // page-runtime/: disjoint from client/ and from libs/ (only frame.ts lazily dynamic-imports libs/text/ui/text).
@@ -172,21 +163,21 @@ function wrong(from: string, to: string, type: boolean, dynamic = false): string
       if (
         to.startsWith("page-runtime/") ||
         to.startsWith("shared/") ||
-        BROWSER_CONTRACTS.some((p) => to.startsWith(p)) ||
-        BROWSER_DOCUMENT.includes(to) ||
-        (type && to == "document/api/api")
+        isBrowserContract(to) ||
+        (type && to.startsWith("contracts/")) ||
+        BROWSER_DOCUMENT.includes(to)
       )
         return null;
-      return "page-runtime/ imports only page-runtime/, shared/, browser contracts, and browser document/model/ (never client/ or static libs/)";
+      return "page-runtime/ imports only page-runtime/, shared/, browser contracts (or `import type` from Effect contracts), and browser document/model/ (never client/ or static libs/)";
     }
     // client/ (shell): disjoint from page-runtime/ and libs/.
     if (
       to.startsWith("client/") ||
       to.startsWith("shared/") ||
-      BROWSER_CONTRACTS.some((p) => to.startsWith(p)) ||
+      isBrowserContract(to) ||
       (type && to.startsWith("contracts/")) ||
       BROWSER_DOCUMENT.includes(to) ||
-      (type && (to == "document/api/api" || to.startsWith("document/model/")))
+      (type && to.startsWith("document/model/"))
     )
       return null;
     return "client/ imports only client/, shared/, browser contracts (or `import type` from Effect contracts), and browser document/ files (never page-runtime/ or libs/)";
@@ -309,21 +300,32 @@ test("the rules catch what they are for", () => {
     ["contracts/page/ops", "document/model/pages"],
     ["contracts/page/ops", "client/shell/main"],
     ["contracts/page/ops", "shared/browser/look"],
+    ["contracts/tools/documents", "server/directory/index"],
+    ["contracts/http/agent", "agents/person/routes"],
+    ["contracts/http/document", "document/api/http"],
   ];
   for (const [from, to] of no) expect([from, to, wrong(from, to, true, false)]).not.toEqual([from, to, null]);
   // Value imports that must be `import type` (or forbidden) for browser code and browser contracts:
   const noValue = [
     ["contracts/page/messages", "effect/Schema"],
     ["contracts/room/socket", "effect/Effect"],
+    ["contracts/http/agent-log", "effect/Schema"],
     ["client/shell/main", "effect/Schema"],
     ["client/shell/main", "contracts/bridge/protocol"],
+    ["client/common/tools", "contracts/tools/index"],
+    ["client/agent/person-agent", "contracts/http/agent"],
+    ["client/shell/main", "contracts/http/document"],
     ["page-runtime/room/frame", "contracts/bridge/protocol"],
+    ["page-runtime/room/frame", "contracts/http/document"],
     ["page-runtime/room/frame", "effect/Schema"],
     ["shared/browser/look", "effect/Schema"],
   ];
   for (const [from, to] of noValue) expect([from, to, wrong(from, to, false, false)]).not.toEqual([from, to, null]);
   const yes: readonly [string, string, boolean, boolean?][] = [
-    ["client/shell/main", "document/api/api", true],
+    ["client/shell/main", "contracts/http/document", true],
+    ["client/common/tools", "contracts/tools/index", true],
+    ["client/agent/person-agent", "contracts/http/agent", true],
+    ["client/agent/person-agent", "contracts/http/agent-log", false],
     ["client/shell/main", "document/model/names", true],
     ["client/shell/main", "document/model/pages", false],
     ["client/shell/main", "shared/browser/alerts", false],
@@ -332,6 +334,7 @@ test("the rules catch what they are for", () => {
     ["client/shell/main", "contracts/bridge/protocol", true],
     ["client/shell/main", "effect/Schema", true],
     ["page-runtime/room/frame", "libs/text/ui/text", false, true],
+    ["page-runtime/room/collab", "contracts/http/document", true],
     ["page-runtime/room/core", "contracts/page/editor", true],
     ["page-runtime/room/core", "shared/browser/look", false],
     ["libs/text/ui/edit", "libs/text/api/rules", false],
@@ -341,7 +344,9 @@ test("the rules catch what they are for", () => {
     ["shared/browser/link-target", "document/model/pages", false],
     ["document/api/operations", "libs/text/api/edits", false],
     ["contracts/bridge/protocol", "effect/Schema", false],
-    ["contracts/bridge/protocol", "shared/agent-log", true],
+    ["contracts/bridge/protocol", "contracts/http/agent-log", true],
+    ["contracts/tools/documents", "effect/Schema", false],
+    ["contracts/http/agent", "contracts/http/routes", false],
     ["document/api/host", "document/life/document", false],
     ["document/room/open", "document/history/history", true],
     ["cloudflare/platform", "server/health", true],
@@ -354,7 +359,7 @@ test("the rules catch what they are for", () => {
 });
 
 test("the document's own routes name no agent: a caller is a user, in person or via something", () => {
-  const routes = ["document/api/api.ts", "document/api/http.ts"].flatMap((f) =>
+  const routes = ["contracts/http/document.ts", "document/api/http.ts"].flatMap((f) =>
     [...readFileSync(join(ROOT, f), "utf8").matchAll(/"\/api\/[^"]*"/g)].map((m) => m[0])
   );
   expect(routes.length).toBeGreaterThan(5);

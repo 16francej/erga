@@ -1,4 +1,4 @@
-// Why an agent's turn ended with no reply (shared/agent-log.ts, turnEnded): a comment's thread says it. What the panel
+// Why an agent's turn ended with no reply (contracts/http/agent-log.ts, turnEnded): a comment's thread says it. What the panel
 // shows of the agent's work: which items are steps (role), the stretches of steps and each one's line (stretches,
 // stretchLine), the days a thread names (dayStarts, dayName), and the times the server puts on the events (stamp).
 // What the card of a call that waits for Approve shows (asked).
@@ -18,7 +18,7 @@ import {
   turnEnded,
   type Log,
   type LogEvent,
-} from "../shared/agent-log.ts";
+} from "../contracts/http/agent-log.ts";
 
 const log = (...items: Log["items"]): Log => ({ items, busy: false, undoable: 0 });
 

@@ -52,7 +52,7 @@
 //                              and every page of the site's own gets live.js
 //
 // This is the order of the parts, by the start of the address. Each part's routes are a list in its own file
-// (shared/routes.ts); this file's own are ROUTES, below.
+// (contracts/http/routes.ts); this file's own are ROUTES, below.
 //
 // The routes that run only on Cloudflare (the server's health report, the
 // dev server's) are `outside`'s: cloudflare/index.ts answers them, at their place
@@ -114,7 +114,7 @@ import { whoOf } from "./platform.ts";
 import { withSecurity } from "./security.ts";
 import { HttpServerResponse } from "effect/http";
 import { call, fromWeb, html, platform, redirect, text, toWeb, webRequest, type Needs, type Route } from "./http.ts";
-import { AGENT_SIGN_IN, DEV, routeAt, routeFor, SECRET, SIGN_IN, type RouteRow } from "../shared/routes.ts";
+import { AGENT_SIGN_IN, DEV, routeAt, routeFor, SECRET, SIGN_IN, type RouteRow } from "../contracts/http/index.ts";
 
 /** The routes that live outside the app (on Cloudflare, or in the dev server): the answer, or null for a path that isn't theirs. */
 export type Outside = (url: URL) => Effect.Effect<HttpServerResponse.HttpServerResponse | null, never, Needs>;
@@ -298,15 +298,6 @@ export const ROUTES: readonly RouteRow<Route>[] = [
     domain: "none",
     exempt: `${SECRET} (it hands a new token to an outside agent)`,
   },
-  // The build of each of the editor's files, for open pages to see a redeploy by: anyone may ask.
-  {
-    method: "GET",
-    path: "/api/release",
-    run: releaseApi,
-    action: "An open page asks whether its code is still the server's (after a redeploy)",
-    domain: "none",
-    exempt: "the page's own check, not a person's action",
-  },
   {
     method: "GET",
     path: "/bridge/latest.json",
@@ -365,6 +356,8 @@ const route = (url: URL, outside: Outside): Route =>
       if (tab) return redirect(tab, 302, { "Cache-Control": "no-store" });
       return yield* documentRoutes;
     }
+    // The build of each of the editor's files, for open pages to see a redeploy by: anyone may ask (ReleaseApi).
+    if (path == "/api/release" && (request.method == "GET" || request.method == "HEAD")) return yield* releaseApi;
     // This file's own routes. Signing in: each function answers its path's methods itself.
     const own = path.startsWith("/auth/")
       ? routeAt(ROUTES, path)

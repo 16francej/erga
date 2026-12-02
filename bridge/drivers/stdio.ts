@@ -3,7 +3,7 @@
 // stdin/stdout; stderr is forwarded to the bridge log without touching stdout.
 
 import type { Subprocess } from "bun";
-import type { LogEvent } from "../../shared/agent-log.ts";
+import type { LogEvent } from "../../contracts/http/agent-log.ts";
 
 export type AgentProcess = Subprocess<"pipe", "pipe", "pipe">;
 

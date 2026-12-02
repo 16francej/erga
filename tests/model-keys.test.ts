@@ -14,7 +14,7 @@ import { Directory } from "../server/directory/index.ts";
 import { memory } from "./helpers/memory-sql";
 import { keyFor, pageModel, type AgentConfig } from "../agents/models";
 import { startLoop, type AgentTool } from "../agents/run";
-import type { LogEvent } from "../shared/agent-log";
+import type { LogEvent } from "../contracts/http/agent-log";
 import { until } from "./helpers/until";
 
 const setup = (k: Partial<KeySetup>): KeySetup => ({ own: [], server: [], mode: "server", off: [], ...k });

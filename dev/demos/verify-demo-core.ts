@@ -7,12 +7,10 @@
 import { createHash, createHmac } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import * as Context from "effect/Context";
-import { HttpApi } from "effect/http-api";
 import { bridgeStep, EMPTY_BRIDGES, type BridgeEvent, type BridgeState } from "../../agents/person/bridge.ts";
 import { updateStep, type UpdateEvent, type UpdateState } from "../../bridge/core/updater.ts";
 import { blockedStep, threadEventStep, type BlockedEvent, type BlockedState } from "../../client/common/agent-panel.ts";
-import { ACTIONS as DOCUMENT_ACTIONS, Api, Audited } from "../../document/api/api.ts";
+import { auditOf, DOCUMENT_ACTIONS, HTTP_APIS, pathPattern, type Action } from "../../contracts/http/index.ts";
 import {
   ACCESS_OPEN,
   CALLBACK,
@@ -52,7 +50,6 @@ import {
   type VerificationIssue,
   type VerificationLedger,
 } from "./demo-spec.ts";
-import { pathPattern, type Action } from "../../shared/routes.ts";
 import { checkTraceConformance } from "./trace.ts";
 import { captureErgaTrace } from "./trace-scenarios.ts";
 
@@ -66,8 +63,6 @@ const ROUTE_FILES = [
   "server/identity/tokens-page.ts",
   "server/news/routes.ts",
   "agents/person/routes.ts",
-  "agents/page-llm.ts",
-  "cloudflare/deploy-routes.ts",
 ];
 
 /** Exact open paths handled or forwarded without proof by gate/core.ts when OAuth is enabled. */
@@ -137,16 +132,12 @@ export async function loadCodebaseIndex(): Promise<CodebaseIndex> {
       }
     }
 
-    HttpApi.reflect(Api, {
-      onGroup: () => {},
-      onEndpoint: ({ endpoint }) => {
-        const audit = Context.getOption(endpoint.annotations, Audited);
-        if (audit._tag == "Some" || endpoint.path) {
-          routes.push({ method: endpoint.method, path: `/d/<id>${endpoint.path}` });
-          routes.push({ method: endpoint.method, path: endpoint.path });
-        }
-      },
-    });
+    for (const { api, prefix } of HTTP_APIS) {
+      for (const ep of auditOf(api, prefix)) {
+        routes.push({ method: ep.method, path: ep.path });
+        if (prefix) routes.push({ method: ep.method, path: ep.path.slice(prefix.length) });
+      }
+    }
 
     for (const a of DOCUMENT_ACTIONS) {
       routes.push({ method: a.method, path: a.path });

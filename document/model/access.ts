@@ -4,6 +4,7 @@
 
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { DOC_HEADERS } from "../../contracts/http/document.ts";
 
 /** A person's role in a document: whoever made it owns it; others are given editor, commenter or viewer. */
 export type Role = "owner" | "editor" | "commenter" | "viewer";
@@ -21,7 +22,8 @@ const AskerHeader = Schema.fromJsonString(
 const askerOf = Schema.decodeUnknownOption(AskerHeader);
 
 /** Who a request is from, as the app said (x-erga-who); null if it said no one. */
-export const askerFrom = (headers: Headers): Asker | null => Option.getOrNull(askerOf(headers.get("x-erga-who") ?? "null")) as Asker | null;
+export const askerFrom = (headers: Headers): Asker | null =>
+  Option.getOrNull(askerOf(headers.get(DOC_HEADERS.who) ?? "null")) as Asker | null;
 
 export interface Person {
   id: string;
@@ -32,7 +34,7 @@ export interface Person {
 /** Who a request is from, as the app said (x-erga-person: JSON {id, name, avatar?}). */
 export function personOf(headers: Headers): Person {
   try {
-    const p = JSON.parse(headers.get("x-erga-person") ?? "") as Person;
+    const p = JSON.parse(headers.get(DOC_HEADERS.person) ?? "") as Person;
     if (typeof p.id == "string" && typeof p.name == "string")
       return { id: p.id, name: p.name, ...(typeof p.avatar == "string" ? { avatar: p.avatar } : {}) };
   } catch {

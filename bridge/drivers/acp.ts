@@ -5,7 +5,7 @@
 // Translates streaming chunks, thinking deltas, tool calls, and interactive
 // `session/request_permission` prompts into Erga's native LogEvents.
 
-import type { AskChoice } from "../../shared/agent-log.ts";
+import type { AskChoice } from "../../contracts/http/agent-log.ts";
 import { BRIDGE_VERSION } from "../core/updater.ts";
 import {
   attachmentNote,

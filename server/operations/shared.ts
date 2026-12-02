@@ -13,7 +13,7 @@
 
 import * as Effect from "effect/Effect";
 import type { FileData } from "../../document/life/document.ts";
-import type { ToolContent } from "../../document/api/operations.ts";
+import type { ToolContent } from "../../contracts/tools/index.ts";
 import { storeBlob } from "../../document/store/blobs.ts";
 import { readableSize } from "../../shared/bytes.ts";
 import { globToRegExp } from "../../shared/glob.ts";

@@ -3,7 +3,8 @@
 // bun:sqlite (the Durable Object's SQLite in the Worker). Who may: an owner or editor any thread, a viewer nothing.
 
 import { expect, test } from "bun:test";
-import { agentTools, toolOf, toolsFor } from "../agents/tools";
+import { agentTools, toolsFor } from "../agents/tools";
+import { toolOf } from "../contracts/tools/index";
 import { asksAgent } from "../server/operations/comments";
 import * as Y from "yjs";
 import { CommentTables, placeQuote } from "../document/api/comments";

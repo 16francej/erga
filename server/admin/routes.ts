@@ -28,16 +28,19 @@
 // An agent token (Session.agent) never gets in, even an admin's. A setting the deploy locks is shown, read-only,
 // and so is the dev server's DEV_LOGIN (a bootstrap admin), who can't be demoted or removed here,
 // and the last admin, who can't be demoted or removed at all.
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import type { HttpServerResponse } from "effect/http";
-import { routeFor, SECRET, type RouteRow } from "../../shared/routes.ts";
+import { HttpApiBuilder } from "effect/http-api";
+import { DeployViewApi, routeFor, SECRET, type RouteRow } from "../../contracts/http/index.ts";
 import { ConfigError, CredentialError, NotAllowed } from "../directory/index.ts";
 import { notFound } from "../pages/index.ts";
 import { type Platform, type Session, whoOf } from "../platform.ts";
 import { authOps, AuthError, providerOf, ScopeError } from "../identity/index.ts";
 import type { Who } from "../directory/index.ts";
-import { call, ctx, Field, form, json, plainJson, redirect } from "../http.ts";
+import { apiHandler, call, ctx, Field, form, plainJson, redirect } from "../http.ts";
 import { documentsPage } from "./documents.ts";
 import { analyticsPage, isSpan } from "./analytics.ts";
 import { agentsPage } from "./agents.ts";
@@ -131,19 +134,6 @@ export const ROUTES: readonly RouteRow<Run>[] = [
   },
   {
     method: "GET",
-    path: "/admin/deploy/view",
-    // {html, status, token}: the page's live part, the deployer's status and the token section's words, as they are
-    // now. The page's script draws them again.
-    run: async (a) => {
-      const { html, status, token } = await deployLive(a.platform, a.session, a.url);
-      return json({ html, status, token });
-    },
-    action: "Read the same again, for the open page (Deploy)",
-    domain: "admin",
-    tool: "deploys",
-  },
-  {
-    method: "GET",
     path: "/admin/about",
     run: (a) => aboutPage(a.platform, a.session),
     action: "Read the version this server runs: its repository, branch, commit and release (About)",
@@ -199,6 +189,21 @@ export const ROUTES: readonly RouteRow<Run>[] = [
   },
 ];
 
+class AdminCall extends Context.Service<AdminCall, Asked>()("erga/AdminCall") {}
+
+const deployViewGroup = HttpApiBuilder.group(DeployViewApi, "admin", (h) =>
+  h.handle("view", () =>
+    AdminCall.use((a) =>
+      call(async () => {
+        const { html, status, token } = await deployLive(a.platform, a.session, a.url);
+        return { html, status, token };
+      })
+    )
+  )
+);
+
+const serveDeployView = apiHandler<AdminCall>(HttpApiBuilder.layer(DeployViewApi).pipe(Layer.provide(deployViewGroup)));
+
 const elsewhere = () => plainJson({ error: "Not here: every other change is an operation, POST /api/tools/<name>." }, 404);
 
 /** /admin and its POSTs. */
@@ -211,12 +216,19 @@ export const adminRoutes = Effect.gen(function* () {
   // Only the person themselves, in a browser (which comes with admin power): an agent with their token isn't an admin here.
   const admin = !!who && !session?.agent && (yield* call(() => platform.directory.users.actsAsAdmin(who)));
   if (read) {
-    const found = admin ? routeFor(ROUTES, "GET", url.pathname) : null;
-    if (!found) return notFound();
+    if (!admin) return notFound();
+    const deployView = url.pathname == "/admin/deploy/view";
+    const found = deployView ? null : routeFor(ROUTES, "GET", url.pathname);
+    if (!deployView && !found) return notFound();
     // The settings as the database has them now: a page loaded again right after a change shows the change, also
     // from an isolate that did not make it.
     platform.directory.config.forget();
-    return yield* call(async () => found.route.run({ platform, session: session!, who: who!, url }, NO_FIELDS));
+    const asked: Asked = { platform, session: session!, who: who!, url };
+    if (deployView) {
+      const req = request.method == "HEAD" ? new Request(request.url, { method: "GET", headers: request.headers }) : request;
+      return yield* serveDeployView(req, Context.make(AdminCall, asked));
+    }
+    return yield* call(async () => found!.route.run(asked, NO_FIELDS));
   }
   if (request.method != "POST") return notFound();
   if (!admin) return plainJson({ error: "Only an admin can do that." }, session ? 403 : 401);

@@ -24,7 +24,7 @@
 //                              editor uses this address, which never changes. Under any of the
 //                              addresses above it works too (older tabs and share links use them).
 //
-// The routes with a function here are ROUTES, below; the rest of a document's address is its host's (document/api/api.ts).
+// The routes with a function here are ROUTES, below; the rest of a document's address is its host's (contracts/http/document.ts).
 //
 // Who may open, edit, rename, delete or share a document is the directory's
 // rule (`Directory.decide`, from the document's permissions). For a request to
@@ -55,7 +55,7 @@ import { editKey, type KeyPerson, keyWho, readEditKey } from "./edit-key.ts";
 import { locating, viewAddress, viewPublic } from "./view.ts";
 import { documentsPage, notFound, OWN_ACCOUNT, page, signInFirst } from "../pages/index.ts";
 import { call, ctx, fromWeb, html, plainJson, text, type Route as HttpRoute } from "../http.ts";
-import { routeAt, routeFor, SECRET, type RouteRow } from "../../shared/routes.ts";
+import { DOC_HEADERS, routeAt, routeFor, SECRET, type RouteRow } from "../../contracts/http/index.ts";
 
 /** The app's answer to a request, for any path (a page saying so when there's nothing there). */
 export const documentRoutes: HttpRoute = Effect.gen(function* () {
@@ -406,28 +406,17 @@ export function forwardedAs(
 ): Request {
   const inner = new URL(rest + url.search, url.origin);
   const headers = new Headers(request.headers);
-  for (const h of [
-    "x-erga-person",
-    "x-erga-access",
-    "x-erga-who",
-    "x-erga-checked",
-    "x-erga-shares",
-    "x-erga-view",
-    "x-erga-via",
-    "x-erga-turn",
-    "authorization",
-  ])
-    headers.delete(h);
+  for (const h of [...Object.values(DOC_HEADERS), "authorization"]) headers.delete(h);
   if (person)
     headers.set(
-      "x-erga-person",
+      DOC_HEADERS.person,
       ascii(JSON.stringify({ id: person.login.toLowerCase(), name: person.name, ...(person.avatar ? { avatar: person.avatar } : {}) }))
     );
-  if (who) headers.set("x-erga-who", ascii(JSON.stringify(who)));
-  if (checked) headers.set("x-erga-checked", checked);
+  if (who) headers.set(DOC_HEADERS.who, ascii(JSON.stringify(who)));
+  if (checked) headers.set(DOC_HEADERS.checked, checked);
   // An agent's request says so, with how the person acts through it (JSON: a header is ASCII).
   if (who?.via) {
-    headers.set("x-erga-via", ascii(JSON.stringify(who.via)));
+    headers.set(DOC_HEADERS.via, ascii(JSON.stringify(who.via)));
   }
   return new Request(inner, { method: request.method, headers, body: request.body, redirect: "manual" });
 }
