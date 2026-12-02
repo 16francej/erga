@@ -9,10 +9,16 @@
 // that differs from it changed while the document was not mounted: it is merged as the live sync merges, and what can't
 // be merged stays beside its file (`keepAside`, <name>.offline-<date>-<time>), which never syncs. A mount deletes
 // nothing in the document. Each change of `diskBase` and `assetHashes` goes to the record too (`setBase`, `saveAssets`).
+//
+// Trap: a file that is missing in the folder is a delete in the document only while the folder is the one that was
+// mounted (`rooted`). A folder that is gone, replaced or unreadable (the home or docs/ moved, a disk unmounted, a
+// second daemon's new folder) is a lost mount: the sync stops and says so (`onProblem`), sends nothing, and writes
+// nothing more, to the folder or to the record. Each pass asks `rooted` first (`enqueue`), and `deleteRemote` asks
+// again after the pass read the disk. It also refuses a pass that deletes more than half of the document's files.
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, watch, type FSWatcher } from "node:fs";
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { constants, existsSync, mkdirSync, statSync, watch, type FSWatcher } from "node:fs";
+import { access, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import * as Y from "yjs";
 import { applyChanges, assets, files, folders, isTextPath, roomInfo } from "../../document/model/content.ts";
@@ -60,6 +66,12 @@ function localIgnored(rel: string): boolean {
 
 export type SyncStatus = "connecting" | "synced" | "reconnecting" | "gone" | "closed";
 
+/** What the sync did not do, in words for the person: a lost mount (the sync stopped), or a refused delete. */
+export interface SyncProblem {
+  lost: boolean;
+  text: string;
+}
+
 export interface YjsSyncOptions {
   /** Erga server origin, e.g. "https://erga.dev" or "http://localhost:4400". */
   origin: string;
@@ -73,6 +85,8 @@ export interface YjsSyncOptions {
   token: () => Promise<string>;
   /** Optional status listener. */
   onStatus?: (status: SyncStatus) => void;
+  /** Hears of a lost mount and of a refused delete. */
+  onProblem?: (problem: SyncProblem) => void;
   /** Optional log callback. */
   log?: (line: string) => void;
 }
@@ -136,6 +150,8 @@ export class YjsDiskSync {
   private stamps = new Map<string, string>();
   /** Serializes disk <-> Yjs sync passes so writes and reads never interleave. */
   private queue: Promise<void> = Promise.resolve();
+  /** The mounted folder's identity: a folder at the same path with another one is not the mount. */
+  private root = { dev: 0, ino: 0 };
   /** The record of `assetHashes` as it was last written (`saveAssets`). */
   private savedAssets: string | null = null;
   /** What this mount took from the folder: the files that changed while the document was not mounted. */
@@ -160,6 +176,8 @@ export class YjsDiskSync {
   /** Connects to Erga, writes initial files to `opts.dir`, and starts live bidirectional sync. */
   async start(): Promise<void> {
     mkdirSync(this.opts.dir, { recursive: true });
+    const { dev, ino } = statSync(this.opts.dir);
+    this.root = { dev, ino };
     try {
       await this.fetchStart();
       await this.adoptDisk();
@@ -208,6 +226,28 @@ export class YjsDiskSync {
     }
     this.ws = null;
     this.doc.destroy();
+  }
+
+  /** True while the mount's folder is the one that was mounted. Else the mount is lost: the sync stops here. */
+  private async rooted(): Promise<boolean> {
+    if (this.closed) return false;
+    const s = await stat(this.opts.dir).catch(() => null);
+    const why = !s?.isDirectory()
+      ? "is gone"
+      : s.dev != this.root.dev || s.ino != this.root.ino
+        ? "was replaced"
+        : await access(this.opts.dir, constants.R_OK | constants.X_OK).then(
+            () => null,
+            () => "cannot be read"
+          );
+    if (!why || this.closed) return !why;
+    this.log(`mount lost: ${this.opts.dir} ${why}. Sync stopped; nothing deleted in the document.`);
+    await this.stop();
+    this.opts.onProblem?.({
+      lost: true,
+      text: `Erga stopped the sync of this document: its folder on this computer ${why}. No file was deleted. Connect the agent again.`,
+    });
+    return false;
   }
 
   // ---------------------------------------------------------------- doc bindings
@@ -556,7 +596,7 @@ export class YjsDiskSync {
   }
 
   private async pollDisk(): Promise<void> {
-    if (this.closed) return;
+    if (!(await this.rooted())) return;
     const seen = new Set<string>();
     let changed = false;
     for (const rel of await this.walkDisk()) {
@@ -590,20 +630,15 @@ export class YjsDiskSync {
       for (const rel of this.diskBase.keys()) targets.add(rel);
       for (const rel of this.assetHashes.keys()) targets.add(rel);
     }
+    const gone: string[] = [];
     for (const rel of targets) {
       if (localIgnored(rel)) continue;
       const abs = join(this.opts.dir, rel);
-      const s = await stat(abs).catch(() => null);
+      // (Only "no such file" is a removed file. A file that cannot be read stays as it is.)
+      const s = await stat(abs).catch((e: NodeJS.ErrnoException) => (e.code == "ENOENT" || e.code == "ENOTDIR" ? null : e));
+      if (s instanceof Error) continue;
       if (!s || !s.isFile()) {
-        // File removed from disk: delete from Yjs if we were tracking it.
-        if (this.diskBase.has(rel)) {
-          await this.dropBase(rel);
-          this.doc.transact(() => files(this.doc).delete(rel), this.LOCAL);
-        } else if (this.assetHashes.has(rel)) {
-          this.assetHashes.delete(rel);
-          this.remoteAssetHashes.delete(rel);
-          this.doc.transact(() => assets(this.doc).delete(rel), this.LOCAL);
-        }
+        if (this.diskBase.has(rel) || this.assetHashes.has(rel)) gone.push(rel);
         continue;
       }
       this.stamps.set(rel, `${s.mtimeMs}:${s.size}`);
@@ -637,7 +672,34 @@ export class YjsDiskSync {
         if (this.assetHashes.get(rel) != hash) await this.upload(rel, bytes, hash);
       }
     }
-    await this.saveAssets();
+    if (await this.deleteRemote(gone)) await this.saveAssets();
+  }
+
+  /**
+   * Deletes in the document the files that a person removed from the folder: never for a lost mount (false), and
+   * never more than half of the document's files in one pass. A refused file stays in the document, and is tracked no
+   * more: the next pass does not ask again, and the next mount brings it back to the folder.
+   */
+  private async deleteRemote(gone: string[]): Promise<boolean> {
+    if (!(await this.rooted())) return false;
+    const all = new Set(this.paths());
+    const sent = gone.filter((rel) => all.has(rel));
+    const refused = sent.length * 2 > all.size;
+    if (refused) {
+      const what = `${sent.length} of this document's ${all.size} files`;
+      this.log(`refused to delete ${what} in one pass: ${sent.slice(0, 5).join(", ")}${sent.length > 5 ? ", …" : ""}`);
+      this.opts.onProblem?.({ lost: false, text: `Erga did not delete ${what}: that is more than half of them. Delete them on the page.` });
+    }
+    for (const rel of gone) {
+      if (this.diskBase.has(rel)) {
+        await this.dropBase(rel);
+        if (!refused) this.doc.transact(() => files(this.doc).delete(rel), this.LOCAL);
+      } else if (this.assetHashes.delete(rel)) {
+        this.remoteAssetHashes.delete(rel);
+        if (!refused) this.doc.transact(() => assets(this.doc).delete(rel), this.LOCAL);
+      }
+    }
+    return true;
   }
 
   /** A file that isn't text (an image, a PDF, a font) goes to Erga whole: PUT /d/<id>/api/files/<path>. */
@@ -787,7 +849,11 @@ export class YjsDiskSync {
   }
 
   private enqueue(work: () => Promise<void>): Promise<void> {
-    this.queue = this.queue.then(work).catch((e) => this.log(`sync error: ${e instanceof Error ? e.message : e}`));
+    this.queue = this.queue
+      .then(async () => {
+        if (await this.rooted()) await work();
+      })
+      .catch((e) => this.log(`sync error: ${e instanceof Error ? e.message : e}`));
     return this.queue;
   }
 }

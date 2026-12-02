@@ -5,6 +5,8 @@
 // Responsibilities:
 // 1. Mount Erga documents locally via YjsDiskSync (shared across all agents). Only `unmount` removes a mount's
 //    folder, after a last sync, to ~/.erga/trash/ (`unmountDocument`); a stop, a crash or a lost connection leaves it.
+//    A mount whose folder is gone, replaced or unreadable is lost (`syncProblem`; yjs-sync.ts, `rooted`): its sync
+//    stops and says so, and nothing is removed: no file in the document, no folder, no record of the last sync.
 // 2. Spawn and bridge any standalone ACP agent (Antigravity, Claude Code, Codex,
 //    Pi, Gemini CLI, OpenCode, or custom `--acp "<cmd>"`) over /api/agent/bridge.
 // 3. Inject `erga-bridge mcp` into every ACP session via standard `mcpServers`.
@@ -58,7 +60,7 @@ import {
   type UpdateManifest,
   type UpdateState,
 } from "./updater.ts";
-import { managedBaseDir, managedDocDir, stamp, YjsDiskSync } from "./yjs-sync.ts";
+import { managedBaseDir, managedDocDir, stamp, YjsDiskSync, type SyncProblem } from "./yjs-sync.ts";
 
 const CLIENT_NAME = "Erga Bridge";
 
@@ -319,7 +321,16 @@ export class ErgaDaemon {
     conn?: Pick<AgentConnection, "id" | "agent" | "docId">,
     facts: Record<string, string | number | boolean> = {}
   ): void {
+    if (!this.ownsHome()) return;
     appendEvent(this.home, { ev, ...(conn ? { conn: conn.id, agent: conn.agent, doc: conn.docId } : {}), ...facts });
+  }
+
+  /**
+   * True while the home is this daemon's: it holds the lock there. A daemon whose home moved away, or went to another
+   * daemon, writes no state there (the log, bindings.json): a new daemon at that place keeps its own.
+   */
+  private ownsHome(): boolean {
+    return this.lock?.isOwned() ?? false;
   }
 
   /** Acquires the exclusive single-instance daemon lock for `ERGA_HOME` (idempotent per instance). */
@@ -469,6 +480,7 @@ export class ErgaDaemon {
             return t;
           },
           log: this.log,
+          onProblem: (problem) => void this.syncProblem(origin, meta.id, problem),
         });
         await sync.start();
         if (sync.merged.length || sync.kept.length) {
@@ -481,6 +493,20 @@ export class ErgaDaemon {
       this.openingMounts.set(key, pending);
     }
     return pending;
+  }
+
+  /**
+   * What a mount's sync did not do (yjs-sync.ts): the log and the panel say so. A lost mount is no unmount: it leaves
+   * the list and its agents end (they work in the folder), and nothing is removed.
+   */
+  private async syncProblem(origin: string, docId: string, problem: SyncProblem): Promise<void> {
+    this.event(problem.lost ? "mount_lost" : "delete_refused", undefined, { doc: docId });
+    const agents = [...this.connections.values()].filter((c) => c.origin == origin && c.docId == docId);
+    for (const c of agents) c.client.sendEvent(docId, { t: "error", text: problem.text });
+    if (!problem.lost) return;
+    this.mounts.delete(mountKey(origin, docId));
+    for (const c of agents) await this.disconnectAgent(c.id);
+    this.persistBindings();
   }
 
   /** Opens/creates an Erga document and mounts its local Yjs room clone (optionally binding a standalone agent). */
@@ -851,7 +877,7 @@ export class ErgaDaemon {
     if (this.stopPromise) return this.stopPromise;
     this.stopPromise = (async () => {
       this.stopped = true;
-      if (this.lock) this.event("stop");
+      this.event("stop");
       if (this.healthyTimer) {
         clearTimeout(this.healthyTimer);
         this.healthyTimer = null;
@@ -879,6 +905,7 @@ export class ErgaDaemon {
   // ---------------------------------------------------------------- persistence & turn-safe auto-update
 
   private persistBindings(): void {
+    if (!this.ownsHome()) return;
     const p = this.bindingsPath();
     try {
       mkdirSync(dirname(p), { recursive: true, mode: 0o700 });

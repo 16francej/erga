@@ -567,6 +567,8 @@ async function runUpdateScenario(): Promise<TraceEvent[]> {
       },
       log: () => {},
     });
+    // (Started, as the CLI starts it: only a daemon that holds its home's lock writes bindings.json, which the restart reads.)
+    await daemon.start();
     await daemon.connectAgent({ origin, document: "/ada/launch-notes" });
     await waitBridgeReady(person, origin);
 
