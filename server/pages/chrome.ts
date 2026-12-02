@@ -2,7 +2,7 @@
 // shell and style, the breadcrumbs, the icons, and the small helpers around redirects.
 
 import { inlineCall, inlineStyle } from "./inline.ts";
-import { FAVICON_LINK } from "../../assets/logo/logo.ts";
+import { FAVICON_LINK } from "../../shared/logo/logo.ts";
 import type { Session } from "../platform.ts";
 import { fontTags, styleTag } from "./assets.ts";
 import { esc } from "../../shared/html.ts";
@@ -15,12 +15,14 @@ export const link = (path: string, session: Session | null) =>
 /** An address with ?edit (its query kept): the editor on it. */
 export const withEdit = (href: string) => href + (href.includes("?") ? "&" : "?") + "edit";
 
-
 /** The footer at the foot of Erga's own pages (not the editor's, nor a document's): the copyright, this year. */
 export const siteFooter = () => `<footer class="site-foot">© ${new Date().getUTCFullYear()} Erga</footer>`;
 
 /** One step of the breadcrumbs: a page above this one (with its address), or this page (without). */
-export interface Crumb { label: string; href?: string }
+export interface Crumb {
+  label: string;
+  href?: string;
+}
 
 /** The breadcrumbs' type (Inter, as the editor's), for a page that shows them (viewCrumbs) but has none of the app's style: its rules only, which wait for nothing. Signed out, only where they show (`signedOut`). */
 export const crumbsFont = (session: Session | null, signedOut = false) => ((session ? !session.agent : signedOut) ? fontTags() : "");
@@ -58,7 +60,8 @@ ${footer ? siteFooter() : ""}
  * No backslashes or control characters either: browsers read "/\elsewhere"
  * as "//elsewhere", and drop tabs and newlines ("/\t/elsewhere").
  */
-export const safeNext = (next: string | null) => (next && next.startsWith("/") && !/[\\\x00-\x1f\x7f]/.test(next) && !next.startsWith("//") ? next : "/");
+export const safeNext = (next: string | null) =>
+  next && next.startsWith("/") && !/[\\\x00-\x1f\x7f]/.test(next) && !next.startsWith("//") ? next : "/";
 
 /**
  * Whether a request comes from this site, not from another site's link, form or image: the check before an action
@@ -78,8 +81,6 @@ export const fromThisSite = (request: Request, url: URL) => {
  */
 export const homeGoesToDocuments = (session: Session | null) => !!session && !session.agent;
 
-
 /** Off to sign in, and back to `next`. `open`: what `next` is, which the sign-in page then says ("document": a document's address). */
 export const signInFirst = (next: string, open?: "document") =>
   redirect(`/auth/sign-in?next=${encodeURIComponent(safeNext(next))}${open ? `&open=${open}` : ""}`);
-

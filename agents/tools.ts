@@ -326,13 +326,13 @@ export function agentTools(tools: Tool[], caller: Caller | (() => Caller) | null
       await guard?.();
       const out = await runTool(t, params as Record<string, unknown>, typeof caller == "function" ? caller() : caller).catch(
         (e: unknown) => {
-        throw new Error(e instanceof Error ? e.message : String(e));
-      });
+          throw new Error(e instanceof Error ? e.message : String(e));
+        }
+      );
       return toolResult(out);
     },
   }));
 }
-
 
 /** A tool's answer as the agent loop takes it: the text for the model; content items as they are. */
 export function toolResult(out: unknown): ToolOutput {

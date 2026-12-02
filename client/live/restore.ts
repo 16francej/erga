@@ -50,9 +50,14 @@ export function restored(): Saved | null {
     if (s.used != null && s.used != me) return memo;
     if (s.url != here() || s.at > me + 1000 || me - s.at > FRESH_MS) return memo;
     if (s.hand && (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type != "reload") return memo;
-    if (s.used == null) { s.used = me; sessionStorage.setItem(RESTORE_KEY, JSON.stringify(s)); }
+    if (s.used == null) {
+      s.used = me;
+      sessionStorage.setItem(RESTORE_KEY, JSON.stringify(s));
+    }
     memo = s;
-  } catch { /* storage off (a private window), or a broken entry */ }
+  } catch {
+    /* storage off (a private window), or a broken entry */
+  }
   return memo;
 }
 

@@ -5,7 +5,7 @@
 // setup page (server/identity/setup.ts). Single sign-on alone is the deploy's (--sign-in sso): the gate (gate/).
 
 import { type CloudflareEntry, DEFAULT_BRANCH, DEFAULT_REPO, repoName } from "../cli/config";
-import { type Target, targetFacts } from "../pipeline/pipeline";
+import { type Target, targetFacts } from "../hosts/cloudflare/pipeline";
 import { CALLBACK, SIGN_IN_DAYS_MAX } from "../../gate/core.ts";
 
 export type Where = "cloudflare" | "aws";
@@ -239,7 +239,7 @@ export const defaultsOf = (a: Pick<Answers, "signIn">) => ({
   delete_docs_after_hours: null,
 });
 
-/** The endpoints of an OIDC issuer, as it publishes them (deploy/aws/setup.ts, discoverOidc). */
+/** The endpoints of an OIDC issuer, as it publishes them (deploy/hosts/aws/setup.ts, discoverOidc). */
 export interface Endpoints {
   authorize: string;
   token: string;
@@ -247,7 +247,7 @@ export interface Endpoints {
 
 /**
  * Single sign-on on Cloudflare: the server's setting for the gate inside its Worker (SSO: gate/sso.ts); null without
- * it, and on AWS (there the gate is in front, and its values are in its own code: deploy/aws/gate.ts). `oidc`: the
+ * it, and on AWS (there the gate is in front, and its values are in its own code: deploy/hosts/aws/gate.ts). `oidc`: the
  * issuer's endpoints; an issuer whose endpoints aren't known yet gives none, and that server does not come up.
  */
 export function ssoSetting(a: Answers, oidc?: Endpoints | null): string | null {
@@ -315,7 +315,7 @@ export interface FirstRow {
 
 /**
  * The rows a new server's database gets with its first deploy, only while it has no admin (each host writes them in its
- * own way: first.ts, deploy/aws/setup.ts). With single sign-on, anyone who passes the gate may sign in and write:
+ * own way: first.ts, deploy/hosts/aws/setup.ts). With single sign-on, anyone who passes the gate may sign in and write:
  * Anyone's level (the setting anyone_access, server/directory/access.ts). Else none: only users that the admin invites
  * sign in. No admin: the user who finishes the server's setup page becomes it (server/identity/setup.ts).
  */
@@ -335,7 +335,7 @@ export function firstRows(a: Answers, now = Date.now()): FirstRow[] {
 /**
  * An instance's names. With an entry (.erga/config.json), the entry's. Without one, a new instance's, from its
  * address: erga.example.com gives the Worker and the database erga-example-com (on AWS, the stack). The bucket and the
- * shared pages Worker have the Worker's name (deploy/deployer/cloudflare.ts, bucketName).
+ * shared pages Worker have the Worker's name (deploy/hosts/cloudflare/deployer/cloudflare.ts, bucketName).
  */
 export function namesOf(
   host: string,

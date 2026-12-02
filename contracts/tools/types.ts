@@ -33,7 +33,7 @@ export interface ToolSpec<Name extends string = string, Params extends Schema.To
   readonly wide?: boolean;
   /** Checks its own arguments (files take more than their schema says): only the required ones are checked first. */
   readonly loose?: boolean;
-  /** Where a person does it in the UI ("Users: Add user"): the audit lists it (tests/agent-actions.test.ts). */
+  /** Where a person does it in the UI ("Users: Add user"): the audit lists it (tests/rules/agent-actions.test.ts). */
   readonly ui: string;
 }
 

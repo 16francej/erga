@@ -1,6 +1,6 @@
 // The link that opens a new server's setup page (server/identity/setup.ts), which `bun erga setup` seals
 // (deploy/own/cli.ts). Apart from the route, which makes pages, because `bun erga setup` must run in a new clone,
-// before any build (Trap: a page's import reaches .build/, which git ignores; tests/imports.test.ts holds it).
+// before any build (Trap: a page's import reaches .build/, which git ignores; tests/rules/imports.test.ts holds it).
 
 import * as Schema from "effect/Schema";
 import { signed } from "../signed.ts";

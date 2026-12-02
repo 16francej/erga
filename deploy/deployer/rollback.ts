@@ -7,9 +7,10 @@
 
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type { AwsApi } from "./aws";
-import { d1Api, liveRelease, rollbackTo, settledHealth } from "./cloudflare";
-import { type Cloudflare, DeployError, tried } from "./cloudflare-api";
+import type { AwsApi } from "../hosts/aws/deployer/aws";
+import { d1Api, liveRelease, rollbackTo, settledHealth } from "../hosts/cloudflare/deployer/cloudflare";
+import { type Cloudflare } from "../hosts/cloudflare/deployer/cloudflare-api";
+import { DeployError, tried } from "./http";
 import type { Ports } from "./deploy";
 import type { CloudflareTarget, Spec } from "./spec";
 

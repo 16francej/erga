@@ -4,7 +4,7 @@
 // which answers operations on the page's elements (contracts/page/ops.ts), or { refused: why }.
 //
 // On the server the module runs only in a sandbox: a Worker of its own, which the document's object loads for that code
-// alone, with no access to the network (cloudflare/sandbox.ts). It gets the page's HTML and the call's input, and
+// alone, with no access to the network (worker/sandbox.ts). It gets the page's HTML and the call's input, and
 // answers operations, which become one change to the source (changesOf). This serves an agent's call_edit
 // (document/api/operations.ts). The page's own controls (ergaEditor.call) run
 // the same module in the page instead, where its code runs anyway, so their change shows at once

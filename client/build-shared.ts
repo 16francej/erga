@@ -72,6 +72,8 @@ export function sharedParts(dir: string): {
   const text = new Map<string, Uint8Array>(),
     builds = new Map<string, Uint8Array>();
   for (const path of filesUnder(dir)) {
+    // TypeScript library sources (templates/shared/text/, templates/shared/steps/) are bundled into /erga/text.js and /erga/steps.js, not served raw.
+    if (path.endsWith(".ts")) continue;
     if (path == "index.json" || path in LIBRARIES) throw new Error(`templates/shared/${path}: the build makes that address itself`);
     if (!/^[\w.-]+(?:\/[\w.-]+)*$/.test(path))
       throw new Error(`templates/shared/${path}: a shared part's path has only letters, digits, ., - and _`);

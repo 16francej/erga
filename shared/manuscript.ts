@@ -78,29 +78,193 @@ export type EntityDecoder = (ref: string) => string;
 
 // ------------------------------------------------------------------ element sets
 
-const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr", "keygen"]);
+const VOID = new Set([
+  "area",
+  "base",
+  "br",
+  "col",
+  "embed",
+  "hr",
+  "img",
+  "input",
+  "link",
+  "meta",
+  "param",
+  "source",
+  "track",
+  "wbr",
+  "keygen",
+]);
 /** Content is text until the matching end tag. */
 const RAW_TEXT = new Set(["script", "style", "xmp", "iframe", "noembed", "noframes", "noscript"]);
 /** Like raw text, but character references are decoded. */
 const RCDATA = new Set(["textarea", "title"]);
 /** Opening one of these closes an open <p>. */
-const CLOSES_P = new Set(["address", "article", "aside", "blockquote", "details", "dialog", "div", "dl", "fieldset", "figcaption", "figure",
-  "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "main", "menu", "nav", "ol", "p", "pre", "section", "table", "ul"]);
+const CLOSES_P = new Set([
+  "address",
+  "article",
+  "aside",
+  "blockquote",
+  "details",
+  "dialog",
+  "div",
+  "dl",
+  "fieldset",
+  "figcaption",
+  "figure",
+  "footer",
+  "form",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "header",
+  "hgroup",
+  "hr",
+  "main",
+  "menu",
+  "nav",
+  "ol",
+  "p",
+  "pre",
+  "section",
+  "table",
+  "ul",
+]);
 const HEADINGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
 /** Phrasing content: lives inside a unit rather than splitting it. */
-export const INLINE = new Set(["a", "abbr", "b", "bdi", "bdo", "br", "cite", "code", "data", "del", "dfn", "em", "i", "ins", "kbd", "mark", "q",
-  "rp", "rt", "ruby", "s", "samp", "small", "span", "strong", "sub", "sup", "time", "u", "var", "wbr", "img", "input", "button", "select",
-  "textarea", "label", "svg", "math", "picture", "video", "audio", "canvas", "iframe", "object", "embed", "output", "progress", "meter"]);
+export const INLINE = new Set([
+  "a",
+  "abbr",
+  "b",
+  "bdi",
+  "bdo",
+  "br",
+  "cite",
+  "code",
+  "data",
+  "del",
+  "dfn",
+  "em",
+  "i",
+  "ins",
+  "kbd",
+  "mark",
+  "q",
+  "rp",
+  "rt",
+  "ruby",
+  "s",
+  "samp",
+  "small",
+  "span",
+  "strong",
+  "sub",
+  "sup",
+  "time",
+  "u",
+  "var",
+  "wbr",
+  "img",
+  "input",
+  "button",
+  "select",
+  "textarea",
+  "label",
+  "svg",
+  "math",
+  "picture",
+  "video",
+  "audio",
+  "canvas",
+  "iframe",
+  "object",
+  "embed",
+  "output",
+  "progress",
+  "meter",
+]);
 /** App logic: never a unit, and its text is never editable. Rendered non-editable inside units. */
-export const ATOMIC = new Set(["script", "style", "template", "svg", "math", "textarea", "select", "option", "optgroup", "button", "input",
-  "iframe", "canvas", "video", "audio", "object", "noscript", "embed", "img", "picture", "progress", "meter", "xmp", "noembed", "noframes"]);
+export const ATOMIC = new Set([
+  "script",
+  "style",
+  "template",
+  "svg",
+  "math",
+  "textarea",
+  "select",
+  "option",
+  "optgroup",
+  "button",
+  "input",
+  "iframe",
+  "canvas",
+  "video",
+  "audio",
+  "object",
+  "noscript",
+  "embed",
+  "img",
+  "picture",
+  "progress",
+  "meter",
+  "xmp",
+  "noembed",
+  "noframes",
+]);
 /** Ignored when deciding whether an element is a leaf block. */
 export const TRANSPARENT = new Set(["script", "style", "template", "noscript"]);
 /** Never units, whatever their content. */
-const NEVER_UNIT = new Set(["html", "head", "body", "title", "meta", "link", "base", "table", "thead", "tbody", "tfoot", "tr", "colgroup", "col",
-  "ul", "ol", "dl", "menu", "source", "track", "area", "map", "datalist", "hr", "br", ...ATOMIC]);
+const NEVER_UNIT = new Set([
+  "html",
+  "head",
+  "body",
+  "title",
+  "meta",
+  "link",
+  "base",
+  "table",
+  "thead",
+  "tbody",
+  "tfoot",
+  "tr",
+  "colgroup",
+  "col",
+  "ul",
+  "ol",
+  "dl",
+  "menu",
+  "source",
+  "track",
+  "area",
+  "map",
+  "datalist",
+  "hr",
+  "br",
+  ...ATOMIC,
+]);
 /** Text holders: a unit even while empty, so a paragraph you just created can take the caret. */
-const TEXT_TAGS = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "dt", "dd", "td", "th", "figcaption", "caption", "summary", "pre", "legend"]);
+const TEXT_TAGS = new Set([
+  "p",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "li",
+  "dt",
+  "dd",
+  "td",
+  "th",
+  "figcaption",
+  "caption",
+  "summary",
+  "pre",
+  "legend",
+]);
 /** Marks an element, and everything in it, as not editable by hand. */
 export const NO_EDIT_ATTR = "data-erga-noedit";
 const NO_EDIT = new RegExp(`\\s${NO_EDIT_ATTR}(?=[\\s=/>])`, "i");
@@ -115,7 +279,17 @@ const NO_DOM_CONTENT = new Set(["template"]);
 
 /** Parses HTML source into a tree of elements and text nodes with source ranges. Tolerant, like a browser. */
 export function parseHtml(src: string): ElementNode {
-  const root: ElementNode = { kind: "element", tag: "#root", from: 0, openTo: 0, closeFrom: src.length, to: src.length, selfClosing: false, children: [], parent: null };
+  const root: ElementNode = {
+    kind: "element",
+    tag: "#root",
+    from: 0,
+    openTo: 0,
+    closeFrom: src.length,
+    to: src.length,
+    selfClosing: false,
+    children: [],
+    parent: null,
+  };
   const stack: ElementNode[] = [root];
   const top = () => stack[stack.length - 1];
   const n = src.length;
@@ -164,7 +338,11 @@ export function parseHtml(src: string): ElementNode {
       const k = Math.max(findOpen("td", new Set(["tr", "table"])), findOpen("th", new Set(["tr", "table"])));
       if (k > 0) closeThrough(k, at, at);
     } else if (tag == "thead" || tag == "tbody" || tag == "tfoot") {
-      const k = Math.max(findOpen("thead", new Set(["table"])), findOpen("tbody", new Set(["table"])), findOpen("tfoot", new Set(["table"])));
+      const k = Math.max(
+        findOpen("thead", new Set(["table"])),
+        findOpen("tbody", new Set(["table"])),
+        findOpen("tfoot", new Set(["table"]))
+      );
       if (k > 0) closeThrough(k, at, at);
     } else if (tag == "option") {
       if (top().tag == "option") closeThrough(stack.length - 1, at, at);
@@ -194,7 +372,11 @@ export function parseHtml(src: string): ElementNode {
     }
     if (src.startsWith("</", i)) {
       const m = /^<\/([a-zA-Z][^\s/>]*)/.exec(src.slice(i, i + 64));
-      if (!m) { if (textStart < 0) textStart = i; i++; continue; }
+      if (!m) {
+        if (textStart < 0) textStart = i;
+        i++;
+        continue;
+      }
       flushText(i);
       const j = src.indexOf(">", i + 2);
       const closeTo = j < 0 ? n : j + 1;
@@ -207,7 +389,11 @@ export function parseHtml(src: string): ElementNode {
       continue;
     }
     const m = /^<([a-zA-Z][^\s/>]*)/.exec(src.slice(i, i + 64));
-    if (!m) { if (textStart < 0) textStart = i; i++; continue; }
+    if (!m) {
+      if (textStart < 0) textStart = i;
+      i++;
+      continue;
+    }
     flushText(i);
     const tag = m[1].toLowerCase();
     // Attributes: names, optional =value with quotes that may contain ">".
@@ -217,9 +403,16 @@ export function parseHtml(src: string): ElementNode {
       while (j < n && /\s/.test(src[j])) j++;
       if (j >= n) break;
       const ch = src[j];
-      if (ch == ">") { j++; break; }
+      if (ch == ">") {
+        j++;
+        break;
+      }
       if (ch == "/") {
-        if (src[j + 1] == ">") { selfClosing = true; j += 2; break; }
+        if (src[j + 1] == ">") {
+          selfClosing = true;
+          j += 2;
+          break;
+        }
         j++;
         continue;
       }
@@ -239,7 +432,17 @@ export function parseHtml(src: string): ElementNode {
     }
     const openTo = j;
     impliedClose(tag, i);
-    const el: ElementNode = { kind: "element", tag, from: i, openTo, closeFrom: openTo, to: openTo, selfClosing: false, children: [], parent: top() };
+    const el: ElementNode = {
+      kind: "element",
+      tag,
+      from: i,
+      openTo,
+      closeFrom: openTo,
+      to: openTo,
+      selfClosing: false,
+      children: [],
+      parent: top(),
+    };
     top().children.push(el);
     const isForeign = tag == "svg" || tag == "math";
     if (VOID.has(tag) || (selfClosing && (foreign > 0 || isForeign))) {
@@ -274,12 +477,73 @@ export function parseHtml(src: string): ElementNode {
 // ------------------------------------------------------------------ text decoding
 
 const NAMED: Record<string, string> = {
-  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", copy: "©", reg: "®", trade: "™", hellip: "…", mdash: "—", ndash: "–",
-  lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", laquo: "«", raquo: "»", bull: "•", middot: "·", deg: "°", times: "×", divide: "÷",
-  larr: "←", rarr: "→", uarr: "↑", darr: "↓", harr: "↔", euro: "€", pound: "£", yen: "¥", cent: "¢", sect: "§", para: "¶", shy: "­",
-  ensp: " ", emsp: " ", thinsp: " ", zwj: "‍", zwnj: "‌", minus: "−", plusmn: "±", frac12: "½", frac14: "¼", frac34: "¾",
-  iexcl: "¡", iquest: "¿", micro: "µ", ouml: "ö", auml: "ä", uuml: "ü", Ouml: "Ö", Auml: "Ä", Uuml: "Ü", szlig: "ß", eacute: "é", egrave: "è",
-  agrave: "à", aacute: "á", ccedil: "ç", ntilde: "ñ", oacute: "ó", iacute: "í", uacute: "ú", check: "✓", hearts: "♥", star: "☆",
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  copy: "©",
+  reg: "®",
+  trade: "™",
+  hellip: "…",
+  mdash: "—",
+  ndash: "–",
+  lsquo: "‘",
+  rsquo: "’",
+  ldquo: "“",
+  rdquo: "”",
+  laquo: "«",
+  raquo: "»",
+  bull: "•",
+  middot: "·",
+  deg: "°",
+  times: "×",
+  divide: "÷",
+  larr: "←",
+  rarr: "→",
+  uarr: "↑",
+  darr: "↓",
+  harr: "↔",
+  euro: "€",
+  pound: "£",
+  yen: "¥",
+  cent: "¢",
+  sect: "§",
+  para: "¶",
+  shy: "­",
+  ensp: " ",
+  emsp: " ",
+  thinsp: " ",
+  zwj: "‍",
+  zwnj: "‌",
+  minus: "−",
+  plusmn: "±",
+  frac12: "½",
+  frac14: "¼",
+  frac34: "¾",
+  iexcl: "¡",
+  iquest: "¿",
+  micro: "µ",
+  ouml: "ö",
+  auml: "ä",
+  uuml: "ü",
+  Ouml: "Ö",
+  Auml: "Ä",
+  Uuml: "Ü",
+  szlig: "ß",
+  eacute: "é",
+  egrave: "è",
+  agrave: "à",
+  aacute: "á",
+  ccedil: "ç",
+  ntilde: "ñ",
+  oacute: "ó",
+  iacute: "í",
+  uacute: "ú",
+  check: "✓",
+  hearts: "♥",
+  star: "☆",
 };
 
 /** A decoder for the common character references; the browser supplies an exact one. */
@@ -299,7 +563,14 @@ const ENTITY_RE = /&(?:#x[0-9a-f]+|#[0-9]+|[a-z][a-z0-9]*);?/gi;
  * raw), CR LF normalised to LF, and the newline right after <pre> dropped, as
  * the HTML parser does. Returns the text and its offset map (null if identity).
  */
-export function decodeText(src: string, from: number, to: number, raw: boolean, decode: EntityDecoder, dropLeadingNewline = false): { text: string; map: number[] | null } {
+export function decodeText(
+  src: string,
+  from: number,
+  to: number,
+  raw: boolean,
+  decode: EntityDecoder,
+  dropLeadingNewline = false
+): { text: string; map: number[] | null } {
   const s = src.slice(from, to);
   let text = "";
   const map: number[] = [];
@@ -313,8 +584,13 @@ export function decodeText(src: string, from: number, to: number, raw: boolean, 
   };
   let i = 0;
   if (dropLeadingNewline) {
-    if (s.startsWith("\r\n")) { i = 2; identity = false; }
-    else if (s[0] == "\n" || s[0] == "\r") { i = 1; identity = false; }
+    if (s.startsWith("\r\n")) {
+      i = 2;
+      identity = false;
+    } else if (s[0] == "\n" || s[0] == "\r") {
+      i = 1;
+      identity = false;
+    }
   }
   while (i < s.length) {
     const ch = s.charCodeAt(i);
@@ -422,7 +698,9 @@ type Kind = "unit" | "container" | "none";
  * is a unit too: it is an empty line (Enter in a <div> makes `<div><br></div>`), and the caret must go in it.
  */
 function classify(src: string, el: ElementNode): Kind {
-  let hasText = false, hasBlock = false, hasBr = false;
+  let hasText = false,
+    hasBlock = false,
+    hasBr = false;
   const scan = (node: ElementNode) => {
     for (const child of node.children) {
       if (child.kind == "text") {
@@ -488,12 +766,22 @@ export function duplicateIds(src: string, added: [number, number][]): { from: nu
   const isAdded = (pos: number) => added.some(([from, to]) => pos >= from && pos < to);
   const all: ElementNode[] = [];
   const walk = (e: ElementNode) => {
-    for (const c of e.children) if (c.kind == "element") { all.push(c); if (c.tag != "template") walk(c); }
+    for (const c of e.children)
+      if (c.kind == "element") {
+        all.push(c);
+        if (c.tag != "template") walk(c);
+      }
   };
   walk(parseHtml(src));
-  const unique = (e: ElementNode) => [...src.slice(e.from, e.openTo).matchAll(/\s([^\s"'=<>/]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'=<>`]+))?/g)]
-    .map((m) => ({ name: m[1].toLowerCase(), value: (m[2] ?? "").replace(/^["']|["']$/g, ""), from: e.from + m.index!, to: e.from + m.index! + m[0].length }))
-    .filter((a) => a.value && (a.name == "id" || (a.name == "name" && e.tag == "a")));
+  const unique = (e: ElementNode) =>
+    [...src.slice(e.from, e.openTo).matchAll(/\s([^\s"'=<>/]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'=<>`]+))?/g)]
+      .map((m) => ({
+        name: m[1].toLowerCase(),
+        value: (m[2] ?? "").replace(/^["']|["']$/g, ""),
+        from: e.from + m.index!,
+        to: e.from + m.index! + m[0].length,
+      }))
+      .filter((a) => a.value && (a.name == "id" || (a.name == "name" && e.tag == "a")));
   const seen = new Set<string>();
   for (const e of all) if (!isAdded(e.from)) for (const a of unique(e)) seen.add(a.name + " " + a.value);
   const drops: { from: number; to: number }[] = [];
@@ -511,7 +799,11 @@ export function duplicateIds(src: string, added: [number, number][]): { from: nu
 // ------------------------------------------------------------------ incremental analysis
 
 /** A change to the source: [from, to) of the old text replaced by `length` characters. */
-export interface Splice { from: number; to: number; length: number }
+export interface Splice {
+  from: number;
+  to: number;
+  length: number;
+}
 
 /**
  * Brings an HTML analysis up to date, in place, with changes that edit only
@@ -529,7 +821,13 @@ export interface Splice { from: number; to: number; length: number }
  * units), or edits the start of a <pre>'s first line (whose first newline
  * the parser drops).
  */
-export function editRuns(units: Unit[], oldSrc: string, newSrc: string, splices: Splice[], decode: EntityDecoder = basicDecoder): Set<number> | null {
+export function editRuns(
+  units: Unit[],
+  oldSrc: string,
+  newSrc: string,
+  splices: Splice[],
+  decode: EntityDecoder = basicDecoder
+): Set<number> | null {
   if (!splices.length || newSrc.length - oldSrc.length != splices.reduce((n, s) => n + s.length - (s.to - s.from), 0)) return null;
   type Hit = { unit: Unit; run: TextRun; dropNl: boolean };
   const hits: Hit[] = [];
@@ -549,17 +847,21 @@ export function editRuns(units: Unit[], oldSrc: string, newSrc: string, splices:
   }
   const minTo = splices[0].to;
   /** Where a position of the old text is in the new one. */
-  const one = splices.length == 1 ? splices[0] : null, oneD = one ? one.length - (one.to - one.from) : 0, oneRun = runFrom[0];
-  const map = one ? (x: number) => x < minTo || (x == minTo && one.from == minTo && x == oneRun) ? x : x + oneD : (x: number) => {
-    if (x < minTo) return x;
-    let d = 0;
-    for (let i = 0; i < splices.length; i++) {
-      const s = splices[i];
-      if (x > s.to || (x == s.to && (s.to > s.from || x > runFrom[i]))) d += s.length - (s.to - s.from);
-      else break;
-    }
-    return x + d;
-  };
+  const one = splices.length == 1 ? splices[0] : null,
+    oneD = one ? one.length - (one.to - one.from) : 0,
+    oneRun = runFrom[0];
+  const map = one
+    ? (x: number) => (x < minTo || (x == minTo && one.from == minTo && x == oneRun) ? x : x + oneD)
+    : (x: number) => {
+        if (x < minTo) return x;
+        let d = 0;
+        for (let i = 0; i < splices.length; i++) {
+          const s = splices[i];
+          if (x > s.to || (x == s.to && (s.to > s.from || x > runFrom[i]))) d += s.length - (s.to - s.from);
+          else break;
+        }
+        return x + d;
+      };
   for (const { run } of hits) {
     const raw = newSrc.slice(map(run.from), map(run.to));
     if (!raw || raw.includes("<") || /\S/.test(raw) != /\S/.test(oldSrc.slice(run.from, run.to))) return null;
@@ -569,21 +871,39 @@ export function editRuns(units: Unit[], oldSrc: string, newSrc: string, splices:
   let root = hits[0].unit.node!;
   while (root.parent) root = root.parent;
   const shift = (el: ElementNode) => {
-    el.from = map(el.from); el.openTo = map(el.openTo); el.closeFrom = map(el.closeFrom); el.to = map(el.to);
+    el.from = map(el.from);
+    el.openTo = map(el.openTo);
+    el.closeFrom = map(el.closeFrom);
+    el.to = map(el.to);
     for (const c of el.children) {
       if (c.to < minTo) continue;
-      if (c.kind == "text") { c.from = map(c.from); c.to = map(c.to); }
-      else shift(c);
+      if (c.kind == "text") {
+        c.from = map(c.from);
+        c.to = map(c.to);
+      } else shift(c);
     }
   };
   shift(root);
-  let lo = 0, hi = units.length;
-  while (lo < hi) { const mid = (lo + hi) >> 1; if (units[mid].to < minTo) lo = mid + 1; else hi = mid; }
+  let lo = 0,
+    hi = units.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (units[mid].to < minTo) lo = mid + 1;
+    else hi = mid;
+  }
   for (let i = lo; i < units.length; i++) {
     const u = units[i];
-    u.from = map(u.from); u.to = map(u.to); u.openFrom = map(u.openFrom); u.openTo = map(u.openTo);
-    u.contentFrom = map(u.contentFrom); u.contentTo = map(u.contentTo);
-    for (const r of u.runs) if (r.to >= minTo) { r.from = map(r.from); r.to = map(r.to); }
+    u.from = map(u.from);
+    u.to = map(u.to);
+    u.openFrom = map(u.openFrom);
+    u.openTo = map(u.openTo);
+    u.contentFrom = map(u.contentFrom);
+    u.contentTo = map(u.contentTo);
+    for (const r of u.runs)
+      if (r.to >= minTo) {
+        r.from = map(r.from);
+        r.to = map(r.to);
+      }
   }
   const changed = new Set<number>();
   for (const { unit, run, dropNl } of hits) {
@@ -598,7 +918,10 @@ export function editRuns(units: Unit[], oldSrc: string, newSrc: string, splices:
 /** The element whose text node starts at `pos`, inside `el`. */
 function textParent(el: ElementNode, pos: number): ElementNode | null {
   for (const c of el.children) {
-    if (c.kind == "text") { if (c.from == pos) return el; continue; }
+    if (c.kind == "text") {
+      if (c.from == pos) return el;
+      continue;
+    }
     if (c.openTo <= pos && pos < c.closeFrom) return textParent(c, pos);
   }
   return null;
@@ -615,7 +938,8 @@ export function runPos(run: TextRun, k: number): number {
 export function runOffset(run: TextRun, pos: number): number {
   const rel = Math.max(0, Math.min(run.to - run.from, pos - run.from));
   if (!run.map) return rel;
-  let lo = 0, hi = run.text.length;
+  let lo = 0,
+    hi = run.text.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
     if (run.map[mid] < rel) lo = mid + 1;
@@ -626,9 +950,11 @@ export function runOffset(run: TextRun, pos: number): number {
 
 /** The unit whose content contains `pos` (inclusive of both ends), if any. */
 export function unitAt(units: Unit[], pos: number): Unit | null {
-  let lo = 0, hi = units.length - 1;
+  let lo = 0,
+    hi = units.length - 1;
   while (lo <= hi) {
-    const mid = (lo + hi) >> 1, u = units[mid];
+    const mid = (lo + hi) >> 1,
+      u = units[mid];
     if (pos < u.contentFrom) hi = mid - 1;
     else if (pos > u.contentTo) lo = mid + 1;
     else return u;
@@ -639,7 +965,8 @@ export function unitAt(units: Unit[], pos: number): Unit | null {
 /** The run containing `pos`; prefers the run that starts at pos, else the one ending there. */
 export function runAt(unit: Unit, pos: number, preferBefore = false): number {
   const runs = unit.runs;
-  let before = -1, after = -1;
+  let before = -1,
+    after = -1;
   for (let i = 0; i < runs.length; i++) {
     const r = runs[i];
     if (r.from < pos && pos < r.to) return i;
@@ -654,7 +981,7 @@ export function runAt(unit: Unit, pos: number, preferBefore = false): number {
  * Whitespace at the ends of a unit's text: the source's formatting when it
  * holds a line break or a tab. The page collapses it, so it holds no caret.
  * A run of spaces only is text someone typed: the editor shows it
- * (libs/text/ui/editor.ts, balanceWhitespace), and the caret stops in it.
+ * (templates/shared/text/ui/editor.ts, balanceWhitespace), and the caret stops in it.
  */
 const FORMATTING = /[\t\n\r\f]/;
 /** Characters the page can collapse; U+00A0 is not one. */
@@ -669,7 +996,10 @@ function textEdge(unit: Unit, fromEnd: boolean, fallback: number): number {
     const chars = Array.from({ length: r.text.length }, (_, i) => i);
     if (fromEnd) chars.reverse();
     const k = chars.find((i) => !COLLAPSIBLE.test(r.text[i]));
-    if (k == null) { space += r.text; continue; }
+    if (k == null) {
+      space += r.text;
+      continue;
+    }
     space += fromEnd ? r.text.slice(k + 1) : r.text.slice(0, k);
     if (space && !FORMATTING.test(space)) return fromEnd ? runPos(runs[0], runs[0].text.length) : runPos(runs[0], 0);
     return runPos(r, fromEnd ? k + 1 : k);
@@ -696,7 +1026,7 @@ const UNSEEN = new Set(["script", "style", "template", "noscript", "link", "meta
 function shows(src: string, el: ElementNode): boolean {
   if (UNSEEN.has(el.tag)) return false;
   if (ATOMIC.has(el.tag) || el.tag == "hr" || el.tag == "br" || el.tag.includes("-")) return true;
-  return el.children.some((c) => c.kind == "text" ? /\S/.test(src.slice(c.from, c.to)) : shows(src, c));
+  return el.children.some((c) => (c.kind == "text" ? /\S/.test(src.slice(c.from, c.to)) : shows(src, c)));
 }
 
 /** What lies between two units, for Backspace and Delete at their edges (see gap). */
@@ -711,13 +1041,18 @@ export function gap(src: string, a: Unit, b: Unit): Gap {
   if (a.to > b.from) return { kind: "apart" };
   let root = a.node;
   while (root.parent) root = root.parent;
-  const from = a.to, to = b.from;
-  let rule: ElementNode | null = null, apart = false;
+  const from = a.to,
+    to = b.from;
+  let rule: ElementNode | null = null,
+    apart = false;
   const walk = (el: ElementNode) => {
     for (const c of el.children) {
       if (apart) return;
       if (c.to <= from || c.from >= to) continue;
-      if (c.kind == "text") { if (/\S/.test(src.slice(Math.max(c.from, from), Math.min(c.to, to)))) apart = true; continue; }
+      if (c.kind == "text") {
+        if (/\S/.test(src.slice(Math.max(c.from, from), Math.min(c.to, to)))) apart = true;
+        continue;
+      }
       if (c.from >= from && c.to <= to) {
         // Wholly between the two.
         if (!shows(src, c)) continue;
@@ -743,7 +1078,10 @@ export function adjacent(src: string, a: Unit, b: Unit): boolean {
 
 // ------------------------------------------------------------------ inline structure (HTML)
 
-export interface OpenTag { tag: string; open: string }
+export interface OpenTag {
+  tag: string;
+  open: string;
+}
 
 /** Inline elements open at `pos` inside a unit, outermost first, with their open tags as written. */
 export function inlineStackAt(src: string, unit: Unit, pos: number): OpenTag[] {
@@ -752,7 +1090,10 @@ export function inlineStackAt(src: string, unit: Unit, pos: number): OpenTag[] {
   while (node) {
     let next: ElementNode | undefined;
     for (const child of node.children) {
-      if (child.kind == "element" && !child.selfClosing && child.openTo <= pos && pos <= child.closeFrom) { next = child; break; }
+      if (child.kind == "element" && !child.selfClosing && child.openTo <= pos && pos <= child.closeFrom) {
+        next = child;
+        break;
+      }
     }
     if (!next) break;
     out.push({ tag: next.tag, open: src.slice(next.from, next.openTo) });
@@ -761,7 +1102,11 @@ export function inlineStackAt(src: string, unit: Unit, pos: number): OpenTag[] {
   return out;
 }
 
-export const closeTags = (stack: OpenTag[]) => stack.map((t) => `</${t.tag}>`).reverse().join("");
+export const closeTags = (stack: OpenTag[]) =>
+  stack
+    .map((t) => `</${t.tag}>`)
+    .reverse()
+    .join("");
 export const openTags = (stack: OpenTag[]) => stack.map((t) => t.open).join("");
 
 /** Leading whitespace of the line `pos` is on. */

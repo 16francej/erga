@@ -114,7 +114,10 @@ function keepDecision(platform: Platform, key: string, d: Decision): void {
   if (keptAt.size > 5000) keptAt.clear();
   keptAt.set(key.slice(0, key.indexOf("?who=")), kept.at);
   const cache = platform.edge.cache;
-  if (cache) platform.edge.background(cache.put(key, Response.json(kept, { headers: { "Cache-Control": `max-age=${Math.ceil(DECISION_MS / 1000)}` } })).catch(() => {}));
+  if (cache)
+    platform.edge.background(
+      cache.put(key, Response.json(kept, { headers: { "Cache-Control": `max-age=${Math.ceil(DECISION_MS / 1000)}` } })).catch(() => {})
+    );
 }
 
 /**
@@ -134,13 +137,18 @@ export function forgetDecisions(id?: string): void {
 
 /** Whether two paths are the same address, however each is percent-encoded. */
 const samePath = (a: string, b: string) => {
-  try { return decodeURIComponent(a) == decodeURIComponent(b); } catch { return a == b; }
+  try {
+    return decodeURIComponent(a) == decodeURIComponent(b);
+  } catch {
+    return a == b;
+  }
 };
 
-const nothing = () => page("Not found", "There's no document here. <a href=\"/\">Back to the start</a>.", 404);
+const nothing = () => page("Not found", 'There\'s no document here. <a href="/">Back to the start</a>.', 404);
 
 /** A document that's there, at a page that isn't. */
-const noPage = (address: string) => page("Not found", `This document has no page here. <a href="${esc(address)}">Go to its first page</a>.`, 404);
+const noPage = (address: string) =>
+  page("Not found", `This document has no page here. <a href="${esc(address)}">Go to its first page</a>.`, 404);
 
 /**
  * A document that isn't shared with the person signed in: who owns it, and three ways out. "Ask <owner> for access"
@@ -357,7 +365,7 @@ async function render(
     (llmToken ? `<meta name="erga-llm-token" content="${esc(llmToken)}">` : "") +
     (canEdit && session
       ? `<meta name="erga-base" content="/d/${d.id}">${canShare ? `<meta name="erga-share" content="owner">` : ""}${accountMeta(session, admin && !session.agent, feedback, feedbackContext)}`
-    : "");
+      : "");
   const shell = viewerPage({
     title: d.title,
     head: d.head ?? {},

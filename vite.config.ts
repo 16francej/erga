@@ -43,6 +43,13 @@ export default defineConfig({
       reload: process.env.ERGA_RELOAD == "1",
     }),
     // The Worker's debugger: off for tests (ERGA_INSPECTOR=0), else on the port dev/start.ts picked beside the server's.
-    cloudflare({ persistState: { path: stateDir }, ...(process.env.ERGA_INSPECTOR == "0" ? { inspectorPort: false } : process.env.ERGA_INSPECTOR_PORT ? { inspectorPort: Number(process.env.ERGA_INSPECTOR_PORT) } : {}) }),
+    cloudflare({
+      persistState: { path: stateDir },
+      ...(process.env.ERGA_INSPECTOR == "0"
+        ? { inspectorPort: false }
+        : process.env.ERGA_INSPECTOR_PORT
+          ? { inspectorPort: Number(process.env.ERGA_INSPECTOR_PORT) }
+          : {}),
+    }),
   ],
 });

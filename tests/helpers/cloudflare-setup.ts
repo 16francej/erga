@@ -1,4 +1,4 @@
-// `bun erga setup` on Cloudflare for a test (tests/erga-setup.test.ts), against the mock Cloudflare
+// `bun erga setup` on Cloudflare for a test (tests/unit/deploy/erga-setup.test.ts), against the mock Cloudflare
 // (ERGA_DEPLOY_MOCK=1: one mock for the process): one process runs the real command several times, one run after the
 // other, on one account.
 //
@@ -13,14 +13,14 @@
 import * as Effect from "effect/Effect";
 import { type Entry, writeConfig } from "../../deploy/cli/config";
 import { deployInstance } from "../../deploy/cli/deploy";
-import { boundDatabase, d1Sql } from "../../deploy/deployer/cloudflare";
+import { boundDatabase, d1Sql } from "../../deploy/hosts/cloudflare/deployer/cloudflare";
 import { readControl, writeAuto } from "../../deploy/deployer/control";
 import { setupMain } from "../../deploy/own/cli";
 import { cloudflare } from "../../deploy/own/facts";
 import { DIR } from "../../deploy/own/store";
-import { deployerName } from "../../deploy/pipeline/deployer";
-import { targetFacts } from "../../deploy/pipeline/pipeline";
-import { FLEET_ACCOUNT, type mockCloudflare } from "../../dev/mock-cloudflare";
+import { deployerName } from "../../deploy/hosts/cloudflare/deployer";
+import { targetFacts } from "../../deploy/hosts/cloudflare/pipeline";
+import { FLEET_ACCOUNT, type mockCloudflare } from "../mocks/mock-cloudflare";
 import { bootstrap, next, prepareRelease, ROOT } from "./deploys.ts";
 import { writePass } from "./pass.ts";
 

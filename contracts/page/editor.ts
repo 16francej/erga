@@ -1,4 +1,4 @@
-// The contract between Erga's in-page room sync (page-runtime/room/) and the text editor (libs/text/ui/):
+// The contract between Erga's in-page room sync (page-runtime/room/) and the text editor (templates/shared/text/ui/):
 // editor configuration, updates, peers, links, controls, slash menu, and the single EditorHost interface that
 // replaces direct side-door imports into room sync's internals. Plain TypeScript (zero Effect).
 
@@ -118,11 +118,11 @@ export interface ImageSpot {
   side: "before" | "after";
 }
 
-/** A block kind offered by the "/" menu (libs/text/ui/slash.ts). */
+/** A block kind offered by the "/" menu (templates/shared/text/ui/slash.ts). */
 export type SlashKind = "heading" | "list" | "todo" | "quote" | "code" | "table" | "image" | "divider";
 
 /**
- * The single host seam room sync (page-runtime/room/) gives to the text editor (libs/text/ui/):
+ * The single host seam room sync (page-runtime/room/) gives to the text editor (templates/shared/text/ui/):
  * DOM/source mapping, transactions, undo/redo, verification, and guarded listeners.
  */
 export interface EditorHost {
@@ -194,7 +194,7 @@ export interface TextHalf {
   dropAt(e: DragEvent, images: boolean): { pos: number; sign: { spot: ImageSpot } | { range: Range } } | null;
 }
 
-/** What the style bar and link bar controls (libs/text/ui/controls.ts) ask of the text editor. */
+/** What the style bar and link bar controls (templates/shared/text/ui/controls.ts) ask of the text editor. */
 export interface ControlsPage {
   selectionRect(): { left: number; top: number; width: number; bottom: number } | null;
   linkAt(): LinkInfo | null;
@@ -225,7 +225,7 @@ export interface ControlsPage {
   leaveText(): void;
 }
 
-/** The text editor attached to a Page via EditorHost (libs/text/ui/editor.ts). */
+/** The text editor attached to a Page via EditorHost (templates/shared/text/ui/editor.ts). */
 export interface TextEditor extends TextHalf, ControlsPage {
   selectionNow(): { from: number; to: number };
   syncDOMSelection(force?: boolean): void;
@@ -240,7 +240,7 @@ export interface TextEditor extends TextHalf, ControlsPage {
   insertFiles(at: number, items: { href: string; name: string; image: boolean; width?: number; height?: number }[]): boolean;
 }
 
-/** The mounted style bar, link bar, and notice controls (libs/text/ui/controls.ts). */
+/** The mounted style bar, link bar, and notice controls (templates/shared/text/ui/controls.ts). */
 export interface Controls {
   queue(): void;
   hide(): void;
@@ -259,7 +259,7 @@ export interface Controls {
   remove(): void;
 }
 
-/** The mounted "/" block menu (libs/text/ui/slash.ts). */
+/** The mounted "/" block menu (templates/shared/text/ui/slash.ts). */
 export interface Slash {
   update(filter: string | null): void;
   key(e: KeyboardEvent): boolean;
@@ -267,13 +267,13 @@ export interface Slash {
   remove(): void;
 }
 
-/** Hooks room sync passes to drawCaret (libs/text/ui/caret.ts) so caret stays decoupled from room sync. */
+/** Hooks room sync passes to drawCaret (templates/shared/text/ui/caret.ts) so caret stays decoupled from room sync. */
 export interface CaretHooks {
   watchMoves(doc: Document, win: Window & typeof globalThis, moved: () => void): () => void;
   listenAsEditor(doc: Document, type: string, f: (e: Event) => void, opts?: AddEventListenerOptions | boolean): () => void;
 }
 
-/** The dynamically imported text editor bundle (libs/text/ui/text.ts), loaded lazily by page-runtime/room/frame.ts. */
+/** The dynamically imported text editor bundle (templates/shared/text/ui/text.ts), loaded lazily by page-runtime/room/frame.ts. */
 export interface TextRuntime {
   createTextEditor(host: EditorHost): TextEditor;
   mountControls(

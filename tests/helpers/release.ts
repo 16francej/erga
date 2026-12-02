@@ -4,7 +4,7 @@
 //
 // The unit runner calls this one time, before the files that read the release (dev/unit.ts), and sets
 // ERGA_RELEASE_READY: those files then run at once, each in its own process, and none builds. A file that runs alone
-// (bun test tests/deploy.test.ts) builds it here.
+// (bun test tests/unit/deploy/deploy.test.ts) builds it here.
 // Trap: a build removes the folder first. Two builds at once, or a build beside a file that reads, fail the reader.
 
 import { existsSync, readFileSync } from "node:fs";

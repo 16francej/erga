@@ -15,8 +15,9 @@
 // --dry-run says these, with what Cloudflare has now, and changes nothing. A run that stops goes on when it runs again:
 // the domain is in the entry until step 4.
 
-import { boundDatabase, d1 } from "../deployer/cloudflare";
-import { Cloudflare, type Fetch } from "../deployer/cloudflare-api";
+import { boundDatabase, d1 } from "../hosts/cloudflare/deployer/cloudflare";
+import { Cloudflare } from "../hosts/cloudflare/deployer/cloudflare-api";
+import type { Fetch } from "../deployer/http";
 import { type CloudflareEntry, entryOf, isAws, readConfig } from "./config";
 
 /** The entry of `host`, and the domains in lower case: an error when one of them is not a custom domain of the instance. */

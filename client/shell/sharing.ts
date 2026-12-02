@@ -6,7 +6,6 @@ import { shareList } from "../common/share-list";
 import { $, type Shell } from "./shell";
 
 export function mountSharing(shell: Shell) {
-
   const shareBtn = $("btn-share");
   // Share (#btn-share, the Share card): who may view or edit the document, and anyone with the link. Only its
   // owner may (the app says where, meta erga-share). The button stays for everyone else too, off, and its tip says why

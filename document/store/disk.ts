@@ -60,8 +60,14 @@ const readFromDisk = Schema.decodeUnknownOption(FromDiskJson);
 /** The files on disk can't be reached (the dev server isn't connected, or went away), or the dev server failed the ask. */
 export class DiskError extends Schema.TaggedError<DiskError>()("DiskError", { message: Schema.String }) {}
 
-type Ask = { t: "list" } | { t: "read"; path: string } | { t: "write"; path: string; text?: string; b64?: string }
-  | { t: "remove"; path: string } | { t: "folders" } | { t: "mkdir"; path: string } | { t: "rmdir"; path: string };
+type Ask =
+  | { t: "list" }
+  | { t: "read"; path: string }
+  | { t: "write"; path: string; text?: string; b64?: string }
+  | { t: "remove"; path: string }
+  | { t: "folders" }
+  | { t: "mkdir"; path: string }
+  | { t: "rmdir"; path: string };
 type Reply = Extract<FromDisk, { t: "reply" }>;
 
 /** The dev server's socket to a document's files, and what it says. */
@@ -71,18 +77,26 @@ export class DiskLink {
   private calls = new Map<number, Deferred.Deferred<Reply, DiskError>>();
   private ids = 0;
 
-  constructor(private on: {
-    /** A file changed on disk. */
-    changed(path: string): void;
-    /** The dev server connected (again): anything may have changed meanwhile. */
-    connected(): void;
-    /** The dev server is about to stop: write everything now. */
-    flush(): Promise<void>;
-  }) {}
+  constructor(
+    private on: {
+      /** A file changed on disk. */
+      changed(path: string): void;
+      /** The dev server connected (again): anything may have changed meanwhile. */
+      connected(): void;
+      /** The dev server is about to stop: write everything now. */
+      flush(): Promise<void>;
+    }
+  ) {}
 
   /** The dev server's socket (a new one replaces an old one). */
   accept(socket: WebSocket): void {
-    if (this.socket) { try { this.socket.close(4000, "replaced"); } catch { /* already closed */ } }
+    if (this.socket) {
+      try {
+        this.socket.close(4000, "replaced");
+      } catch {
+        /* already closed */
+      }
+    }
     this.socket = socket;
     socket.addEventListener("message", (e) => {
       const m = Option.getOrNull(readFromDisk(String(e.data))) as FromDisk | null;
@@ -148,7 +162,11 @@ export class DiskLink {
   }
 
   private send(m: ToDisk): void {
-    try { this.socket?.send(JSON.stringify(m)); } catch { /* gone */ }
+    try {
+      this.socket?.send(JSON.stringify(m));
+    } catch {
+      /* gone */
+    }
   }
 }
 
@@ -161,7 +179,11 @@ const onDisk = (key: string) => key.startsWith(FILE) || key.startsWith(DIR);
  * there: another path written beside it stays in the room, never on disk.
  */
 class DiskStorage implements Storage {
-  constructor(private inner: Storage, private link: DiskLink, private only: string | null) {}
+  constructor(
+    private inner: Storage,
+    private link: DiskLink,
+    private only: string | null
+  ) {}
 
   get<T = unknown>(key: string): Promise<T | undefined>;
   get<T = unknown>(keys: string[]): Promise<Map<string, T>>;
@@ -170,7 +192,11 @@ class DiskStorage implements Storage {
       const out = new Map<string, T>();
       const own = key.filter((k) => !onDisk(k));
       if (own.length) for (const [k, v] of await this.inner.get<T>(own)) out.set(k, v);
-      for (const k of key) if (onDisk(k)) { const v = await this.read<T>(k); if (v !== undefined) out.set(k, v); }
+      for (const k of key)
+        if (onDisk(k)) {
+          const v = await this.read<T>(k);
+          if (v !== undefined) out.set(k, v);
+        }
       return out;
     }
     return onDisk(key) ? this.read<T>(key) : this.inner.get<T>(key);
@@ -190,7 +216,7 @@ class DiskStorage implements Storage {
       let n = 0;
       const own = key.filter((k) => !onDisk(k));
       if (own.length) n += await this.inner.delete(own);
-      for (const k of key) if (onDisk(k) && await this.remove(k)) n++;
+      for (const k of key) if (onDisk(k) && (await this.remove(k))) n++;
       return n;
     }
     return onDisk(key) ? this.remove(key) : this.inner.delete(key);
@@ -201,7 +227,11 @@ class DiskStorage implements Storage {
     if (!onDisk(prefix)) entries.push(...(await this.inner.list<T>({ prefix })).entries());
     if (FILE.startsWith(prefix) || prefix.startsWith(FILE)) {
       const paths = (await this.paths()).filter((p) => (FILE + p).startsWith(prefix)).sort();
-      entries.push(...(await Promise.all(paths.map(async (p) => [FILE + p, (await this.read<T>(FILE + p))!] as [string, T]))).filter(([, v]) => v !== undefined));
+      entries.push(
+        ...(await Promise.all(paths.map(async (p) => [FILE + p, (await this.read<T>(FILE + p))!] as [string, T]))).filter(
+          ([, v]) => v !== undefined
+        )
+      );
     }
     if (DIR.startsWith(prefix) || prefix.startsWith(DIR)) {
       for (const d of (await this.folders()).filter((d) => (DIR + d).startsWith(prefix)).sort()) entries.push([DIR + d, true as T]);
@@ -215,10 +245,18 @@ class DiskStorage implements Storage {
     return out;
   }
   /** The document's own entries go; its files on disk stay. */
-  deleteAll(): Promise<void> { return this.inner.deleteAll(); }
-  getAlarm(): Promise<number | null> { return this.inner.getAlarm(); }
-  setAlarm(at: number): Promise<void> { return this.inner.setAlarm(at); }
-  deleteAlarm(): Promise<void> { return this.inner.deleteAlarm(); }
+  deleteAll(): Promise<void> {
+    return this.inner.deleteAll();
+  }
+  getAlarm(): Promise<number | null> {
+    return this.inner.getAlarm();
+  }
+  setAlarm(at: number): Promise<void> {
+    return this.inner.setAlarm(at);
+  }
+  deleteAlarm(): Promise<void> {
+    return this.inner.deleteAlarm();
+  }
 
   // ------------------------------------------------------------ the folder, through the link
 

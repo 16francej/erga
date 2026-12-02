@@ -1,7 +1,7 @@
 // The default homepage: the project "Erga Homepage" at /_home, which nobody owns and every admin may edit
 // (document/model/names.ts, server/directory/ homeRole). It is a document like any other: it can be published to a domain,
 // or not. The server's scheduled run asks for it each minute (server/health.ts, tick: makeHome). A server that has
-// none makes it from the repo's assets/landing/, and publishes it to the Erga domain, so a new server shows it at /
+// none makes it from the repo's templates/landing/, and publishes it to the Erga domain, so a new server shows it at /
 // within a minute of its first deploy. A server that has it does nothing: a later run never changes what is
 // published. No request makes it, and it needs no admin.
 
@@ -18,7 +18,7 @@ export type HomeMade = "made" | "there" | "none";
 const making = new WeakMap<object, Promise<HomeMade>>();
 
 /**
- * The scheduled run's step: makes the default homepage (/_home) from the repo's assets/landing/ (built into the Worker), when
+ * The scheduled run's step: makes the default homepage (/_home) from the repo's templates/landing/ (built into the Worker), when
  * the server has none, and publishes it to the Erga domain, unless another document has that domain. Asked again, it
  * does nothing. Two isolates at once: each makes its project at its id, the one that gets /_home keeps it, and the
  * other deletes its own.

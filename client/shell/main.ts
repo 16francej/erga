@@ -65,7 +65,14 @@ interface EditorKept {
  * in as it starts (SHELL_PARTS, by id: the title, the pencil, the avatars), as they were, so none appears late and moves
  * the others. (Only those this script sets afresh as it starts, never adds to: not the agent's conversation.)
  */
-interface ShellKept { width: number; height: number; html: string[]; body: string[]; style: string; parts: Record<string, string> }
+interface ShellKept {
+  width: number;
+  height: number;
+  html: string[];
+  body: string[];
+  style: string;
+  parts: Record<string, string>;
+}
 const SHELL_HTML = ["page-dark", "page-light", "page-white"],
   SHELL_BODY = ["agent-open", "agent-right", "layout-narrow"];
 const SHELL_PARTS = ["nav-documents", "people", "btn-documents", "btn-edit", "me"];
@@ -81,7 +88,6 @@ const TITLE_NOT_SAVED = {
   detail:
     "Erga can't reach the server. The new title is safe in this browser: Erga tries again by itself, and saves it when the connection is back.",
 };
-
 
 (async () => {
   // The start, step by step, as performance marks (erga:main, erga:hello, erga:synced, erga:frame-asked; the frame's
@@ -159,7 +165,16 @@ const TITLE_NOT_SAVED = {
   const addressOf = (path: string | null) => {
     const doc = shell.docName?.address ?? document.querySelector<HTMLMetaElement>('meta[name="erga-address"]')?.content ?? "";
     // A path that isn't a page file ("blog/", a folder) is an address as it is: the app finds its page.
-    const at = path == null ? doc : isPage(path) ? pageUrl(doc, path) : `${doc}/${path.replace(/^\/+|\/+$/g, "").split("/").map(encodeURIComponent).join("/")}`;
+    const at =
+      path == null
+        ? doc
+        : isPage(path)
+          ? pageUrl(doc, path)
+          : `${doc}/${path
+              .replace(/^\/+|\/+$/g, "")
+              .split("/")
+              .map(encodeURIComponent)
+              .join("/")}`;
     return at.replace(/\/$/, "") + (as ? as + (editing() ? "&edit" : "") : editing() ? "?edit" : "");
   };
   /**
@@ -171,10 +186,19 @@ const TITLE_NOT_SAVED = {
     if (goingTo == url) return;
     goingTo = url;
     // Following this page to where it moved (or went), with the tree open: it stays open there.
-    if (replace && !$("pages").hidden) { try { sessionStorage.setItem("erga:pages-open", BASE); } catch { /* private mode */ } }
+    if (replace && !$("pages").hidden) {
+      try {
+        sessionStorage.setItem("erga:pages-open", BASE);
+      } catch {
+        /* private mode */
+      }
+    }
     // (A navigation that doesn't unload this page, only its hash changing, can be asked for again later.)
-    setTimeout(() => { if (goingTo == url) goingTo = null; }, 2000);
-    if (replace) location.replace(url); else location.assign(url);
+    setTimeout(() => {
+      if (goingTo == url) goingTo = null;
+    }, 2000);
+    if (replace) location.replace(url);
+    else location.assign(url);
   };
   /**
    * Goes to another of the document's pages: in place while editing (swapPage), else to its address. Only a path inside
@@ -195,7 +219,13 @@ const TITLE_NOT_SAVED = {
 
   // The host attributes your edits and your agent to who you are, so the tab takes that.
   const info = shell.info;
-  const me: Author = { user: info.userId, name: info.user, color: colorFor(info.userId), kind: "person", ...(info.avatar ? { avatar: info.avatar } : {}) };
+  const me: Author = {
+    user: info.userId,
+    name: info.user,
+    color: colorFor(info.userId),
+    kind: "person",
+    ...(info.avatar ? { avatar: info.avatar } : {}),
+  };
   // Your documents to go back to, as whoever this tab is; the wordmark goes there too.
   $("nav-back").hidden = false;
   ($("nav-back") as HTMLAnchorElement).href = `/documents${as}`;
@@ -203,8 +233,10 @@ const TITLE_NOT_SAVED = {
   ($("nav-brand") as HTMLAnchorElement).href = `/documents${as}`;
   // The editor's own page actions (client/editor.html, .edit-group) open out of the pencil while editing and close back into it: they
   // clip sideways while they move, and not once they're open and still (settled), so their tooltips reach past the group.
-  const editGroup = $("edit-group"), body = document.body;
-  const groupOpen = () => body.classList.contains("erga-editing") && body.classList.contains("erga-editor-ready") && !body.classList.contains("erga-closing");
+  const editGroup = $("edit-group"),
+    body = document.body;
+  const groupOpen = () =>
+    body.classList.contains("erga-editing") && body.classList.contains("erga-editor-ready") && !body.classList.contains("erga-closing");
   // (getAnimations makes the transition the class change starts, if one does.)
   const moving = () => editGroup.getAnimations().some((a) => a instanceof CSSTransition && a.transitionProperty == "grid-template-columns");
   const syncGroup = () => {
@@ -459,7 +491,10 @@ const TITLE_NOT_SAVED = {
         shell.people.toggleAccount(false);
         shell.people.accountBtn?.focus();
       } else if (!$("naming").hidden) shell.naming.toggleNaming(false);
-      else if (!$("pages").hidden) { shell.naming.togglePages(false); $("doc-title").focus(); }
+      else if (!$("pages").hidden) {
+        shell.naming.togglePages(false);
+        $("doc-title").focus();
+      }
       // (Its box had the focus: the caret goes back to the text.)
       else if (!$("sharing").hidden) {
         shell.sharing.toggleSharing(false);
@@ -536,16 +571,22 @@ const TITLE_NOT_SAVED = {
       }),
       { everyReload: true }
     );
-    l.keep("shell", (): ShellKept | null => {
+    l.keep(
+      "shell",
+      (): ShellKept | null => {
         if (!editing()) return null;
-      const root = document.documentElement;
-      return {
-        width: innerWidth, height: innerHeight,
-        html: SHELL_HTML.filter((c) => root.classList.contains(c)), body: SHELL_BODY.filter((c) => document.body.classList.contains(c)),
-        style: root.style.cssText,
-        parts: Object.fromEntries(SHELL_PARTS.map((id) => [id, document.getElementById(id)?.outerHTML ?? ""]).filter(([, html]) => html)),
-      };
-    }, { everyReload: true });
+        const root = document.documentElement;
+        return {
+          width: innerWidth,
+          height: innerHeight,
+          html: SHELL_HTML.filter((c) => root.classList.contains(c)),
+          body: SHELL_BODY.filter((c) => document.body.classList.contains(c)),
+          style: root.style.cssText,
+          parts: Object.fromEntries(SHELL_PARTS.map((id) => [id, document.getElementById(id)?.outerHTML ?? ""]).filter(([, html]) => html)),
+        };
+      },
+      { everyReload: true }
+    );
     // The first look at the editor's files: their builds, as it starts.
     l.check("the editor started");
   });
@@ -599,14 +640,21 @@ const TITLE_NOT_SAVED = {
   }
   // Each entry in the history says which page it is (the pencil's and the viewer's say it as they're made:
   // client/viewer/edit-boot.ts, client/viewer/nav.ts). Viewing, the viewer follows Back and Forward alone.
-  const stamp = () => { if (typeof window.history.state?.ergaPage != "string") window.history.replaceState({ ...window.history.state, ergaPage: shell.pagePath }, ""); };
+  const stamp = () => {
+    if (typeof window.history.state?.ergaPage != "string")
+      window.history.replaceState({ ...window.history.state, ergaPage: shell.pagePath }, "");
+  };
   stamp();
   addEventListener("popstate", () => {
     if (!editing()) return;
     const to = window.history.state?.ergaPage;
-    if (typeof to == "string") { if (to != shell.pagePath && !swapPage(to, false)) location.reload(); return; }
+    if (typeof to == "string") {
+      if (to != shell.pagePath && !swapPage(to, false)) location.reload();
+      return;
+    }
     // An entry that doesn't say (made before this page loaded): this page, unless its address is another's.
-    if (shell.docName?.address && location.pathname != "/" && location.pathname != pageUrl(shell.docName.address, shell.pagePath)) location.reload();
+    if (shell.docName?.address && location.pathname != "/" && location.pathname != pageUrl(shell.docName.address, shell.pagePath))
+      location.reload();
   });
 
   started = true;

@@ -33,7 +33,11 @@ import type { Participant, Room } from "./room";
 export { EDITS };
 
 /** Where an edit landed: the first changed position, for the agent's cursor. */
-export interface EditResult { path: string; at: number; summary: string }
+export interface EditResult {
+  path: string;
+  at: number;
+  summary: string;
+}
 
 /** Puts the participant's caret (head null) or selection in a file, as positions that move with others' typing. */
 export type Cursor = (path: string, anchor: Y.RelativePosition, head: Y.RelativePosition | null) => void;
@@ -94,14 +98,22 @@ export class Workspace {
   private text(path: string): Effect.Effect<Y.Text, WorkspaceError> {
     const t = files(this.doc).get(path);
     if (t) return Effect.succeed(t);
-    if (assets(this.doc).has(path)) return fail("binary", `${path} is a file kept whole (not text), so it can't be edited: read shows it, and write's content_base64 replaces it.`);
+    if (assets(this.doc).has(path))
+      return fail(
+        "binary",
+        `${path} is a file kept whole (not text), so it can't be edited: read shows it, and write's content_base64 replaces it.`
+      );
     return fail("missing", `${path} doesn't exist.${filesNote(this.paths())}`);
   }
 
-  isText(path: string): boolean { return files(this.doc).has(path); }
+  isText(path: string): boolean {
+    return files(this.doc).has(path);
+  }
 
   /** When the participant last saw the file (read or wrote it), as a timestamp; null if it hasn't. */
-  seenAt(path: string): number | null { return this.seenWhen.get(path) ?? null; }
+  seenAt(path: string): number | null {
+    return this.seenWhen.get(path) ?? null;
+  }
 
   /** What the participant now believes the file says, and since when. */
   private see(path: string, text: string) {
@@ -193,7 +205,7 @@ export class Workspace {
   }
 
   /**
-   * Changes to a page's text, made by one of the page's edits (its own API, or libs/text/api/edits.ts), against the
+   * Changes to a page's text, made by one of the page's edits (its own API, or templates/shared/text/api/edits.ts), against the
    * text as it is now (`was`: the text they were made from; if it changed since, nothing is changed). Returns where
    * they end.
    */
@@ -232,8 +244,13 @@ export class Workspace {
     return Effect.gen(function* () {
       path = yield* modelPath(path);
       yield* self.mayEdit();
-      if (assets(self.doc).has(path)) return yield* fail("binary", `${path} is a file kept whole (not text): replace it with write's content_base64, or rm it first to make it a text file.`);
-      if (self.only != null && path != self.only) return yield* fail("single", `This document is the single file ${self.only}: you can't make other files in it.`);
+      if (assets(self.doc).has(path))
+        return yield* fail(
+          "binary",
+          `${path} is a file kept whole (not text): replace it with write's content_base64, or rm it first to make it a text file.`
+        );
+      if (self.only != null && path != self.only)
+        return yield* fail("single", `This document is the single file ${self.only}: you can't make other files in it.`);
       return yield* self.merge(path, content);
     });
   }
@@ -260,7 +277,9 @@ export class Workspace {
       const current = t.toString();
       const changes = base != null ? rebase(base, current, content) : changesBetween(current, content);
       let at = 0;
-      changes.iterChanges((_fa, _ta, _fb, toB) => { at = toB; });
+      changes.iterChanges((_fa, _ta, _fb, toB) => {
+        at = toB;
+      });
       if (!changes.empty) {
         self.room.as(self.p, () => void applyChanges(t!, changes));
         self.cursor(path, Y.createRelativePositionFromTypeIndex(t, at, -1), null);

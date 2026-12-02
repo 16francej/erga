@@ -7,7 +7,7 @@
 // (editBoot, client/shell/main.ts, client/shell/page-frame.ts): the page loads once. Every script here
 // hears the frame through `ergaFrames` (framesScript).
 
-import { FAVICON_LINK } from "../../assets/logo/logo.ts";
+import { FAVICON_LINK } from "../../shared/logo/logo.ts";
 import { headUrl, tabTitle, type PageHead } from "../../shared/page-head.ts";
 import type { Session } from "../platform.ts";
 import { asset, assetScripts, editorShell, styleTag } from "./assets.ts";
@@ -20,12 +20,11 @@ import { EDITOR_ALLOW, PAGE_ALLOW, PAGE_SANDBOX } from "./reader.ts";
 import { NEW_DOC_STYLE, newDocMenu } from "./templates.ts";
 import { scratchSave } from "./scratch.ts";
 
-
 /** The viewer's pencil (Edit, the editor at `href`), blue while editing: also a published site's. */
 export const editButton = (href: string, editing: boolean) =>
   `<a href="${esc(href)}" class="erga-view-button erga-edit-button" id="btn-edit" aria-label="Edit" aria-pressed="${editing}" data-tip="Edit  ⌘⇧E"><svg viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(12 12) scale(1.0512) translate(-11.885 -13.365)" stroke-width="1.5221"><g transform="translate(0 1.25)"><path d="M4.75 19.25l1-4L15.6 5.4a1.4 1.4 0 0 1 2 0l1 1a1.4 1.4 0 0 1 0 2L8.75 18.25zM13.75 7.25l3 3"/></g></g></svg></a>`;
 
-/** What a page kept for its reload (client/live/restore.ts, RESTORE_KEY: the same, which tests/restore-key.test.ts checks). */
+/** What a page kept for its reload (client/live/restore.ts, RESTORE_KEY: the same, which tests/unit/client/restore-key.test.ts checks). */
 export const RESTORE_KEY = "erga:live:restore";
 
 /** The editor's shell, inert in the page until someone edits: its styles, then its controls. */

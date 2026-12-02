@@ -71,7 +71,11 @@ export interface Settings {
   contains(node: Node): boolean;
 }
 
-declare global { interface Window { ergaSettings?: { mount(host: SettingsHost): Settings } } }
+declare global {
+  interface Window {
+    ergaSettings?: { mount(host: SettingsHost): Settings };
+  }
+}
 
 const CSS = `
 .help.ds:focus { outline: none; }
@@ -166,7 +170,6 @@ ${PUBLISHING_CSS}.ds-btn { flex: none; font: 600 12.5px var(--font-text); border
 @media (prefers-reduced-motion: reduce) { .ds-dot.publishing, .ds-skel { animation-duration: 3s; } .help.ds { animation: none; } }
 `;
 
-
 /** The Document LLM API's model menu's options, under their providers' names. */
 function modelOptions(models: string[]): string {
   const known = models.filter(isModelChoice);
@@ -182,7 +185,8 @@ function modelOptions(models: string[]): string {
 }
 
 function mount(host: SettingsHost): Settings {
-  if (!document.getElementById("ds-style")) document.head.append(Object.assign(document.createElement("style"), { id: "ds-style", textContent: CSS }));
+  if (!document.getElementById("ds-style"))
+    document.head.append(Object.assign(document.createElement("style"), { id: "ds-style", textContent: CSS }));
 
   const pop = document.createElement("div");
   pop.id = "doc-settings";
@@ -281,7 +285,8 @@ ${PUBLISHING_HTML}    <section class="ds-history" aria-labelledby="ds-history-ti
       if (seq != loadSeq || !("versions" in d)) return;
       // What was loaded before stays (older versions shown), with the fresh copies over it.
       if (data && d.total < data.total) loaded = new Map();
-      add(d.versions); add([d.current]);
+      add(d.versions);
+      add([d.current]);
       data = d;
       loadError = null;
       render();
@@ -493,7 +498,9 @@ ${PUBLISHING_HTML}    <section class="ds-history" aria-labelledby="ds-history-ti
   function render() {
     if (!data) {
       histError.textContent = loadError ? `Couldn't load the versions: ${loadError}` : "";
-      list.innerHTML = loadError ? "" : `<li aria-hidden="true" style="display:block"><div class="ds-skel" style="width:70%"></div><div class="ds-skel" style="width:45%"></div><div class="ds-skel" style="width:60%"></div></li>`;
+      list.innerHTML = loadError
+        ? ""
+        : `<li aria-hidden="true" style="display:block"><div class="ds-skel" style="width:70%"></div><div class="ds-skel" style="width:45%"></div><div class="ds-skel" style="width:60%"></div></li>`;
       totalEl.textContent = "";
       foot.hidden = true;
       return;
@@ -524,7 +531,8 @@ ${PUBLISHING_HTML}    <section class="ds-history" aria-labelledby="ds-history-ti
     foot.hidden = !older;
     footText.textContent = d == null ? `The latest ${vs.length} of ${data.total}.` : `${vs.length} of ${data.total}.`;
     olderBtn.textContent = loadingOlder ? "Loading…" : "Show older versions";
-    if (loadingOlder) olderBtn.setAttribute("aria-disabled", "true"); else olderBtn.removeAttribute("aria-disabled");
+    if (loadingOlder) olderBtn.setAttribute("aria-disabled", "true");
+    else olderBtn.removeAttribute("aria-disabled");
   }
 
   // ------------------------------------------------------------ the popover
@@ -577,12 +585,18 @@ ${PUBLISHING_HTML}    <section class="ds-history" aria-labelledby="ds-history-ti
     pop.focus();
   }
   const contains = (node: Node) => pop.contains(node);
-  document.addEventListener("pointerdown", (e) => {
-    const t = e.target as Node;
-    if (!pop.hidden && !contains(t) && !host.anchor.contains(t)) toggle(false);
-  }, true);
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      const t = e.target as Node;
+      if (!pop.hidden && !contains(t) && !host.anchor.contains(t)) toggle(false);
+    },
+    true
+  );
   // A click into the page (another document, out of reach of pointerdown here) closes it too: the shell's onPointer (main.ts).
-  window.addEventListener("resize", () => { if (!pop.hidden) position(); });
+  window.addEventListener("resize", () => {
+    if (!pop.hidden) position();
+  });
 
   const pending: Record<string, number> = {};
   return {

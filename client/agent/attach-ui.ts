@@ -38,8 +38,15 @@ export interface Attachments {
   restore(files: Attachment[]): void;
 }
 
-const dataUrl = (blob: Blob) => new Promise<string>((ok, fail) => { const r = new FileReader(); r.onload = () => ok(r.result as string); r.onerror = () => fail(r.error); r.readAsDataURL(blob); });
-const toBlob = (c: HTMLCanvasElement, type: string, q?: number) => new Promise<Blob>((ok, fail) => c.toBlob((b) => b ? ok(b) : fail(new Error("the browser couldn't encode it")), type, q));
+const dataUrl = (blob: Blob) =>
+  new Promise<string>((ok, fail) => {
+    const r = new FileReader();
+    r.onload = () => ok(r.result as string);
+    r.onerror = () => fail(r.error);
+    r.readAsDataURL(blob);
+  });
+const toBlob = (c: HTMLCanvasElement, type: string, q?: number) =>
+  new Promise<Blob>((ok, fail) => c.toBlob((b) => (b ? ok(b) : fail(new Error("the browser couldn't encode it"))), type, q));
 
 /** Draws a picture no bigger than `max` on its longer side, on white for JPEG. */
 function draw(img: ImageBitmap, max: number, type: string): HTMLCanvasElement {
@@ -48,7 +55,10 @@ function draw(img: ImageBitmap, max: number, type: string): HTMLCanvasElement {
   c.width = Math.max(1, Math.round(img.width * s));
   c.height = Math.max(1, Math.round(img.height * s));
   const g = c.getContext("2d")!;
-  if (type == "image/jpeg") { g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); }
+  if (type == "image/jpeg") {
+    g.fillStyle = "#fff";
+    g.fillRect(0, 0, c.width, c.height);
+  }
   g.drawImage(img, 0, 0, c.width, c.height);
   return c;
 }
@@ -60,13 +70,20 @@ async function readImage(file: File, mimeType: string): Promise<{ mimeType: stri
     const thumb = await dataUrl(await toBlob(draw(img, 240, "image/jpeg"), "image/jpeg", 0.8));
     const b64 = (u: string) => u.slice(u.indexOf(",") + 1);
     // Small enough as it is: sent untouched (an animated GIF stays animated).
-    if (file.size * 4 / 3 <= MAX_IMAGE_DATA && Math.max(img.width, img.height) <= 2000) return { mimeType, data: b64(await dataUrl(file)), thumb };
-    for (const [max, type, q] of [[2000, "image/png"], [2000, "image/jpeg", 0.85], [1400, "image/jpeg", 0.8]] as [number, string, number?][]) {
+    if ((file.size * 4) / 3 <= MAX_IMAGE_DATA && Math.max(img.width, img.height) <= 2000)
+      return { mimeType, data: b64(await dataUrl(file)), thumb };
+    for (const [max, type, q] of [
+      [2000, "image/png"],
+      [2000, "image/jpeg", 0.85],
+      [1400, "image/jpeg", 0.8],
+    ] as [number, string, number?][]) {
       const blob = await toBlob(draw(img, max, type), type, q);
-      if (blob.size * 4 / 3 <= MAX_IMAGE_DATA) return { mimeType: type, data: b64(await dataUrl(blob)), thumb };
+      if ((blob.size * 4) / 3 <= MAX_IMAGE_DATA) return { mimeType: type, data: b64(await dataUrl(blob)), thumb };
     }
     throw new Error("it stays too big, even scaled down");
-  } finally { img.close(); }
+  } finally {
+    img.close();
+  }
 }
 
 /** The chip for one attachment: a thumbnail for an image, the name and size for a text file. */
@@ -111,13 +128,21 @@ export function attachments(o: AttachOptions): Attachments {
   tray.hidden = true;
   form.before(tray);
   const picker = Object.assign(document.createElement("input"), { type: "file", multiple: true, hidden: true });
-  picker.accept = "image/png,image/jpeg,image/gif,image/webp,text/*,.md,.csv,.tsv,.json,.yaml,.yml,.toml,.js,.ts,.tsx,.jsx,.py,.html,.css,.svg,.xml,.sql,.sh";
-  const clip = Object.assign(document.createElement("button"), { type: "button", className: "icon-btn agent-attach", title: "Attach files: images, or text files such as code, Markdown, CSV and JSON. You can also drop or paste them here." });
+  picker.accept =
+    "image/png,image/jpeg,image/gif,image/webp,text/*,.md,.csv,.tsv,.json,.yaml,.yml,.toml,.js,.ts,.tsx,.jsx,.py,.html,.css,.svg,.xml,.sql,.sh";
+  const clip = Object.assign(document.createElement("button"), {
+    type: "button",
+    className: "icon-btn agent-attach",
+    title: "Attach files: images, or text files such as code, Markdown, CSV and JSON. You can also drop or paste them here.",
+  });
   clip.setAttribute("aria-label", "Attach files");
   clip.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5 12.2 19.3a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15 6.9"/></svg>`;
   form.prepend(clip, picker);
   clip.addEventListener("click", () => picker.click());
-  picker.addEventListener("change", () => { add([...picker.files ?? []]); picker.value = ""; });
+  picker.addEventListener("change", () => {
+    add([...(picker.files ?? [])]);
+    picker.value = "";
+  });
 
   function render() {
     tray.textContent = "";
@@ -146,7 +171,10 @@ export function attachments(o: AttachOptions): Attachments {
     const todo: File[] = [];
     for (const file of list) {
       // A pasted screenshot comes as "image.png"; say what it is.
-      const name = file.name && file.name != "image.png" ? file.name : `Pasted image${file.type == "image/png" || !file.type ? ".png" : "." + (file.type.split("/")[1] ?? "png")}`;
+      const name =
+        file.name && file.name != "image.png"
+          ? file.name
+          : `Pasted image${file.type == "image/png" || !file.type ? ".png" : "." + (file.type.split("/")[1] ?? "png")}`;
       const no = refusal(name, file.type, file.size);
       if (no) {
         if (!o.refuse?.(file, name)) why.push(no);
@@ -162,32 +190,34 @@ export function attachments(o: AttachOptions): Attachments {
     const mine = todo.map((): Slot => ({ state: "reading" }));
     slots.push(...mine);
     render();
-    await Promise.all(todo.map(async (file, i) => {
-      const c = classify(file.name, file.type)!;
-      const slot = mine[i];
-      try {
-        let read: Attachment;
-        if (c.kind == "image") read = { name: file.name, kind: "image", size: file.size, ...(await readImage(file, c.mimeType)) };
-        else {
-          const text = await file.text();
-          if (text.includes("\u0000")) throw new Error("it isn't text");
-          read = { name: file.name, kind: "text", mimeType: c.mimeType, data: text, size: file.size };
+    await Promise.all(
+      todo.map(async (file, i) => {
+        const c = classify(file.name, file.type)!;
+        const slot = mine[i];
+        try {
+          let read: Attachment;
+          if (c.kind == "image") read = { name: file.name, kind: "image", size: file.size, ...(await readImage(file, c.mimeType)) };
+          else {
+            const text = await file.text();
+            if (text.includes("\u0000")) throw new Error("it isn't text");
+            read = { name: file.name, kind: "text", mimeType: c.mimeType, data: text, size: file.size };
+          }
+          const ready: Slot = { state: "ready", file: read };
+          slots = slots.map((x) => (x == slot ? ready : x));
+        } catch (e) {
+          slots = slots.filter((x) => x != slot);
+          o.hint(`“${file.name}” can't be attached: ${e instanceof Error ? e.message : String(e)}.`);
         }
-        const ready: Slot = { state: "ready", file: read };
-        slots = slots.map((x) => (x == slot ? ready : x));
-      } catch (e) {
-        slots = slots.filter((x) => x != slot);
-        o.hint(`“${file.name}” can't be attached: ${e instanceof Error ? e.message : String(e)}.`);
-      }
-      render();
-    }));
+        render();
+      })
+    );
   }
 
   // Dropping: the panel lights up while files are dragged over it. Drags that aren't files (text, a link) are left
   // alone. Lit while dragover comes (the browser sends one every few ms, even with the pointer still): a count of
   // dragenter and dragleave goes wrong when the browser sends a stray dragleave between the panel's parts.
   let unlight = 0;
-  const isFiles = (e: DragEvent) => [...e.dataTransfer?.types ?? []].includes("Files");
+  const isFiles = (e: DragEvent) => [...(e.dataTransfer?.types ?? [])].includes("Files");
   const light = (on: boolean) => {
     clearTimeout(unlight);
     pane.classList.toggle("agent-drop", on);
@@ -213,19 +243,28 @@ export function attachments(o: AttachOptions): Attachments {
   });
   // Pasting files (a screenshot from the clipboard) attaches them; pasting text types it, as ever.
   input.addEventListener("paste", (e) => {
-    const pasted = [...e.clipboardData?.files ?? []];
+    const pasted = [...(e.clipboardData?.files ?? [])];
     if (!pasted.length) return;
     e.preventDefault();
     add(pasted);
   });
 
   return {
-    get files() { return files(); },
-    get reading() { return reading(); },
-    clear() { slots = []; render(); },
+    get files() {
+      return files();
+    },
+    get reading() {
+      return reading();
+    },
+    clear() {
+      slots = [];
+      render();
+    },
     add,
     restore(list) {
-      const ok = list.filter((f) => f && typeof f.name == "string" && (f.kind == "image" || f.kind == "text") && typeof f.data == "string").slice(0, MAX_FILES - slots.length);
+      const ok = list
+        .filter((f) => f && typeof f.name == "string" && (f.kind == "image" || f.kind == "text") && typeof f.data == "string")
+        .slice(0, MAX_FILES - slots.length);
       slots.push(...ok.map((file): Slot => ({ state: "ready", file })));
       render();
     },

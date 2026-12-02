@@ -5,10 +5,10 @@
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import { runPipeline, type Target } from "../../deploy/pipeline/pipeline";
-import { Cloudflare } from "../../deploy/deployer/cloudflare-api";
+import { runPipeline, type Target } from "../../deploy/hosts/cloudflare/pipeline";
+import { Cloudflare } from "../../deploy/hosts/cloudflare/deployer/cloudflare-api";
 import type { Release } from "../../deploy/deployer/release-format";
-import { FLEET_ACCOUNT, mockCloudflare, type MockState } from "../../dev/mock-cloudflare";
+import { FLEET_ACCOUNT, mockCloudflare, type MockState } from "../mocks/mock-cloudflare";
 import { readRelease } from "./release";
 
 export const ROOT = new URL("../..", import.meta.url).pathname;

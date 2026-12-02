@@ -10,9 +10,10 @@
 
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type { Aws, Where } from "../aws/cli";
-import { d1Api, healthRow, liveDeployment, liveRelease, readHealth } from "../deployer/cloudflare";
-import { Cloudflare, type Fetch } from "../deployer/cloudflare-api";
+import type { Aws, Where } from "../hosts/aws/cli";
+import { d1Api, healthRow, liveDeployment, liveRelease, readHealth } from "../hosts/cloudflare/deployer/cloudflare";
+import { Cloudflare } from "../hosts/cloudflare/deployer/cloudflare-api";
+import type { Fetch } from "../deployer/http";
 import { readControl } from "../deployer/control";
 import { holds, readJobs } from "../deployer/instance";
 import { AwsFacts, CloudflareFacts, DEFAULT_BRANCH, DEFAULT_REPO, type Entry, isAws } from "./config";
@@ -27,7 +28,7 @@ export interface ReaderOptions {
   /** The Cloudflare API (the mock's, in a test) and the credential: default, this machine's (deploy.ts, netOf). */
   net?: Fetch;
   token?: string;
-  /** The AWS CLI for a profile and a region (deploy/aws/cli.ts, awsCli), or a fake in a test. */
+  /** The AWS CLI for a profile and a region (deploy/hosts/aws/cli.ts, awsCli), or a fake in a test. */
   aws?: (where: Where) => Aws;
   /**
    * Asks an instance's public address (default: fetch). With `net` (a test's Cloudflare) or under ERGA_DEPLOY_MOCK,
@@ -88,8 +89,8 @@ export function instanceReader(o: ReaderOptions = {}): Ask {
   const seen = new Map<string, { deployment: string; version: string | null; database: string | null; upload: string | null }>();
   const ask = async (e: Entry): Promise<Answer> => {
     if (isAws(e)) {
-      const { awsCli } = await import("../aws/cli");
-      const { healthOnAws, liveOnAws } = await import("../aws/deploy");
+      const { awsCli } = await import("../hosts/aws/cli");
+      const { healthOnAws, liveOnAws } = await import("../hosts/aws/deploy");
       const aws = (o.aws ?? awsCli)({ profile: e.profile, region: e.aws.region });
       const [version, h] = await Promise.all([
         liveOnAws(aws, e.aws.stack),
@@ -229,10 +230,10 @@ async function workerAt(cf: Cloudflare, host: string): Promise<{ account: string
  */
 export async function findInstance(host: string, o: FindOptions = {}): Promise<Found> {
   if (o.where == "aws") {
-    const { awsCli } = await import("../aws/cli");
-    const { factsOnAws } = await import("../aws/deploy");
-    const { configured } = await import("../aws/setup");
-    const { stackState } = await import("../aws/stack");
+    const { awsCli } = await import("../hosts/aws/cli");
+    const { factsOnAws } = await import("../hosts/aws/deploy");
+    const { configured } = await import("../hosts/aws/setup");
+    const { stackState } = await import("../hosts/aws/stack");
     const { namesOf } = await import("../own/plan");
     const profile = o.profile && o.profile != "default" ? o.profile : undefined;
     const region = o.region || configured("region", o.profile ?? "default") || "us-east-1";

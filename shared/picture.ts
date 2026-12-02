@@ -1,6 +1,6 @@
 // The one rule for a picture that goes to a model: in a person's message, in a tool's answer (view_page, read), in an
 // old message of a long conversation; to Erga's own agent and to an outside one. Decisions only, no IO: the server's
-// browser cuts and takes the pictures (cloudflare/render.ts), the panel scales an attached one (client/agent/attach-ui.ts),
+// browser cuts and takes the pictures (worker/render.ts), the panel scales an attached one (client/agent/attach-ui.ts),
 // and the agent loop holds each request to it (agents/models.ts, fitPictures).
 //
 // The model's limits (Anthropic's Vision guide, read 2026-11-13):

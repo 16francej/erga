@@ -6,7 +6,6 @@ import { safeAvatar } from "../../shared/avatars";
 import { quickLink } from "../common/quick-search";
 
 export function mountPeople(shell: Shell) {
-
   // The avatars at the top say who's here and what each agent is doing. A person with several
   // tabs open is shown by the one they used last, and your own other tabs
   // not at all (ShellRoom.shown).
@@ -79,7 +78,7 @@ export function mountPeople(shell: Shell) {
         badge.className = "agent-badge" + (a.busy ? " busy" : "");
         badge.style.setProperty("--c", a.user.color);
         badge.innerHTML = `<span aria-hidden="true">✦</span>`;
-        badge.dataset.tip = `${a.user.name}: ${a.busy ? a.activity ?? "working" : "idle"}`;
+        badge.dataset.tip = `${a.user.name}: ${a.busy ? (a.activity ?? "working") : "idle"}`;
         sayNoCaret(badge, a, " (hasn't edited yet)");
         badge.setAttribute("aria-label", badge.dataset.tip);
         wrap.append(badge);
@@ -140,7 +139,10 @@ export function mountPeople(shell: Shell) {
   let accountBtn: HTMLElement | null = null;
   function accountButton(b: HTMLElement) {
     accountBtn = b;
-    if (!accountLinks) { b.setAttribute("aria-disabled", "true"); return; }
+    if (!accountLinks) {
+      b.setAttribute("aria-disabled", "true");
+      return;
+    }
     b.setAttribute("aria-haspopup", "menu");
     b.setAttribute("aria-controls", "account");
     b.setAttribute("aria-expanded", String(!account.hidden));
@@ -155,7 +157,11 @@ export function mountPeople(shell: Shell) {
     shell.chrome.cardOpened("account");
     $("account-name").textContent = shell.me.name;
     $("account-login").textContent = shell.me.name.toLowerCase() == shell.me.user ? "" : shell.me.user;
-    const set = (id: string, href: string | undefined) => { const a = $(id) as HTMLAnchorElement; a.hidden = !href; if (href) a.href = href; };
+    const set = (id: string, href: string | undefined) => {
+      const a = $(id) as HTMLAnchorElement;
+      a.hidden = !href;
+      if (href) a.href = href;
+    };
     set("account-documents", accountLinks!.docs);
     set("account-settings", accountLinks!.settings);
     set("account-admin", accountLinks!.admin);

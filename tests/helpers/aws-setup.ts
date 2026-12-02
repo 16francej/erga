@@ -1,6 +1,6 @@
-// `bun erga setup` on AWS for a test (tests/own.test.ts), with a pretend AWS in place of the AWS CLI: one process runs
+// `bun erga setup` on AWS for a test (tests/unit/deploy/own.test.ts), with a pretend AWS in place of the AWS CLI: one process runs
 // the command several times, one run after the other, and starts no other process for AWS. The pretend AWS answers
-// at once, and no wait of the command takes time (deploy/aws/cli.ts, pretendAws).
+// at once, and no wait of the command takes time (deploy/hosts/aws/cli.ts, pretendAws).
 //
 //   bun tests/helpers/aws-setup.ts '<JSON: each run's arguments>'
 //
@@ -14,7 +14,7 @@
 
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { type Ended, pretendAws } from "../../deploy/aws/cli";
+import { type Ended, pretendAws } from "../../deploy/hosts/aws/cli";
 import { setupMain } from "../../deploy/own/cli";
 import { DIR } from "../../deploy/own/store";
 
@@ -79,7 +79,7 @@ const answers: [string, unknown | ((call: string) => unknown)][] = [
   [
     "ssm send-command*INSERT INTO deploy_control*",
     (call: string) => {
-      // (A value goes into the statement as hex: deploy/deployer/aws-cloud.ts, statementOf.)
+      // (A value goes into the statement as hex: deploy/hosts/aws/deployer/aws-cloud.ts, statementOf.)
       auto = ["releases", "commits"].find((m) => call.toLowerCase().includes(Buffer.from(m).toString("hex"))) ?? "off";
       calls.push(`auto-deploy ${auto}`);
       return { Command: { CommandId: "auto" } };

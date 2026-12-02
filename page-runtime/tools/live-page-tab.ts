@@ -15,8 +15,24 @@
 // editor's own scripts (Erga's /_erga/: frame.js, tools.js) is the editor's, anything else the page's.
 
 import {
-  ConsoleLog, EVENT_TYPES, liveWatch, Ring, fromTiming, mergeHooked, queryConsole, queryEvents, queryNetwork,
-  type ActResult, type Activation, type ConsoleLevel, type Consumer, type EventEntry, type HookedRequest, type LiveRequest, type LiveResult, type NetworkEntry,
+  ConsoleLog,
+  EVENT_TYPES,
+  liveWatch,
+  Ring,
+  fromTiming,
+  mergeHooked,
+  queryConsole,
+  queryEvents,
+  queryNetwork,
+  type ActResult,
+  type Activation,
+  type ConsoleLevel,
+  type Consumer,
+  type EventEntry,
+  type HookedRequest,
+  type LiveRequest,
+  type LiveResult,
+  type NetworkEntry,
 } from "../../shared/live-page";
 import { evaluateIn, toJSON } from "./evaluate";
 import { EVAL_MAX_JSON, evalTimeout } from "../../shared/view-page";
@@ -25,14 +41,18 @@ import { sleep } from "../../shared/time";
 type LiveWindow = Window & typeof globalThis & { __ergaLiveInstalled?: boolean; __ergaLiveTake?: (sink: Sink) => void };
 type Sink = (kind: string, data: unknown) => void;
 
-
 const describeEl = (x: unknown): string => {
   if (!x || typeof x != "object") return String(x);
   const n = x as Node & { localName?: string; id?: string; classList?: DOMTokenList };
   if ((x as Window).window === x) return "window";
   if (n.nodeType == 9) return "document";
   if (n.nodeType != 1) return n.nodeName ?? "?";
-  const cls = n.classList ? [...n.classList].slice(0, 3).map((c) => `.${c}`).join("") : "";
+  const cls = n.classList
+    ? [...n.classList]
+        .slice(0, 3)
+        .map((c) => `.${c}`)
+        .join("")
+    : "";
   return `<${n.localName}${n.id ? `#${n.id}` : ""}${cls}>`;
 };
 const PHASE = ["none", "capture", "target", "bubble"] as const;
@@ -42,7 +62,11 @@ const MEDIA_ERR = ["", "MEDIA_ERR_ABORTED", "MEDIA_ERR_NETWORK", "MEDIA_ERR_DECO
 
 /** One frame the editor watches: the page's own, or one inside it. */
 /** A window of the page: the page's own (no frame element of its own here: the viewer's frame is on another origin), or a frame inside it. */
-interface Watched { win: LiveWindow; label: string; el: HTMLIFrameElement | null }
+interface Watched {
+  win: LiveWindow;
+  label: string;
+  el: HTMLIFrameElement | null;
+}
 
 export class LivePage {
   readonly console = new ConsoleLog(500);
@@ -62,7 +86,12 @@ export class LivePage {
   /** `editorScript`: where Erga's own scripts are (frame.js, tools.js), how a stack shows the editor's code. */
   /** The address of the document's files (".../doc/"): a request there went to Erga's server. */
   private readonly docUrl: string;
-  constructor(docBase: string, private readonly editorScript: string) { this.docUrl = new URL(docBase, location.href).href; }
+  constructor(
+    docBase: string,
+    private readonly editorScript: string
+  ) {
+    this.docUrl = new URL(docBase, location.href).href;
+  }
 
   /** The page's window, once the editor is on it (the editor runs in it: frame.ts). */
   attach(win: Window): void {
@@ -75,33 +104,58 @@ export class LivePage {
 
   private watch(win: LiveWindow, label: string, el: HTMLIFrameElement | null): void {
     let d: Document;
-    try { d = win.document; } catch { this.foreign.add(label); return; }
+    try {
+      d = win.document;
+    } catch {
+      this.foreign.add(label);
+      return;
+    }
     if (!this.frames.some((f) => f.win == win)) this.frames.push({ win, label, el });
     if (this.attached.has(win)) return;
     this.attached.add(win);
     // A frame inside the page, loaded without the editor's first script: it gets it now (it missed what came before).
     if (!win.__ergaLiveInstalled) {
-      try { new win.Function(`(${liveWatch.toString()})(${JSON.stringify({ events: true, net: true, types: EVENT_TYPES })})`)(); } catch { /* a page that forbids it */ }
+      try {
+        new win.Function(`(${liveWatch.toString()})(${JSON.stringify({ events: true, net: true, types: EVENT_TYPES })})`)();
+      } catch {
+        /* a page that forbids it */
+      }
     }
     win.__ergaLiveTake?.((kind, data) => this.take(kind, data, label));
     const origin = win.performance.timeOrigin;
     try {
-      const add = (list: PerformanceEntryList) => { for (const t of list) this.timings.push(fromTiming(t as unknown as PerformanceResourceTiming, origin, this.docUrl, label)); };
+      const add = (list: PerformanceEntryList) => {
+        for (const t of list) this.timings.push(fromTiming(t as unknown as PerformanceResourceTiming, origin, this.docUrl, label));
+      };
       const obs = new win.PerformanceObserver((l) => add(l.getEntries()));
       obs.observe({ type: "resource", buffered: true });
-    } catch { /* no Resource Timing here */ }
+    } catch {
+      /* no Resource Timing here */
+    }
     // Frames inside this one, now and as they come (and each time one loads another page).
     const look = (f: HTMLIFrameElement) => {
       const name = `${label == "page" ? "" : label + " > "}page frame ${f.getAttribute("src") ?? (f.hasAttribute("srcdoc") ? "(srcdoc)" : "(no src)")}`;
-      const go = () => { const cw = f.contentWindow as LiveWindow | null; if (cw) this.watch(cw, name, f); };
-      if (!(f as HTMLIFrameElement & { ergaLive?: boolean }).ergaLive) { (f as HTMLIFrameElement & { ergaLive?: boolean }).ergaLive = true; f.addEventListener("load", go); }
+      const go = () => {
+        const cw = f.contentWindow as LiveWindow | null;
+        if (cw) this.watch(cw, name, f);
+      };
+      if (!(f as HTMLIFrameElement & { ergaLive?: boolean }).ergaLive) {
+        (f as HTMLIFrameElement & { ergaLive?: boolean }).ergaLive = true;
+        f.addEventListener("load", go);
+      }
       go();
     };
     for (const f of d.querySelectorAll("iframe")) look(f);
     try {
-      new win.MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if ((n as Element).localName == "iframe") look(n as HTMLIFrameElement); else if ((n as Element).querySelectorAll) for (const f of (n as Element).querySelectorAll("iframe")) look(f); })
-        .observe(d.documentElement, { childList: true, subtree: true });
-    } catch { /* gone */ }
+      new win.MutationObserver((ms) => {
+        for (const m of ms)
+          for (const n of m.addedNodes)
+            if ((n as Element).localName == "iframe") look(n as HTMLIFrameElement);
+            else if ((n as Element).querySelectorAll) for (const f of (n as Element).querySelectorAll("iframe")) look(f);
+      }).observe(d.documentElement, { childList: true, subtree: true });
+    } catch {
+      /* gone */
+    }
   }
 
   private log(data: unknown, source: string): void {
@@ -113,16 +167,34 @@ export class LivePage {
 
   private take(kind: string, data: unknown, frame: string): void {
     if (kind == "console") return this.log(data, frame);
-    if (kind == "request") { this.hooked.push({ ...(data as HookedRequest) }); return; }
-    if (kind == "event") { this.entryFor(data as Event, frame); return; }
+    if (kind == "request") {
+      this.hooked.push({ ...(data as HookedRequest) });
+      return;
+    }
+    if (kind == "event") {
+      this.entryFor(data as Event, frame);
+      return;
+    }
     if (kind == "consume") {
       const c = data as { ev: Event; how: Consumer["how"]; phase: number; on: unknown; stack: string };
       const e = this.entryFor(c.ev, frame);
-      const lines = c.stack.split("\n").slice(2).filter((l) => /\w/.test(l));
+      const lines = c.stack
+        .split("\n")
+        .slice(2)
+        .filter((l) => /\w/.test(l));
       const editor = lines.some((l) => l.includes(this.editorScript));
       const pageLine = lines.find((l) => !l.includes(this.editorScript) && /(https?:|about:srcdoc)/.test(l));
-      const where = !editor && pageLine ? /(?:at\s+)?(?:.*?\()?((?:https?:|about:srcdoc)[^)\s]*)/.exec(pageLine)?.[1]?.replace(location.origin, "") : undefined;
-      e.consumed.push({ how: c.how, by: editor ? "editor" : "page", on: describeEl(c.on), phase: PHASE[c.phase] ?? "none", ...(where ? { where } : {}) });
+      const where =
+        !editor && pageLine
+          ? /(?:at\s+)?(?:.*?\()?((?:https?:|about:srcdoc)[^)\s]*)/.exec(pageLine)?.[1]?.replace(location.origin, "")
+          : undefined;
+      e.consumed.push({
+        how: c.how,
+        by: editor ? "editor" : "page",
+        on: describeEl(c.on),
+        phase: PHASE[c.phase] ?? "none",
+        ...(where ? { where } : {}),
+      });
     }
   }
 
@@ -130,11 +202,22 @@ export class LivePage {
   private entryFor(ev: Event, frame: string): EventEntry {
     let e = this.pending.get(ev);
     if (e) return e;
-    e = { at: Date.now(), type: ev.type, target: describeEl(ev.target), trusted: ev.isTrusted, defaultPrevented: false, consumed: [], frame, ...(this.agentEvents.has(ev) ? { agent: true } : {}) };
+    e = {
+      at: Date.now(),
+      type: ev.type,
+      target: describeEl(ev.target),
+      trusted: ev.isTrusted,
+      defaultPrevented: false,
+      consumed: [],
+      frame,
+      ...(this.agentEvents.has(ev) ? { agent: true } : {}),
+    };
     this.pending.set(ev, e);
     this.events.push(e);
     const entry = e;
-    setTimeout(() => { entry.defaultPrevented = ev.defaultPrevented; }, 0);
+    setTimeout(() => {
+      entry.defaultPrevented = ev.defaultPrevented;
+    }, 0);
     return e;
   }
 
@@ -165,9 +248,13 @@ export class LivePage {
         ];
         return { network: { ...r, dropped: this.timings.dropped, note: notes.join("\n") } };
       }
-      case "events": return { events: queryEvents(this.events.all(), req) };
-      case "inspect": return { inspect: await this.inspect(req) };
-      case "click": case "key": return await this.act(req);
+      case "events":
+        return { events: queryEvents(this.events.all(), req) };
+      case "inspect":
+        return { inspect: await this.inspect(req) };
+      case "click":
+      case "key":
+        return await this.act(req);
     }
   }
 
@@ -179,8 +266,13 @@ export class LivePage {
     const byLabel = this.frames.find((f) => f.label == which);
     if (byLabel) return byLabel;
     let el: Element | null = null;
-    try { el = page.win.document.querySelector(which); } catch { return `${which} isn't a valid CSS selector.`; }
-    if (!el || el.localName != "iframe") return `Nothing on the page matches ${which} as an iframe. The frames: ${this.frames.map((f) => f.label).join(", ")}.`;
+    try {
+      el = page.win.document.querySelector(which);
+    } catch {
+      return `${which} isn't a valid CSS selector.`;
+    }
+    if (!el || el.localName != "iframe")
+      return `Nothing on the page matches ${which} as an iframe. The frames: ${this.frames.map((f) => f.label).join(", ")}.`;
     const f = this.frames.find((x) => x.el == el);
     return f ?? `${which} is a frame on another origin: out of reach.`;
   }
@@ -191,22 +283,37 @@ export class LivePage {
     if (req.expression?.trim()) return await evaluateIn(f.win, req.expression, evalTimeout(req), { live: true });
     const facts = this.frames.filter((x) => x.el?.isConnected || x.win == this.pageWin).map((x) => this.facts(x));
     const json = toJSON(facts, f.win);
-    return { facts: JSON.parse(json.length > EVAL_MAX_JSON ? JSON.stringify(facts.map((x) => ({ ...x, media: `${(x.media as unknown[]).length} elements (too long to show)` }))) : json) };
+    return {
+      facts: JSON.parse(
+        json.length > EVAL_MAX_JSON
+          ? JSON.stringify(facts.map((x) => ({ ...x, media: `${(x.media as unknown[]).length} elements (too long to show)` })))
+          : json
+      ),
+    };
   }
 
   /** The fixed facts of one frame: its sandbox and allow, its user activation, the autoplay policy, and each media element. */
   private facts(f: Watched): Record<string, unknown> {
-    const w = f.win, d = w.document;
-    const nav = w.navigator as Navigator & { userActivation?: { isActive: boolean; hasBeenActive: boolean }; getAutoplayPolicy?: (t: string) => string };
-    const policy = (d as Document & { permissionsPolicy?: { allowsFeature(f: string): boolean }; featurePolicy?: { allowsFeature(f: string): boolean } });
+    const w = f.win,
+      d = w.document;
+    const nav = w.navigator as Navigator & {
+      userActivation?: { isActive: boolean; hasBeenActive: boolean };
+      getAutoplayPolicy?: (t: string) => string;
+    };
+    const policy = d as Document & {
+      permissionsPolicy?: { allowsFeature(f: string): boolean };
+      featurePolicy?: { allowsFeature(f: string): boolean };
+    };
     const pp = policy.permissionsPolicy ?? policy.featurePolicy;
     return {
       frame: f.label,
       url: w.location.href,
       // (The page's own frame is the viewer's, on another origin, which says what it may do.)
-      sandbox: f.el ? f.el.getAttribute("sandbox") : this.pageFrame?.sandbox ?? null,
-      allow: f.el ? f.el.getAttribute("allow") : this.pageFrame?.allow ?? null,
-      userActivation: nav.userActivation ? { isActive: nav.userActivation.isActive, hasBeenActive: nav.userActivation.hasBeenActive } : "not supported here",
+      sandbox: f.el ? f.el.getAttribute("sandbox") : (this.pageFrame?.sandbox ?? null),
+      allow: f.el ? f.el.getAttribute("allow") : (this.pageFrame?.allow ?? null),
+      userActivation: nav.userActivation
+        ? { isActive: nav.userActivation.isActive, hasBeenActive: nav.userActivation.hasBeenActive }
+        : "not supported here",
       autoplay: {
         allowsFeature: pp ? pp.allowsFeature("autoplay") : "permissionsPolicy not supported here",
         fullscreen: pp ? pp.allowsFeature("fullscreen") : undefined,
@@ -227,20 +334,31 @@ export class LivePage {
   private async act(req: Extract<LiveRequest, { kind: "click" | "key" }>): Promise<LiveResult> {
     const f = this.frameFor(req.frame);
     if (typeof f == "string") return { error: f };
-    const w = f.win, d = w.document;
-    let target: Element | null = null, x = 0, y = 0;
+    const w = f.win,
+      d = w.document;
+    let target: Element | null = null,
+      x = 0,
+      y = 0;
     if (req.selector) {
-      try { target = d.querySelector(req.selector); } catch { return { error: `${req.selector} isn't a valid CSS selector.` }; }
+      try {
+        target = d.querySelector(req.selector);
+      } catch {
+        return { error: `${req.selector} isn't a valid CSS selector.` };
+      }
       if (!target) return { error: `Nothing on the page matches ${req.selector}.` };
       if (req.kind == "click") {
         target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
         const r = target.getBoundingClientRect();
-        if (r.width < 1 || r.height < 1) return { error: `${req.selector} has no size (${Math.round(r.width)}×${Math.round(r.height)}): it can't be clicked.` };
-        x = r.left + r.width / 2; y = r.top + r.height / 2;
+        if (r.width < 1 || r.height < 1)
+          return { error: `${req.selector} has no size (${Math.round(r.width)}×${Math.round(r.height)}): it can't be clicked.` };
+        x = r.left + r.width / 2;
+        y = r.top + r.height / 2;
       }
     } else if (req.kind == "click") {
-      if (!Number.isFinite(req.x) || !Number.isFinite(req.y)) return { error: "Give a selector, or x and y (the point in the page's window, in CSS pixels)." };
-      x = req.x!; y = req.y!;
+      if (!Number.isFinite(req.x) || !Number.isFinite(req.y))
+        return { error: "Give a selector, or x and y (the point in the page's window, in CSS pixels)." };
+      x = req.x!;
+      y = req.y!;
       target = d.elementFromPoint(x, y);
       if (!target) return { error: `Nothing is at (${x}, ${y}) in the page's window (${w.innerWidth}×${w.innerHeight}).` };
     } else target = d.activeElement ?? d.body;
@@ -249,9 +367,23 @@ export class LivePage {
     const before = this.activation(w);
     const since = Date.now();
     const sent: Event[] = [];
-    const fire = (e: Event) => { this.agentEvents.add(e); sent.push(e); target!.dispatchEvent(e); };
+    const fire = (e: Event) => {
+      this.agentEvents.add(e);
+      sent.push(e);
+      target!.dispatchEvent(e);
+    };
     if (req.kind == "click") {
-      const common = { bubbles: true, cancelable: true, composed: true, view: w, clientX: x, clientY: y, screenX: x, screenY: y, button: 0 };
+      const common = {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        view: w,
+        clientX: x,
+        clientY: y,
+        screenX: x,
+        screenY: y,
+        button: 0,
+      };
       fire(new w.PointerEvent("pointerdown", { ...common, buttons: 1, pointerId: 1, pointerType: "mouse", isPrimary: true }));
       fire(new w.MouseEvent("mousedown", { ...common, buttons: 1, detail: 1 }));
       if (target instanceof w.HTMLElement && target.tabIndex >= 0 && d.activeElement != target) target.focus({ preventScroll: true });
@@ -260,8 +392,28 @@ export class LivePage {
       fire(new w.MouseEvent("click", { ...common, buttons: 0, detail: 1 }));
     } else {
       const key = String(req.key);
-      const code = key.length == 1 ? (/[a-z]/i.test(key) ? `Key${key.toUpperCase()}` : /\d/.test(key) ? `Digit${key}` : key == " " ? "Space" : "") : key;
-      const init = { bubbles: true, cancelable: true, composed: true, view: w, key, code, shiftKey: !!req.shift, altKey: !!req.alt, ctrlKey: !!req.ctrl, metaKey: !!req.meta };
+      const code =
+        key.length == 1
+          ? /[a-z]/i.test(key)
+            ? `Key${key.toUpperCase()}`
+            : /\d/.test(key)
+              ? `Digit${key}`
+              : key == " "
+                ? "Space"
+                : ""
+          : key;
+      const init = {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        view: w,
+        key,
+        code,
+        shiftKey: !!req.shift,
+        altKey: !!req.alt,
+        ctrlKey: !!req.ctrl,
+        metaKey: !!req.meta,
+      };
       fire(new w.KeyboardEvent("keydown", init));
       fire(new w.KeyboardEvent("keyup", init));
     }

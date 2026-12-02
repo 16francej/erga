@@ -1,4 +1,4 @@
-// Who made an edit or holds a caret: shared by the server (document/, server/), the page editor (libs/text/ui/) and
+// Who made an edit or holds a caret: shared by the server (document/, server/), the page editor (templates/shared/text/ui/) and
 // the shell (client/shell/). Pure: no dependencies, so browser bundles that only show avatars or share lists never
 // pull in Yjs or CodeMirror.
 

@@ -164,7 +164,7 @@ export class Page {
   readonly host: EditorHost;
   readonly editor: TextEditor | null = null;
 
-  /** `createText`: mounts the text editor's half (libs/text/ui/editor.ts); omitted on a page with an editor of its own. */
+  /** `createText`: mounts the text editor's half (templates/shared/text/ui/editor.ts); omitted on a page with an editor of its own. */
   constructor(config: PageEditorConfig, createText?: (host: EditorHost) => TextEditor) {
     this.core = createCore(config, null);
     this.host = createHost(this.core);

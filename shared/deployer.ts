@@ -10,7 +10,7 @@ import { timeAgo } from "./time.ts";
 
 export type AutoMode = "off" | "releases" | "commits";
 
-/** The last time that a deployer gave itself a release's deployer code (deploy/deployer/store.ts): `why` null: done; else why it kept its code. */
+/** The last time that a deployer gave itself a release's deployer code (deploy/hosts/cloudflare/deployer/store.ts): `why` null: done; else why it kept its code. */
 export interface Renewed {
   at: number;
   version: string;

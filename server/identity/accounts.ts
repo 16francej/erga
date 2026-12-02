@@ -260,7 +260,8 @@ export const usernameStep: Route = Effect.gen(function* () {
     const problem = yield* call(() => platform.directory.identities.usernameProblem(url.searchParams.get("check") ?? ""));
     return json(problem ? { problem } : { ok: true });
   }
-  if (!pending) return page("Sign-in expired", "This sign-in waited too long, or it finished already. <a href=\"/auth/sign-in\">Sign in again</a>.", 400);
+  if (!pending)
+    return page("Sign-in expired", 'This sign-in waited too long, or it finished already. <a href="/auth/sign-in">Sign in again</a>.', 400);
   const { v } = pending;
   if (request.method == "GET") {
     // Who may join is asked again: a rule could have changed while they chose.
@@ -322,7 +323,10 @@ export const devSignIn: Route = Effect.gen(function* () {
   // (handle= with nothing: a sign-in that names nobody, as a gate's in front with no email address.)
   const handle = q.get("handle")?.trim();
   if (!info || !subject || handle == null) return page("Not enough", "Give the pretend identity's provider=, subject= and handle=.", 400);
-  const emails = q.getAll("email").filter(Boolean).map((email) => ({ email: email.toLowerCase(), verified: q.get("verified") != "0" }));
+  const emails = q
+    .getAll("email")
+    .filter(Boolean)
+    .map((email) => ({ email: email.toLowerCase(), verified: q.get("verified") != "0" }));
   // As the provider's own sign-in gives them (providers.ts): its groups (group=), its picture, the login an old account has.
   const kind = info.groups?.kind as RuleKind | undefined;
   const groups = kind

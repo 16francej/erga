@@ -1,5 +1,5 @@
 // An object whose methods answer Effects, with each Effect run to a Promise, as
-// the Durable Object runs a Document's (cloudflare/objects/document.ts): what the
+// the Durable Object runs a Document's (worker/objects/document.ts): what the
 // tests await. Other methods and fields are as they are.
 
 import * as Effect from "effect/Effect";

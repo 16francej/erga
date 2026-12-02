@@ -2,8 +2,8 @@
 // answer here, as with no network, and the test that made it fails at its end, with the address.
 //
 // Trap: code that asks a provider (GitHub, Google, a model) takes the answer's delay and the provider's limits into the
-// test. tests/auth.test.ts asked github.com two times in one test: 0.3 s on a desk, over the test's 5 s on GitHub's
-// runner. Give the code a fake of the provider (fakeGithub in tests/auth.test.ts), on an origin of the test's own.
+// test. tests/unit/server/auth.test.ts asked github.com two times in one test: 0.3 s on a desk, over the test's 5 s on GitHub's
+// runner. Give the code a fake of the provider (fakeGithub in tests/unit/server/auth.test.ts), on an origin of the test's own.
 import { afterEach } from "bun:test";
 
 const real = globalThis.fetch;

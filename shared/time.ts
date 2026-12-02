@@ -8,12 +8,18 @@ export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, Math
  * gathered into one at the end of the wait (so the last change always lands).
  */
 export function throttle(fn: () => Promise<unknown>, ms: number): () => void {
-  let last = -Infinity, timer: ReturnType<typeof setTimeout> | null = null;
-  const fire = () => { timer = null; last = Date.now(); fn().catch(() => {}); };
+  let last = -Infinity,
+    timer: ReturnType<typeof setTimeout> | null = null;
+  const fire = () => {
+    timer = null;
+    last = Date.now();
+    fn().catch(() => {});
+  };
   return () => {
     if (timer) return;
     const wait = last + ms - Date.now();
-    if (wait <= 0) fire(); else timer = setTimeout(fire, wait);
+    if (wait <= 0) fire();
+    else timer = setTimeout(fire, wait);
   };
 }
 

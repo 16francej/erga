@@ -1,5 +1,5 @@
 // What the app needs from where it runs (`Platform`), and who is asking
-// (`Session`, which server/identity works out). cloudflare/platform.ts builds
+// (`Session`, which server/identity works out). worker/platform.ts builds
 // the Platform from the Worker's bindings; the unit tests build one in
 // memory. The app's code takes a Platform and web Requests, and never a
 // Cloudflare binding.
@@ -82,7 +82,7 @@ export type LiveRows = (platform: Platform, session: Session, keys: string[], or
  * What the app needs from the platform it runs on. The layers above server/ add the parts that are theirs, each
  * where it is defined (a `declare module` of this file): agents/ adds `agentSettings`
  * (agents/models.ts) and `adminAgent`
- * (agents/person/sessions.ts). cloudflare/platform.ts builds the whole of it.
+ * (agents/person/sessions.ts). worker/platform.ts builds the whole of it.
  */
 /**
  * What a deployer says: whether it holds a token, the head of the branch at its last look, and (shared/deployer.ts,
@@ -96,7 +96,7 @@ export interface Platform {
   /** The templates' text files, by template then path ("doc" → { "index.html": "..." }): templates/doc is a blank document. */
   templates: Record<string, Record<string, string>>;
   /**
-   * The repo's landing project (assets/landing/, built into the Worker), which the deploy makes the default homepage
+   * The repo's landing project (templates/landing/, built into the Worker), which the deploy makes the default homepage
    * (/_home) from when the server has none (server/documents/landing.ts, makeHome): its files by path (read only
    * then: they are large).
    */
@@ -141,7 +141,7 @@ export interface Platform {
     /** The app's own host in the deploy facts (app), or null: where a custom domain sends a visitor to sign in. */
     app: string | null;
     /**
-     * The instance's deployer in the cloud, where the deploy bound one (Cloudflare: deploy/deployer/worker.ts); null:
+     * The instance's deployer in the cloud, where the deploy bound one (Cloudflare: deploy/hosts/cloudflare/deployer/worker.ts); null:
      * none (a machine deploys it; AWS's deployer has no token). `account`, `worker`: what a person makes the
      * deployer's token for. `ask`: what the deployer says; with a token, it checks the token first and keeps it. The
      * server keeps nothing of the token.
@@ -162,7 +162,11 @@ export interface Platform {
   /** What runs at the edge, around a request. */
   edge: {
     /** The edge's cache, shared by the isolates of one place; null where there's none (workers.dev). */
-    cache: { match(key: string): Promise<Response | undefined>; put(key: string, response: Response): Promise<void>; delete(key: string): Promise<boolean> } | null;
+    cache: {
+      match(key: string): Promise<Response | undefined>;
+      put(key: string, response: Response): Promise<void>;
+      delete(key: string): Promise<boolean>;
+    } | null;
     /** Work that goes on after the response is sent. */
     background(work: Promise<unknown>): void;
     /** How often a domain's requests ask its site object whether their copy is still current (0: every time; the tests). */

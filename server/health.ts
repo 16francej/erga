@@ -1,6 +1,6 @@
 // The app's health check: whether this server works. The server runs it itself each minute (tick: the Worker's Cron
 // Trigger) and writes the result into its database (the one row of `health`), where `bun erga` reads it through the
-// platform's database API: the deploy's live step (deploy/pipeline/pipeline.ts: a release whose row says it fails is
+// platform's database API: the deploy's live step (deploy/hosts/cloudflare/pipeline.ts: a release whose row says it fails is
 // rolled back), `bun erga status` and the ops page. The ops tool never asks the server. GET /api/health answers the
 // same report to anyone who wants to know (on AWS: the load balancer, and the machine's own deploy script). It says
 // the release and a few checks, each timed:

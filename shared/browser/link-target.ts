@@ -3,7 +3,7 @@
 // when it is under the token, or when it is the document's Erga address or under it (/<owner>/<slug>/<page>, on either
 // origin): "page". Any other path on the pages origin is an Erga address too, written root-relative ("/documents"), and so is
 // any link to the shell's origin: "erga", on Erga. Another site: "out". The viewer (page-runtime/reader/reader.ts), the
-// editor (page-runtime/room/frame.ts), the copy (publicHref) and the link bar (libs/text/ui/controls.ts) read links
+// editor (page-runtime/room/frame.ts), the copy (publicHref) and the link bar (templates/shared/text/ui/controls.ts) read links
 // with it.
 
 import type { Place } from "../../contracts/page/reader";

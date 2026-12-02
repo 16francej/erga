@@ -100,7 +100,7 @@ const build = async (
   return out.outputs[0].text();
 };
 
-/** The gate's four CloudFront Functions (mounts/cloudfront.ts). */
+/** The gate's four CloudFront Functions (mounts/aws/cloudfront.ts). */
 export const PARTS = ["edge", "agents", "request", "response"] as const;
 export type Part = (typeof PARTS)[number];
 
@@ -110,7 +110,7 @@ export type Part = (typeof PARTS)[number];
  */
 export async function buildFunction(part: Part, config: Omit<Config, "key">, module = false): Promise<string> {
   // Trap: syntax minification stays off — Bun's syntax minifier synthesizes destructuring and moves awaits into call arguments.
-  const built = await build(`mounts/cloudfront-${part}.ts`, { GATE_CONFIG: JSON.stringify(config) }, ["crypto", "cloudfront"], "node", {
+  const built = await build(`mounts/aws/cloudfront-${part}.ts`, { GATE_CONFIG: JSON.stringify(config) }, ["crypto", "cloudfront"], "node", {
     whitespace: true,
     identifiers: true,
     syntax: false,
@@ -128,4 +128,4 @@ export async function buildFunction(part: Part, config: Omit<Config, "key">, mod
 
 /** The Lambda@Edge function's code: the issuers, and the name of each one's client secret in Systems Manager. */
 export const buildLambda = (settings: { shell: string; region: string; idp: Record<string, Omit<Oidc, "secret"> & { secret: string }> }) =>
-  build("mounts/lambda.ts", { GATE_LAMBDA: JSON.stringify(settings) }, ["@aws-sdk/client-ssm"], "node");
+  build("mounts/aws/lambda.ts", { GATE_LAMBDA: JSON.stringify(settings) }, ["@aws-sdk/client-ssm"], "node");

@@ -3,7 +3,7 @@
 // deployer's last look saw it), and the release: the repository's tag (vX.Y.Z, `bun erga release`) at that commit.
 // The server keeps no tags: it reads git's own list of the repository's refs at GitHub (what `git ls-remote` reads, as
 // the deployer does: deploy/deployer/github.ts), with no credential, so only for a public repository (in the tests
-// and in local development, the pretend GitHub's: dev/github-mock.ts). What the server does not know, it says is not
+// and in local development, the pretend GitHub's: tests/mocks/github-mock.ts). What the server does not know, it says is not
 // known. The read of the settings (server/operations/admin.ts) gives the same facts.
 
 import { esc } from "../../shared/html.ts";

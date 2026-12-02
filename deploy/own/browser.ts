@@ -54,7 +54,7 @@ export function askSecret(label: string): string | null {
   return r.success ? r.stdout.toString().trim() : null;
 }
 
-/** A page of a step: `body` in the steps' plain look. (The verify suite's own step, for the deployer's token, has the same look: dev/verify/deploys.ts.) */
+/** A page of a step: `body` in the steps' plain look. (The verify suite's own step, for the deployer's token, has the same look: deploy/verify/deploys.ts.) */
 export const html = (body: string, status = 200) =>
   new Response(
     `<!doctype html><meta charset="utf-8"><title>Erga setup</title><body style="font:15px/1.5 system-ui;max-width:560px;margin:48px auto;padding:0 16px">${body}`,

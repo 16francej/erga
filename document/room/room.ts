@@ -18,7 +18,7 @@
 // Trap: every change of the room's doc on the server goes through `as` (or
 // the room's own `act`, in a turn of its queue: `inTurn`). A transaction
 // that goes around them has no name ("the system"), no check of the
-// participant's right and no check of the lock (tests/room-door.test.ts
+// participant's right and no check of the lock (tests/rules/room-door.test.ts
 // refuses one).
 //
 // While it's open the room is the source of truth. Its history is a journal
@@ -159,7 +159,14 @@ export class Room {
   /** How long a file's text may wait to be written: no wait without a journal. */
   readonly fileDelay: number;
 
-  private constructor(readonly doc: Y.Doc, private store: FileStore["Service"], private state: StateStore["Service"], private log: (line: string) => void, readonly writeDelay: number, fileDelay: number) {
+  private constructor(
+    readonly doc: Y.Doc,
+    private store: FileStore["Service"],
+    private state: StateStore["Service"],
+    private log: (line: string) => void,
+    readonly writeDelay: number,
+    fileDelay: number
+  ) {
     this.awareness = new Awareness(doc);
     // The room itself is not a visible participant.
     this.awareness.setLocalState(null);
@@ -172,9 +179,12 @@ export class Room {
    * unless a test wants it sooner); `fileDelay`: how long a file's text may
    * wait to be written (2 seconds, or `writeDelay` if that's longer).
    */
-  static make(opts: { log?: (line: string) => void; writeDelay?: number; fileDelay?: number } = {}): Effect.Effect<Room, StoreError, FileStore | StateStore | Scope.Scope> {
+  static make(
+    opts: { log?: (line: string) => void; writeDelay?: number; fileDelay?: number } = {}
+  ): Effect.Effect<Room, StoreError, FileStore | StateStore | Scope.Scope> {
     return Effect.gen(function* () {
-      const store = yield* FileStore, state = yield* StateStore;
+      const store = yield* FileStore,
+        state = yield* StateStore;
       const log = opts.log ?? (() => {});
       const writeDelay = opts.writeDelay ?? 400;
       // A history that fails to load fails the open (the next request tries again): it's never written over.
@@ -182,7 +192,10 @@ export class Room {
       const doc = saved && saved.updates.length ? docOf(saved.updates, log) : null;
       const room = new Room(doc ?? new Y.Doc(), store, state, log, writeDelay, Math.max(writeDelay, opts.fileDelay ?? 2000));
       // Every change from here on goes to the journal with the next write.
-      room.doc.on("update", (update: Uint8Array) => { room.unsaved.push(update); room.pending.openUnsafe(); });
+      room.doc.on("update", (update: Uint8Array) => {
+        room.unsaved.push(update);
+        room.pending.openUnsafe();
+      });
       yield* room.restore(!doc || saved!.reconcile, saved?.unwritten ?? []);
       // A lock from before the room closed has no holder now.
       if (roomInfo(room.doc).has("lock")) room.note(() => roomInfo(room.doc).delete("lock"));
@@ -197,7 +210,9 @@ export class Room {
         if (room.taking && tr.origin === room.taking.conn) room.tags(tr, room.taking.author);
       });
       // The tree changed: files or folders came or went (a file's text changing isn't one).
-      const treeChanged = (e: { keysChanged: Set<string> }) => { if (e.keysChanged.size) room.treeChanged(); };
+      const treeChanged = (e: { keysChanged: Set<string> }) => {
+        if (e.keysChanged.size) room.treeChanged();
+      };
       files(room.doc).observe(treeChanged);
       assets(room.doc).observe(treeChanged);
       folders(room.doc).observe(treeChanged);
@@ -295,7 +310,9 @@ export class Room {
   }
 
   /** The room's epoch: which history it holds (see the top of this file). */
-  get epoch(): string { return roomInfo(this.doc).get("epoch") as string; }
+  get epoch(): string {
+    return roomInfo(this.doc).get("epoch") as string;
+  }
 
   /**
    * Takes the saved history as what storage's files hold (each file its
@@ -327,12 +344,16 @@ export class Room {
       self.forgetMissing(paths);
       yield* self.syncFolders;
       self.unsaved = [];
-      yield* Effect.catch(self.state.compact(() => Y.encodeStateAsUpdate(self.doc), "always"), (e) => Effect.sync(() => {
-        self.log(`  could not save the room's state: ${e.message}`);
-        // The next write takes it all instead.
-        self.unsaved.push(Y.encodeStateAsUpdate(self.doc));
-        self.pending.openUnsafe();
-      }));
+      yield* Effect.catch(
+        self.state.compact(() => Y.encodeStateAsUpdate(self.doc), "always"),
+        (e) =>
+          Effect.sync(() => {
+            self.log(`  could not save the room's state: ${e.message}`);
+            // The next write takes it all instead.
+            self.unsaved.push(Y.encodeStateAsUpdate(self.doc));
+            self.pending.openUnsafe();
+          })
+      );
     });
   }
 
@@ -368,7 +389,11 @@ export class Room {
 
   private asText(path: string, bytes: Uint8Array): string | null {
     if (!isTextPath(path) || bytes.length > TEXT_MAX) return null;
-    try { return this.decoder.decode(bytes); } catch { return null; }
+    try {
+      return this.decoder.decode(bytes);
+    } catch {
+      return null;
+    }
   }
 
   // ------------------------------------------------------------ participants
@@ -633,11 +658,12 @@ export class Room {
         Effect.catch((e) =>
           Effect.sync(() => {
             // Tried again with the next write, a little later each time: nothing is lost.
-          this.log(`  could not write the room's edits: ${e.message}`);
-          this.unsaved = [...updates, ...this.unsaved];
-          this.step({ on: "failed", commit: c });
-          this.pending.openUnsafe();
-        })),
+            this.log(`  could not write the room's edits: ${e.message}`);
+            this.unsaved = [...updates, ...this.unsaved];
+            this.step({ on: "failed", commit: c });
+            this.pending.openUnsafe();
+          })
+        )
       );
     });
   }
@@ -647,9 +673,17 @@ export class Room {
    * if its log has grown long against the snapshot (document.ts cuts one).
    */
   get settle(): Effect.Effect<void> {
-    return Semaphore.withPermit(this.turn, this.write(true).pipe(
-      Effect.andThen(Effect.catch(Effect.suspend(() => this.state.compact(() => Y.encodeStateAsUpdate(this.doc), "cut")), (e) => Effect.sync(() => this.log(`  could not compact the room's history: ${e.message}`)))),
-    ));
+    return Semaphore.withPermit(
+      this.turn,
+      this.write(true).pipe(
+        Effect.andThen(
+          Effect.catch(
+            Effect.suspend(() => this.state.compact(() => Y.encodeStateAsUpdate(this.doc), "cut")),
+            (e) => Effect.sync(() => this.log(`  could not compact the room's history: ${e.message}`))
+          )
+        )
+      )
+    );
   }
 
   /** Applies storage's change (from `base` to `incoming`) on top of the room's text. */
@@ -685,18 +719,19 @@ export class Room {
         // Big text arriving whole is a blob (D5): only an edit makes a text that big.
         if (!isTextPath(path) || new TextEncoder().encode(text).length > TEXT_MAX)
           return { ok: false, etag: null, reason: "binary" } as const;
-      const before = yield* self.store.read(path);
-      const current = before ? digest(before) : null;
-      if (ifMatch != null && ifMatch != current) return { ok: false, etag: current, reason: "stale" } as const;
-      const bytes = new TextEncoder().encode(text);
-      if (current == digest(bytes) && self.text(path) == text) return { ok: true, etag: current } as const;
-      // The file was made from what storage holds: the room's edits since (not written yet) stay, merged with it.
-      const base = before && self.asText(path, before);
-      if (base != null) self.stored.set(path, base);
-      self.takeText(path, text);
-      yield* self.write(true);
-      return { ok: true, etag: digest(bytes) } as const;
-    }));
+        const before = yield* self.store.read(path);
+        const current = before ? digest(before) : null;
+        if (ifMatch != null && ifMatch != current) return { ok: false, etag: current, reason: "stale" } as const;
+        const bytes = new TextEncoder().encode(text);
+        if (current == digest(bytes) && self.text(path) == text) return { ok: true, etag: current } as const;
+        // The file was made from what storage holds: the room's edits since (not written yet) stay, merged with it.
+        const base = before && self.asText(path, before);
+        if (base != null) self.stored.set(path, base);
+        self.takeText(path, text);
+        yield* self.write(true);
+        return { ok: true, etag: digest(bytes) } as const;
+      })
+    );
   }
 
   /**
@@ -760,13 +795,18 @@ export class Room {
   /** Hears whenever the tree changes, from anyone (once per burst). Returns the way to stop. */
   onTree(listener: () => void): () => void {
     this.treeListeners.add(listener);
-    return () => { this.treeListeners.delete(listener); };
+    return () => {
+      this.treeListeners.delete(listener);
+    };
   }
 
   private treeChanged(): void {
     if (this.treeQueued) return;
     this.treeQueued = true;
-    queueMicrotask(() => { this.treeQueued = false; for (const l of this.treeListeners) l(); });
+    queueMicrotask(() => {
+      this.treeQueued = false;
+      for (const l of this.treeListeners) l();
+    });
   }
 
   /** Every file the room holds, text or not. */
@@ -784,7 +824,8 @@ export class Room {
     if (files(this.doc).has(path) || assets(this.doc).has(path)) return "file";
     if (folders(this.doc).has(path)) return "folder";
     const inside = `${path}/`;
-    for (const p of [...files(this.doc).keys(), ...assets(this.doc).keys(), ...folders(this.doc).keys()]) if (p.startsWith(inside)) return "folder";
+    for (const p of [...files(this.doc).keys(), ...assets(this.doc).keys(), ...folders(this.doc).keys()])
+      if (p.startsWith(inside)) return "folder";
     return null;
   }
 
@@ -825,9 +866,10 @@ export class Room {
     return this.inTurn(
       by,
       Effect.suspend(() => {
-      self.takeText(path, text);
-      return self.write(true);
-    }));
+        self.takeText(path, text);
+        return self.write(true);
+      })
+    );
   }
 
   /** Deletes a file, or a folder and everything in it. */
@@ -836,22 +878,22 @@ export class Room {
     return this.inTurn(
       by,
       Effect.gen(function* () {
-      if (files(self.doc).has(path) || assets(self.doc).has(path)) {
-        self.removeFile(path);
-        // The folder it was in stays, as a folder on disk would, even if that was its last file.
-        if (path.includes("/")) yield* self.makeFolder(parentOf(path));
-        return yield* self.write(true);
-      }
-      const inside = `${path}/`;
-      for (const p of self.paths()) if (p.startsWith(inside)) self.removeFile(p);
-      const map = folders(self.doc);
-      self.act(() => {
-        for (const d of [...map.keys()]) if (d == path || d.startsWith(inside)) map.delete(d);
-      });
-      yield* self.write(true);
-      if (self.store.rmdir) yield* self.store.rmdir(path);
-    })
-  );
+        if (files(self.doc).has(path) || assets(self.doc).has(path)) {
+          self.removeFile(path);
+          // The folder it was in stays, as a folder on disk would, even if that was its last file.
+          if (path.includes("/")) yield* self.makeFolder(parentOf(path));
+          return yield* self.write(true);
+        }
+        const inside = `${path}/`;
+        for (const p of self.paths()) if (p.startsWith(inside)) self.removeFile(p);
+        const map = folders(self.doc);
+        self.act(() => {
+          for (const d of [...map.keys()]) if (d == path || d.startsWith(inside)) map.delete(d);
+        });
+        yield* self.write(true);
+        if (self.store.rmdir) yield* self.store.rmdir(path);
+      })
+    );
   }
 
   /** Deletes one file (an upload that removes it); nothing if the room has no such file. */
@@ -860,9 +902,10 @@ export class Room {
       by,
       Effect.suspend(() => {
         if (!files(this.doc).has(path) && !assets(this.doc).has(path)) return Effect.succeed(false);
-      this.removeFile(path);
-      return Effect.as(this.write(true), true);
-    }));
+        this.removeFile(path);
+        return Effect.as(this.write(true), true);
+      })
+    );
   }
 
   /**
@@ -878,13 +921,17 @@ export class Room {
       by,
       Effect.gen(function* () {
         if (!self.store.putBlob) return yield* Effect.fail(new StoreError({ message: "this document keeps no files but text" }));
-      // A text there goes first (its stored copy with it), then the blob takes its place.
-      if (files(self.doc).has(path)) { self.removeFile(path); yield* self.write(true); }
-      yield* self.store.putBlob(path, ref);
-      self.step({ on: "stored", path });
-      if (assets(self.doc).get(path) != ref.hash) self.act(() => assets(self.doc).set(path, ref.hash));
-      yield* self.write(true);
-    }));
+        // A text there goes first (its stored copy with it), then the blob takes its place.
+        if (files(self.doc).has(path)) {
+          self.removeFile(path);
+          yield* self.write(true);
+        }
+        yield* self.store.putBlob(path, ref);
+        self.step({ on: "stored", path });
+        if (assets(self.doc).get(path) != ref.hash) self.act(() => assets(self.doc).set(path, ref.hash));
+        yield* self.write(true);
+      })
+    );
   }
 
   /** Takes a file out of the room; storage deletes it with the next write. */
@@ -907,28 +954,29 @@ export class Room {
     return this.inTurn(
       by,
       Effect.gen(function* () {
-      const map = folders(self.doc);
-      if (files(self.doc).has(from) || assets(self.doc).has(from)) {
-        yield* self.copyFile(from, to);
-        self.removeFile(from);
-        if (from.includes("/")) yield* self.makeFolder(parentOf(from));
-        return yield* self.write(true);
-      }
-      const inside = `${from}/`;
-      // The folder itself, then every folder and file inside it, each at its new place.
-      yield* self.makeFolder(to);
-      for (const d of [...map.keys()]) if (d.startsWith(inside)) yield* self.makeFolder(to + d.slice(from.length));
-      for (const p of self.paths()) if (p.startsWith(inside)) {
-        yield* self.copyFile(p, to + p.slice(from.length));
-        self.removeFile(p);
-      }
-      self.act(() => {
-        for (const d of [...map.keys()]) if (d == from || d.startsWith(inside)) map.delete(d);
-      });
-      yield* self.write(true);
-      if (self.store.rmdir) yield* self.store.rmdir(from);
-    })
-  );
+        const map = folders(self.doc);
+        if (files(self.doc).has(from) || assets(self.doc).has(from)) {
+          yield* self.copyFile(from, to);
+          self.removeFile(from);
+          if (from.includes("/")) yield* self.makeFolder(parentOf(from));
+          return yield* self.write(true);
+        }
+        const inside = `${from}/`;
+        // The folder itself, then every folder and file inside it, each at its new place.
+        yield* self.makeFolder(to);
+        for (const d of [...map.keys()]) if (d.startsWith(inside)) yield* self.makeFolder(to + d.slice(from.length));
+        for (const p of self.paths())
+          if (p.startsWith(inside)) {
+            yield* self.copyFile(p, to + p.slice(from.length));
+            self.removeFile(p);
+          }
+        self.act(() => {
+          for (const d of [...map.keys()]) if (d == from || d.startsWith(inside)) map.delete(d);
+        });
+        yield* self.write(true);
+        if (self.store.rmdir) yield* self.store.rmdir(from);
+      })
+    );
   }
 
   private copyFile(from: string, to: string): Effect.Effect<void, StoreError> {
@@ -945,7 +993,8 @@ export class Room {
       }
       const bytes = yield* self.store.read(from);
       if (!bytes) return;
-      if (!self.store.writeBytes) return yield* Effect.fail(new StoreError({ message: `${from} can't be moved here: only text files can` }));
+      if (!self.store.writeBytes)
+        return yield* Effect.fail(new StoreError({ message: `${from} can't be moved here: only text files can` }));
       yield* self.store.writeBytes(to, bytes);
       self.take(to, bytes);
     });
@@ -958,7 +1007,9 @@ const viewOnly = (p: Participant) => `${p.author.name} can only view this docume
 function docOf(updates: Uint8Array[], log: (line: string) => void): Y.Doc | null {
   const doc = new Y.Doc();
   try {
-    doc.transact(() => { for (const u of updates) Y.applyUpdate(doc, u); });
+    doc.transact(() => {
+      for (const u of updates) Y.applyUpdate(doc, u);
+    });
   } catch (e) {
     log(`  saved room state unreadable, starting afresh: ${(e as Error).message}`);
     return null;

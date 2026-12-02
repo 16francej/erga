@@ -35,11 +35,12 @@ export function docRow(session: Session, d: Listed, now: number, hours: number |
           : left != null && view == "scratch"
             ? `<span class="note" title="${esc(scratchMakeTip(hours))}">Deleted in ${left}h</span>`
             : left != null
-            ? `<span class="note" title="${hours == null ? "Made when unedited documents were deleted: it still goes unless someone edits it" : `A document nobody edits is deleted ${hours} hours after it's made`}">Unedited · deleted in ${left}h</span>`
-            : "";
+              ? `<span class="note" title="${hours == null ? "Made when unedited documents were deleted: it still goes unless someone edits it" : `A document nobody edits is deleted ${hours} hours after it's made`}">Unedited · deleted in ${left}h</span>`
+              : "";
   const when = new Date(d.modified).toISOString();
   // One opened from disk only comes off the list: its files stay where they are.
-  const [remove, label] = d.path != null ? ["Remove from the list", `Remove ${esc(d.title)} from the list`] : ["Delete", `Delete ${esc(d.title)}`];
+  const [remove, label] =
+    d.path != null ? ["Remove from the list", `Remove ${esc(d.title)} from the list`] : ["Delete", `Delete ${esc(d.title)}`];
   // A row with more than one page opens to them (the chevron); one with one page has none (one not counted yet has it).
   const twist =
     d.pages == 1
@@ -156,13 +157,13 @@ ${inlineScript("documents", { close: ICON.close, tree: asset("pages-tree.js"), q
 export const documentsRows =
   (view: ListView): LiveRows =>
   async (platform, session, keys) => {
-  const ids = keys.map((k) => k.slice("doc:".length));
-  const [docs, hours] = await Promise.all([
-    platform.docs.list(session.login, { ids, view }),
-    platform.directory.config.get("delete_docs_after_hours"),
-  ]);
-  const now = Date.now();
-  const out: Record<string, LiveRow> = Object.fromEntries(keys.map((k) => [k, null]));
-  for (const d of docs) out[`doc:${d.id}`] = { html: docRow(session, d, now, hours, view), sort: d.modified };
-  return out;
-};
+    const ids = keys.map((k) => k.slice("doc:".length));
+    const [docs, hours] = await Promise.all([
+      platform.docs.list(session.login, { ids, view }),
+      platform.directory.config.get("delete_docs_after_hours"),
+    ]);
+    const now = Date.now();
+    const out: Record<string, LiveRow> = Object.fromEntries(keys.map((k) => [k, null]));
+    for (const d of docs) out[`doc:${d.id}`] = { html: docRow(session, d, now, hours, view), sort: d.modified };
+    return out;
+  };

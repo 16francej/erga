@@ -433,7 +433,7 @@ How to write the controls:
 </script>
 ```
 
-`e2e/fixtures/page-api/` (`index.html` and `api.js`) is a fuller example.
+`tests/e2e/fixtures/page-api/` (`index.html` and `api.js`) is a fuller example.
 
 ## The Document LLM API (window.ergaLLM)
 

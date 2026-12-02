@@ -3,7 +3,7 @@
 // arrives, closes it when it is idle, deletes it when nobody edits it, and keeps its row in the directory up to
 // date. What an open document is (its room, its history, what serves it) comes from the layers above, through the
 // hooks at the top of the class: document/api/host.ts is the one document that the Durable Object runs
-// (cloudflare/objects/document.ts), and the tests run on MemoryStorage.
+// (worker/objects/document.ts), and the tests run on MemoryStorage.
 //
 // Storage keys: `info` (what the document is, read once and kept in memory), `perms` (its permissions, as the
 // directory last said: document/api/permissions.ts), `view` (the version viewers see, while no file changes:
@@ -54,7 +54,11 @@ export interface DocumentInfo {
 }
 
 /** A document that's a file or folder on disk (local development): where it is, its address there, and whether it's a single file. */
-export interface OnDisk { path: string; slug: string; only?: boolean }
+export interface OnDisk {
+  path: string;
+  slug: string;
+  only?: boolean;
+}
 
 /**
  * What a document asks the directory (server/directory/, the Directory
@@ -91,7 +95,7 @@ export interface DocumentDirectory extends NamesDirectory {
   config: { get(key: "delete_docs_after_hours" | "max_file_mb" | "max_project_gb"): Promise<number | null> };
 }
 
-/** A render of one of the document's pages in the server's browser (view_page, eval_in_page: cloudflare/render.ts). */
+/** A render of one of the document's pages in the server's browser (view_page, eval_in_page: worker/render.ts). */
 export interface RenderJob {
   /** The page's file, and the text to render: the room's now, or a preview's. */
   path: string;
@@ -161,7 +165,7 @@ export interface DocumentDeps {
   viewChanged?: (docId: string) => void;
   /** Where its files that aren't text are kept (R2 on Cloudflare: document/store/blobs.ts); without it (the tests), every file is in its storage. */
   blobs?: BlobStore;
-  /** Renders one of its pages in the server's browser (view_page: cloudflare/render.ts); without it, those tools say there's none. */
+  /** Renders one of its pages in the server's browser (view_page: worker/render.ts); without it, those tools say there's none. */
   render?: (job: RenderJob & { owner: string; id: string }) => Promise<ViewResult>;
 }
 
@@ -207,7 +211,9 @@ export abstract class Document<O extends Open> {
 
   // ---------------------------------------------------------------- its record
 
-  private get directory() { return this.deps.directory; }
+  private get directory() {
+    return this.deps.directory;
+  }
 
   /** What the document is: from memory once read. */
   protected async readInfo(): Promise<DocumentInfo | null> {
@@ -480,7 +486,8 @@ export abstract class Document<O extends Open> {
     if (!info) return null;
     const text = await this.pageText(info);
     const { doc } = await this.directory.add({
-      id: info.id, owner: info.owner,
+      id: info.id,
+      owner: info.owner,
       title: (text && titleOf(text)) || UNTITLED,
       ...(info.disk ? { slug: info.disk.slug, slugSet: true } : {}),
       created: info.created,

@@ -57,7 +57,12 @@ export function describeProblem(raw: RawProblem, base: string, origin: string): 
   // fault of the page's script.
   if (/^ResizeObserver loop/.test(raw.message)) return null;
   if (isOwnError(raw)) return null;
-  const where = raw.file && !/srcdoc/.test(raw.file) ? ` (${local(raw.file)}${raw.line ? `, line ${raw.line}` : ""})` : raw.line ? ` (the page's inline script, line ${raw.line})` : "";
+  const where =
+    raw.file && !/srcdoc/.test(raw.file)
+      ? ` (${local(raw.file)}${raw.line ? `, line ${raw.line}` : ""})`
+      : raw.line
+        ? ` (the page's inline script, line ${raw.line})`
+        : "";
   return {
     key: `script:${raw.message}`,
     title: "The page's script hit an error",

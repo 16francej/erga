@@ -99,7 +99,7 @@ let state: State = { phase: "idle", run: 0 };
 /** The viewer's last word, if it is edit or standby. */
 const editing = (): Editing | null => ("mode" in state ? state.mode : null);
 let collab: Collab | null = null;
-/** The text editor's half (libs/text/ui/text.ts), once a page that takes typing has started its editor. */
+/** The text editor's half (templates/shared/text/ui/text.ts), once a page that takes typing has started its editor. */
 let textHalf: TextRuntime | null = null;
 /** The page with its source, while it is edited; `editor`: its text editor, where the page takes typing. */
 let page: Page | null = null;
@@ -321,7 +321,7 @@ async function start(run: number) {
   // The text editor's half, beside the page's load: once the page's scripts have run, one with an editor of its own
   // has said so (ergaEditor.register). Any other page takes the text editor.
   const half = scriptsRan().then(async () => {
-    if (!textHalf && window.__ergaText?.() !== false) textHalf = (await import("../../libs/text/ui/text")) as TextRuntime;
+    if (!textHalf && window.__ergaText?.() !== false) textHalf = (await import("../../templates/shared/text/ui/text")) as TextRuntime;
   });
   if (document.readyState != "complete") await new Promise((r) => addEventListener("load", r, { once: true }));
   own = await offline;
@@ -520,7 +520,7 @@ function edit(c: Collab, m: Editing, back: Carry | null) {
         queueCursor();
         queueContext(u.state);
       }
-      // A presentation's pictures of its steps are out of date once its text changes (libs/steps).
+      // A presentation's pictures of its steps are out of date once its text changes (templates/shared/steps).
       if (u.docChanged) {
         // (The page in the copy and the page's colours read the whole document: when the typing pauses, pause.ts.)
         whenPaused.ask();

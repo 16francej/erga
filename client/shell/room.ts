@@ -9,7 +9,6 @@ import type { Shell } from "./shell";
 import { DELETED_NOTE, type UploadsMessage } from "../../contracts/room/socket";
 
 export function mountRoom(shell: Shell) {
-
   // The room writes files to disk as edits land; there's nothing to save here. Without a connection, edits stay in this
   // tab and in this browser (collab.ts, `keep`), and sync on return. A short break (the server restarting, a redeploy)
   // passes unseen: the room reconnects by itself, and nothing says so. Only edits that are not on the server yet show,

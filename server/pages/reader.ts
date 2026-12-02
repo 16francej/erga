@@ -2,7 +2,7 @@
 // document's own pages origin (documents/pages-origin.ts), served with the source marks the editor needs
 // (shared/page-html.ts). It loads once: reading it, and editing it. Going into the editor loads room sync into the
 // page itself (page-runtime/room/frame.ts, pinned by its integrity), and with it, where the page takes typing, the text
-// editor (libs/text/ui/text.ts); going back out stops them, and the page stays as it is, its scripts and media carrying on.
+// editor (templates/shared/text/ui/text.ts); going back out stops them, and the page stays as it is, its scripts and media carrying on.
 //
 // This script goes into the page first (before the page's own), and tells the viewer by postMessage what it needs:
 // where the page is scrolled to and where the pointer is (the fade), its background (the band and the canvas around

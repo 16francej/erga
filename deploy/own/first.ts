@@ -19,14 +19,15 @@ import { type CloudflareEntry, type Config, type Entry, entryOf, isAws, readConf
 import { type DeployOptions, deployInstance, entryTarget, mocked } from "../cli/deploy";
 import { heldSecrets, putSpec, specOf, specOn, sqlOf } from "../cli/instance";
 import { entryAt } from "../cli/running";
-import { d1, d1Sql } from "../deployer/cloudflare";
+import { d1, d1Sql } from "../hosts/cloudflare/deployer/cloudflare";
 import { setUpAuto } from "../deployer/control";
-import { Cloudflare, type Fetch } from "../deployer/cloudflare-api";
+import { Cloudflare } from "../hosts/cloudflare/deployer/cloudflare-api";
+import type { Fetch } from "../deployer/http";
 import type { AutoMode } from "../deployer/tags";
 import { SSO } from "../../shared/sign-in";
 import { type Account, lacksText, type Seen } from "./flow";
-import { installDeployer, removeDeployer } from "../pipeline/deployer";
-import { ensurePagesAddress, pagesAddressOf, type PagesTarget, runWith } from "../pipeline/pipeline";
+import { installDeployer, removeDeployer } from "../hosts/cloudflare/deployer";
+import { ensurePagesAddress, pagesAddressOf, type PagesTarget, runWith } from "../hosts/cloudflare/pipeline";
 import { type Answers, type Endpoints, firstRows, type Keep, movedEntry, setupEntry } from "./plan";
 import { loadSecrets, saveSecrets, SSO_SECRET } from "./store";
 

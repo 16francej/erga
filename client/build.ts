@@ -13,9 +13,9 @@
 //                        page_input), on each document's own origin too, built with frame.js
 //     frame-<h>.js       frame.js: room sync (page-runtime/room/frame.ts, at /erga/room.js), which runs in each document's
 //                        page on its own origin while it is edited: the room, the page's source, its own edits
-//     text-<h>.js        text.js: the text editor (libs/text/ui/text.ts), which room sync imports only where the page
+//     text-<h>.js        text.js: the text editor (templates/shared/text/ui/text.ts), which room sync imports only where the page
 //                        takes typing (a page with an editor of its own never loads it), built with frame.js
-//     steps-<h>.js       steps.js: erga/steps (libs/steps/ui/library.ts), a presentation's bar and list of steps, which the
+//     steps-<h>.js       steps.js: erga/steps (templates/shared/steps/ui/library.ts), a presentation's bar and list of steps, which the
 //                        page imports itself; it works outside the viewer too
 //     settings-<h>.js    document settings (settings.ts), imported when the gear is reached for
 //     pages-tree-<h>.js  a document's pages (pages-tree.ts), imported when someone opens the tree
@@ -33,8 +33,8 @@
 //                      hashes and the typeface's @font-face rules (shared/assets.ts): the Worker reads it and
 //                      names the files in the pages it makes (server/pages/assets.ts). Not served.
 //   _headers           the hashed files' headers, on Cloudflare's static assets (the Worker sets them again: serveAsset; the deploy sends it as the
-//                      Worker's assets config: deploy/pipeline/pipeline.ts)
-//   logo.png           Erga's logo (assets/logo/logo.png), public at /logo.png: a square 512 px PNG for
+//                      Worker's assets config: deploy/hosts/cloudflare/pipeline.ts)
+//   logo.png           Erga's logo (shared/logo/logo.png), public at /logo.png: a square 512 px PNG for
 //                      places that want one (an OAuth client's logo)
 //
 // And .build/inline-code.ts, the scripts and styles the server puts in its pages inline (each file of client/inline/;
@@ -62,8 +62,8 @@ export const ENTRIES: Record<string, string> = {
   "page.js": "client/shell/main.ts",
   "viewer.js": "client/viewer/viewer.ts",
   "frame.js": "page-runtime/room/frame.ts",
-  "text.js": "libs/text/ui/text.ts",
-  "steps.js": "libs/steps/ui/library.ts",
+  "text.js": "templates/shared/text/ui/text.ts",
+  "steps.js": "templates/shared/steps/ui/library.ts",
   "tools.js": "page-runtime/tools/tools.ts",
   "clipboard.js": "page-runtime/reader/clipboard.ts",
   "settings.js": "client/pages/settings.ts",
@@ -224,13 +224,22 @@ async function build(): Promise<void> {
       naming: { entry: "[name]-[hash].[ext]", chunk: "chunk-[hash].[ext]" },
       metafile: true,
     } as Bun.BuildConfig);
-    if (!result.success) { for (const l of result.logs) console.error(l); process.exit(1); }
-    const meta = (result as unknown as { metafile: { outputs: Record<string, { imports: { path: string; kind: string }[]; entryPoint?: string }> } }).metafile;
+    if (!result.success) {
+      for (const l of result.logs) console.error(l);
+      process.exit(1);
+    }
+    const meta = (
+      result as unknown as { metafile: { outputs: Record<string, { imports: { path: string; kind: string }[]; entryPoint?: string }> } }
+    ).metafile;
     for (const [out, o] of Object.entries(meta.outputs)) {
       const url = ASSET_PREFIX + out.replace(/^\.\//, "");
       made.set(url, new Uint8Array(readFileSync(join(at, out))));
-      imports.set(url, o.imports.filter((i) => i.path.startsWith("./")).map((i) => ({ path: ASSET_PREFIX + i.path.slice(2), kind: i.kind })));
-      const name = o.entryPoint && names.find((n) => resolve(ROOT, ENTRIES[n]) == resolve(ROOT, o.entryPoint!) || o.entryPoint!.endsWith(ENTRIES[n]));
+      imports.set(
+        url,
+        o.imports.filter((i) => i.path.startsWith("./")).map((i) => ({ path: ASSET_PREFIX + i.path.slice(2), kind: i.kind }))
+      );
+      const name =
+        o.entryPoint && names.find((n) => resolve(ROOT, ENTRIES[n]) == resolve(ROOT, o.entryPoint!) || o.entryPoint!.endsWith(ENTRIES[n]));
       if (name) files[name] = url;
     }
   };
@@ -240,8 +249,14 @@ async function build(): Promise<void> {
   for (const name of Object.keys(ENTRIES)) if (!files[name]) throw new Error(`the build made no ${name}`);
   /** The scripts `url` imports, and theirs: only the static ones, or the later ones too. */
   const closure = (url: string, later: boolean) => {
-    const seen = new Set<string>([url]), queue = [url];
-    while (queue.length) for (const i of imports.get(queue.shift()!) ?? []) if ((later || i.kind == "import-statement") && !seen.has(i.path)) { seen.add(i.path); queue.push(i.path); }
+    const seen = new Set<string>([url]),
+      queue = [url];
+    while (queue.length)
+      for (const i of imports.get(queue.shift()!) ?? [])
+        if ((later || i.kind == "import-statement") && !seen.has(i.path)) {
+          seen.add(i.path);
+          queue.push(i.path);
+        }
     return [...seen];
   };
   const deps = Object.fromEntries(Object.entries(files).map(([name, url]) => [name, closure(url, false).slice(1)]));
@@ -249,14 +264,22 @@ async function build(): Promise<void> {
   // The typeface: each file by its hash, and its @font-face rules naming them so.
   const fontDir = join(ROOT, "client/fonts");
   const fontUrl = new Map<string, string>();
-  for (const f of readdirSync(fontDir).filter((n) => n.endsWith(".woff2")).sort()) {
+  for (const f of readdirSync(fontDir)
+    .filter((n) => n.endsWith(".woff2"))
+    .sort()) {
     const bytes = new Uint8Array(readFileSync(join(fontDir, f)));
     fontUrl.set(f, put(`fonts/${f.replace(/\.woff2$/, "")}-${hashOf(bytes)}.woff2`, bytes));
   }
   const fontCss = readFileSync(join(fontDir, "inter.css"), "utf8")
     .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/url\(([^)]+)\)/g, (_, f: string) => { const u = fontUrl.get(f.replace(/["']/g, "")); if (!u) throw new Error(`inter.css names ${f}, which isn't in client/fonts`); return `url(${u})`; })
-    .replace(/\s*\n\s*/g, "").replace(/\s*([{};:,])\s*/g, "$1").replace(/;}/g, "}");
+    .replace(/url\(([^)]+)\)/g, (_, f: string) => {
+      const u = fontUrl.get(f.replace(/["']/g, ""));
+      if (!u) throw new Error(`inter.css names ${f}, which isn't in client/fonts`);
+      return `url(${u})`;
+    })
+    .replace(/\s*\n\s*/g, "")
+    .replace(/\s*([{};:,])\s*/g, "$1")
+    .replace(/;}/g, "}");
   const latin = fontUrl.get("inter-latin-normal.woff2");
   if (!latin) throw new Error("client/fonts has no inter-latin-normal.woff2");
   const enc = (s: string) => new TextEncoder().encode(s);
@@ -343,7 +366,12 @@ async function build(): Promise<void> {
     files: Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b))),
     deps,
     frame: [...new Set(PAGE_SCRIPTS.flatMap((n) => closure(files[n], true)))],
-    integrity: Object.fromEntries([...made].filter(([u]) => u.endsWith(".js")).sort(([a], [b]) => a.localeCompare(b)).map(([u, b]) => [u, integrityOf(b)])),
+    integrity: Object.fromEntries(
+      [...made]
+        .filter(([u]) => u.endsWith(".js"))
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([u, b]) => [u, integrityOf(b)])
+    ),
     fonts: { css: fontCss, preload: latin },
     shell: editorShell(editor),
     shared: Object.fromEntries(Object.entries(shared.parts).sort(([a], [b]) => a.localeCompare(b))),
@@ -360,10 +388,20 @@ async function build(): Promise<void> {
   // The shared text, as one folder: the new one in the old one's place.
   rmSync(join(OUT, sharedDir), { recursive: true, force: true });
   renameSync(join(tmp, sharedDir), join(OUT, sharedDir));
-  const place = (name: string, bytes: string | Uint8Array) => { const t = join(OUT, `.${name}.${process.pid}`); writeFileSync(t, bytes); renameSync(t, join(OUT, name)); };
-  place("logo.png", readFileSync(join(ROOT, "assets/logo/logo.png")));
+  const place = (name: string, bytes: string | Uint8Array) => {
+    const t = join(OUT, `.${name}.${process.pid}`);
+    writeFileSync(t, bytes);
+    renameSync(t, join(OUT, name));
+  };
+  place("logo.png", readFileSync(join(ROOT, "shared/logo/logo.png")));
   place("_headers", HEADERS);
-  const last = (() => { try { return JSON.parse(readFileSync(join(OUT, "manifest.json"), "utf8")) as AssetManifest; } catch { return null; } })();
+  const last = (() => {
+    try {
+      return JSON.parse(readFileSync(join(OUT, "manifest.json"), "utf8")) as AssetManifest;
+    } catch {
+      return null;
+    }
+  })();
   place("manifest.json", JSON.stringify(manifest, null, 1) + "\n");
   rmSync(tmp, { recursive: true, force: true });
   const keep = new Set([...made.keys(), ...(last ? namedBy(last) : [])]);
@@ -392,7 +430,8 @@ async function build(): Promise<void> {
  * body without the frame, which the viewer has, and without the scripts). No file to fetch and no stylesheet to wait for.
  */
 export function editorShell(editor: string): { style: string; body: string } {
-  const head = editor.slice(0, editor.indexOf("</head>")), body = /<body[^>]*>([\s\S]*)<\/body>/.exec(editor)?.[1];
+  const head = editor.slice(0, editor.indexOf("</head>")),
+    body = /<body[^>]*>([\s\S]*)<\/body>/.exec(editor)?.[1];
   if (body == null) throw new Error("client/editor.html has no <body>");
   const own = [...head.matchAll(/<style(?![^>]*id="erga-(?:fonts|bars)")[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]);
   const css = own
@@ -400,7 +439,11 @@ export function editorShell(editor: string): { style: string; body: string } {
     .replace(/\/\*[\s\S]*?\*\//g, "")
     .replace(/\n\s+/g, "\n");
   if (/<\/style/i.test(css)) throw new Error("the editor's styles hold </style>");
-  const controls = body.replace(/<iframe id="frame"[^>]*><\/iframe>/, "").replace(/<script\b[\s\S]*?<\/script>/g, "").replace(/<!--[\s\S]*?-->/g, "").trim();
+  const controls = body
+    .replace(/<iframe id="frame"[^>]*><\/iframe>/, "")
+    .replace(/<script\b[\s\S]*?<\/script>/g, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .trim();
   if (/<\/template/i.test(controls)) throw new Error("the editor's controls hold </template>");
   return { style: css, body: controls };
 }
@@ -412,10 +455,13 @@ export function editorShell(editor: string): { style: string; body: string } {
  */
 function sizes(m: AssetManifest, made: Map<string, Uint8Array>) {
   const row = (label: string, urls: string[]) => {
-    let raw = 0, gz = 0, br = 0;
+    let raw = 0,
+      gz = 0,
+      br = 0;
     for (const u of urls) {
       const b = made.get(u)!;
-      raw += b.length; gz += gzipSync(b, { level: 9 }).length;
+      raw += b.length;
+      gz += gzipSync(b, { level: 9 }).length;
       br += brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }).length;
     }
     console.log(`${label.padEnd(34)}${String(raw).padStart(9)}${String(gz).padStart(9)}${String(br).padStart(9)}  (${urls.length} files)`);
@@ -432,7 +478,10 @@ function sizes(m: AssetManifest, made: Map<string, Uint8Array>) {
   row("editor.html", [m.files["editor.html"]]);
   row("style.css", [m.files["style.css"]]);
   row("all of it, once", [...new Set([...shell, ...frame, m.files["editor.html"], m.files["style.css"]])]);
-  row("later: every other chunk", [...made.keys()].filter((u) => u.endsWith(".js") && !shell.includes(u) && !frame.includes(u)));
+  row(
+    "later: every other chunk",
+    [...made.keys()].filter((u) => u.endsWith(".js") && !shell.includes(u) && !frame.includes(u))
+  );
 }
 
 if (import.meta.main) await (process.argv.includes("--inline") ? writeInline() : build());

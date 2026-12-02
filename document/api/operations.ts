@@ -1,6 +1,6 @@
 // The document's own operations on its files and pages, for any caller that the app vouches for (a user's page, a
 // user's own agent, an outside agent): the files' text (read, edit, write, grep), a page's edits (document_api,
-// call_edit: its own API, run in a sandbox, page-api.ts, and erga/text's, libs/text/api/edits.ts), the page as it
+// call_edit: its own API, run in a sandbox, page-api.ts, and erga/text's, templates/shared/text/api/edits.ts), the page as it
 // runs (page-operations.ts), open_page, and a diff of two versions. Each runs as a participant (participants.ts), on
 // the room's own text (workspace.ts). The host serves them (host.ts, POST /api/operations/<name>).
 //
@@ -26,7 +26,7 @@ import { WorkspaceError, modelPath, type Workspace } from "../room/workspace";
 import { PAGE_OPERATIONS } from "./page-operations";
 import { readLines, type TextEdit } from "../../shared/text-edits";
 import { findInSource } from "../../shared/source-select";
-import { textApi } from "../../libs/text/api/edits";
+import { textApi } from "../../templates/shared/text/api/edits";
 import { inputProblem } from "./edit-input";
 import { applyPageEdit, describePageApi, type PageEdits, type Sandbox } from "./page-api";
 import { apiPathOf } from "../../contracts/page/ops";
@@ -35,7 +35,8 @@ import { checkNewName, cleanTreePath, isPage, parentsOf, TreeError, type TreeOp 
 import type { Participant, Room } from "../room/room";
 import type { StoreError } from "../store/storage";
 
-const MAX_LINES = 2000, MAX_BYTES = 50 * 1024;
+const MAX_LINES = 2000,
+  MAX_BYTES = 50 * 1024;
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 /** The biggest image read gives the model: 5 MB of base64 (the model takes 10 MB: shared/picture.ts). */
 const IMAGE_READ_MAX = 3_750_000;
@@ -124,9 +125,20 @@ async function changedSince(c: Reach, message: string, path: string): Promise<st
   const s = await c.versions.state({ limit: 20 }).catch(() => null);
   if (!s) return message;
   const since = c.ws.seenAt(path) ?? 0;
-  const restores = s.versions.filter((v) => Date.parse(v.at) >= since && (/^Restored version \d+$/.test(v.description ?? "") || v.description?.startsWith(`Restored ${path} from version `))).reverse();
-  const what = restores.length ? ` It was restored since: ${restores.map((v) => `${v.id}, "${v.description}", by ${v.authors.join(", ") || "(unknown)"}`).join("; ")}.` : "";
-  return message.replace(/ Read \S+ again and retry\.$/, "") + `${what} The current version is ${s.current.id}${s.pending ? " (with edits since, not yet a version)" : ""}. Read ${path} again and retry.`;
+  const restores = s.versions
+    .filter(
+      (v) =>
+        Date.parse(v.at) >= since &&
+        (/^Restored version \d+$/.test(v.description ?? "") || v.description?.startsWith(`Restored ${path} from version `))
+    )
+    .reverse();
+  const what = restores.length
+    ? ` It was restored since: ${restores.map((v) => `${v.id}, "${v.description}", by ${v.authors.join(", ") || "(unknown)"}`).join("; ")}.`
+    : "";
+  return (
+    message.replace(/ Read \S+ again and retry\.$/, "") +
+    `${what} The current version is ${s.current.id}${s.pending ? " (with edits since, not yet a version)" : ""}. Read ${path} again and retry.`
+  );
 }
 /** read, for a file kept whole: an image as a picture, anything else described. */
 async function readFile(c: Reach, path: string, bytes: Uint8Array): Promise<ToolContent[]> {
@@ -289,7 +301,8 @@ const FILE_OPERATIONS: DocumentOperation[] = [
   {
     ...DOCUMENT_HOST_TOOL_SPECS.write,
     run: async (c, p: { path: string; content?: string; content_base64?: string }) => {
-      if ((p.content == null) == (p.content_base64 == null)) throw new Error("Give the file's content as text (content) or as bytes (content_base64): one of them.");
+      if ((p.content == null) == (p.content_base64 == null))
+        throw new Error("Give the file's content as text (content) or as bytes (content_base64): one of them.");
       if (p.content_base64 != null) return text(await writeBytes(c, p.path, p.content_base64));
       const r = await Effect.runPromise(Effect.mapError(c.ws.write(p.path, p.content!), (e) => new Error(e.message)));
       c.edited(r.path, r.at);
@@ -334,12 +347,18 @@ const DIFF_VERSIONS: DocumentOperation = {
     const { versions } = c;
     /** A side of the diff: its name, as the answer says it, and its files. */
     const side = async (ref: string) => {
-      const r = ref.trim().toLowerCase().replace(/[\s-]+/g, "_");
+      const r = ref
+        .trim()
+        .toLowerCase()
+        .replace(/[\s-]+/g, "_");
       if (r == "current" || r == "now") return { name: "current (the document as it is now)", files: await versions.current() };
       let id: string = ref;
       if (r == "last_turn") {
         const last = await c.lastTurn();
-        if (!last) throw new Error(`You have no last turn in this document yet (or it's been reopened since), so there's nothing to diff from: pass from with a version's id. ${(await versions.state({ limit: 1 })).current.id} is the latest version.`);
+        if (!last)
+          throw new Error(
+            `You have no last turn in this document yet (or it's been reopened since), so there's nothing to diff from: pass from with a version's id. ${(await versions.state({ limit: 1 })).current.id} is the latest version.`
+          );
         id = last;
       }
       const files = await versions.files(id);
@@ -347,8 +366,12 @@ const DIFF_VERSIONS: DocumentOperation = {
       const v = (await versions.version(id))!;
       return { name: r == "last_turn" ? `${v.id} (where your last turn ended)` : v.id, files };
     };
-    const from = await side(p.from ?? "last_turn"), to = await side(p.to ?? "current");
-    const d = unifiedDiff(from.files, to.files, { path: p.path, context: p.context == null ? undefined : Math.max(0, Math.min(50, Math.floor(p.context))) });
+    const from = await side(p.from ?? "last_turn"),
+      to = await side(p.to ?? "current");
+    const d = unifiedDiff(from.files, to.files, {
+      path: p.path,
+      context: p.context == null ? undefined : Math.max(0, Math.min(50, Math.floor(p.context))),
+    });
     const what = p.path ? ` in ${p.path.replace(/^\.?\//, "")}` : "";
     if (!d.files.length) return text(`No changes${what} from ${from.name} to ${to.name}.`);
     return text(`From ${from.name} to ${to.name}${what}: ${d.files.length} file(s) differ.\n\n${d.diff}`);
@@ -491,4 +514,5 @@ export function runTreeOp(
 }
 
 /** A new page when there's no template: a heading to start from. */
-const PLAIN_PAGE = "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Untitled</title>\n</head>\n<body>\n<h1>Untitled</h1>\n<p>Start writing here.</p>\n</body>\n</html>\n";
+const PLAIN_PAGE =
+  '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Untitled</title>\n</head>\n<body>\n<h1>Untitled</h1>\n<p>Start writing here.</p>\n</body>\n</html>\n';

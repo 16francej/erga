@@ -9,8 +9,9 @@ import { $, type Shell } from "./shell";
 import { isMac } from "../../shared/browser/app-keys";
 
 export function mountChrome(shell: Shell) {
-
-  const WAKE_PX = 30, WAKE_MS = 400, TYPING_GRACE_MS = 600;
+  const WAKE_PX = 30,
+    WAKE_MS = 400,
+    TYPING_GRACE_MS = 600;
   let chromeHidden = false;
   let anchor: { x: number; y: number; t: number } | null = null;
   let lastKeyAt = 0;
@@ -28,11 +29,23 @@ export function mountChrome(shell: Shell) {
   function pointerMoved(e: MouseEvent) {
     if (!chromeHidden) return;
     const now = performance.now();
-    if (now - lastKeyAt < TYPING_GRACE_MS) { anchor = null; return; }
-    if (!anchor || now - anchor.t > WAKE_MS) { anchor = { x: e.clientX, y: e.clientY, t: now }; return; }
+    if (now - lastKeyAt < TYPING_GRACE_MS) {
+      anchor = null;
+      return;
+    }
+    if (!anchor || now - anchor.t > WAKE_MS) {
+      anchor = { x: e.clientX, y: e.clientY, t: now };
+      return;
+    }
     if (Math.hypot(e.clientX - anchor.x, e.clientY - anchor.y) > WAKE_PX) showChrome();
   }
-  window.addEventListener("keydown", () => { lastKeyAt = performance.now(); }, true);
+  window.addEventListener(
+    "keydown",
+    () => {
+      lastKeyAt = performance.now();
+    },
+    true
+  );
   window.addEventListener("mousemove", pointerMoved, { passive: true });
 
   // The on-screen keyboard: shared across View mode, Edit mode, and app pages (shared/browser/viewport.ts).
@@ -100,7 +113,8 @@ export function mountChrome(shell: Shell) {
       });
   });
   if (!isMac)
-    for (const b of document.querySelectorAll<HTMLElement>("[data-tip]")) b.dataset.tip = b.dataset.tip!.replace("⌘⇧", "Ctrl+Shift+").replace("⌘", "Ctrl+");
+    for (const b of document.querySelectorAll<HTMLElement>("[data-tip]"))
+      b.dataset.tip = b.dataset.tip!.replace("⌘⇧", "Ctrl+Shift+").replace("⌘", "Ctrl+");
   return {
     closeCards,
     cardOpened,

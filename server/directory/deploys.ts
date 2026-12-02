@@ -6,7 +6,7 @@
 // minute. An instance that deploys from a machine has no deployer, and no look.
 //
 // The other side of these tables is deploy/deployer/ (instance.ts, control.ts), which the server can't import
-// (tests/imports.test.ts). tests/server-deploys.test.ts runs both sides on one database.
+// (tests/rules/imports.test.ts). tests/unit/server/server-deploys.test.ts runs both sides on one database.
 //
 // Trap: an ask has the form that control.ts reads, and no other: `deploy <40 hex>` or `rollback`, and who asked in one
 // line of 100 characters at most. The deployer refuses a row that it can't read, and then deploys nothing.

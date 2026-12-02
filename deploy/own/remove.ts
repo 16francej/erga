@@ -8,10 +8,10 @@
 // PAGES_RECORD: its type, its name and its content): a record that a person changed is that person's.
 
 import type { CloudflareEntry } from "../cli/config";
-import type { Cloudflare } from "../deployer/cloudflare-api";
-import { findDatabase, zoneIdOf } from "../pipeline/account";
-import { deployerName, removeDeployer } from "../pipeline/deployer";
-import { PAGES_RECORD } from "../pipeline/pipeline";
+import type { Cloudflare } from "../hosts/cloudflare/deployer/cloudflare-api";
+import { findDatabase, zoneIdOf } from "../hosts/cloudflare/account";
+import { deployerName, removeDeployer } from "../hosts/cloudflare/deployer";
+import { PAGES_RECORD } from "../hosts/cloudflare/pipeline";
 import { namesOf } from "./plan";
 
 /** The name of the DNS record that setup made for the documents' pages, or null: the pages have the shared host. */

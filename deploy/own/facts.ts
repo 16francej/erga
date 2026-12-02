@@ -1,15 +1,16 @@
 // What `bun erga setup` observes before each step of the flow (deploy/own/flow.ts, Seen): the login, the user's
 // account, and the server as its platform shows it (never a request to the server). The dry run's checks are these. It looks at what the answers so far name, and no further. AWS's side
-// is deploy/aws/setup.ts. Under ERGA_DEPLOY_MOCK=1, the account and the servers are a mock Cloudflare's
-// (dev/mock-cloudflare.ts): nothing real.
+// is deploy/hosts/aws/setup.ts. Under ERGA_DEPLOY_MOCK=1, the account and the servers are a mock Cloudflare's
+// (tests/mocks/mock-cloudflare.ts): nothing real.
 
 import { type Entry, entryOf, isAws, readConfig } from "../cli/config";
 import { mocked, netOf } from "../cli/deploy";
-import { Cloudflare, type Fetch } from "../deployer/cloudflare-api";
-import { d1, d1Api, healthRow, liveDeployment, liveRelease, readHealth, WORKER_TAG } from "../deployer/cloudflare";
+import { Cloudflare } from "../hosts/cloudflare/deployer/cloudflare-api";
+import type { Fetch } from "../deployer/http";
+import { d1, d1Api, healthRow, liveDeployment, liveRelease, readHealth, WORKER_TAG } from "../hosts/cloudflare/deployer/cloudflare";
 import { keptLogin } from "../local-credential";
-import { DEPLOYER_TAG, deployerName } from "../pipeline/deployer";
-import { pagesAddressOf } from "../pipeline/pipeline";
+import { DEPLOYER_TAG, deployerName } from "../hosts/cloudflare/deployer";
+import { pagesAddressOf } from "../hosts/cloudflare/pipeline";
 import { nothingSeen, type Seen } from "./flow";
 import { type Answers, type Endpoints, sso, varsOf, viaAccess, zoneOf } from "./plan";
 import { accountsOf, adminOn, databaseOf } from "./first";
@@ -111,14 +112,14 @@ export async function observe(a: Answers, dir = DIR, connect = cloudflare): Prom
   const entry = entryOf(readConfig(dir), a.host);
   const seen: Seen = { ...nothingSeen, ...entryFacts(entry) };
   if (!a.where) return seen;
-  if (a.where == "aws") return (await import("../aws/setup")).observeAws(dir, a, seen);
+  if (a.where == "aws") return (await import("../hosts/aws/setup")).observeAws(dir, a, seen);
   const c = await connect();
   if ("why" in c) return { ...seen, login: { ok: false, why: c.why } };
   const { cf } = c;
   // Single sign-on with an issuer: its endpoints, which the gate's setting names (the issuer publishes them).
   const issuer = sso(a) && !viaAccess(a) && !!a.issuer;
   if (issuer)
-    seen.oidc = await (await import("../aws/setup")).discoverOidc(a.issuer, c.net).then(
+    seen.oidc = await (await import("../hosts/aws/setup")).discoverOidc(a.issuer, c.net).then(
       ({ authorize, token }) => ({ authorize, token }),
       (e: Error) => ({ why: e.message })
     );

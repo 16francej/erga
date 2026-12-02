@@ -1,6 +1,6 @@
 // Wire protocol between the local Erga bridge (bridge/) and a person's PersonAgent Durable Object
 // (agents/person/sessions.ts), over /api/agent/bridge. Each message is defined once, as an Effect Schema: its type and
-// its decoder both come from it. Browser code may only use `import type` from this file (tests/imports.test.ts).
+// its decoder both come from it. Browser code may only use `import type` from this file (tests/rules/imports.test.ts).
 
 import * as Schema from "effect/Schema";
 import type { Log, LogEvent } from "../http/agent-log.ts";

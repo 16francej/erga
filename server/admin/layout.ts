@@ -93,7 +93,10 @@ export const ADMIN_PAGES = SECTIONS.map(({ label, path }) => ({ label, path }));
 
 /** The sidebar: the toggle and a link for each section, each at the address `hrefOf` gives. */
 function adminSidebar(here: AdminSection | undefined, hrefOf: (path: string) => string): string {
-  const links = SECTIONS.map((s) => `<li><a href="${esc(hrefOf(s.path))}"${s.key == here ? ` aria-current="page"` : ""}>${s.icon}<span class="label">${s.label}</span></a></li>`).join("");
+  const links = SECTIONS.map(
+    (s) =>
+      `<li><a href="${esc(hrefOf(s.path))}"${s.key == here ? ` aria-current="page"` : ""}>${s.icon}<span class="label">${s.label}</span></a></li>`
+  ).join("");
   return `<nav class="admin-side" id="admin-side" aria-label="Admin"><button type="button" class="side-toggle" id="side-toggle" aria-controls="admin-side" aria-expanded="true" aria-label="Collapse the sidebar">${TOGGLE_ICON}</button><ul>${links}</ul></nav>`;
 }
 
@@ -123,7 +126,10 @@ export function adminLayout(o: AdminLayout): string {
   const share = `<button type="button" class="erga-view-button" id="btn-share" aria-label="Connect an agent" data-tip="Connect an agent">${AGENT_ICON}</button>`;
   const bars = pageBars(o.session, [{ label: "Admin", href: "/admin" }, { label: o.title }], { here: "h1", share, save: true });
   const side = adminSidebar(o.here, (path) => link(path, o.session));
-  return appPage(o.title, "", `${adminStyleTag()}${EARLY_SCRIPT}
+  return appPage(
+    o.title,
+    "",
+    `${adminStyleTag()}${EARLY_SCRIPT}
 ${bars}
 <div class="admin-body">
 ${side}

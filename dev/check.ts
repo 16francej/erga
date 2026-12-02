@@ -1,12 +1,12 @@
 #!/usr/bin/env bun
 // The quick check: a loose check of a change while you work, in under 5 seconds, and `bun erga push`'s check of a
-// commit (deploy/cli/push.ts). Not the gate: that is the suite, one time, on the branch's merge (`bun erga test <branch>`).
+// commit (dev/workflow/push.ts). Not the gate: that is the suite, one time, on the branch's merge (`bun erga test <branch>`).
 //
 //   bun run check             the change since the merge base with origin/main, with the files no commit has
 //   bun run check a.ts b.ts   as if only these files changed
 //   bun run check --no-limit  the unit tests run to their end: `bun erga push` checks a commit this way
 //
-// All at once: the formatter on the changed lines (dev/format.ts), the linter on the changed files, the typecheck of
+// All at once: the Biome formatter check, the linter on the changed files, the typecheck of
 // the three projects, and the unit tests that the changed files reach through the import graph (dev/graph.ts), with
 // the tests of the repository's rules (RULES), which read every file. It runs no browser test. It ends with what it
 // did not run. The unit tests stop at the time limit (LIMIT_MS): a file that did not end is named as not run. On
@@ -15,9 +15,14 @@
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { git, scratchRoot } from "../deploy/root";
-import { changeBase } from "./format";
 import { reached, ROOT, sourceFiles } from "./graph";
 import { runUnit } from "./unit";
+
+/** The commit a change is measured from, or undefined when there's none to measure from. */
+function changeBase(): string | undefined {
+  const mb = git("merge-base", "HEAD", "origin/main");
+  return mb.ok ? mb.out : undefined;
+}
 
 const LIMIT_MS = 4500;
 const VITE_CONFIG = ["node", "--no-experimental-webstorage", "-e", "import('vite').then((v) => v.resolveConfig({}, 'serve'))"];
@@ -39,10 +44,10 @@ const RULES = [
   "test-habits",
   "typecheck",
   "worker-start",
-].map((n) => `tests/${n}.test.ts`);
+].map((n) => `tests/rules/${n}.test.ts`);
 
 const t0 = performance.now();
-/** The check's own temp folder, as the suite has (e2e/run.ts): what the unit tests leave goes with it. */
+/** The check's own temp folder, as the suite has (tests/e2e/run.ts): what the unit tests leave goes with it. */
 const tmp = (process.env.TMPDIR = mkdtempSync(join(scratchRoot(), "erga-check-")));
 const since = () => Math.round(performance.now() - t0);
 /** A step's command: it does not block (the steps run at once), and its answer is all that it printed. */
@@ -74,7 +79,7 @@ const step = async (name: string, f: () => Promise<{ ok: boolean; out: string; n
 };
 
 const all = sourceFiles();
-const tests = all.filter((f) => /^tests\/[^/]+\.test\.ts$/.test(f));
+const tests = all.filter((f) => /^tests\/(?:unit\/.+\/|rules\/)[^/]+\.test\.ts$/.test(f));
 const hit = reached(tests, changed);
 for (const f of RULES) if (!hit.has(f) && tests.includes(f)) hit.set(f, "a rule of the repository");
 const lintable = changed.filter((f) => /\.(ts|js|json|css)$/.test(f) && existsSync(join(ROOT, f)));
@@ -84,7 +89,7 @@ const notRun: string[] = [];
 let viteLoaded = false;
 
 await Promise.all([
-  step("format", () => run(["bun", "dev/format.ts"])),
+  step("format", () => run(["node_modules/.bin/biome", "format", "--colors=off", "."])),
   step("lint", async () =>
     lintable.length
       ? {

@@ -1,6 +1,6 @@
 // An agent's conversation, kept step by step, so a restart (a deploy) loses
 // nothing and repeats nothing. Each person's agent uses it (agents/person/agent.ts),
-// its store in the person's own object (cloudflare/objects/person-agent.ts).
+// its store in the person's own object (worker/objects/person-agent.ts).
 //
 // The session saves a checkpoint after each step of a run: each message (the
 // person's, each model turn, each tool result), the moment before a tool
@@ -71,7 +71,8 @@ export interface ChatStore {
 }
 
 /** A tool call that began and did not finish before the restart: what the model hears. */
-export const STOPPED = "The server restarted while this tool call ran, so it stopped. It was not run again: it may or may not have taken effect. Check before you do it again.";
+export const STOPPED =
+  "The server restarted while this tool call ran, so it stopped. It was not run again: it may or may not have taken effect. Check before you do it again.";
 /** The same, as the panel shows it. */
 export const STOPPED_SHOWN = "Stopped: the server restarted while this ran. It was not run again.";
 /** A call that waited for the person's Approve when the server restarted, as the panel shows it. */
@@ -126,31 +127,43 @@ export class Checkpoints {
   private chain: Promise<void> = Promise.resolve();
   private pending = false;
 
-  constructor(private store: ChatStore | null, private o: {
-    log: Log;
-    /** The model's messages now. */
-    messages: () => ChatMessage[];
-    /** Whether a run is going now (its own checkpoints then save the transcript too). */
-    busy: () => boolean;
-    model: () => string | null;
-    bound: () => ChatState["bound"];
-    meta: Record<string, string>;
-    stored?: StoredChat | null;
-  }) {
+  constructor(
+    private store: ChatStore | null,
+    private o: {
+      log: Log;
+      /** The model's messages now. */
+      messages: () => ChatMessage[];
+      /** Whether a run is going now (its own checkpoints then save the transcript too). */
+      busy: () => boolean;
+      model: () => string | null;
+      bound: () => ChatState["bound"];
+      meta: Record<string, string>;
+      stored?: StoredChat | null;
+    }
+  ) {
     const s = o.stored;
     this.state = s ? { ...copy(s.state), meta: o.meta } : emptyState(o.meta);
-    if (s) { this.savedMessages = s.messages.length; this.savedLog = s.log.length; this.logFrom = 0; }
+    if (s) {
+      this.savedMessages = s.messages.length;
+      this.savedLog = s.log.length;
+      this.logFrom = 0;
+    }
   }
 
   /** The state at the last checkpoint (for a test, and for `resume`). */
-  get current(): Readonly<ChatState> { return this.state; }
+  get current(): Readonly<ChatState> {
+    return this.state;
+  }
 
   /** A transcript item changed (its index); saved soon, unless a run is going (its next checkpoint saves it). */
   logged(index: number): void {
     if (index >= 0) this.logFrom = Math.min(this.logFrom, index);
     if (this.o.busy() || this.pending) return;
     this.pending = true;
-    queueMicrotask(() => { this.pending = false; void this.save(); });
+    queueMicrotask(() => {
+      this.pending = false;
+      void this.save();
+    });
   }
 
   /** A message the person sent: kept until the model has it. */
@@ -235,25 +248,33 @@ export class Checkpoints {
     const change = this.change();
     if (!change) return this.chain;
     const store = this.store;
-    this.chain = this.chain.then(() => store.save(change)).catch((e: unknown) => console.log(`couldn't save the agent's conversation: ${e instanceof Error ? e.message : e}`));
+    this.chain = this.chain
+      .then(() => store.save(change))
+      .catch((e: unknown) => console.log(`couldn't save the agent's conversation: ${e instanceof Error ? e.message : e}`));
     return this.chain;
   }
 
   /** What to save now, or null if nothing changed. */
   private change(): ChatSave | null {
-    const msgs = this.o.messages(), items = this.o.log.items;
+    const msgs = this.o.messages(),
+      items = this.o.log.items;
     const mFrom = Math.min(this.savedMessages, msgs.length);
     const lFrom = Math.min(this.logFrom, this.savedLog, items.length);
     this.state.model = this.o.model();
     this.state.bound = this.o.bound();
     this.state.stable = this.o.busy() ? this.state.stable : items.length;
     const state = JSON.stringify({ ...this.state, at: 0 });
-    if (mFrom == msgs.length && mFrom == this.savedMessages && lFrom == items.length && lFrom == this.savedLog && state == this.lastState) return null;
+    if (mFrom == msgs.length && mFrom == this.savedMessages && lFrom == items.length && lFrom == this.savedLog && state == this.lastState)
+      return null;
     this.lastState = state;
     this.savedMessages = msgs.length;
     this.savedLog = items.length;
     this.logFrom = Infinity;
-    return copy({ messages: { from: mFrom, items: msgs.slice(mFrom) }, log: { from: lFrom, items: items.slice(lFrom) }, state: { ...this.state, at: Date.now() } });
+    return copy({
+      messages: { from: mFrom, items: msgs.slice(mFrom) },
+      log: { from: lFrom, items: items.slice(lFrom) },
+      state: { ...this.state, at: Date.now() },
+    });
   }
 
   /** A new conversation: the store forgets this one. */
@@ -268,7 +289,9 @@ export class Checkpoints {
     this.lastState = JSON.stringify({ ...this.state, at: 0 });
     const store = this.store;
     if (!store) return;
-    this.chain = this.chain.then(() => store.clear()).catch((e: unknown) => console.log(`couldn't clear the agent's conversation: ${e instanceof Error ? e.message : e}`));
+    this.chain = this.chain
+      .then(() => store.clear())
+      .catch((e: unknown) => console.log(`couldn't clear the agent's conversation: ${e instanceof Error ? e.message : e}`));
     await this.chain;
   }
 }

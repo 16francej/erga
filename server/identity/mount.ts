@@ -1,4 +1,4 @@
-// The way in: every request to the app passes here first (cloudflare/index.ts; the tests' server), whatever the mode
+// The way in: every request to the app passes here first (worker/index.ts; the tests' server), whatever the mode
 // (mode.ts). This file decides nothing about who may pass: the gate does (gate/).
 //
 //   the gate inside   The gate runs here, as the first call (gate/mounts/web.ts, `handle`): it answers its own paths
@@ -14,7 +14,7 @@
 //
 // Local development has no issuer, so this file is one (`dev`): each request with no sign-in of its own comes in as
 // the person a tab names (?user=Ada, carried along in its links), else as the dev login, unless the browser signed
-// out (the server's own browser comes so: cloudflare/render.ts). The cookie it adds is a real one, made as a sign-in
+// out (the server's own browser comes so: worker/render.ts). The cookie it adds is a real one, made as a sign-in
 // makes it, so the gate and the app see one kind of person.
 // Trap: `dev` is narrow on purpose (Platform.dev: DEV_LOGIN is set, and the host is localhost or 127.0.0.1): a
 // document's pages origin there (its authors' code) and a deployed server never get it.

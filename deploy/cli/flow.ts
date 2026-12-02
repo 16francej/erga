@@ -435,7 +435,7 @@ export function branchRefusal(branch: string | null): string | null {
   return null;
 }
 
-/** The failed step's part of a test run's output (e2e/run.ts: "== <step>" to the end), its last `max` lines. */
+/** The failed step's part of a test run's output (tests/e2e/run.ts: "== <step>" to the end), its last `max` lines. */
 export function failureOf(out: string, max = 80): string[] {
   const lines = out.trimEnd().split("\n");
   const failed = /^== (.+): FAILED/m.exec(out)?.[1];

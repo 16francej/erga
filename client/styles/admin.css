@@ -155,7 +155,7 @@ ol.rows > li.sites .set { margin: 6px 0 0; font-size: 12px; color: var(--chrome)
 li.deploy-secret .key { font-size: 13px; font-weight: 600; }
 
 /* A switch (a setting, a provider's sign-in): the track, and On or Off beside it. Blue when on, grey when off, and the
-   circle the page's colour: the editor's (libs/text/ui/controls.ts draws its .switch the same), light or dark. */
+   circle the page's colour: the editor's (templates/shared/text/ui/controls.ts draws its .switch the same), light or dark. */
 .switch { position: relative; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; color: var(--soft); user-select: none; }
 .switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
 .switch .track { position: relative; flex: none; width: 34px; height: 20px; border-radius: 999px; background: var(--rule); transition: background-color 150ms ease; }

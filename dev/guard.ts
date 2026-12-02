@@ -1,7 +1,7 @@
 // The guard of an agent's shell commands. Claude Code runs it before each command (.claude/settings.json, the
 // PreToolUse hook of Bash): it reads the hook's JSON on stdin, and refuses a known mistake with what to do instead
 // (exit 2: the agent reads the text), or has Claude Code ask the person. Each rule was a warning in AGENTS.md once; a
-// new known mistake is a new rule here, with its case in tests/guard.test.ts. Node runs it, with no import: a hook's
+// new known mistake is a new rule here, with its case in tests/unit/dev/guard.test.ts. Node runs it, with no import: a hook's
 // shell does not always have Bun on its PATH.
 
 /** What to do with a command: refuse it, or ask the person first. */

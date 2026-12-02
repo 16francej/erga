@@ -1,4 +1,4 @@
-// The machine of an instance on AWS, for a test of its scripts (deploy/aws/machine.ts): the real script runs in bash,
+// The machine of an instance on AWS, for a test of its scripts (deploy/hosts/aws/machine.ts): the real script runs in bash,
 // and the machine's commands are fakes in a folder of the test's own. The bucket has one release, bbbbbbbbbbbb; celld
 // keeps what it got; the server's health report is the one of the Worker that celld loaded last.
 

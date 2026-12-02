@@ -47,17 +47,7 @@ import {
 import type { Naming } from "../model/names";
 import { digest, type Participant, type Room } from "../room/room";
 import { type FileStore } from "../store/storage";
-import {
-  TreeError,
-  cleanRel,
-  isPage,
-  pageCount,
-  pageAddress,
-  resolvePage,
-  titleOf,
-  treeEntries,
-  type TreeOp,
-} from "../model/pages";
+import { TreeError, cleanRel, isPage, pageCount, pageAddress, resolvePage, titleOf, treeEntries, type TreeOp } from "../model/pages";
 import type { ViewRequest, ViewResult } from "../../shared/view-page";
 import { liveWait, type LiveAnswer, type LiveRequest } from "../../shared/live-page";
 import { aimEdits, applySpans } from "../../shared/text-edits";
@@ -117,7 +107,6 @@ export interface Asking {
   turn?: string;
 }
 
-
 /** HttpApi's platform needs, none of which a document served from storage uses. */
 const fromStorage = HttpServer.layerServices;
 
@@ -154,8 +143,7 @@ export function makeHttp(opts: HostOptions) {
       moves.push({ from: done.from, to: done.to });
       if (moves.length > 50) moves.shift();
       sendAll({ type: "tree", moved: { from: done.from, to: done.to } });
-    }
-    else if (done.op == "delete") sendAll({ type: "tree", deleted: done.path });
+    } else if (done.op == "delete") sendAll({ type: "tree", deleted: done.path });
     return done;
   };
   /** Every open tab, whoever's: the document's new title and address, so they show it and move to it. */
@@ -231,27 +219,50 @@ export function makeHttp(opts: HostOptions) {
   // open_page: the person's open tabs on this document go to another of its
   // pages (main.ts, { type: "open" }). With none open, nothing can: the tool
   // says so, and gives the page's address to pass on.
-  const openFor = (user: { id: string; name: string }) => async (raw: string): Promise<OpenResult> => {
-    const all = new Set(room.paths());
-    const asked = String(raw ?? "").trim().replace(/^\.?\/+/, "").replace(/(\?edit|#edit)$/, "");
-    const file = isPage(asked) && all.has(asked) ? asked : resolvePage((p) => all.has(p), asked, doc.path)?.file;
-    if (!file) throw new TreeError(`There's no page "${raw}" in this document. ls lists them.`, 404);
-    const name = await Effect.runPromise(nameFor(user));
-    const rest = pageAddress(file);
-    const at = `${name?.address ?? "/<owner>/<slug>"}${rest ? `/${rest}` : ""}`;
-    const n = own(user.id).length;
-    if (!n) return { path: file, tabs: 0, message: `${user.name} has no editor open on this document, so nothing was opened. ${file} is at ${at} (its editor at ${at}?edit): give them that link if they should see it.` };
-    sendTo(user.id, { type: "open", path: file });
-    return { path: file, tabs: n, message: `Opened ${file} (${at}) in ${user.name}'s editor${n > 1 ? `, in all ${n} of their tabs` : ""}.` };
-  };
+  const openFor =
+    (user: { id: string; name: string }) =>
+    async (raw: string): Promise<OpenResult> => {
+      const all = new Set(room.paths());
+      const asked = String(raw ?? "")
+        .trim()
+        .replace(/^\.?\/+/, "")
+        .replace(/(\?edit|#edit)$/, "");
+      const file = isPage(asked) && all.has(asked) ? asked : resolvePage((p) => all.has(p), asked, doc.path)?.file;
+      if (!file) throw new TreeError(`There's no page "${raw}" in this document. ls lists them.`, 404);
+      const name = await Effect.runPromise(nameFor(user));
+      const rest = pageAddress(file);
+      const at = `${name?.address ?? "/<owner>/<slug>"}${rest ? `/${rest}` : ""}`;
+      const n = own(user.id).length;
+      if (!n)
+        return {
+          path: file,
+          tabs: 0,
+          message: `${user.name} has no editor open on this document, so nothing was opened. ${file} is at ${at} (its editor at ${at}?edit): give them that link if they should see it.`,
+        };
+      sendTo(user.id, { type: "open", path: file });
+      return {
+        path: file,
+        tabs: n,
+        message: `Opened ${file} (${at}) in ${user.name}'s editor${n > 1 ? `, in all ${n} of their tabs` : ""}.`,
+      };
+    };
 
   const fileStats = async () => {
-    const stats = files.stats ? await Effect.runPromise(Effect.orElseSucceed(files.stats, () => new Map<string, { size?: number; at?: number; hash?: string }>())) : new Map<string, { size?: number; at?: number; hash?: string }>();
+    const stats = files.stats
+      ? await Effect.runPromise(Effect.orElseSucceed(files.stats, () => new Map<string, { size?: number; at?: number; hash?: string }>()))
+      : new Map<string, { size?: number; at?: number; hash?: string }>();
     const encoder = new TextEncoder();
     const out = new Map<string, { size: number | null; at: number | null; kind: "text" | "file"; type: string; hash?: string }>();
     for (const path of room.paths()) {
-      const text = room.text(path), s = stats.get(path);
-      out.set(path, { kind: text != null ? "text" : "file", size: text != null ? encoder.encode(text).length : s?.size ?? null, at: s?.at ?? null, type: typeOf(path).split(";")[0], ...(s?.hash ? { hash: s.hash } : {}) });
+      const text = room.text(path),
+        s = stats.get(path);
+      out.set(path, {
+        kind: text != null ? "text" : "file",
+        size: text != null ? encoder.encode(text).length : (s?.size ?? null),
+        at: s?.at ?? null,
+        type: typeOf(path).split(";")[0],
+        ...(s?.hash ? { hash: s.hash } : {}),
+      });
     }
     return out;
   };
@@ -283,11 +294,13 @@ export function makeHttp(opts: HostOptions) {
   // ---------------------------------------------------------- the API
 
   const personFromRequest = Layer.succeed(PersonFromRequest, (handler) =>
-    HttpServerRequest.HttpServerRequest.use((req) => Effect.provideService(handler, Person, opts.personOf(req))));
+    HttpServerRequest.HttpServerRequest.use((req) => Effect.provideService(handler, Person, opts.personOf(req)))
+  );
   const explainBadRequests = HttpApiMiddleware.layerSchemaErrorTransform(ExplainBadRequests, (e) =>
     e.kind == "Params" || e.kind == "Headers" || e.kind == "Query" || e.kind == "Payload"
       ? Effect.fail(new BadRequest({ ok: false, error: e.cause.message }))
-      : Effect.die(e));
+      : Effect.die(e)
+  );
 
   /** The document's details as a person sees them (GET /api/doc, and a tab's hello). */
   const infoFor = async (user: { id: string; name: string }): Promise<DocInfo> => {
@@ -305,10 +318,7 @@ export function makeHttp(opts: HostOptions) {
       maxFileMb: (await opts.maxFileMb?.()) ?? undefined,
     };
   };
-  const docApi = HttpApiBuilder.group(Api, "doc", (h) =>
-    h
-      .handle("info", () => Person.use((user) => Effect.promise(() => infoFor(user))))
-  );
+  const docApi = HttpApiBuilder.group(Api, "doc", (h) => h.handle("info", () => Person.use((user) => Effect.promise(() => infoFor(user)))));
 
   // The work of a user's participants here: the live page's answers, and Undo of what their agents changed.
   const workApi = HttpApiBuilder.group(Api, "work", (h) =>
@@ -363,11 +373,13 @@ export function makeHttp(opts: HostOptions) {
       )
   );
 
-  const api = HttpApiBuilder.layer(Api).pipe(Layer.provide([
-    docApi.pipe(Layer.provide([personFromRequest, explainBadRequests])),
-    workApi.pipe(Layer.provide([personFromRequest, explainBadRequests])),
-    operationsApi.pipe(Layer.provide([personFromRequest, explainBadRequests])),
-  ]));
+  const api = HttpApiBuilder.layer(Api).pipe(
+    Layer.provide([
+      docApi.pipe(Layer.provide([personFromRequest, explainBadRequests])),
+      workApi.pipe(Layer.provide([personFromRequest, explainBadRequests])),
+      operationsApi.pipe(Layer.provide([personFromRequest, explainBadRequests])),
+    ])
+  );
 
   // ---------------------------------------------------------- storage and files
 
@@ -381,18 +393,19 @@ export function makeHttp(opts: HostOptions) {
     return false;
   };
   /** The tree, each page with its title (its first heading, else its <title>), its head's details, and whether it has relative links. */
-  const entries = () => treeEntries(room.paths(), room.folderPaths()).map((e) => {
-    const text = e.type == "page" ? room.text(e.path) : null;
-    if (text == null) return e;
-    const title = titleOf(text),
-      head = headOf(text);
-    return {
-      ...e,
-      ...(title ? { title } : {}),
-      ...(Object.keys(head).length ? { head } : {}),
-      relative: hasRelativeRefs(text),
-    };
-  });
+  const entries = () =>
+    treeEntries(room.paths(), room.folderPaths()).map((e) => {
+      const text = e.type == "page" ? room.text(e.path) : null;
+      if (text == null) return e;
+      const title = titleOf(text),
+        head = headOf(text);
+      return {
+        ...e,
+        ...(title ? { title } : {}),
+        ...(Object.keys(head).length ? { head } : {}),
+        relative: hasRelativeRefs(text),
+      };
+    });
   /** What a tab hears first: the document's details as its person sees them, its tree (`canEdit`: theirs to change), and the room's epoch. */
   const helloFor = async (user: { id: string; name: string }, canEdit: boolean): Promise<Hello> => ({
     type: "hello",
@@ -428,69 +441,100 @@ export function makeHttp(opts: HostOptions) {
   };
   const routes: Array<HttpRouter.Route<unknown>> = [
     // An editor's start, in one answer: its hello and the room's whole state (contracts/room/socket.ts).
-    HttpRouter.route("GET", "/api/start", Effect.gen(function* () {
-      const req = yield* HttpServerRequest.HttpServerRequest;
-      const hello = yield* Effect.promise(() => helloFor(opts.personOf(req), opts.mayPut?.(req) ?? true));
-      return HttpServerResponse.uint8Array(encodeStart(hello, Y.encodeStateAsUpdate(room.doc)), { contentType: "application/octet-stream", headers: { "Cache-Control": "no-store" } });
-    })),
+    HttpRouter.route(
+      "GET",
+      "/api/start",
+      Effect.gen(function* () {
+        const req = yield* HttpServerRequest.HttpServerRequest;
+        const hello = yield* Effect.promise(() => helloFor(opts.personOf(req), opts.mayPut?.(req) ?? true));
+        return HttpServerResponse.uint8Array(encodeStart(hello, Y.encodeStateAsUpdate(room.doc)), {
+          contentType: "application/octet-stream",
+          headers: { "Cache-Control": "no-store" },
+        });
+      })
+    ),
     // What storage holds (not the room): lets a test see the room's writes
     // land, and send an edit that arrives as a file (an upload, a git pull)
     // without depending on a filesystem watcher.
-    HttpRouter.route("GET", "/api/stored/*", Effect.gen(function* () {
-      const rel = cleanRel((yield* HttpRouter.params)["*"]);
-      if (!rel) return badPath;
-      const bytes = yield* files.read(rel);
-      return bytes ? HttpServerResponse.uint8Array(bytes, { contentType: "application/octet-stream", headers: { "Cache-Control": "no-store", ETag: `"${digest(bytes)}"` } }) : HttpServerResponse.text("Not found", { status: 404 });
-    })),
+    HttpRouter.route(
+      "GET",
+      "/api/stored/*",
+      Effect.gen(function* () {
+        const rel = cleanRel((yield* HttpRouter.params)["*"]);
+        if (!rel) return badPath;
+        const bytes = yield* files.read(rel);
+        return bytes
+          ? HttpServerResponse.uint8Array(bytes, {
+              contentType: "application/octet-stream",
+              headers: { "Cache-Control": "no-store", ETag: `"${digest(bytes)}"` },
+            })
+          : HttpServerResponse.text("Not found", { status: 404 });
+      })
+    ),
     // With If-Match, refused (412) if storage has changed since that version.
-    HttpRouter.route("PUT", "/api/stored/*", Effect.gen(function* () {
-      const rel = cleanRel((yield* HttpRouter.params)["*"]);
-      if (!rel) return badPath;
-      if (opts.only != null && rel != opts.only) return HttpServerResponse.text(`This document is the single file ${opts.only}`, { status: 403 });
-      const req = yield* HttpServerRequest.HttpServerRequest;
-      if (opts.mayPut && !opts.mayPut(req)) return HttpServerResponse.text("You can only view this document.", { status: 403 });
-      const text = yield* req.text;
-      const ifMatch = req.headers["if-match"]?.replace(/^W\//, "").replace(/"/g, "") ?? null;
-      const r = yield* room.push(rel, text, ifMatch, participants.of(opts.personOf(req), null, opts.mayPut?.(req) ?? true));
-      return yield* HttpServerResponse.json(r, { status: r.ok ? 200 : r.reason == "stale" ? 412 : 415, headers: r.etag ? { ETag: `"${r.etag}"` } : {} });
-    })),
+    HttpRouter.route(
+      "PUT",
+      "/api/stored/*",
+      Effect.gen(function* () {
+        const rel = cleanRel((yield* HttpRouter.params)["*"]);
+        if (!rel) return badPath;
+        if (opts.only != null && rel != opts.only)
+          return HttpServerResponse.text(`This document is the single file ${opts.only}`, { status: 403 });
+        const req = yield* HttpServerRequest.HttpServerRequest;
+        if (opts.mayPut && !opts.mayPut(req)) return HttpServerResponse.text("You can only view this document.", { status: 403 });
+        const text = yield* req.text;
+        const ifMatch = req.headers["if-match"]?.replace(/^W\//, "").replace(/"/g, "") ?? null;
+        const r = yield* room.push(rel, text, ifMatch, participants.of(opts.personOf(req), null, opts.mayPut?.(req) ?? true));
+        return yield* HttpServerResponse.json(r, {
+          status: r.ok ? 200 : r.reason == "stale" ? 412 : 415,
+          headers: r.etag ? { ETag: `"${r.etag}"` } : {},
+        });
+      })
+    ),
     // The document's folder: text files from the room, so a page always
     // loads the latest shared version, and everything else from storage.
-    HttpRouter.route("GET", "/doc/*", Effect.gen(function* () {
-      // The path as asked for, a slash at the end included (the router's parameter drops it).
-      const req = yield* HttpServerRequest.HttpServerRequest;
-      const reqUrl = new URL(req.url, "http://doc");
-      const asked = reqUrl.pathname;
-      const raw = asked.startsWith("/doc/") ? asked.slice("/doc/".length) : (yield* HttpRouter.params)["*"] ?? "";
-      // A page by its address (blog for blog.html or blog/index.html): sent to its file, relatively, so the
-      // frame's address is the file's and the page's own relative links resolve. doc/ itself is the document's
-      // page, served as it is (the viewer's frame may ask for it so: server/documents/pages-origin.ts; its links resolve from the root either way).
-      const page = () => {
-        const found = resolvePage((p) => room.exists(p) == "file", raw, doc.path);
-        if (!found || found.file == cleanRel(raw)) return null;
-        let from = raw;
-        try {
-          from = decodeURIComponent(raw);
-        } catch {
-          /* resolvePage refused it already */
+    HttpRouter.route(
+      "GET",
+      "/doc/*",
+      Effect.gen(function* () {
+        // The path as asked for, a slash at the end included (the router's parameter drops it).
+        const req = yield* HttpServerRequest.HttpServerRequest;
+        const reqUrl = new URL(req.url, "http://doc");
+        const asked = reqUrl.pathname;
+        const raw = asked.startsWith("/doc/") ? asked.slice("/doc/".length) : ((yield* HttpRouter.params)["*"] ?? "");
+        // A page by its address (blog for blog.html or blog/index.html): sent to its file, relatively, so the
+        // frame's address is the file's and the page's own relative links resolve. doc/ itself is the document's
+        // page, served as it is (the viewer's frame may ask for it so: server/documents/pages-origin.ts; its links resolve from the root either way).
+        const page = () => {
+          const found = resolvePage((p) => room.exists(p) == "file", raw, doc.path);
+          if (!found || found.file == cleanRel(raw)) return null;
+          let from = raw;
+          try {
+            from = decodeURIComponent(raw);
+          } catch {
+            /* resolvePage refused it already */
+          }
+          return HttpServerResponse.empty({
+            status: 302,
+            headers: { Location: relativeUrl(from, found.file) + reqUrl.search, "Cache-Control": "no-store" },
+          });
+        };
+        const rel = raw ? cleanRel(raw) : doc.path;
+        if (!rel) return page() ?? HttpServerResponse.text("Not found", { status: 404 });
+        if (raw && room.exists(rel) != "file") {
+          const to = page();
+          if (to) return to;
         }
-        return HttpServerResponse.empty({
-          status: 302,
-          headers: { Location: relativeUrl(from, found.file) + reqUrl.search, "Cache-Control": "no-store" },
-        });
-      };
-      const rel = raw ? cleanRel(raw) : doc.path;
-      if (!rel) return page() ?? HttpServerResponse.text("Not found", { status: 404 });
-      if (raw && room.exists(rel) != "file") { const to = page(); if (to) return to; }
-      const text = room.text(rel);
-      // A blob: the Worker sends it, from the edge or the blob store (blobs.ts, serveBlob).
-      const ref = text == null && files.ref ? yield* files.ref(rel) : null;
-      if (ref) return HttpServerResponse.fromWeb(blobPointer(ref, typeOf(rel), { "Cache-Control": "no-cache" }));
-      const bytes = text != null ? new TextEncoder().encode(text) : yield* files.read(rel);
-      if (!bytes) return HttpServerResponse.text("Not found", { status: 404 });
-      const r = docFile(rel, bytes, req.headers["if-none-match"], req.headers["range"], text != null ? "room" : "stored");
-      return HttpServerResponse.uint8Array(r.body ?? new Uint8Array(), { status: r.status, contentType: r.type, headers: r.headers });
-    })),
+        const text = room.text(rel);
+        // A blob: the Worker sends it, from the edge or the blob store (blobs.ts, serveBlob).
+        const ref = text == null && files.ref ? yield* files.ref(rel) : null;
+        if (ref) return HttpServerResponse.fromWeb(blobPointer(ref, typeOf(rel), { "Cache-Control": "no-cache" }));
+        const bytes = text != null ? new TextEncoder().encode(text) : yield* files.read(rel);
+        if (!bytes) return HttpServerResponse.text("Not found", { status: 404 });
+        const r = docFile(rel, bytes, req.headers["if-none-match"], req.headers["range"], text != null ? "room" : "stored");
+        return HttpServerResponse.uint8Array(r.body ?? new Uint8Array(), { status: r.status, contentType: r.type, headers: r.headers });
+      })
+    ),
   ];
 
   const app = Layer.mergeAll(

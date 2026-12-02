@@ -1,4 +1,4 @@
-// `bun erga setup` on an instance that runs with an admin, for a test (tests/erga-setup.test.ts), against the mock
+// `bun erga setup` on an instance that runs with an admin, for a test (tests/unit/deploy/erga-setup.test.ts), against the mock
 // Cloudflare (ERGA_DEPLOY_MOCK=1: one mock for the process): one process runs the real command several times, one run
 // after the other.
 //
@@ -12,13 +12,13 @@
 // command: it deletes the pages' DNS record and their route on PAGES, as a move from before the move made them left it.
 
 import { type CloudflareEntry, entryOf, readConfig } from "../../deploy/cli/config";
-import { boundDatabase } from "../../deploy/deployer/cloudflare";
+import { boundDatabase } from "../../deploy/hosts/cloudflare/deployer/cloudflare";
 import { setupMain } from "../../deploy/own/cli";
 import { cloudflare } from "../../deploy/own/facts";
 import { accountsOf, firstDeploy, queryOf } from "../../deploy/own/first";
 import { noAnswers } from "../../deploy/own/plan";
 import { DIR } from "../../deploy/own/store";
-import { FLEET_ACCOUNT } from "../../dev/mock-cloudflare";
+import { FLEET_ACCOUNT } from "../mocks/mock-cloudflare";
 import { prepareRelease, ROOT } from "./deploys.ts";
 import { writePass } from "./pass.ts";
 

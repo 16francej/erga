@@ -13,7 +13,7 @@
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { MARK, WORDMARK } from "../../assets/logo/logo.ts";
+import { MARK, WORDMARK } from "../../shared/logo/logo.ts";
 import { ICONS as TREE_ICONS, STYLE as TREE_STYLE } from "../../client/pages/pages-tree-style.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
@@ -21,7 +21,7 @@ export const DEMO_UI_OUT_DIR = join(ROOT, ".build", "demo-ui");
 
 /** Live Erga UI source files whose contents define the demo UI kit hash. */
 export const UI_SOURCE_FILES: readonly string[] = [
-  "assets/logo/logo.ts",
+  "shared/logo/logo.ts",
   "client/fonts/inter.css",
   "client/inline/bars.css",
   "client/inline/viewer.css",
@@ -35,7 +35,7 @@ export const UI_SOURCE_FILES: readonly string[] = [
   "client/common/connect-dialog.ts",
   "client/agent/agent-picker.ts",
   "client/agent/voice.ts",
-  "libs/text/ui/controls.ts",
+  "templates/shared/text/ui/controls.ts",
   "shared/browser/look.ts",
   "server/pages/bars.ts",
   "server/pages/agent.ts",
@@ -202,7 +202,7 @@ export function buildAdaptedViewportCss(root = ROOT): string {
  * parts of the look that the editor's other parts share (shared/browser/look.ts: LOOK, CARD, NOTE, APPEAR).
  */
 export function extractComponentStyles(root = ROOT): { styleBarCss: string; connectDialogCss: string } {
-  const styleBarCss = extractTemplateConst("libs/text/ui/controls.ts", "STYLE", root)
+  const styleBarCss = extractTemplateConst("templates/shared/text/ui/controls.ts", "STYLE", root)
     .replace(/\$\{(LOOK|CARD|NOTE|APPEAR)\}/g, (_, name: string) => extractTemplateConst("shared/browser/look.ts", name, root))
     .replace(/\b(\d+(?:\.\d+)?)vw\b/g, "$1cqw")
     .trim();
@@ -219,10 +219,10 @@ export function extractErgaIcons(root = ROOT): Record<string, string> {
   const settingsSvg = /id="btn-settings"[\s\S]*?(<svg\b[\s\S]*?<\/svg>)/.exec(editGroup)?.[1];
   if (!shareSvg || !settingsSvg) throw new Error("Could not extract share/settings icons from server/pages/bars.ts");
 
-  const controlsSrc = readFileSync(join(root, "libs/text/ui/controls.ts"), "utf8");
+  const controlsSrc = readFileSync(join(root, "templates/shared/text/ui/controls.ts"), "utf8");
   const iconVal = (key: string) => {
     const m = new RegExp(`\\b${key}:\\s*(?:\\n\\s*)?'([^']+)'`).exec(controlsSrc);
-    if (!m) throw new Error(`Could not extract ICON.${key} from libs/text/ui/controls.ts`);
+    if (!m) throw new Error(`Could not extract ICON.${key} from templates/shared/text/ui/controls.ts`);
     return `<svg viewBox="0 0 24 24" aria-hidden="true">${m[1]}</svg>`;
   };
 

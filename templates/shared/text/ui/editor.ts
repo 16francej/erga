@@ -1,0 +1,96 @@
+// The text editor on a document's page: the page itself is the editing surface. It attaches to room sync's Page
+// (page-runtime/room/page.ts) solely through the single EditorHost interface in contracts/page/editor.ts, adding the
+// keys, the caret, the styles, the "/" menu, and the clipboard while keeping zero imports into page-runtime/ or client/.
+//
+// Trap: room sync (page-runtime/room/frame.ts) loads on every page that is edited; this half loads lazily only where
+// people type in the text (templates/shared/text/ui/text.ts). Nothing in page-runtime/ may statically import templates/shared/text/
+// (tests/rules/imports.test.ts and tests/rules/browser-imports.test.ts refuse it).
+
+import type { EditorHost, HeldInput, LinkEdit, LinkInfo, SlashKind, TextEditor } from "../../../../contracts/page/editor";
+import type { BlockType, InlineStyle } from "../../../../contracts/page/source";
+import { canIndent, deleteChar, enter, indentItem, insertText, replaceRange, type TextState } from "./edit";
+import {
+  blockType,
+  clearStyles,
+  hasStyle,
+  linkAt,
+  selectedText,
+  selectionRect,
+  setBlockType,
+  setLink,
+  styleBlocker,
+  styleKey,
+  styleOn,
+  styleStop,
+  toggleStyle,
+} from "./format";
+import { slashBlock, slashText } from "./markdown";
+import { bind, handOver, insertFiles, release, takeHeld, textDrop } from "./input";
+
+/** Creates the text editor half for a page, bound to room sync through `host` (EditorHost). */
+export function createTextEditor(host: EditorHost): TextEditor & { readonly ts: TextState } {
+  const held = [...(host.config.held ?? [])];
+  const ts: TextState = {
+    host,
+    stored: null,
+    held,
+    // (They wait for the page to have the focus: the caller hands them over, handOver.)
+    holding: held.length > 0,
+    killed: "",
+  };
+  return {
+    ts,
+    bind: () => bind(ts),
+    release: () => release(ts),
+    dropAt: (e, images) => textDrop(ts, e, images),
+    get state() {
+      return host.state;
+    },
+    get hasFocus() {
+      return host.hasFocus();
+    },
+    get composing() {
+      return host.composing;
+    },
+    focus: () => host.focus(),
+    leaveText: () => host.leaveText(),
+    syncDOMSelection: (force = false) => host.syncDOMSelection(force),
+    coordsAtPos: (pos: number) => host.coordsAtPos(pos),
+    textRanges: (from: number, to: number) => host.textRanges(from, to),
+    selectionNow: () => {
+      const { from, to } = host.currentSelection();
+      return { from, to };
+    },
+    undo: () => host.undo(),
+    redo: () => host.redo(),
+    hasHistory: (redo = false) => host.hasHistory(redo),
+    insertText: (text: string, range: { from: number; to: number } | null, userEvent = "input.type") =>
+      insertText(ts, text, range, userEvent),
+    replaceRange: (from: number, to: number, text: string, userEvent: string) => replaceRange(ts, from, to, text, userEvent),
+    deleteChar: (forward: boolean) => deleteChar(ts, forward),
+    enter: (shift: boolean) => enter(ts, shift),
+    indentItem: (out: boolean) => indentItem(ts, out),
+    styleBlocker: () => styleBlocker(ts),
+    hasStyle: (style: InlineStyle) => hasStyle(ts, style),
+    toggleStyle: (style: InlineStyle) => toggleStyle(ts, style),
+    styleKey: (style: InlineStyle) => {
+      styleKey(ts, style);
+    },
+    styleOn: (style: InlineStyle) => styleOn(ts, style),
+    styleStop: () => styleStop(ts),
+    canIndent: (out: boolean) => canIndent(ts, out),
+    clearStyles: () => clearStyles(ts),
+    blockType: (): BlockType | "mixed" | null => blockType(ts),
+    setBlockType: (to: BlockType) => setBlockType(ts, to),
+    linkAt: (): LinkInfo | null => linkAt(ts),
+    setLink: (edit: LinkEdit) => setLink(ts, edit),
+    selectedText: () => selectedText(ts),
+    selectionRect: () => selectionRect(ts),
+    slashText: () => slashText(ts),
+    slashBlock: (kind: SlashKind) => slashBlock(ts, kind),
+    handOver: () => handOver(ts),
+    takeHeld: (): HeldInput[] => takeHeld(ts),
+    insertFiles: (at: number, items: { href: string; name: string; image: boolean; width?: number; height?: number }[]) =>
+      insertFiles(ts, at, items),
+  };
+}

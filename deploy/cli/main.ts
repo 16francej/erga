@@ -70,7 +70,7 @@
 //                                       the verify suite, which is no part of bun run test: with no setting, it checks
 //                                       the suite's prerequisites and each setting's state, and deploys nothing; with
 //                                       one, it deploys a fresh Erga behind the gate to real accounts, checks it in
-//                                       real browsers, removes it, and records the result (dev/verify/cli.ts); it
+//                                       real browsers, removes it, and records the result (deploy/verify/cli.ts); it
 //                                       says the cost and asks first; with --keep it removes nothing: the setting
 //                                       stays, kept; bun erga verify update <setting>|all deploys only the code
 //                                       again on a kept setting, and checks it; bun erga verify remove <setting>|all
@@ -87,7 +87,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { flagsOf, refusalOf } from "./flags";
 import { mergeArgs, mergeProblem, statusText } from "./flow";
-import { gateRefusal } from "./gate";
+import { gateRefusal } from "../../dev/workflow/gate";
 import { ghRun, headOf, readState, releasedAt, repoOf } from "./observe";
 import { isAutoMode } from "../deployer/tags";
 import { fail, pass, ROOT, say, sh } from "../root";
@@ -112,7 +112,7 @@ function help(code = 0): never {
 
 async function start(name: string | undefined) {
   const { ergaDir } = await import("./config");
-  const { startFolder } = await import("./folders");
+  const { startFolder } = await import("../../dev/workflow/folders");
   try {
     const dir = startFolder({ clone: dirname(ergaDir()), name, log: say });
     say(`NEXT  Work in ${dir}. Commit, then push: bun erga push. When Pete asks: bun erga merge ${name}`);
@@ -125,7 +125,7 @@ async function start(name: string | undefined) {
 
 async function clean(yes: boolean) {
   const { ergaDir } = await import("./config");
-  const { cleanFolders } = await import("./folders");
+  const { cleanFolders } = await import("../../dev/workflow/folders");
   const dir = ergaDir();
   const ask = yes ? undefined : (q: string) => /^y(es)?$/i.test(prompt(q)?.trim() ?? "");
   cleanFolders({ dir, clone: dirname(dir), cwd: process.cwd(), log: say, ask });
@@ -134,7 +134,7 @@ async function clean(yes: boolean) {
 // ------------------------------------------------------------------ push
 
 async function push() {
-  const { pushBranch } = await import("./push");
+  const { pushBranch } = await import("../../dev/workflow/push");
   try {
     pushBranch({ root: ROOT, log: say });
   } catch (e) {
@@ -149,12 +149,12 @@ async function merge(args: string[]) {
   const merges = mergeArgs(args);
   if (!merges.length) fail("Name the branch: bun erga merge <branch>.");
   const { ergaDir } = await import("./config");
-  const { mergeBranches } = await import("./merge");
+  const { mergeBranches } = await import("../../dev/workflow/merge");
   const dir = ergaDir();
   const r = await mergeBranches({ dir, merges }).catch((e: Error) => fail(e.message));
   // What comes of the commit, with main's lock free again: its release on GitHub, and the instances that deploy it.
   const { readConfig, repoName } = await import("./config");
-  const { watchRelease } = await import("./merge");
+  const { watchRelease } = await import("../../dev/workflow/merge");
   const { ASKED, commitsOf, ghRun, releasedAt, unreleasedOf } = await import("./observe");
   const { instanceReader, recordReader } = await import("./running");
   const repo = `github.com/${needRepo()}`;
@@ -195,7 +195,7 @@ async function merge(args: string[]) {
 
 async function test(name: string | undefined) {
   const { ergaDir } = await import("./config");
-  const { testRun, treeOf } = await import("./test-run");
+  const { testRun, treeOf } = await import("../../dev/workflow/test-run");
   const { mergeTree } = await import("./observe");
   const { PROTECTED } = await import("./flow");
   const dir = ergaDir();
@@ -449,7 +449,7 @@ export async function main(argv: string[]) {
   const idle = (why: string) => fail(`bun erga${cmd ? ` ${cmd}` : ""}: ${why} Nothing ran.`, "bun erga --help");
   switch (cmd) {
     case "skill":
-      return say(readFileSync(join(ROOT, "deploy/cli/SKILL.md"), "utf8"));
+      return say(readFileSync(join(ROOT, "dev/workflow/SKILL.md"), "utf8"));
     case "start":
       return start(plain[0]);
     case "clean":
@@ -458,8 +458,8 @@ export async function main(argv: string[]) {
       return push();
     case "status": {
       const { ergaDir, readConfig } = await import("./config");
-      const { readRuns } = await import("./test-run");
-      const { testOf, testText } = await import("./gate");
+      const { readRuns } = await import("../../dev/workflow/test-run");
+      const { testOf, testText } = await import("../../dev/workflow/gate");
       const { instanceReader, recordReader } = await import("./running");
       const s = await readState(readConfig(ergaDir()), instanceReader(), { record: recordReader(), released: releasedAt, runOf: ghRun });
       const runs = readRuns(ergaDir());
@@ -478,7 +478,7 @@ export async function main(argv: string[]) {
       return merge(rest);
     }
     case "try": {
-      const { tryBranch } = await import("./try");
+      const { tryBranch } = await import("../../dev/workflow/try");
       return void (await tryBranch({ branch: plain[0], log: say }).catch((e: Error) => fail(e.message)));
     }
     case "test":
@@ -518,7 +518,7 @@ export async function main(argv: string[]) {
         (e: Error) => fail(e.message)
       );
     case "verify": {
-      const { verifyMain } = await import("../../dev/verify/cli");
+      const { verifyMain } = await import("../verify/cli");
       return verifyMain(rest);
     }
     case "setup": {

@@ -1,9 +1,9 @@
 // The tests' Chromium (dev/browser.ts: started the first time it is asked for) as a browser binding, for a test that
-// renders a page as the server does (cloudflare/render.ts). A Worker gets a socket from a fetch; here it is this
+// renders a page as the server does (worker/render.ts). A Worker gets a socket from a fetch; here it is this
 // runtime's own.
 
 import { localBrowser, stopLocalBrowser } from "../../dev/browser";
-import type { BrowserBinding } from "../../cloudflare/cdp";
+import type { BrowserBinding } from "../../worker/cdp";
 
 export const stopBrowser = stopLocalBrowser;
 

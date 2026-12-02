@@ -2,7 +2,7 @@
 // with live), which read and act on the page as it runs (live-page-tab.ts). They are Erga's, apart from the editing
 // libraries (libs/): the page's first script (page-runtime/reader/reader.ts) loads this one when the viewer first asks for a
 // tool, and hands it each ask; the answer goes back to the viewer (client/shell/page-requests.ts). view_page renders
-// on the server instead (cloudflare/render.ts).
+// on the server instead (worker/render.ts).
 
 import { LivePage } from "./live-page-tab";
 import type { LiveRequest } from "../../shared/live-page";

@@ -1,6 +1,6 @@
 // A domain's publishing: a publish renders the linked document, as it is now, into a snapshot (its page and its
 // files), kept under a generation id that's never reused, and serve.ts serves the domain from the snapshot. This is the
-// IO of the domain's state machine (state.ts); the Durable Object (cloudflare/objects/site.ts), one for each domain,
+// IO of the domain's state machine (state.ts); the Durable Object (worker/objects/site.ts), one for each domain,
 // gives it storage and an alarm, and forwards the calls.
 //
 // Nothing publishes by itself: a new version of the document, or a link to another document, leaves the snapshot as it
@@ -196,7 +196,9 @@ export class Publishing implements SiteObject {
     const address = addressOf(doc);
     const rendered = await renderSite({ index: now.index, files: now.files, gen, title: doc.title, doc: doc.id, address });
     const encoder = new TextEncoder();
-    const entries = Object.entries(now.files).map(([path, data]) => [`${FILE}${gen}:${path}`, typeof data == "string" ? encoder.encode(data) : data] as const);
+    const entries = Object.entries(now.files).map(
+      ([path, data]) => [`${FILE}${gen}:${path}`, typeof data == "string" ? encoder.encode(data) : data] as const
+    );
     for (let i = 0; i < entries.length; i += 64) await this.deps.storage.put(Object.fromEntries(entries.slice(i, i + 64)));
     // The domain's document changed meanwhile: this run is thrown away, with its files.
     if (epoch != this.s.epoch) {

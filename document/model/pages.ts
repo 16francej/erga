@@ -51,7 +51,12 @@ export const pageCount = (paths: Iterable<string>): number => {
 
 /** A tree operation that can't be done, with why, in words for a person or an agent. */
 export class TreeError extends Error {
-  constructor(message: string, readonly status = 400) { super(message); }
+  constructor(
+    message: string,
+    readonly status = 400
+  ) {
+    super(message);
+  }
 }
 
 const PAGE = /\.html$/i;
@@ -82,7 +87,11 @@ export function cleanPath(raw: string): string | null {
 /** A request's path inside the document (URL-encoded), or null if it would leave it, names nothing, or is ignored. */
 export function cleanRel(raw: string | undefined): string | null {
   let decoded: string;
-  try { decoded = decodeURIComponent(raw ?? ""); } catch { return null; }
+  try {
+    decoded = decodeURIComponent(raw ?? "");
+  } catch {
+    return null;
+  }
   const rel = cleanPath(decoded);
   return rel && !ignored(rel) ? rel : null;
 }
@@ -110,7 +119,8 @@ export function cleanTreePath(raw: unknown, what = "path"): string {
   for (const seg of parts) {
     if (ignoredName(seg)) throw new TreeError(`${raw}: names can't start with "." or be node_modules.`);
     if (seg.length > 120) throw new TreeError(`${raw}: a name can be at most 120 characters.`);
-    if (/[\x00-\x1f\x7f<>:"|?*#%]/.test(seg)) throw new TreeError(`${raw}: names can't contain control characters or any of < > : " | ? * # %.`);
+    if (/[\x00-\x1f\x7f<>:"|?*#%]/.test(seg))
+      throw new TreeError(`${raw}: names can't contain control characters or any of < > : " | ? * # %.`);
     if (/[ .]$/.test(seg) || /^ /.test(seg)) throw new TreeError(`${raw}: a name can't start with a space or end with a space or a dot.`);
   }
   if (parts.length > 20) throw new TreeError(`${raw} is too deep: at most 20 folders down.`);
@@ -124,7 +134,9 @@ export function checkNewName(path: string, type: "page" | "folder" | "file"): vo
   const stem = type == "page" ? last.replace(PAGE, "") : last;
   const named = (n: string) => stem.toLowerCase() == n;
   if (parts.length == 1 && (type != "file" || !last.includes(".")) && [...RESERVED_TOP].some(named)) {
-    throw new TreeError(`"${last}" can't be a page or folder at the top of a document: /api and /doc are the document's own addresses. Pick another name.`);
+    throw new TreeError(
+      `"${last}" can't be a page or folder at the top of a document: /api and /doc are the document's own addresses. Pick another name.`
+    );
   }
 }
 
@@ -169,7 +181,6 @@ export function parentsOf(path: string): string[] {
   return parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join("/"));
 }
 
-
 /**
  * The tree, from the files the document holds and the folders made as such:
  * every folder listed (empty ones too, and those that only hold files),
@@ -182,18 +193,23 @@ export function treeEntries(files: Iterable<string>, folders: Iterable<string> =
     out.push({ path: f, type: isPage(f) ? "page" : "file" });
     for (const p of parentsOf(f)) dirs.add(p);
   }
-  for (const d of folders) { dirs.add(d); for (const p of parentsOf(d)) dirs.add(p); }
+  for (const d of folders) {
+    dirs.add(d);
+    for (const p of parentsOf(d)) dirs.add(p);
+  }
   for (const d of dirs) out.push({ path: d, type: "folder" });
   return out.sort((a, b) => compareTree(a, b));
 }
 
 /** Tree order: by folder, a folder's own entries after it, folders before files at each level, then by name. */
 function compareTree(a: TreeEntry, b: TreeEntry): number {
-  const pa = a.path.split("/"), pb = b.path.split("/");
+  const pa = a.path.split("/"),
+    pb = b.path.split("/");
   for (let i = 0; i < Math.min(pa.length, pb.length); i++) {
     if (pa[i] == pb[i]) continue;
     // Which of the two is a folder at this level: a deeper path, or a folder entry here.
-    const fa = i < pa.length - 1 || a.type == "folder", fb = i < pb.length - 1 || b.type == "folder";
+    const fa = i < pa.length - 1 || a.type == "folder",
+      fb = i < pb.length - 1 || b.type == "folder";
     if (fa != fb) return fa ? -1 : 1;
     return pa[i].localeCompare(pb[i], "en", { numeric: true, sensitivity: "base" }) || (pa[i] < pb[i] ? -1 : 1);
   }
@@ -244,9 +260,17 @@ export function pageCandidates(address: string, index = "index.html"): string[] 
  * "blog/index") is that page too, and `canonical` says the address it's
  * really at. Null if there's no such page.
  */
-export function resolvePage(has: (path: string) => boolean, address: string, index = "index.html"): { file: string; canonical: string } | null {
+export function resolvePage(
+  has: (path: string) => boolean,
+  address: string,
+  index = "index.html"
+): { file: string; canonical: string } | null {
   let rest: string;
-  try { rest = decodeURIComponent(address); } catch { return null; }
+  try {
+    rest = decodeURIComponent(address);
+  } catch {
+    return null;
+  }
   const parts = rest.split("/").filter(Boolean);
   if (parts.some((p) => p == ".." || p == "." || ignoredName(p))) return null;
   rest = parts.join("/");

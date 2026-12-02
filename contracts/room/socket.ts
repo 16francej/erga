@@ -12,7 +12,8 @@
 import { Encoder, Decoder } from "./yjs.ts";
 
 /** A text frame a tab sends to see that its idle socket is alive; the host answers PONG (the Durable Object without waking: setWebSocketAutoResponse). */
-export const PING = "ping", PONG = "pong";
+export const PING = "ping",
+  PONG = "pong";
 
 /** What a page says once its document's socket closed with 4404: the document was deleted, and it never comes back. */
 export const DELETED_NOTE = "This document was deleted.";

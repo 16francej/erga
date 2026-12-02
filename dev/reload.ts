@@ -19,7 +19,8 @@ const PATH = "/__erga/reload";
  * The script: reloads when told to, or when it reconnects to a server that isn't the one it first met; either way
  * only once the page answers, so a server still coming back never leaves the tab on an error page.
  */
-const script = (boot: string) => `<script>(()=>{let seen,going;` +
+const script = (boot: string) =>
+  `<script>(()=>{let seen,going;` +
   `const go=async()=>{if(going)return;going=true;for(let i=0;i<240;i++){try{const r=await fetch(location.href,{cache:"no-store"});if(r.status<500)break}catch{}await new Promise((f)=>setTimeout(f,250))}location.reload()};` +
   `const es=new EventSource(${JSON.stringify(PATH)});` +
   `es.addEventListener("hello",(e)=>{if(seen&&seen!==e.data)go();seen=e.data});` +
@@ -36,8 +37,11 @@ export interface LiveReload {
 export function liveReload(server: ViteDevServer, log: (line: string) => void): LiveReload {
   const boot = Date.now().toString(36);
   const tabs = new Set<ServerResponse>();
-  let timer: ReturnType<typeof setTimeout> | undefined, quiet = false;
-  const beat = setInterval(() => { for (const t of tabs) t.write(": beat\n\n"); }, 15000);
+  let timer: ReturnType<typeof setTimeout> | undefined,
+    quiet = false;
+  const beat = setInterval(() => {
+    for (const t of tabs) t.write(": beat\n\n");
+  }, 15000);
   beat.unref?.();
 
   server.middlewares.use((req, res, next) => {

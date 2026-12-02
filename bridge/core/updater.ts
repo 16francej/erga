@@ -8,17 +8,7 @@
 // `pending_restart` and restarts only once `turn_idle` arrives.
 
 import { createHash } from "node:crypto";
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  readlinkSync,
-  renameSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { BRIDGE_BUNDLE, BRIDGE_LATEST } from "../../shared/bridge-install.ts";
 import { ergaHome, normalizeOrigin } from "./auth.ts";

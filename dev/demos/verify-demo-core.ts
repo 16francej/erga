@@ -94,7 +94,7 @@ const GATE_ALL_ROUTES: readonly { method: string; path: string }[] = [
   { method: "POST", path: "/oauth/token" },
   { method: "POST", path: "/oauth/register" },
   { method: "GET", path: HEALTH },
-  // Document room WebSocket & start endpoints (served in document/api/host.ts & cloudflare/objects/document.ts)
+  // Document room WebSocket & start endpoints (served in document/api/host.ts & worker/objects/document.ts)
   { method: "GET", path: "/d/<id>/api/start" },
   { method: "WS", path: "/d/<id>/api/room" },
   { method: "GET", path: "/<owner>/<slug>/api/doc" },

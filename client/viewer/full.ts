@@ -1,6 +1,6 @@
 // Full screen, from the button upper right, viewing and editing alike (server/pages/viewer.ts, client/editor.html): the
 // page's frame fills the screen at its own layout, with nothing of Erga's over it: a presentation draws its own controls
-// in its page (libs/steps), which this tells when full screen is on ("erga-full": { on }), and whose way out asks this
+// in its page (templates/shared/steps), which this tells when full screen is on ("erga-full": { on }), and whose way out asks this
 // to leave. The keys go to the page (a deck's arrows). Escape (the browser's own), or that way out, leaves, and the page
 // stays where it was, with the focus back where it was. It says so to the editor (client/shell/main.ts) with an
 // "erga-full" event: { on }.

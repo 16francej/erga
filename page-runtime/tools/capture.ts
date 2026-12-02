@@ -1,4 +1,4 @@
-// The agent's look at the page (view_page, eval_in_page), in the page itself: the server's browser (cloudflare/render.ts)
+// The agent's look at the page (view_page, eval_in_page), in the page itself: the server's browser (worker/render.ts)
 // opens the page in Erga's viewer and runs this in the page's frame (page-runtime/inline/page-render.ts). It waits for the
 // page's fonts and images, shows a step, holds the page's animations at a time while the browser takes its picture,
 // measures the part to take, runs an expression, and says which fonts the text rendered in. The browser draws the
@@ -93,7 +93,7 @@ function measure(d: Document, selector: string | null, fullPage: boolean): { cli
 }
 
 /**
- * Shows the step the agent asked for. The page's steps library answers (window.ergaStepTo: libs/steps/ui/steps.ts):
+ * Shows the step the agent asked for. The page's steps library answers (window.ergaStepTo: templates/shared/steps/ui/steps.ts):
  * it ran with the page's modules, before the load. The page may define its window.ergaSteps later, so this waits for
  * it until `deadline`. A hash (the frame opened at it) needs no library. Answers the step shown, a note, or why it can't.
  */

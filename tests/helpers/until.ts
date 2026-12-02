@@ -1,5 +1,5 @@
 // A wait for a state, in place of a fixed pause: a pause is slow when the code is fast, and too short when the machine
-// is busy (tests/test-habits.test.ts).
+// is busy (tests/rules/test-habits.test.ts).
 
 /** Waits until `ok()` gives something truthy, and returns it; fails after `ms` (under a test's own 5 seconds). */
 export async function until<T>(ok: () => T | Promise<T>, ms = 4_000): Promise<NonNullable<T>> {

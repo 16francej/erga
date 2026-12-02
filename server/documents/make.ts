@@ -47,10 +47,15 @@ export const newDoc = Effect.gen(function* () {
   if (session.onlyDoc != null) return page("One document only", "This token is for one document: it can't make others.", 403);
   const named = params.get("template");
   const template = named ? templateById(named) : undefined;
-  if (named && !template) return page("No such template", "There's no template by that name. <a href=\"/new\">Make a blank document</a>.", 404);
+  if (named && !template)
+    return page("No such template", 'There\'s no template by that name. <a href="/new">Make a blank document</a>.', 404);
   // Another site may not make documents for you (nor an unconfirmed sign-in on the way back from GitHub).
   if (!fromThisSite(request, url)) {
-    return confirmAction("New document", params.get("from") ? "Make your copy of this page" : template ? `Make a new document: ${template.name}` : "Make a new document", `/new${url.search}`);
+    return confirmAction(
+      "New document",
+      params.get("from") ? "Make your copy of this page" : template ? `Make a new document: ${template.name}` : "Make a new document",
+      `/new${url.search}`
+    );
   }
   if (!(yield* call(() => platform.directory.mayWrite(session.login))))
     return page("You can't make documents here", `${esc(NO_WRITE)} <a href="/documents">Your documents</a>`, 403);
@@ -61,13 +66,13 @@ export const newDoc = Effect.gen(function* () {
   const files = start.files,
     index = start.index;
   // Local development may name the document (the test suite wants "test" in its address),
-  // and say how soon it goes if nobody edits it (?unedited=<ms>, for e2e/documents/list.e2e.ts).
+  // and say how soon it goes if nobody edits it (?unedited=<ms>, for tests/e2e/documents/list.e2e.ts).
   const dev = platform.dev(url);
   const unedited = (dev && Number(params.get("unedited"))) || undefined;
   const id = wanted && dev && ID.test(wanted) ? wanted : undefined;
   const made = yield* call(() => makeDoc(platform, session.login.toLowerCase(), files, { id, unedited, index }));
   if (made) return redirect(withEdit(link(addressOf(made), session)));
-  return page("Couldn't make a document", "Something went wrong picking an address. <a href=\"/new\">Try again</a>.", 500);
+  return page("Couldn't make a document", 'Something went wrong picking an address. <a href="/new">Try again</a>.', 500);
 });
 
 /**

@@ -1,10 +1,10 @@
-// A record that the tests passed on a commit's tree (.erga/tests/<tree>.json, deploy/cli/test-run.ts), for the tests
+// A record that the tests passed on a commit's tree (.erga/tests/<tree>.json, dev/workflow/test-run.ts), for the tests
 // of a deploy: the gate lets the commit through, and no suite runs.
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { runPath, treeOf } from "../../deploy/cli/test-run";
-import type { TestRun } from "../../deploy/cli/gate";
+import { runPath, treeOf } from "../../dev/workflow/test-run";
+import type { TestRun } from "../../dev/workflow/gate";
 import { ROOT } from "../../deploy/root";
 
 /** A run's record, passed unless `more` says otherwise. */

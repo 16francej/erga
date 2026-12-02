@@ -33,7 +33,7 @@
 // memory, and goes when the document closes (`detach`): the records, with their undo histories, turns and presence.
 //
 // Trap: the sockets' four functions (`Sockets`) are the only IO of this file, so that the tests put a document to
-// sleep and wake it (tests/hibernation.test.ts). The state of a participant's work is one value and one pure
+// sleep and wake it (tests/unit/document/hibernation.test.ts). The state of a participant's work is one value and one pure
 // function (`step`); the class keeps the value, the timers, the undo histories and the presence, and does what each
 // step says.
 

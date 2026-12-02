@@ -1,4 +1,4 @@
-// The page editor's core state and DOM/source position helpers (libs/text/ui/editor.ts assembles the whole of it):
+// The page editor's core state and DOM/source position helpers (templates/shared/text/ui/editor.ts assembles the whole of it):
 // the shared EditorCore state bag, the page's units and their elements, the single <body> editing host and its
 // islands, and positions between the source and the page's DOM, both ways, for the caret and the selection.
 

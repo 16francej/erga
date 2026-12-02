@@ -32,7 +32,8 @@ export function editorContext(shell: Shell): string {
 /** How the user sees the page: the size and mode to give view_page to see it as they do. */
 function viewContext(shell: Shell): string {
   const scheme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-  const w = shell.frame.clientWidth, h = shell.frame.clientHeight;
+  const w = shell.frame.clientWidth,
+    h = shell.frame.clientHeight;
   return `Their window shows the page${w && h ? ` at ${w}×${h} CSS pixels` : ""}, in ${scheme} mode.`;
 }
 function caretContext(shell: Shell): string {

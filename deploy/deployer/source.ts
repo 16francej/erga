@@ -2,7 +2,12 @@
 // Effect-based AWS/CLI readers (github.ts, registry.ts) share one source of truth for URLs, manifests and bundle hashes.
 
 import type { Spec } from "./spec";
-import { toHex } from "./worker-form";
+
+/** Bytes as hex, in lower case. */
+export const toHex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+
+/** The deployer's code in a release (deploy/release.ts): one module, which a deploy gives the instance's deployer. */
+export const DEPLOYER_MODULE = "deployer/worker.js";
 
 const GHCR = "https://ghcr.io";
 export const RELEASE_TYPE = "application/vnd.erga.release.v1+json";

@@ -15,7 +15,8 @@ export function changesBetween(a: string, b: string): ChangeSet {
   while (start < max && a.charCodeAt(start) == b.charCodeAt(start)) start++;
   let end = 0;
   while (end < max - start && a.charCodeAt(a.length - 1 - end) == b.charCodeAt(b.length - 1 - end)) end++;
-  const midA = a.slice(start, a.length - end), midB = b.slice(start, b.length - end);
+  const midA = a.slice(start, a.length - end),
+    midB = b.slice(start, b.length - end);
   // Give up on a diff that would be big (a rewrite) and replace the middle
   // whole: past 2000 edits, the diff stops.
   const parts = midA && midB ? diffWords(midA, midB, 2000) : undefined;
@@ -27,7 +28,11 @@ export function changesBetween(a: string, b: string): ChangeSet {
     let pos = start;
     let open: { from: number; to: number; insert: string } | null = null;
     for (const p of parts) {
-      if (!p.added && !p.removed) { open = null; pos += p.value.length; continue; }
+      if (!p.added && !p.removed) {
+        open = null;
+        pos += p.value.length;
+        continue;
+      }
       if (!open) hunks.push((open = { from: pos, to: pos, insert: "" }));
       if (p.added) open.insert += p.value;
       else {
@@ -117,10 +122,21 @@ function elements(s: string): boolean {
  * marks the "s"). A replacement is widened to whole words ("quick" ->
  * "quack", not "i" -> "a").
  */
-function tidy(a: string, h: { from: number; to: number; insert: string }, lo: number, hi: number): { from: number; to: number; insert: string } {
+function tidy(
+  a: string,
+  h: { from: number; to: number; insert: string },
+  lo: number,
+  hi: number
+): { from: number; to: number; insert: string } {
   let { from, to, insert } = h;
-  while (from < to && insert && a[from] == insert[0]) { from++; insert = insert.slice(1); }
-  while (from < to && insert && a[to - 1] == insert[insert.length - 1]) { to--; insert = insert.slice(0, -1); }
+  while (from < to && insert && a[from] == insert[0]) {
+    from++;
+    insert = insert.slice(1);
+  }
+  while (from < to && insert && a[to - 1] == insert[insert.length - 1]) {
+    to--;
+    insert = insert.slice(0, -1);
+  }
   const isWord = (c: string | undefined) => c != null && WORD.test(c);
   const clean = (before: string | undefined, first: string | undefined, last: string | undefined, after: string | undefined) =>
     !(isWord(before) && isWord(first)) && !(isWord(last) && isWord(after));
@@ -130,7 +146,10 @@ function tidy(a: string, h: { from: number; to: number; insert: string }, lo: nu
     // equivalent position, leftmost first. (Never moved needlessly: when this
     // change is merged with others, which characters it sits between matters.)
     const minimal = { from, to, insert };
-    while (from > lo && a[from - 1] == a[to - 1]) { from--; to--; }
+    while (from > lo && a[from - 1] == a[to - 1]) {
+      from--;
+      to--;
+    }
     const find = (ok: (f: number, t: number) => boolean) => {
       if (ok(minimal.from, minimal.to)) return minimal;
       for (let f = from, t = to; ; f++, t++) {
@@ -148,7 +167,10 @@ function tidy(a: string, h: { from: number; to: number; insert: string }, lo: nu
   if (insert && from == to) {
     // An insertion, likewise.
     const minimal = { from, to, insert };
-    while (from > lo && a[from - 1] == insert[insert.length - 1]) { from--; insert = a[from] + insert.slice(0, -1); }
+    while (from > lo && a[from - 1] == insert[insert.length - 1]) {
+      from--;
+      insert = a[from] + insert.slice(0, -1);
+    }
     const find = (ok: (f: number, ins: string) => boolean) => {
       if (ok(minimal.from, minimal.insert)) return minimal;
       for (let f = from, ins = insert; ; f++) {
@@ -166,8 +188,14 @@ function tidy(a: string, h: { from: number; to: number; insert: string }, lo: nu
   }
   // Widen to word boundaries. Outside the hunk a and b agree, so the characters
   // taken in are the same on both sides.
-  while (from > lo && isWord(a[from - 1]) && (isWord(from < to ? a[from] : undefined) || isWord(insert[0]))) { from--; insert = a[from] + insert; }
-  while (to < hi && isWord(a[to]) && (isWord(from < to ? a[to - 1] : undefined) || isWord(insert[insert.length - 1]))) { insert += a[to]; to++; }
+  while (from > lo && isWord(a[from - 1]) && (isWord(from < to ? a[from] : undefined) || isWord(insert[0]))) {
+    from--;
+    insert = a[from] + insert;
+  }
+  while (to < hi && isWord(a[to]) && (isWord(from < to ? a[to - 1] : undefined) || isWord(insert[insert.length - 1]))) {
+    insert += a[to];
+    to++;
+  }
   return { from, to, insert };
 }
 

@@ -4,7 +4,7 @@
 // look. The deployer writes what its look at GitHub saw: the head of the spec's branch and its last commits, each with
 // its release. The app's ops page shows those, and no other list.
 //
-// This file is the deployer's side. The app's side is server/ (it can't import this folder: tests/imports.test.ts);
+// This file is the deployer's side. The app's side is server/ (it can't import this folder: tests/rules/imports.test.ts);
 // the two agree on the migration's columns. As instance.ts: the database is one call (Sql), every value goes in as a
 // parameter, and every row comes back as `erga:` and the hex of a JSON object. Each function is one statement.
 //
@@ -14,7 +14,7 @@
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { DeployError } from "./cloudflare-api";
+import { DeployError } from "./http";
 import { type NoTable, row, rowsAs, type Sql, type Start } from "./instance";
 import { type AutoMode, autoModeOf, type LatestRelease, SEMVER } from "./tags";
 

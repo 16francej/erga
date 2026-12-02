@@ -326,18 +326,18 @@ export function mountUploads(shell: Shell) {
   function start(list: NewFile[], point?: { x: number; y: number }): boolean {
     const ok = list.slice(0, 50);
     if (!ok.length) return false;
-      for (const f of ok) blobs.set(f.path, f.file);
-      for (const f of ok) hashes.delete(f.path);
-      send({
-        t: "add",
-        batch: ++batches,
-        files: ok.map((f) => ({ id: f.path, name: f.path.slice(f.path.lastIndexOf("/") + 1), size: f.file.size })),
-      });
-      for (const f of ok)
-        if (f.noPlace != null)
-          shell.alerts.raise(U.noPlace(f.path, f.noPlace, shell.pagePath, point), (action) => {
-            if (action == "copy") void navigator.clipboard?.writeText(f.path).then(() => shell.toast.flash("Copied"));
-          });
+    for (const f of ok) blobs.set(f.path, f.file);
+    for (const f of ok) hashes.delete(f.path);
+    send({
+      t: "add",
+      batch: ++batches,
+      files: ok.map((f) => ({ id: f.path, name: f.path.slice(f.path.lastIndexOf("/") + 1), size: f.file.size })),
+    });
+    for (const f of ok)
+      if (f.noPlace != null)
+        shell.alerts.raise(U.noPlace(f.path, f.noPlace, shell.pagePath, point), (action) => {
+          if (action == "copy") void navigator.clipboard?.writeText(f.path).then(() => shell.toast.flash("Copied"));
+        });
     return true;
   }
 

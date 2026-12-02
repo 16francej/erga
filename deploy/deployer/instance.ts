@@ -17,7 +17,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Schema from "effect/Schema";
-import { DeployError } from "./cloudflare-api";
+import { DeployError } from "./http";
 import { decodeSpec, type Spec } from "./spec";
 
 /** The instance's database has no table for this yet: it is from before the migration, or the instance has no release yet. */

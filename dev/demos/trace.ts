@@ -1,6 +1,6 @@
 // Opt-in boundary execution trace collector and homomorphic conformance checker
 // for verified architecture demos (Layer 4). Uses the same AsyncLocalStorage
-// pattern as cloudflare/timing.ts so production code pays zero overhead.
+// pattern as worker/timing.ts so production code pays zero overhead.
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { DemoScene, ElidedEvent, HopStep, ParallelStep, StateStep } from "./demo-spec.ts";

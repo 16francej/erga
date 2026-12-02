@@ -17,7 +17,7 @@
 // (through `o.call`: resolve and reopen), the undo's timer, the focus.
 
 import type * as Y from "yjs";
-import { MARK } from "../../assets/logo/logo";
+import { MARK } from "../../shared/logo/logo";
 import { agentByline, VIA, type AgentNote } from "../../shared/attribution";
 import { esc } from "../../shared/html";
 import { anchorFromJSON, anchorOf, anchorToJSON, resolveAnchor, type Anchor } from "../../contracts/page/anchors";

@@ -5,15 +5,7 @@ import { colorFor } from "../../shared/author.ts";
 import { SYSTEM } from "../../shared/attribution.ts";
 
 export const shown = (v: unknown) =>
-  v === null
-    ? "never"
-    : typeof v == "boolean"
-      ? v
-        ? "on"
-        : "off"
-      : typeof v == "string"
-        ? `“${v}”`
-        : JSON.stringify(v);
+  v === null ? "never" : typeof v == "boolean" ? (v ? "on" : "off") : typeof v == "string" ? `“${v}”` : JSON.stringify(v);
 
 /** When a setting was last set, as the admin page says it: "2026-10-05 14:03 UTC". */
 export const setAt = (at: number) => `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;

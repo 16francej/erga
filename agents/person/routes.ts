@@ -85,9 +85,9 @@ const agentGroup = HttpApiBuilder.group(AgentApi, "panel", (h) =>
     .handle("clearConversation", () =>
       AgentCall.use((a) =>
         call(() => a.h.clearConversation(a.me.login, docOf(a.url))).pipe(Effect.map((log) => ({ ok: true as const, log })))
+      )
     )
-  )
-  .handle("saveKey", ({ payload }) =>
+    .handle("saveKey", ({ payload }) =>
       Effect.gen(function* () {
         const a = yield* AgentCall;
         // A key that its provider refuses isn't kept: the answer has the provider's own reason.

@@ -11,7 +11,7 @@
 // Trap: no answer, or GitHub's limit, is TryLater: the same release deploys at the next look.
 
 import * as Effect from "effect/Effect";
-import { DeployError, type Fetch } from "./cloudflare-api";
+import { DeployError, type Fetch } from "./http";
 import { DEPLOYER_AGENT, githubUrl, type RepoBranch } from "./source";
 import { parseCommitsFeed, parseRefs, type ReleaseTag } from "./tags";
 

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stops a push to main or verify that bun erga does not make (dev/workflow/pre-push.ts). bun install turns it on (dev/workflow/prepare.ts).
+exec bun "$(git rev-parse --show-toplevel)/dev/workflow/pre-push.ts" "$@"

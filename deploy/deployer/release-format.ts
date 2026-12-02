@@ -3,12 +3,19 @@
 
 import * as Result from "effect/Result";
 import { Base64 } from "effect/encoding";
-import { DeployError } from "./cloudflare-api";
+import { DeployError } from "./http";
 import type { LargeFile } from "./large";
-import { DEPLOYER_MODULE } from "./worker-form";
+import { DEPLOYER_MODULE } from "./source";
 
 /** One binding or Durable Object as `cf build` writes them (worker.config.json). */
-export interface BuiltBinding { type: string; value?: string; exportName?: string; worker?: string; name?: string; namespace?: string }
+export interface BuiltBinding {
+  type: string;
+  value?: string;
+  exportName?: string;
+  worker?: string;
+  name?: string;
+  namespace?: string;
+}
 /** What `cf build` says about the Worker (its worker.config.json), as the release carries it. */
 export interface BuiltWorker {
   name: string;
@@ -38,7 +45,7 @@ export interface Release {
   bindings?: Record<string, Record<string, unknown>>;
   /** The Worker as one module (celld/index.js), which the machine on AWS runs (celld.ts). */
   celld?: Uint8Array;
-  /** The deployer on Cloudflare as one module (deployer/worker.js: deploy/deployer/worker.ts). */
+  /** The deployer on Cloudflare as one module (deployer/worker.js: deploy/hosts/cloudflare/deployer/worker.ts). */
   deployer?: Uint8Array;
   /**
    * The SHA-256 of the gate's source in this commit (gate/): the code of the gate in front of an instance on AWS, its
@@ -71,11 +78,13 @@ export async function loadRelease(get: (path: string) => Promise<Uint8Array | nu
   const toc = JSON.parse(new TextDecoder().decode(index)) as ReleaseIndex;
   const read = async (dir: string, names: string[]) => {
     const out: Record<string, Uint8Array> = {};
-    await Promise.all(names.map(async (n) => {
-      const bytes = await get(`${dir}/${n}`);
-      if (!bytes) throw new DeployError({ message: `The release is missing ${dir}/${n}: build it again (bun deploy/release.ts).` });
-      out[n] = bytes;
-    }));
+    await Promise.all(
+      names.map(async (n) => {
+        const bytes = await get(`${dir}/${n}`);
+        if (!bytes) throw new DeployError({ message: `The release is missing ${dir}/${n}: build it again (bun deploy/release.ts).` });
+        out[n] = bytes;
+      })
+    );
     return out;
   };
   const [modules, assets, migrations, celld, deployer] = await Promise.all([
@@ -86,7 +95,11 @@ export async function loadRelease(get: (path: string) => Promise<Uint8Array | nu
     get(DEPLOYER_MODULE),
   ]);
   return {
-    version: toc.version, built: toc.built, worker: toc.worker, mainModule: toc.mainModule, modules,
+    version: toc.version,
+    built: toc.built,
+    worker: toc.worker,
+    mainModule: toc.mainModule,
+    modules,
     assets: Object.fromEntries(Object.entries(assets).map(([p, b]) => [`/${p}`, b])),
     migrations: Object.fromEntries(Object.entries(migrations).map(([n, b]) => [n, new TextDecoder().decode(b)])),
     ...(toc.bindings ? { bindings: toc.bindings } : {}),

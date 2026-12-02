@@ -320,7 +320,7 @@ export const mimeOf = (path: string) => MIME[/\.[^./]+$/.exec(path.toLowerCase()
  * before it's used (no-cache), so a page always loads the latest version, but
  * by its digest (ETag), so a file that hasn't changed since the browser last
  * had it comes back as a 304 with no body. Shared by the host's route and the
- * Durable Object's own (cloudflare/objects/document.ts, which serves stored files before
+ * Durable Object's own (worker/objects/document.ts, which serves stored files before
  * the room is open).
  *
  * A Range request (`range`, one range of bytes, as audio and video ask: Safari
@@ -332,7 +332,13 @@ export const mimeOf = (path: string) => MIME[/\.[^./]+$/.exec(path.toLowerCase()
 /** A file's type as it's served, from its name. */
 export const typeOf = (rel: string) => mimeOf(rel) ?? (isTextFile(rel) ? "text/plain; charset=utf-8" : "application/octet-stream");
 
-export function docFile(rel: string, bytes: Uint8Array, ifNoneMatch?: string | null, range?: string | null, store = "room"): { status: number; type: string; headers: Record<string, string>; body: Uint8Array | null } {
+export function docFile(
+  rel: string,
+  bytes: Uint8Array,
+  ifNoneMatch?: string | null,
+  range?: string | null,
+  store = "room"
+): { status: number; type: string; headers: Record<string, string>; body: Uint8Array | null } {
   const etag = `"${digest(bytes)}"`;
   const type = typeOf(rel);
   const timing = (more: string) => `file;desc="${store}${more} type ${type.split(";")[0]}"`;
@@ -340,10 +346,26 @@ export function docFile(rel: string, bytes: Uint8Array, ifNoneMatch?: string | n
   const fresh = !!ifNoneMatch && ifNoneMatch.split(",").some((t) => t.trim().replace(/^W\//, "") == etag);
   if (fresh) return { status: 304, type, headers: { ...headers, "Server-Timing": timing(" not modified") }, body: null };
   const r = range ? byteRange(range, bytes.length) : null;
-  if (r == "unsatisfiable") return { status: 416, type, headers: { ...headers, "Content-Range": `bytes */${bytes.length}`, "Server-Timing": timing(` bytes */${bytes.length}`) }, body: new Uint8Array() };
+  if (r == "unsatisfiable")
+    return {
+      status: 416,
+      type,
+      headers: { ...headers, "Content-Range": `bytes */${bytes.length}`, "Server-Timing": timing(` bytes */${bytes.length}`) },
+      body: new Uint8Array(),
+    };
   if (r) {
     const cr = `bytes ${r.start}-${r.end}/${bytes.length}`;
-    return { status: 206, type, headers: { ...headers, "Content-Range": cr, "Server-Timing": timing(` ${cr}`) }, body: bytes.subarray(r.start, r.end + 1) };
+    return {
+      status: 206,
+      type,
+      headers: { ...headers, "Content-Range": cr, "Server-Timing": timing(` ${cr}`) },
+      body: bytes.subarray(r.start, r.end + 1),
+    };
   }
-  return { status: 200, type, headers: { ...headers, "Server-Timing": timing(` bytes 0-${Math.max(0, bytes.length - 1)}/${bytes.length}`) }, body: bytes };
+  return {
+    status: 200,
+    type,
+    headers: { ...headers, "Server-Timing": timing(` bytes 0-${Math.max(0, bytes.length - 1)}/${bytes.length}`) },
+    body: bytes,
+  };
 }

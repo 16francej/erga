@@ -4,7 +4,7 @@
 // menu. Each bar is one element, viewing and editing: the editor's own parts of it are in it for whoever may edit, out
 // of sight until they edit (client/inline/viewer.css).
 
-import { WORDMARK } from "../../assets/logo/logo.ts";
+import { WORDMARK } from "../../shared/logo/logo.ts";
 import type { Session } from "../platform.ts";
 import { esc } from "../../shared/html.ts";
 import { appPage, type Crumb, link } from "./chrome.ts";
@@ -130,11 +130,10 @@ export function pageBars(
   o: { here?: string; actions?: string; share?: string; documents?: string; corner?: string; agent?: false; save?: boolean } = {}
 ): string {
   const here = o.here ?? "span";
-  const steps = trail
-    .map((c) =>
-      c.href
-        ? `<a class="erga-crumb" href="${esc(link(c.href, session))}">${esc(c.label)}</a>`
-        : `<${here} class="erga-here" aria-current="page"><span>${esc(c.label)}</span></${here}>`
+  const steps = trail.map((c) =>
+    c.href
+      ? `<a class="erga-crumb" href="${esc(link(c.href, session))}">${esc(c.label)}</a>`
+      : `<${here} class="erga-here" aria-current="page"><span>${esc(c.label)}</span></${here}>`
   );
   const mine = !!session && !session.agent;
   const at = (path: string) => link(path, session);

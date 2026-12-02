@@ -3,7 +3,7 @@
 // releases (deploy/deployer/registry.ts: the token, the manifest, the bundle).
 
 import { join } from "node:path";
-import type { Fetch } from "../../deploy/deployer/cloudflare-api";
+import type { Fetch } from "../../deploy/deployer/http";
 import { packRelease } from "../../deploy/pipeline/build";
 import { ROOT, SHA1, SHA2 } from "./deploys.ts";
 

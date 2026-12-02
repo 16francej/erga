@@ -126,7 +126,7 @@ export function mountPageFrame(c: PageFrameConfig) {
   }
 
   // The key that follows a link (⌘, or Ctrl), held or let go with the focus out of the page: the page's editor hears
-  // only its own keys, so the viewer tells it (libs/text/ui/input.ts shows the links as ones to click). A window that
+  // only its own keys, so the viewer tells it (templates/shared/text/ui/input.ts shows the links as ones to click). A window that
   // loses the focus, or a hidden tab, never hears the key go up: let go, then.
   let mod = false;
   const setMod = (on: boolean) => {

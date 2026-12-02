@@ -65,11 +65,19 @@ export function stamp(doc: Y.Doc, me: Author): void {
 
 /** Applies a CodeMirror change set to a Y.Text (inside the caller's transaction). */
 export function applyChanges(text: Y.Text, changes: ChangeSet): { inserted: boolean; deleted: boolean } {
-  let adj = 0, inserted = false, deleted = false;
+  let adj = 0,
+    inserted = false,
+    deleted = false;
   changes.iterChanges((fromA, toA, _fromB, _toB, ins) => {
     const insert = ins.sliceString(0, ins.length, "\n");
-    if (toA > fromA) { text.delete(fromA + adj, toA - fromA); deleted = true; }
-    if (insert) { text.insert(fromA + adj, insert); inserted = true; }
+    if (toA > fromA) {
+      text.delete(fromA + adj, toA - fromA);
+      deleted = true;
+    }
+    if (insert) {
+      text.insert(fromA + adj, insert);
+      inserted = true;
+    }
     adj += insert.length - (toA - fromA);
   });
   return { inserted, deleted };
@@ -81,8 +89,10 @@ export function deltaToChanges(delta: Y.YTextEvent["delta"], length: number): Ch
   let pos = 0;
   for (const op of delta) {
     if (op.retain != null) pos += op.retain;
-    else if (op.delete != null) { specs.push({ from: pos, to: pos + op.delete }); pos += op.delete; }
-    else if (typeof op.insert == "string") specs.push({ from: pos, insert: op.insert });
+    else if (op.delete != null) {
+      specs.push({ from: pos, to: pos + op.delete });
+      pos += op.delete;
+    } else if (typeof op.insert == "string") specs.push({ from: pos, insert: op.insert });
   }
   return ChangeSet.of(specs, length);
 }

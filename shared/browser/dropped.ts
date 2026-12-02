@@ -1,5 +1,5 @@
 // The files of a drop from the computer, a folder's files with it, and the path each gets in the document: for the
-// page's editor (libs/text/ui/input.ts, uploads.ts), the file tree (client/shell/tree-files.ts) and the agent's panel.
+// page's editor (templates/shared/text/ui/input.ts, uploads.ts), the file tree (client/shell/tree-files.ts) and the agent's panel.
 
 /** A name as it can be in the document: no folders, no dot at the start. */
 const cleanName = (name: string) => name.replace(/[/\\]/g, "-").replace(/^\.+/, "").trim() || "file";

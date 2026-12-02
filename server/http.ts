@@ -1,6 +1,6 @@
 // The app's HTTP, in Effect. A route is an Effect that answers an
 // HttpServerRequest (effect/http) with an HttpServerResponse; it reaches the
-// Platform as a service (CurrentPlatform). cloudflare/index.ts turns the
+// Platform as a service (CurrentPlatform). worker/index.ts turns the
 // whole app into the Worker's fetch handler, and the unit tests call
 // server/app.ts's `handle`, which does the same.
 //
@@ -102,7 +102,7 @@ export const call = <A>(f: () => PromiseLike<A>) => Effect.promise(f);
 export const ctx = Effect.all({ request: webRequest, url: requestUrl, platform });
 
 /**
- * A route's answer to a web Request on a Platform: the Worker's fetch handler (cloudflare/index.ts) and the tests run routes so.
+ * A route's answer to a web Request on a Platform: the Worker's fetch handler (worker/index.ts) and the tests run routes so.
  * A failure or a defect left gives an empty 500: the log says what it was, and where.
  */
 export const respond = <E>(route: Route<E>, request: Request, p: Platform): Promise<Response> =>

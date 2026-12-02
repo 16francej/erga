@@ -63,7 +63,8 @@ const SECRET = /^[\x21-\x7e]{16,200}$/;
 
 /** Checks and tidies the values as pasted. */
 export function checkValues(input: { clientId?: unknown; secret?: unknown }, provider: Provider): AppValues {
-  const clientId = String(input.clientId ?? "").trim(), secret = String(input.secret ?? "").trim();
+  const clientId = String(input.clientId ?? "").trim(),
+    secret = String(input.secret ?? "").trim();
   if (!clientId) throw new AuthError({ message: "Paste the app's Client ID." });
   if (!PROVIDERS[provider].clientId.test(clientId)) throw new AuthError({ message: `That isn't ${PROVIDERS[provider].clientIdShape}` });
   if (!secret) throw new AuthError({ message: PROVIDERS[provider].noSecret });
@@ -91,14 +92,34 @@ interface Kept {
 }
 
 /** A test sign-in with pending values: how it went. */
-export interface TestResult { at: number; ok: boolean; by?: string; error?: string }
+export interface TestResult {
+  at: number;
+  ok: boolean;
+  by?: string;
+  error?: string;
+}
 
-interface Record_ { active?: Kept; pending?: Kept & { test?: TestResult } }
+interface Record_ {
+  active?: Kept;
+  pending?: Kept & { test?: TestResult };
+}
 
 /** Values set on the page, as an admin sees them: never the secret. */
-export interface KeptView { clientId: string; updated: number; updatedBy: string; updatedVia?: string | null; test?: TestResult }
+export interface KeptView {
+  clientId: string;
+  updated: number;
+  updatedBy: string;
+  updatedVia?: string | null;
+  test?: TestResult;
+}
 
-const view = (k: Kept & { test?: TestResult }): KeptView => ({ clientId: k.clientId, updated: k.updated, updatedBy: k.updatedBy, ...(k.updatedVia ? { updatedVia: k.updatedVia } : {}), ...(k.test ? { test: k.test } : {}) });
+const view = (k: Kept & { test?: TestResult }): KeptView => ({
+  clientId: k.clientId,
+  updated: k.updated,
+  updatedBy: k.updatedBy,
+  ...(k.updatedVia ? { updatedVia: k.updatedVia } : {}),
+  ...(k.test ? { test: k.test } : {}),
+});
 
 export class AuthApps {
   private box: KeyBox | null;
@@ -204,7 +225,10 @@ export async function inUse(c: Pick<AppContext, "apps" | "provider" | "deploy">)
   return page ? { ...page, source: "page" } : { ...c.deploy, source: "deploy" };
 }
 
-export interface SaveResult { kept: "active" | "pending"; message: string }
+export interface SaveResult {
+  kept: "active" | "pending";
+  message: string;
+}
 
 /** Saves pasted values, with the lockout rules (the top of this file). */
 export async function saveApp(c: AppContext, input: { clientId?: unknown; secret?: unknown }, by: Act): Promise<SaveResult> {
@@ -222,11 +246,19 @@ export async function saveApp(c: AppContext, input: { clientId?: unknown; secret
   if (working && !(now.clientId == v.clientId && now.secret == v.secret)) {
     await c.apps.keep(c.provider, "pending", v, by);
     await c.log(by, { provider: c.provider, event: "pending", clientId: v.clientId });
-    return { kept: "pending", message: `${name} accepts the new values. Sign-in keeps the values that work now until an admin signs in with the new ones: use Test sign-in.` };
+    return {
+      kept: "pending",
+      message: `${name} accepts the new values. Sign-in keeps the values that work now until an admin signs in with the new ones: use Test sign-in.`,
+    };
   }
   await c.apps.keep(c.provider, "active", v, by);
   await c.log(by, { provider: c.provider, event: "set", clientId: v.clientId });
-  return { kept: "active", message: working ? "These are the values in use already." : `${name} accepts the values, and sign-in uses them now. Sign in with them to check the callback URL.` };
+  return {
+    kept: "active",
+    message: working
+      ? "These are the values in use already."
+      : `${name} accepts the values, and sign-in uses them now. Sign in with them to check the callback URL.`,
+  };
 }
 
 /** Drops values that wait for a test sign-in. */
@@ -309,7 +341,12 @@ export async function statusOf(c: AppContext, o: { origin: string; dev: boolean;
       secretLast4: now.source == "page" && now.secret ? now.secret.slice(-4) : null,
       source: now.source,
     },
-    deploy: { clientId: c.deploy.clientId || null, secretSet: !!c.deploy.secret, idEnv: PROVIDERS[c.provider].idEnv, secretEnv: PROVIDERS[c.provider].secretEnv },
+    deploy: {
+      clientId: c.deploy.clientId || null,
+      secretSet: !!c.deploy.secret,
+      idEnv: PROVIDERS[c.provider].idEnv,
+      secretEnv: PROVIDERS[c.provider].secretEnv,
+    },
     page: kept.active,
     pending: kept.pending,
     canStore: c.apps.canStore,
@@ -357,7 +394,12 @@ export function cachedCheck(check: (v: AppValues) => Promise<AppCheck>, ttlMs = 
     if (hit && Date.now() - hit.at < ttlMs) return hit.check;
     const p = check(v);
     seen.set(key, { at: Date.now(), check: p });
-    p.then((r) => { if (r.state == "unknown") seen.delete(key); }, () => seen.delete(key));
+    p.then(
+      (r) => {
+        if (r.state == "unknown") seen.delete(key);
+      },
+      () => seen.delete(key)
+    );
     if (seen.size > 50) seen.delete(seen.keys().next().value!);
     return p;
   };

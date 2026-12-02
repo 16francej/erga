@@ -5,10 +5,10 @@
 // admin: the settings, users, keys, sign-in, access), and the document tools for any document
 // they may open or edit, run in that document's host as their agent (view_page renders in the server's browser;
 // page_log and page_input use their open editor). Its prompt: agents/person/prompt.ts. Its sessions are in the person's PersonAgent object
-// (agents/person/sessions.ts, cloudflare/objects/person-agent.ts), so it keeps working when the tab closes.
+// (agents/person/sessions.ts, worker/objects/person-agent.ts), so it keeps working when the tab closes.
 //
 // The rule: the agent can do everything its person can do in Erga, when they ask. Each route's row names the action's
-// tool (contracts/http/routes.ts), and tests/agent-actions.test.ts fails when one has none. The one exception is a secret: an API key or
+// tool (contracts/http/routes.ts), and tests/rules/agent-actions.test.ts fails when one has none. The one exception is a secret: an API key or
 // a new token is pasted or made only on its page, never in a conversation; the agent can clear or revoke them.
 //
 // Every tool acts as the person (their login), via their agent, so the changelog (/admin/changes), a document's

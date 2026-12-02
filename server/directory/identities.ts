@@ -64,13 +64,39 @@ export interface Vouched {
 
 /** The addresses the provider verified, lowercase: never a noreply one. No address ever finds or links an account. */
 export function vouchedEmails(v: Pick<Vouched, "emails">): string[] {
-  return [...new Set(v.emails.filter((e) => e.verified).map((e) => e.email.trim().toLowerCase())
-    .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) && !e.endsWith("@users.noreply.github.com")))];
+  return [
+    ...new Set(
+      v.emails
+        .filter((e) => e.verified)
+        .map((e) => e.email.trim().toLowerCase())
+        .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) && !e.endsWith("@users.noreply.github.com"))
+    ),
+  ];
 }
 
 export const USERNAME = /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 /** Names no account may take, besides the app's addresses (RESERVED): people would read them as Erga's. */
-const NOT_A_USERNAME = new Set(["anyone", "admins", "erga", "root", "system", "support", "security", "staff", "www", "mail", "ops", "git", "deploy", "install", "me", "you", "everyone", "null", "undefined"]);
+const NOT_A_USERNAME = new Set([
+  "anyone",
+  "admins",
+  "erga",
+  "root",
+  "system",
+  "support",
+  "security",
+  "staff",
+  "www",
+  "mail",
+  "ops",
+  "git",
+  "deploy",
+  "install",
+  "me",
+  "you",
+  "everyone",
+  "null",
+  "undefined",
+]);
 
 /** A text as a username's characters: lowercase letters and digits, with one dash for each run of anything else. */
 const valid = (from: string) =>
@@ -114,7 +140,10 @@ const fromRow = (r: Row): Identity => ({
 });
 
 export class Identities {
-  constructor(private sql: Sql, private users: Users) {}
+  constructor(
+    private sql: Sql,
+    private users: Users
+  ) {}
 
   /** The identity a provider's subject id is, if any account has it. */
   async find(provider: SignInProvider, subject: string): Promise<Identity | null> {
@@ -139,7 +168,16 @@ export class Identities {
   private emailStatements(login: string, v: Vouched, at: number): Statement[] {
     return [
       ["DELETE FROM emails WHERE provider = ?1 AND subject = ?2", v.provider, v.subject],
-      ...vouchedEmails(v).map((email): Statement => ["INSERT OR REPLACE INTO emails (provider, subject, email, login, seen) VALUES (?1, ?2, ?3, ?4, ?5)", v.provider, v.subject, email, login.toLowerCase(), at]),
+      ...vouchedEmails(v).map(
+        (email): Statement => [
+          "INSERT OR REPLACE INTO emails (provider, subject, email, login, seen) VALUES (?1, ?2, ?3, ?4, ?5)",
+          v.provider,
+          v.subject,
+          email,
+          login.toLowerCase(),
+          at,
+        ]
+      ),
     ];
   }
 
@@ -150,7 +188,9 @@ export class Identities {
 
   /** An account's verified addresses, from all its identities. */
   async emailsOf(login: string): Promise<string[]> {
-    return (await this.sql.all<{ email: string }>("SELECT DISTINCT email FROM emails WHERE login = ?1 ORDER BY email", login.toLowerCase())).map((r) => r.email);
+    return (
+      await this.sql.all<{ email: string }>("SELECT DISTINCT email FROM emails WHERE login = ?1 ORDER BY email", login.toLowerCase())
+    ).map((r) => r.email);
   }
 
   /** The statement that links an identity to an account (with `link`, or in a batch that makes the account). */
@@ -188,7 +228,7 @@ export class Identities {
     } catch {
       throw new NotAllowed({
         message: `${login} already signs in with ${label(v.provider)}, or this ${label(v.provider)} account signs in to another Erga account.`,
-       });
+      });
     }
   }
 
@@ -217,7 +257,8 @@ export class Identities {
     const name = raw.trim().toLowerCase();
     if (!name) return "Choose a username.";
     if (name.length > 39) return "A username is at most 39 characters.";
-    if (!USERNAME.test(name)) return "A username has only lowercase letters, digits and dashes, and starts and ends with a letter or a digit.";
+    if (!USERNAME.test(name))
+      return "A username has only lowercase letters, digits and dashes, and starts and ends with a letter or a digit.";
     if (name.includes("--")) return "A username has no two dashes together.";
     if (RESERVED.has(name) || NOT_A_USERNAME.has(name)) return `"${name}" is reserved: choose another.`;
     if (await this.inUse(name)) return `"${name}" is taken: choose another.`;
@@ -230,7 +271,9 @@ export class Identities {
     const [row] = await this.sql.all<{ n: number }>(
       `SELECT (SELECT COUNT(*) FROM users WHERE login = ?1) + (SELECT COUNT(*) FROM identities WHERE login = ?1)
         + (SELECT COUNT(*) FROM documents WHERE owner = ?1) + (SELECT COUNT(*) FROM permissions WHERE login = ?1)
-        + (SELECT COUNT(*) FROM slug_history WHERE owner = ?1) AS n`, name);
+        + (SELECT COUNT(*) FROM slug_history WHERE owner = ?1) AS n`,
+      name
+    );
     return Number(row?.n ?? 0) > 0;
   }
 

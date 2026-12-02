@@ -234,7 +234,7 @@ export const SETTINGS = {
 };
 
 /**
- * Local development's defaults (cloudflare/d1.ts, and the tests' server): users share with anyone with the link, and
+ * Local development's defaults (worker/d1.ts, and the tests' server): users share with anyone with the link, and
  * the Document LLM API is on, with every model. A server starts with all of these off, and no model.
  */
 export const LOCAL_DEFAULTS = {
@@ -356,7 +356,13 @@ export interface SettingsVersion {
   changes: SettingChange[];
 }
 
-interface Row { key: string; value: string; updated: number; updated_by: string | null; updated_via?: string | null }
+interface Row {
+  key: string;
+  value: string;
+  updated: number;
+  updated_by: string | null;
+  updated_via?: string | null;
+}
 const REMEMBER_MS = 10_000;
 
 export class ServerConfig<S extends Settings = typeof SETTINGS> {
@@ -382,14 +388,25 @@ export class ServerConfig<S extends Settings = typeof SETTINGS> {
     } = {}
   ) {
     const base = opts.settings ?? (SETTINGS as unknown as S);
-    this.settings = { ...base, ...Object.fromEntries(Object.entries(opts.defaults ?? {}).filter(([k]) => k in base).map(([k, v]) => [k, { ...base[k], default: base[k].parse(v) }])) } as S;
+    this.settings = {
+      ...base,
+      ...Object.fromEntries(
+        Object.entries(opts.defaults ?? {})
+          .filter(([k]) => k in base)
+          .map(([k, v]) => [k, { ...base[k], default: base[k].parse(v) }])
+      ),
+    } as S;
     this.locked = deployedSettings(opts.locked ?? {}, this.settings);
     this.changed = opts.changed ?? (async () => {});
   }
 
   /** Tells `changed`; a failure there is logged, never the setter's. */
   private async tell(key: string): Promise<void> {
-    try { await this.changed(key); } catch (e) { console.log(`couldn't pass on the change to ${key}: ${e}`); }
+    try {
+      await this.changed(key);
+    } catch (e) {
+      console.log(`couldn't pass on the change to ${key}: ${e}`);
+    }
   }
 
   /** Whether the deploy fixes this key's value. */
@@ -415,11 +432,30 @@ export class ServerConfig<S extends Settings = typeof SETTINGS> {
       ...(s.choices ? { choices: s.choices } : {}),
     };
     // The deploy's value wins; a row set before it was locked stays in the table, and counts again once it isn't.
-    if (this.isLocked(key)) return { ...base, value: this.locked[key], source: "locked", locked: true, deployed: this.locked[key], updated: null, updatedBy: null };
+    if (this.isLocked(key))
+      return {
+        ...base,
+        value: this.locked[key],
+        source: "locked",
+        locked: true,
+        deployed: this.locked[key],
+        updated: null,
+        updatedBy: null,
+      };
     if (row) {
       try {
-        return { ...base, value: s.parse(JSON.parse(row.value)), source: "set", locked: false, updated: Number(row.updated), updatedBy: row.updated_by, updatedVia: row.updated_via ?? null };
-      } catch { /* a value an older or newer version took: the default stands */ }
+        return {
+          ...base,
+          value: s.parse(JSON.parse(row.value)),
+          source: "set",
+          locked: false,
+          updated: Number(row.updated),
+          updatedBy: row.updated_by,
+          updatedVia: row.updated_via ?? null,
+        };
+      } catch {
+        /* a value an older or newer version took: the default stands */
+      }
     }
     return { ...base, value: s.default, source: "default", locked: false, updated: null, updatedBy: null };
   }
@@ -427,7 +463,11 @@ export class ServerConfig<S extends Settings = typeof SETTINGS> {
   /** Every setting, as an admin sees it. Admins only. */
   async list(by: Actor): Promise<ConfigEntry[]> {
     await this.users.mustAdmin(by);
-    return Promise.all(Object.keys(this.settings).sort().map((k) => this.entry(k)));
+    return Promise.all(
+      Object.keys(this.settings)
+        .sort()
+        .map((k) => this.entry(k))
+    );
   }
 
   /** Sets a setting (a JSON-able value it takes). Admins only; a locked one can't be. */
@@ -480,12 +520,19 @@ export class ServerConfig<S extends Settings = typeof SETTINGS> {
     const limit = Math.max(1, Math.min(Math.floor(opts.limit ?? 20), 1000));
     const [rows, [count]] = await Promise.all([
       this.sql.all<{ n: number; at: number; by: string; via?: string | null; changes: string }>(
-        "SELECT * FROM server_config_versions WHERE n < ?1 ORDER BY n DESC LIMIT ?2", opts.before ?? Number.MAX_SAFE_INTEGER, limit),
+        "SELECT * FROM server_config_versions WHERE n < ?1 ORDER BY n DESC LIMIT ?2",
+        opts.before ?? Number.MAX_SAFE_INTEGER,
+        limit
+      ),
       this.sql.all<{ total: number }>("SELECT COUNT(*) AS total FROM server_config_versions"),
     ]);
     const versions = rows.map((r) => {
       let changes: SettingChange[] = [];
-      try { changes = JSON.parse(r.changes); } catch { /* a row nobody can read: no changes to show */ }
+      try {
+        changes = JSON.parse(r.changes);
+      } catch {
+        /* a row nobody can read: no changes to show */
+      }
       // Before #69 a version's via was on its change.
       const via = r.via ?? changes.find((c) => c.via)?.via;
       return { n: Number(r.n), at: Number(r.at), by: r.by, ...(via ? { via } : {}), changes };
@@ -517,12 +564,17 @@ export class ServerConfig<S extends Settings = typeof SETTINGS> {
   private applied(key: string, json: string | null): unknown {
     const s = this.setting(key);
     if (json == null) return s.default;
-    try { return s.parse(JSON.parse(json)); } catch { return s.default; }
+    try {
+      return s.parse(JSON.parse(json));
+    } catch {
+      return s.default;
+    }
   }
 
   /** What changes when key's row goes from `before` to `after` (JSON, null for no row); null when its value stays the same. */
   private change(key: string, before: string | null, after: string | null): SettingChange | null {
-    const from = this.applied(key, before), to = this.applied(key, after);
+    const from = this.applied(key, before),
+      to = this.applied(key, after);
     return JSON.stringify(from) === JSON.stringify(to) ? null : { key, from, to };
   }
 
@@ -535,15 +587,36 @@ export class ServerConfig<S extends Settings = typeof SETTINGS> {
    */
   private async write(key: string, json: string | null, by: string, via: string | null): Promise<void> {
     const once = async () => {
-      const before = await this.stored(key), at = Date.now();
+      const before = await this.stored(key),
+        at = Date.now();
       const change = this.change(key, before, json);
       const still = "(SELECT value FROM server_config WHERE key = ?1) IS ?2";
       await this.sql.batch([
-        ...(change ? [[`INSERT INTO server_config_versions (at, by, changes, via) SELECT ?3, ?4, ?5, ?6 WHERE ${still}`, key, before, at, by, JSON.stringify([json == null ? { ...change, reset: true } : change]), via] as Statement] : []),
+        ...(change
+          ? [
+              [
+                `INSERT INTO server_config_versions (at, by, changes, via) SELECT ?3, ?4, ?5, ?6 WHERE ${still}`,
+                key,
+                before,
+                at,
+                by,
+                JSON.stringify([json == null ? { ...change, reset: true } : change]),
+                via,
+              ] as Statement,
+            ]
+          : []),
         json == null
           ? ["DELETE FROM server_config WHERE key = ?1 AND value IS ?2", key, before]
-          : [`INSERT INTO server_config (key, value, updated, updated_by, updated_via) SELECT ?1, ?3, ?4, ?5, ?6 WHERE ${still}
-              ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated = excluded.updated, updated_by = excluded.updated_by, updated_via = excluded.updated_via`, key, before, json, at, by, via],
+          : [
+              `INSERT INTO server_config (key, value, updated, updated_by, updated_via) SELECT ?1, ?3, ?4, ?5, ?6 WHERE ${still}
+              ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated = excluded.updated, updated_by = excluded.updated_by, updated_via = excluded.updated_via`,
+              key,
+              before,
+              json,
+              at,
+              by,
+              via,
+            ],
       ]);
       if ((await this.stored(key)) !== json) throw new Interleaved();
     };

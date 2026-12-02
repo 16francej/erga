@@ -5,9 +5,10 @@
 // deploy stops when they differ, and names each field.
 
 import * as Effect from "effect/Effect";
-import type { Aws, Where } from "../aws/cli";
-import { d1Sql } from "../deployer/cloudflare";
-import { Cloudflare, type Fetch } from "../deployer/cloudflare-api";
+import type { Aws, Where } from "../hosts/aws/cli";
+import { d1Sql } from "../hosts/cloudflare/deployer/cloudflare";
+import { Cloudflare } from "../hosts/cloudflare/deployer/cloudflare-api";
+import type { Fetch } from "../deployer/http";
 import { readControl, writeAuto } from "../deployer/control";
 import { type JobLog, NoTable, openJob, readSpec, type Sql, type Start, writeSpec } from "../deployer/instance";
 import { decodeSpec, type Spec } from "../deployer/spec";
@@ -27,19 +28,20 @@ export async function reachOf(e: Entry, o: { net?: Fetch; token?: string } = {})
   return { cf: new Cloudflare(token, net) };
 }
 
-const awsOf = async (e: AwsEntry, o: Reach) => (o.aws ?? (await import("../aws/cli")).awsCli)({ profile: e.profile, region: e.aws.region });
+const awsOf = async (e: AwsEntry, o: Reach) =>
+  (o.aws ?? (await import("../hosts/aws/cli")).awsCli)({ profile: e.profile, region: e.aws.region });
 
 /** The instance's database, for its record of its deploys. */
 export async function sqlOf(e: Entry, o: Reach): Promise<Sql> {
   if (!isAws(e)) return d1Sql(o.cf, e);
-  const { awsSql } = await import("../aws/deploy");
+  const { awsSql } = await import("../hosts/aws/deploy");
   return awsSql(await awsOf(e, o), e.aws);
 }
 
 /** The names of the secrets that the instance's platform holds: the Worker's secret bindings, or the stack's parameters. */
 export async function heldSecrets(e: Entry, o: Reach): Promise<string[]> {
   if (isAws(e)) {
-    const { paramPath } = await import("../aws/template");
+    const { paramPath } = await import("../hosts/aws/template");
     const found = await (await awsOf(e, o))<{ Parameters: { Name: string }[] }>(
       "ssm",
       "get-parameters-by-path",

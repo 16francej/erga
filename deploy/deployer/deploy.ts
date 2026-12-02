@@ -2,20 +2,21 @@
 // (Cloudflare: cloudflare.ts; AWS: aws.ts). A machine runs it with a person's own login (`bun erga deploy`); on AWS,
 // the deployer in the cloud account runs the same code with its narrow credential. (The deployer on Cloudflare has its
 // own small code: worker.ts.) The instance's shape (its account,
-// database, addresses, secrets) is there before: setup makes it (deploy/pipeline/, deploy/aws/setup.ts).
+// database, addresses, secrets) is there before: setup makes it (deploy/pipeline/, deploy/hosts/aws/setup.ts).
 //
 // It is the thin owner of the job's state machine (job.ts): it does each effect through the ports, and gives the answer
 // back as an event. The ports: the cloud's API (Cloudflare's client, or AWS's four calls), who says that the commit is
 // on the spec's branch, and the log. The time is Effect's Clock: the caller gives another one (a test's).
 //
-// Trap: nothing in this folder imports another file of Erga's (tests/imports.test.ts), and nothing here reads a file,
+// Trap: nothing in this folder imports another file of Erga's (tests/rules/imports.test.ts), and nothing here reads a file,
 // an environment or a credential: what a deploy may touch is what its caller gives it.
 
 import * as Effect from "effect/Effect";
-import { AWS_STEPS, type AwsApi, type AwsRun, awsBack, awsRestore } from "./aws";
-import { bindingsProblem } from "./bindings";
-import { CLOUDFLARE_STEPS, type CloudflareRun, rollbackTo } from "./cloudflare";
-import { type Cloudflare, DeployError, Unhealthy, tried } from "./cloudflare-api";
+import { AWS_STEPS, type AwsApi, type AwsRun, awsBack, awsRestore } from "../hosts/aws/deployer/aws";
+import { bindingsProblem } from "../hosts/cloudflare/deployer/bindings";
+import { CLOUDFLARE_STEPS, type CloudflareRun, rollbackTo } from "../hosts/cloudflare/deployer/cloudflare";
+import { type Cloudflare } from "../hosts/cloudflare/deployer/cloudflare-api";
+import { DeployError, Unhealthy, tried } from "./http";
 import { type Event, type Job, type Step, step } from "./job";
 import type { Release } from "./release-format";
 import type { Spec } from "./spec";
