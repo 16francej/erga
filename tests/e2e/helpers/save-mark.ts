@@ -1,12 +1,51 @@
 // The save mark, left of the buttons' bar (shared/browser/save-mark.ts), as a person sees it: in the editor and on the
 // admin pages.
 import type { Page } from "playwright-core";
+import { until } from "./fixtures";
 
 /**
  * The mark's save state: "saved", "saving" (the gray circle) or "error" (the red x); null: the page has no mark. "saved"
  * is the gray check for a few seconds after a save, and no mark before the first save and after (markThere).
  */
 export const markOf = (page: Page) => page.evaluate(() => document.getElementById("save-state")?.dataset.at ?? null).catch(() => null);
+
+/**
+ * Waits for the mark to say "saved". A failure says what the page still saved, as far as the tab knows: what the page's
+ * scripts told the mark last, each source with its state and when (from this function's first call on the page); the
+ * rows that hold a value that is not saved; the last requests that have their answers (one with no answer yet is not
+ * among them); whether the tab shows; and where the focus is. (The mark stayed "saving" for 7.5 s one time, in a gate under load, and
+ * "expected saving to be saved" named no cause.)
+ */
+export async function markSaved(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as { __saves?: string[]; ergaSave?: { set(key: string, at: string, ...more: unknown[]): void } };
+    if (w.__saves || !w.ergaSave) return;
+    const said: string[] = (w.__saves = []),
+      set = w.ergaSave.set;
+    w.ergaSave.set = (key, at, ...more) => {
+      said.push(`${Math.round(performance.now())} ${key} ${at}`);
+      set(key, at, ...more);
+    };
+  });
+  await until(
+    async () => (await markOf(page)) == "saved",
+    5_000,
+    "the save mark is at saved",
+    () =>
+      page.evaluate(() => ({
+        now: Math.round(performance.now()),
+        mark: document.getElementById("save-state")?.className,
+        said: (window as unknown as { __saves?: string[] }).__saves?.slice(-12),
+        unsaved: [...document.querySelectorAll<HTMLElement>("[data-unsaved]")].map((e) => e.dataset.live ?? e.className),
+        answered: (performance.getEntriesByType("resource") as PerformanceResourceTiming[])
+          .filter((e) => /\/api\/(tools|news)\//.test(e.name))
+          .slice(-8)
+          .map((e) => `${Math.round(e.startTime)}-${Math.round(e.responseEnd)} ${e.responseStatus} ${e.name.replace(/^.*\/api\//, "")}`),
+        shows: document.visibilityState,
+        focus: ((a) => a && `${a.tagName.toLowerCase()}#${a.id}.${a.className}`)(document.activeElement),
+      }))
+  );
+}
 
 /** Whether the mark is on the page: not before the first save, and not after its check faded away. */
 export const markThere = (page: Page) => page.evaluate(() => !!document.querySelector<HTMLElement>("#save-state .save-mark")?.offsetWidth);

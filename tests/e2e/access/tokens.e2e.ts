@@ -18,7 +18,7 @@ import { hold } from "../helpers/hold";
 import { agentPrompt } from "../../../client/common/agent-prompt";
 import { bridgePrompt } from "../../../client/common/connect-dialog";
 import { getter, mint, signIn, soon, tool, unique, upload } from "./access";
-import { markOf } from "../helpers/save-mark";
+import { markOf, markSaved } from "../helpers/save-mark";
 import { watchCalls } from "../agent/panel";
 import { runTool } from "../helpers/tools";
 import { ENDED, NO_ADMIN, readTokens, tokensPath, watchFeedback } from "../../../deploy/cli/feedback";
@@ -590,7 +590,7 @@ journey("on a server with no agent key: a token's reach, the agent's panel, and 
     await page.keyboard.press("Escape");
     expect(await page.isVisible(`${row} .masked`)).toBe(true);
     expect(await page.isHidden("#key-openai")).toBe(true);
-    await soon(() => markOf(page)).toBe("saved");
+    await markSaved(page);
     // The Document LLM API's models, a list of its own: a line for the provider with a key, with a box for each of
     // its models, all ticked (as a local server starts: a new server has none ticked).
     const ticked = (boxes: string) =>
@@ -613,7 +613,7 @@ journey("on a server with no agent key: a token's reach, the agent's panel, and 
       "gpt-6.2-astra",
       "gpt-6.2-astra-fast",
     ]);
-    await soon(() => markOf(page)).toBe("saved");
+    await markSaved(page);
     expect(await hint()).toBe("");
     // A model that is off for the agents stays on for documents. A box there, unticked: the other list (every model
     // ticked, also the ones with no box: their provider has no key) loses that model only, and the agents' boxes stay.
@@ -628,7 +628,7 @@ journey("on a server with no agent key: a token's reach, the agent's panel, and 
       true,
       true,
     ]);
-    await soon(() => markOf(page)).toBe("saved");
+    await markSaved(page);
     expect([await forDocuments(), await ticked(`${row} .models input`)]).toEqual([openai.filter((m) => m != "gpt-6-luna"), forAgents]);
 
     await page.selectOption("#agent-keys", "own");
@@ -671,7 +671,7 @@ journey("on a server with no agent key: a token's reach, the agent's panel, and 
     await saves.pass();
     await saves.pass();
     await soon(masked).toBe("•••• Bb02");
-    await soon(() => markOf(page)).toBe("saved");
+    await markSaved(page);
     expect(await hint()).toBe("");
     expect([await page.isChecked(box(astra)), await page.isChecked(box(sol)), await off()]).toEqual([true, false, [sol]]);
     // The second tab shows both boxes as they are now. A click there (Sol on again) keeps Astra on, and shows here.
@@ -695,7 +695,7 @@ journey("on a server with no agent key: a token's reach, the agent's panel, and 
     const plain = page.waitForResponse((r) => r.url().includes("/api/tools/set_setting"));
     await page.click(box(astra));
     await plain;
-    await soon(() => markOf(page)).toBe("saved");
+    await markSaved(page);
     await page.reload();
     expect(await page.isChecked(box(astra))).toBe(false);
   });

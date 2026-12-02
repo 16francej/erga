@@ -545,7 +545,24 @@ journey("a person's documents", () => {
     await expect.poll(() => pane(page)).toBeNull();
     await ed.selectChars("h1", 4);
     await ed.press("ControlOrMeta+Shift+k");
-    await expect.poll(() => ed.controls<boolean>(`!C.getElementById("fmt").hidden && !C.getElementById("link").hidden`)).toBe(true);
+    // (Two times in gates the link bar did not open, and "expected false to be true" named no cause. A failure says
+    // what the page had selected, in the browser and in the editor, whether it had the keys, could be edited and was
+    // drawing itself again; and whether the viewer had the keys, or its search open.)
+    await until(
+      () => ed.controls<boolean>(`!C.getElementById("fmt").hidden && !C.getElementById("link").hidden`),
+      5000,
+      "⌘⇧K opens the link bar",
+      async () => ({
+        page: await ed.controls(
+          `({ selected: String(getSelection()), editor: (({ anchor, head }) => [anchor, head])(ergaFrame.page.state.selection.main), focus: document.hasFocus(), editable: document.body.isContentEditable, rendering: !!ergaFrame.page.rendering, reloading: !!ergaFrame.reloading, fmt: !C.getElementById("fmt").hidden, link: !C.getElementById("link").hidden, note: C.getElementById("note").hidden ? null : C.getElementById("note").textContent })`
+        ),
+        viewer: await page.evaluate(() => ({
+          search: !(document.querySelector<HTMLElement>(".erga-qs")?.hidden ?? true),
+          focus: ((a) => a && `${a.tagName.toLowerCase()}#${a.id}`)(document.activeElement),
+          body: document.body.className,
+        })),
+      })
+    );
     expect(await pane(page)).toBeNull();
     await page.keyboard.press("Escape");
     // The key goes from the page to Erga's own window, which fades its controls: nothing else was open. (A press
