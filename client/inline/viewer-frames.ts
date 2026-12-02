@@ -10,9 +10,12 @@ import { initial, step, WAIT_MS, type SwapEvent } from "../common/frame-swap";
 
 export default function viewerFrames(pages: string): void {
   const frame = () => document.getElementById("frame") as HTMLIFrameElement | null;
-  // The frame that has already spoken from `pages` (its page is up there: never postMessage to about:blank, a gate
+  // Frames that have already spoken from `pages` (their page is up there: never postMessage to about:blank, a gate
   // hand-off step on another origin, or an error page).
-  let up: HTMLIFrameElement | null = null;
+  // Trap: keep a WeakSet, never a single `up` frame. On a reload swap the new frame sends `erga-nav` before
+  // `erga-hello`; a single variable is overwritten on `erga-nav`, so `erga-hello` no longer sees that `old` had
+  // spoken and skips `erga-leave`, losing keys typed while the page loads again.
+  const spoke = new WeakSet<HTMLIFrameElement>();
   window.ergaFrames = {
     pages,
     get frame() {
@@ -25,7 +28,7 @@ export default function viewerFrames(pages: string): void {
     send: (m) => {
       const f = frame(),
         w = f && f.contentWindow;
-      if (!w || f != up) return;
+      if (!w || !spoke.has(f)) return;
       try {
         void w.location.href;
         return;
@@ -123,8 +126,7 @@ export default function viewerFrames(pages: string): void {
   });
   addEventListener("message", (e) => {
     if (!window.ergaFrames.from(e)) return;
-    const prev = up;
-    up = frame();
+    spoke.add(frame()!);
     if (e.data?.type == "erga-hello") {
       deep = e.data.deep === true;
       // The frame has the focus, and a page came in it: the page takes it (page-runtime/reader/reader.ts). The frame took the
@@ -134,7 +136,7 @@ export default function viewerFrames(pages: string): void {
       // The new page is up: the keys are its own from now on, and the old page hands over what it holds (its editor's
       // keys typed meanwhile: page-runtime/room/frame.ts).
       if (!old) return;
-      if (prev == old) old.contentWindow?.postMessage({ type: "erga-leave" }, pages);
+      if (spoke.has(old)) old.contentWindow?.postMessage({ type: "erga-leave" }, pages);
       if (document.activeElement == old) frame()!.focus();
       // (From now on the viewer's wait for its view runs: the old page, with its editor, stayed for as long as the load took.)
       act({ type: "up", n: swap.n });
