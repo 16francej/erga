@@ -128,10 +128,10 @@ function idb<R extends IDBRequest>(ask: () => R, then?: (r: R) => void): Promise
   });
 }
 
-/** The files this page loaded (not what its script fetched, nor its media). */
+/** The files this page loaded (not what its script fetched, its frames, nor its media). */
 function loaded(): string[] {
   return (performance.getEntriesByType("resource") as PerformanceResourceTiming[])
-    .filter((e) => !/^(xmlhttprequest|fetch|beacon|video|audio|other)$/.test(e.initiatorType))
+    .filter((e) => !/^(xmlhttprequest|fetch|beacon|video|audio|iframe|frame|other)$/.test(e.initiatorType))
     .map((e) => e.name)
     .filter((u) => u.startsWith("http"));
 }

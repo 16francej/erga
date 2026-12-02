@@ -71,7 +71,14 @@ export const ADA = { p: "sso", sub: "sub-ada", email: "ada@example.com", name: "
 
 export function req(
   url: string,
-  o: Partial<Req> & { cookie?: Record<string, string | string[]>; dest?: string; bearer?: string; form?: string } = {}
+  o: Partial<Req> & {
+    cookie?: Record<string, string | string[]>;
+    dest?: string;
+    mode?: string;
+    accept?: string;
+    bearer?: string;
+    form?: string;
+  } = {}
 ): Req {
   const u = new URL(url);
   const cookies: Record<string, string[]> = {};
@@ -83,6 +90,8 @@ export function req(
     query: parseForm(u.search.slice(1)),
     headers: {
       ...(o.dest ? { "sec-fetch-dest": o.dest } : {}),
+      ...(o.mode ? { "sec-fetch-mode": o.mode } : {}),
+      ...(o.accept ? { accept: o.accept } : {}),
       ...(o.bearer ? { authorization: `Bearer ${o.bearer}` } : {}),
       ...(o.form != null ? { [FORM]: o.form } : {}),
     },

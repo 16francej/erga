@@ -84,6 +84,8 @@ export async function reqOf(request: Request, m: Pick<Mount, "access">): Promise
     headers: {
       authorization: request.headers.get("authorization") ?? undefined,
       "sec-fetch-dest": request.headers.get("sec-fetch-dest") ?? undefined,
+      "sec-fetch-mode": request.headers.get("sec-fetch-mode") ?? undefined,
+      accept: request.headers.get("accept") ?? undefined,
     },
     cookies: parseCookies(request.headers.get("cookie")),
     id: `${request.headers.get("cf-ray") ?? ""}.${crypto.randomUUID()}`,

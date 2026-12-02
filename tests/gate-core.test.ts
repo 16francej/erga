@@ -120,10 +120,33 @@ describe("the shell, SSO", () => {
     const s = await shellCookie(sso, ADA, now + 7 * 3600, NOW - 5 * 3600_000);
     const a = await gate(req("https://erga.example.com/", { cookie: { "__Host-erga": s }, dest: "document" }), sso, port);
     if (a.do != "forward") throw new Error("not forwarded");
-    // (Only a page's answer carries it.)
+    // (Only a page's answer carries it; a service worker's navigation fetch sends Sec-Fetch-Dest: empty with
+    // Sec-Fetch-Mode: navigate in Chromium/WebKit or Accept: text/html in Firefox, which also counts as a page.)
     expect(await gate(req("https://erga.example.com/", { cookie: { "__Host-erga": s }, dest: "empty" }), sso, port)).toMatchObject({
       cookies: [],
     });
+    expect(
+      await gate(req("https://erga.example.com/", { cookie: { "__Host-erga": s }, dest: "empty", mode: "cors", accept: "*/*" }), sso, port)
+    ).toMatchObject({ cookies: [] });
+    for (const swNav of [
+      req("https://erga.example.com/_home?edit", { cookie: { "__Host-erga": s }, dest: "empty", mode: "navigate" }),
+      req("https://erga.example.com/_home?edit", {
+        cookie: { "__Host-erga": s },
+        dest: "empty",
+        mode: "same-origin",
+        accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      }),
+    ]) {
+      const swRes = await gate(swNav, sso, port);
+      if (swRes.do != "forward") throw new Error("not forwarded");
+      expect(set(swRes.cookies)["__Host-member"]).toBeDefined();
+    }
+    // Unauthenticated service-worker navigations behind OIDC also redirect to sign-in rather than 401.
+    for (const unauth of [
+      req("https://erga.example.com/documents", { dest: "empty", mode: "navigate" }),
+      req("https://erga.example.com/documents", { dest: "empty", mode: "same-origin", accept: "text/html,*/*;q=0.8" }),
+    ])
+      expect(responded(await gate(unauth, sso, port)).status).toBe(302);
     const c = set(a.cookies)["__Host-member"];
     // The other site's copy: SameSite=None, no Domain (so __Host-), not partitioned, until the shell cookie's end.
     expect(c.attrs).toEqual(["Path=/", `Max-Age=${7 * 3600}`, "HttpOnly", "Secure", "SameSite=None"]);

@@ -22,6 +22,10 @@
 // worker's own fetch doesn't say: through the worker the tab said "Not found". e2e/viewer/reader.e2e.ts opens such a
 // tab with the worker there.
 
+// Trap: on the app origin, `/_edge/*` (sign-in, callback, vouch) and any iframe navigation are the network's alone,
+// never the worker's. Intercepting `/_edge/vouch` rewrote it with `asked` (changing its mode and adding x-erga-page)
+// and could cache a short-lived ticket; a rejected FetchEvent also turned failed fetches into browser network errors.
+
 import { KEPT_AT, keptAddress, OFFLINE_CACHE, PAGE_HEADER, pencilAddress } from "../../shared/offline";
 import { keepWrite } from "../../shared/browser/offline";
 
@@ -49,11 +53,13 @@ export default function offlineWorker(pages = false): void {
   /** How a request is answered: null, by the network alone. */
   function kind(r: Request): "page" | "built" | "file" | null {
     if (r.method != "GET" || r.headers.has("range") || r.headers.has("x-erga-check")) return null;
+    if (r.cache == "only-if-cached" && r.mode != "same-origin") return null;
     const u = new URL(r.url);
-    if (u.origin == location.origin && /^\/(api|auth|mcp|oauth|tokens|__erga)(\/|$)|^\/erga-sw\.js$/.test(u.pathname)) return null;
-    if (r.mode == "navigate") return pages && r.destination == "document" ? null : "page";
-    if (u.pathname.startsWith("/_erga/")) return "built";
-    return u.origin == location.origin || r.mode == "cors" ? "file" : null;
+    const same = u.origin == location.origin;
+    if (same && /^\/(api|auth|mcp|oauth|tokens|__erga|_edge)(\/|$)|^\/erga-(sw\.js|clear|warm)$/.test(u.pathname)) return null;
+    if (r.mode == "navigate") return (pages ? r.destination == "document" : r.destination != "document") ? null : "page";
+    if (same && u.pathname.startsWith("/_erga/")) return "built";
+    return same || (pages && r.mode == "cors") ? "file" : null;
   }
 
   async function keep(key: string, res: Response): Promise<void> {
@@ -81,16 +87,27 @@ export default function offlineWorker(pages = false): void {
    * (server/documents/pages-origin.ts), since the worker's own fetch doesn't say it's for a frame.
    */
   function asked(r: Request): Request {
-    if (r.mode != "navigate" || !/^i?frame$/.test(r.destination)) return r;
+    if (!pages || r.mode != "navigate" || !/^i?frame$/.test(r.destination)) return r;
     const headers = new Headers(r.headers);
     headers.set(PAGE_HEADER, "1");
     return new Request(r.url, { headers, credentials: r.credentials, redirect: "manual", referrerPolicy: r.referrerPolicy });
   }
 
+  /** Plain page when a navigation fetch fails with no cached copy, rather than rejecting FetchEvent into a browser error page. */
+  function unavailable(): Response {
+    return new Response(
+      '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Erga</title>' +
+        '<body style="margin:0;padding:96px 24px;font:15px/1.5 system-ui,sans-serif;background:#fff;color:#1c1c1f">' +
+        "<p>Erga couldn\u2019t reach the server to load this page.</p>" +
+        '<p><a href="" style="color:inherit">Try again</a></p>',
+      { status: 503, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } }
+    );
+  }
+
   async function answer(r: Request, how: "page" | "built" | "file", e: Ev): Promise<Response> {
     const key = how == "page" ? keptAddress(r.url) : r.url;
     // (A read never makes the copy again: caches.open would, after sign-out.)
-    const kept = (at = key) => caches.match(at, { cacheName: OFFLINE_CACHE });
+    const kept = (at = key) => caches.match(at, { cacheName: OFFLINE_CACHE }).catch(() => undefined);
     if (how == "built" || !navigator.onLine) {
       const hit = await kept();
       if (hit) return hit;
@@ -102,13 +119,13 @@ export default function offlineWorker(pages = false): void {
       // that was sent on, and the request never ends. It is not kept: the browser keeps the exact build itself.
       if (how == "file" && res.redirected && res.body && res.type != "opaque")
         return new Response(res.body, { status: res.status, statusText: res.statusText, headers: res.headers });
-      e.waitUntil(keep(key, res.clone()).catch(() => {}));
+      if (res.status == 200 && !res.redirected && res.type != "opaque") e.waitUntil(keep(key, res.clone()).catch(() => {}));
       return res;
-    } catch (err) {
+    } catch {
       // A tab's page with no copy at its address: the copy from before the pencil, or after it, is the same page.
       const hit = (await kept()) ?? (how == "page" && r.destination == "document" ? await kept(pencilAddress(key)) : undefined);
       if (hit) return hit;
-      throw err;
+      return how == "page" ? unavailable() : Response.error();
     }
   }
 
@@ -125,9 +142,10 @@ export default function offlineWorker(pages = false): void {
     const urls = Array.isArray(d.urls) ? d.urls.filter((u): u is string => typeof u == "string").slice(0, 200) : [];
     const page = typeof d.page == "string" ? d.page : null;
     const one = async (url: string, isPage: boolean) => {
-      const r = new Request(url, { credentials: "same-origin", mode: new URL(url).origin == location.origin ? "same-origin" : "cors" });
+      const same = new URL(url).origin == location.origin;
+      if (isPage && !same) return;
+      const r = new Request(url, { credentials: "same-origin", mode: same ? "same-origin" : "cors" });
       if (!isPage && !kind(r)) return;
-      if (isPage && new URL(url).origin != location.origin) return;
       const key = isPage ? keptAddress(url) : url;
       if (!isPage && (await caches.match(key, { cacheName: OFFLINE_CACHE }))) return;
       await keep(key, await fetch(r));

@@ -12,6 +12,7 @@
 import { expect, test } from "bun:test";
 import { ACCESS_OPEN } from "../gate/core.ts";
 import { ssoOf } from "../gate/sso.ts";
+import { makeHome } from "../server/documents/index.ts";
 import { setupUrl } from "../server/identity/setup-link.ts";
 import { server as app } from "./helpers/app";
 import { browser } from "./helpers/gate.ts";
@@ -342,6 +343,36 @@ test("the gate inside, behind Cloudflare Access: Access's proof is the sign-in; 
     undefined,
     "/cdn-cgi/access/logout",
   ]);
+});
+
+// Regression: behind Cloudflare Access, once erga-sw.js was registered, top-level navigations sent Sec-Fetch-Dest: empty
+// (with Sec-Fetch-Mode: navigate in Chromium/WebKit or Accept: text/html in Firefox). After __Host-member expired,
+// memberFor never minted a replacement and /_edge/vouch returned 401 for every document (including /_home, owner "-home").
+test("behind Cloudflare Access, a service-worker navigation after __Host-member expires mints a new one and opens /_home?edit", async () => {
+  const { s, behind, ada } = await behindAccess();
+  expect(await makeHome(s.platform)).toBe("made");
+  const init = browser(behind(ada));
+  await init.go(`${ORIGIN}/documents`);
+  await s.dir.users.setRole({ login: "tester", admin: true }, "ada", "admin");
+
+  for (const swHeaders of [
+    { "sec-fetch-mode": "navigate" },
+    { "sec-fetch-mode": "same-origin", accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" },
+  ] as Record<string, string>[]) {
+    const b = browser(behind(ada));
+    // Simulate a browser with an active service worker whose __Host-member and content member cookies expired.
+    const edit = await b.go(`${ORIGIN}/_home?edit`, { dest: "empty", headers: swHeaders });
+    expect(edit.status).toBe(200);
+    expect(b.cookie("__Host-member", SHELL)).toBeDefined();
+    const html = await edit.text();
+    const pages = /<meta name="erga-pages" content="([^"]+)"/.exec(html)![1];
+    expect(pages).toMatch(new RegExp(`^https://[a-z0-9]{8}--home\\.${CONTENT}/t/[\\w.-]+/$`));
+    const frame = await b.go(`${pages}index.html?erga-edit`, { frame: true });
+    expect(frame.status).toBe(200);
+    expect(b.trail).toContain(`${SHELL}/_edge/vouch`);
+    expect(b.trail).toContain(`accept.${CONTENT}/_edge/accept`);
+    expect(await frame.text()).toContain("erga-hello");
+  }
 });
 
 test("behind Cloudflare Access, a custom domain's published site answers anyone, and no other host does", async () => {

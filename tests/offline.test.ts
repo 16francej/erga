@@ -3,8 +3,9 @@
 // may be (server/documents/pages-origin.ts, workerHere).
 
 import { afterAll, afterEach, expect, test } from "bun:test";
+import offlineWorker from "../client/inline/offline-sw.ts";
 import { headIn, pageAgain, sourceDigest } from "../shared/page-html.ts";
-import { keptAddress, pencilAddress } from "../shared/offline.ts";
+import { keptAddress, PAGE_HEADER, pencilAddress } from "../shared/offline.ts";
 import type { AssetManifest } from "../shared/assets.ts";
 import { useAssets } from "../server/pages/index.ts";
 import { inlineCall } from "../server/pages/inline.ts";
@@ -113,4 +114,140 @@ test("Erga's worker is on the app's origin and a document's own pages origin, ne
   expect(workerHere(new URL("https://abcd1234-ada.erga-pages.test/erga-sw.js"), own)).toBe(true);
   expect(workerHere(new URL("https://pages.erga.test/erga-sw.js"), shared)).toBe(false);
   expect(workerHere(new URL("https://erga.test/erga-sw.js"), shared)).toBe(true);
+});
+
+/** Runs offlineWorker in a stubbed service-worker global and returns helpers to dispatch fetch and message events. */
+function runWorker(origin: string, pages: boolean, fetcher: (r: Request) => Promise<Response>) {
+  const listeners = new Map<string, ((e: any) => void)[]>();
+  const saved = {
+    self: globalThis.self,
+    location: globalThis.location,
+    fetch: globalThis.fetch,
+    caches: (globalThis as any).caches,
+    navigator: globalThis.navigator,
+  };
+  const swSelf = {
+    addEventListener(type: string, fn: (e: any) => void) {
+      (listeners.get(type) ?? (listeners.set(type, []), listeners.get(type)!)).push(fn);
+    },
+    skipWaiting: async () => {},
+    clients: { claim: async () => {} },
+  };
+  Object.defineProperty(globalThis, "self", { value: swSelf, configurable: true });
+  Object.defineProperty(globalThis, "location", { value: new URL(origin), configurable: true });
+  Object.defineProperty(globalThis, "fetch", { value: fetcher, configurable: true });
+  Object.defineProperty(globalThis, "caches", {
+    value: {
+      match: async () => undefined,
+      open: async () => ({ match: async () => undefined, put: async () => {}, keys: async () => [], delete: async () => false }),
+      delete: async () => false,
+    },
+    configurable: true,
+  });
+  Object.defineProperty(globalThis, "navigator", { value: { onLine: true }, configurable: true });
+  offlineWorker(pages);
+  const dispatchFetch = (req: Partial<Request> & { url: string }) => {
+    const fakeReq = {
+      url: req.url,
+      method: req.method ?? "GET",
+      headers: new Headers(req.headers),
+      mode: req.mode ?? "same-origin",
+      destination: req.destination ?? "",
+      cache: req.cache ?? "default",
+      credentials: req.credentials ?? "same-origin",
+      referrerPolicy: req.referrerPolicy ?? "",
+    } as unknown as Request;
+    let responded: Promise<Response> | null = null as Promise<Response> | null;
+    const waited: Promise<unknown>[] = [];
+    for (const fn of listeners.get("fetch") ?? [])
+      fn({
+        request: fakeReq,
+        respondWith(p: Promise<Response>) {
+          responded = p;
+        },
+        waitUntil(p: Promise<unknown>) {
+          waited.push(p);
+        },
+      });
+    return { responded: responded as Promise<Response> | null, waited };
+  };
+  const dispatchMessage = async (data: unknown) => {
+    const waited: Promise<unknown>[] = [];
+    for (const fn of listeners.get("message") ?? []) fn({ data, waitUntil: (p: Promise<unknown>) => waited.push(p) });
+    await Promise.all(waited);
+  };
+  const restore = () => {
+    for (const [k, v] of Object.entries(saved)) Object.defineProperty(globalThis, k, { value: v, configurable: true });
+  };
+  return { dispatchFetch, dispatchMessage, restore };
+}
+
+test("app-origin service worker skips gate paths, app iframes, only-if-cached, and cross-origin erga-keep; fails soft on network error", async () => {
+  const fetched: Request[] = [];
+  const w = runWorker("https://erga.example", false, async (r) => {
+    fetched.push(r);
+    throw new TypeError("Failed to fetch");
+  });
+  try {
+    // Gate paths, app-origin iframe navigations, and DevTools only-if-cached requests go straight to the network.
+    expect(
+      w.dispatchFetch({
+        url: "https://erga.example/_edge/vouch?back=https%3A%2F%2Fa--home.pages.example.net%2Ft%2Fp%2F&n=abc",
+        mode: "navigate",
+        destination: "iframe",
+      }).responded
+    ).toBeNull();
+    expect(w.dispatchFetch({ url: "https://erga.example/_edge/sign-in", mode: "navigate", destination: "document" }).responded).toBeNull();
+    expect(w.dispatchFetch({ url: "https://erga.example/erga-warm", mode: "navigate", destination: "iframe" }).responded).toBeNull();
+    expect(w.dispatchFetch({ url: "https://erga.example/some-page", mode: "navigate", destination: "iframe" }).responded).toBeNull();
+    expect(
+      w.dispatchFetch({ url: "https://erga.example/_home?edit", mode: "navigate", destination: "document", cache: "only-if-cached" })
+        .responded
+    ).toBeNull();
+    // Cross-origin frame URLs passed in erga-keep are never fetched from the app origin (no CORS error).
+    await w.dispatchMessage({
+      type: "erga-keep",
+      urls: ["https://abcd1234--home.pages.example.net/t/pass/index.html?erga-edit"],
+      page: null,
+    });
+    expect(fetched).toEqual([]);
+    // A failed fetch on a navigation with no cached copy resolves softly to a 503 HTML page instead of rejecting.
+    const nav = w.dispatchFetch({ url: "https://erga.example/_home?edit", mode: "navigate", destination: "document" });
+    expect(nav.responded).not.toBeNull();
+    const res = await nav.responded!;
+    expect(res.status).toBe(503);
+    expect(res.headers.get("content-type")).toContain("text/html");
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(await res.text()).toContain("Try again");
+    // A failed fetch on a subresource with no cached copy resolves to a network error Response instead of rejecting.
+    const sub = w.dispatchFetch({ url: "https://erga.example/style.css", mode: "same-origin", destination: "style" });
+    expect((await sub.responded!).type).toBe("error");
+  } finally {
+    w.restore();
+  }
+});
+
+test("pages-origin service worker still rewrites iframe navigations with x-erga-page and skips top-level tab navigations", async () => {
+  const fetched: Request[] = [];
+  const w = runWorker("https://abcd1234-ada.pages.example.net", true, async (r) => {
+    fetched.push(r);
+    return new Response("<!doctype html><h1>ok</h1>", { status: 200, headers: { "content-type": "text/html" } });
+  });
+  try {
+    expect(
+      w.dispatchFetch({ url: "https://abcd1234-ada.pages.example.net/t/pass/index.html", mode: "navigate", destination: "document" })
+        .responded
+    ).toBeNull();
+    const frame = w.dispatchFetch({
+      url: "https://abcd1234-ada.pages.example.net/t/pass/index.html?erga-edit",
+      mode: "navigate",
+      destination: "iframe",
+    });
+    expect(frame.responded).not.toBeNull();
+    expect((await frame.responded!).status).toBe(200);
+    expect(fetched.length).toBe(1);
+    expect(fetched[0].headers.get(PAGE_HEADER)).toBe("1");
+  } finally {
+    w.restore();
+  }
 });

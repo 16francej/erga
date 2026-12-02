@@ -413,6 +413,15 @@ describe("on CloudFront: the four functions as built, and the Lambda", () => {
     const near = await load("response", { ...settings, content: `pages.${SHELL}` }, "response-near");
     const one = await answered(event(`https://${SHELL}/documents`, { cookies: shell }), undefined, near);
     expect(one.cookies.member.attributes).toMatch(new RegExp(`^Path=/; Max-Age=\\d+; HttpOnly; Domain=${SHELL}; Secure; SameSite=Lax$`));
+    // A service worker's navigation fetch (Sec-Fetch-Dest: empty with Sec-Fetch-Mode: navigate or Accept: text/html)
+    // also restores a missing member cookie.
+    for (const headers of [
+      { "sec-fetch-mode": "navigate" },
+      { "sec-fetch-mode": "same-origin", accept: "text/html,application/xhtml+xml,*/*;q=0.8" },
+    ] as Record<string, string>[]) {
+      const sw = await answered(event(`https://${SHELL}/documents`, { cookies: shell, dest: "empty", headers }));
+      expect(Object.keys(sw.cookies)).toEqual(["__Host-member"]);
+    }
     // None: with the cookie; for a script's request; for nobody, whatever header names a caller; on a document's host.
     const forged = {
       [CALLER]: Buffer.from(JSON.stringify({ kind: "person", sub: "sub-ada", e: Date.now() / 1000 + 60 })).toString("base64url"),

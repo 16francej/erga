@@ -10,6 +10,9 @@ import { initial, step, WAIT_MS, type SwapEvent } from "../common/frame-swap";
 
 export default function viewerFrames(pages: string): void {
   const frame = () => document.getElementById("frame") as HTMLIFrameElement | null;
+  // The frame that has already spoken from `pages` (its page is up there: never postMessage to about:blank, a gate
+  // hand-off step on another origin, or an error page).
+  let up: HTMLIFrameElement | null = null;
   window.ergaFrames = {
     pages,
     get frame() {
@@ -22,7 +25,14 @@ export default function viewerFrames(pages: string): void {
     send: (m) => {
       const f = frame(),
         w = f && f.contentWindow;
-      if (w) w.postMessage(m, pages);
+      if (!w || f != up) return;
+      try {
+        void w.location.href;
+        return;
+      } catch {
+        /* the page's own origin */
+      }
+      w.postMessage(m, pages);
     },
     // The address of the page the frame shows: the document's files (meta erga-pages) and the page (meta erga-page,
     // which client/viewer/nav.ts moves as a link in the frame goes to another page).
@@ -113,6 +123,8 @@ export default function viewerFrames(pages: string): void {
   });
   addEventListener("message", (e) => {
     if (!window.ergaFrames.from(e)) return;
+    const prev = up;
+    up = frame();
     if (e.data?.type == "erga-hello") {
       deep = e.data.deep === true;
       // The frame has the focus, and a page came in it: the page takes it (page-runtime/reader/reader.ts). The frame took the
@@ -122,7 +134,7 @@ export default function viewerFrames(pages: string): void {
       // The new page is up: the keys are its own from now on, and the old page hands over what it holds (its editor's
       // keys typed meanwhile: page-runtime/room/frame.ts).
       if (!old) return;
-      old.contentWindow?.postMessage({ type: "erga-leave" }, pages);
+      if (prev == old) old.contentWindow?.postMessage({ type: "erga-leave" }, pages);
       if (document.activeElement == old) frame()!.focus();
       // (From now on the viewer's wait for its view runs: the old page, with its editor, stayed for as long as the load took.)
       act({ type: "up", n: swap.n });

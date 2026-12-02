@@ -191,8 +191,16 @@ export const forward = (caller: Caller, cookies?: string[]): Answer => ({
 
 export const NOBODY: Caller = { kind: "none" };
 
-/** A page's own request (a frame's or a tab's document): the only kind a redirect to sign in helps. */
+/**
+ * A page's own request (a frame's or a tab's document): the only kind a redirect to sign in helps, and the only answer
+ * that carries a new member cookie. A service worker's own fetch of a tab's navigation sends Sec-Fetch-Dest: empty,
+ * with Sec-Fetch-Mode: navigate (Chromium, WebKit) or Accept: text/html (Firefox).
+ */
 export const isPage = (q: Req) => {
+  if (q.method != "GET") return false;
   const dest = q.headers["sec-fetch-dest"];
-  return q.method == "GET" && /^(document|iframe|frame)$/.test(dest != null ? dest : "");
+  if (/^(document|iframe|frame)$/.test(dest != null ? dest : "")) return true;
+  if (q.headers["sec-fetch-mode"] == "navigate") return true;
+  const accept = q.headers.accept;
+  return dest == "empty" && accept != null && accept.indexOf("text/html") >= 0;
 };

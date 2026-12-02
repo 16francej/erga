@@ -201,7 +201,7 @@ export interface Req {
   path: string;
   /** The query, decoded (the first value of each name). */
   query: Record<string, string>;
-  /** The headers the gate reads, lowercase: authorization, sec-fetch-dest, x-erga-form. */
+  /** The headers the gate reads, lowercase: authorization, sec-fetch-dest, sec-fetch-mode, accept, x-erga-form. */
   headers: Record<string, string | undefined>;
   /** Every value of each cookie. */
   cookies: Record<string, string[] | undefined>;
