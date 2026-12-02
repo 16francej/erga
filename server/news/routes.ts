@@ -111,7 +111,11 @@ export const ROUTES: readonly RouteRow<(a: Asked) => Route>[] = [
         const origin = request.headers.get("origin");
         if (origin && origin != url.origin) return text("Not from this site", 403);
         const admin = yield* call(() => platform.directory.users.actsAsAdmin(whoOf(session)));
-        const headers = new Headers({ Upgrade: "websocket", "x-erga-login": session.login.toLowerCase(), "x-erga-admin": admin ? "1" : "" });
+        const headers = new Headers({
+          Upgrade: "websocket",
+          "x-erga-login": session.login.toLowerCase(),
+          "x-erga-admin": admin ? "1" : "",
+        });
         return fromWeb(yield* call(() => platform.news.fetch(new Request(url.origin + "/api/news", { headers }))));
       }),
     action: "An open page's live updates",

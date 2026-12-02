@@ -13,12 +13,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { ROOT } from "./root";
 
-
 /** Where the cf CLI keeps its default login (plain JSON: oauth_token, expiration_time, scopes). */
 function cfLoginFile(): string {
   const xdg = process.env.XDG_CONFIG_HOME;
   const candidates = [
-    ...(xdg ? [join(xdg, "cloudflare/config/default.json")] : []),
+    ...(xdg ? [join(xdg, "worker/config/default.json")] : []),
     join(homedir(), "Library/Preferences/cloudflare/config/default.json"),
     join(homedir(), ".config/cloudflare/config/default.json"),
   ];
@@ -32,7 +31,9 @@ export function cfLogin(): { token: string; scopes: string[]; expires: number } 
   try {
     const d = JSON.parse(readFileSync(cfLoginFile(), "utf8")) as { oauth_token?: string; scopes?: string[]; expiration_time?: string };
     return d.oauth_token ? { token: d.oauth_token, scopes: d.scopes ?? [], expires: Date.parse(d.expiration_time ?? "") || 0 } : null;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 /** This machine's credential for the account: CLOUDFLARE_API_TOKEN, else the cf CLI's login (`expires`: its end, in ms). */

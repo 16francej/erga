@@ -14,12 +14,12 @@
 //
 // Trap: the worker answers the frame's page on the pages origin. Its own fetch doesn't say it's for a frame (Sec-
 // Fetch-Dest), and the pages origin would answer with the file as it is, with no reader script and no editor: the
-// worker adds `x-erga-page` (shared/offline.ts). e2e/sync/two-people.e2e.ts (the editor in a second tab) loads a frame
+// worker adds `x-erga-page` (shared/offline.ts). tests/e2e/sync/two-people.e2e.ts (the editor in a second tab) loads a frame
 // through the worker.
 //
 // Trap: on a pages origin, a tab's own page is the network's, never the worker's (`pages`). The server sends such a tab
 // to the app's host (server/documents/pages-origin.ts, tabAddress), and it knows a tab by Sec-Fetch-Dest, which the
-// worker's own fetch doesn't say: through the worker the tab said "Not found". e2e/viewer/reader.e2e.ts opens such a
+// worker's own fetch doesn't say: through the worker the tab said "Not found". tests/e2e/viewer/reader.e2e.ts opens such a
 // tab with the worker there.
 
 // Trap: on the app origin, `/_edge/*` (sign-in, callback, vouch) and any iframe navigation are the network's alone,

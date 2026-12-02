@@ -68,5 +68,9 @@ export async function withLive(response: Response, request: Request): Promise<Re
   if (request.headers.get(CHECK_HEADER) == "build") return new Response(null, { status: 204, headers });
   const tag = `<meta name="erga-build" content="${build}">${scriptTag("live.js")}`;
   const at = html.lastIndexOf("</body>") >= 0 ? html.lastIndexOf("</body>") : html.lastIndexOf("</html>");
-  return new Response(at >= 0 ? html.slice(0, at) + tag + html.slice(at) : html + tag, { status: response.status, statusText: response.statusText, headers });
+  return new Response(at >= 0 ? html.slice(0, at) + tag + html.slice(at) : html + tag, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }

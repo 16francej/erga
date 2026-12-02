@@ -13,30 +13,54 @@ import { EVAL_MAX_JSON } from "../../shared/view-page";
 // read as null in it, so it doesn't reach into the editor by mistake.
 // Only the result's JSON comes back, cut to EVAL_MAX_JSON characters.
 // The time limit can't stop an expression that never yields (while (true)):
-// it stalls the page, and the server's render (cloudflare/render.ts) or, for the live page, the host gives up.
-export async function evaluateIn(win: Window, expr: string, timeoutMs: number, o: { live?: boolean } = {}): Promise<{ value?: string; note?: string; error?: string }> {
+// it stalls the page, and the server's render (worker/render.ts) or, for the live page, the host gives up.
+export async function evaluateIn(
+  win: Window,
+  expr: string,
+  timeoutMs: number,
+  o: { live?: boolean } = {}
+): Promise<{ value?: string; note?: string; error?: string }> {
   const W = win as Window & typeof globalThis;
   // (A throwaway render loses them for good; the live page keeps its own, and the expression sees them as null only.)
-  if (!o.live) for (const k of ["parent", "opener", "frameElement"]) try { Object.defineProperty(W, k, { value: null, configurable: true }); } catch { /* not replaceable here */ }
+  if (!o.live)
+    for (const k of ["parent", "opener", "frameElement"])
+      try {
+        Object.defineProperty(W, k, { value: null, configurable: true });
+      } catch {
+        /* not replaceable here */
+      }
   const params = ["parent", "top", "opener", "frameElement"];
   let fn: (...a: null[]) => Promise<unknown>;
-  try { fn = new W.Function(...params, `return (async () => (${expr}\n))()`) as typeof fn; } catch {
+  try {
+    fn = new W.Function(...params, `return (async () => (${expr}\n))()`) as typeof fn;
+  } catch {
     // Not one expression: statements, with their own return.
-    try { fn = new W.Function(...params, `return (async () => {${expr}\n})()`) as typeof fn; } catch (e) { return { error: `The expression doesn't parse: ${(e as Error).message}` }; }
+    try {
+      fn = new W.Function(...params, `return (async () => {${expr}\n})()`) as typeof fn;
+    } catch (e) {
+      return { error: `The expression doesn't parse: ${(e as Error).message}` };
+    }
   }
   let timer = 0;
   try {
     const value = await Promise.race([
       Promise.resolve().then(() => fn(null, null, null, null)),
-      new Promise((_, reject) => { timer = window.setTimeout(() => reject(new EvalTimeout()), timeoutMs); }),
+      new Promise((_, reject) => {
+        timer = window.setTimeout(() => reject(new EvalTimeout()), timeoutMs);
+      }),
     ]);
     const json = toJSON(value, W);
     if (json.length <= EVAL_MAX_JSON) return { value: json };
-    return { value: json.slice(0, EVAL_MAX_JSON), note: `The result is ${json.length} characters of JSON; this is the first ${EVAL_MAX_JSON}. Return less (pick the properties you need).` };
+    return {
+      value: json.slice(0, EVAL_MAX_JSON),
+      note: `The result is ${json.length} characters of JSON; this is the first ${EVAL_MAX_JSON}. Return less (pick the properties you need).`,
+    };
   } catch (e) {
     if (e instanceof EvalTimeout) return { error: `The expression didn't finish within ${timeoutMs} ms.` };
     const err = e as { name?: unknown; message?: unknown } | null;
-    return { error: `The expression threw: ${err && typeof err == "object" && "message" in err ? `${String(err.name ?? "Error")}: ${String(err.message)}` : String(e)}` };
+    return {
+      error: `The expression threw: ${err && typeof err == "object" && "message" in err ? `${String(err.name ?? "Error")}: ${String(err.message)}` : String(e)}`,
+    };
   } finally {
     clearTimeout(timer);
   }
@@ -79,11 +103,23 @@ export function toJSON(value: unknown, W: Window & typeof globalThis): string {
       if (typeof (o as { toJSON?: unknown }).toJSON == "function") return plain((o as { toJSON(): unknown }).toJSON(), depth + 1);
       if (Array.isArray(o) || (Symbol.iterator in o && typeof o != "string")) {
         const out: unknown[] = [];
-        for (const v of o as Iterable<unknown>) { if (out.length >= 1000 || budget <= 0) { out.push("…"); break; } out.push(plain(v, depth + 1)); }
+        for (const v of o as Iterable<unknown>) {
+          if (out.length >= 1000 || budget <= 0) {
+            out.push("…");
+            break;
+          }
+          out.push(plain(v, depth + 1));
+        }
         return out;
       }
       const out: Record<string, unknown> = {};
-      for (const k of Object.keys(o)) { if (budget <= 0) { out["…"] = "…"; break; } out[k] = plain((o as Record<string, unknown>)[k], depth + 1); }
+      for (const k of Object.keys(o)) {
+        if (budget <= 0) {
+          out["…"] = "…";
+          break;
+        }
+        out[k] = plain((o as Record<string, unknown>)[k], depth + 1);
+      }
       return out;
     } finally {
       seen.delete(o);

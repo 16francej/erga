@@ -7,7 +7,7 @@
 // key of its person changed since. A key's last version is kept for KEEP_MS; a page away longer is told to start over.
 //
 // Platform-neutral on purpose (sockets are anything with send), so the tests run it without Cloudflare; the Durable
-// Object (cloudflare/objects/news.ts) gives it its SQLite and its sockets.
+// Object (worker/objects/news.ts) gives it its SQLite and its sockets.
 
 import type { News } from "../directory/index.ts";
 

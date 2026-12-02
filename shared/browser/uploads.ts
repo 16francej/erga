@@ -481,7 +481,7 @@ export function swept(s: State): State {
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /**
- * Where the element that shows the file `href` is in a page's HTML, as the editor wrote it at the drop (libs/text/ui/
+ * Where the element that shows the file `href` is in a page's HTML, as the editor wrote it at the drop (templates/shared/text/ui/
  * input.ts, insertFiles): an image in a paragraph of its own (with the line break before it), an image in a line, or a
  * link. Null: the page doesn't show it (the person took it out).
  */

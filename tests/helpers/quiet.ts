@@ -11,6 +11,10 @@ const METHODS = ["log", "info", "warn", "error"] as const;
 export function quietConsole() {
   if (process.env.ERGA_TEST_LOGS == "1") return;
   let spies: { mockRestore(): void }[] = [];
-  beforeAll(() => { spies = METHODS.map((m) => spyOn(console, m).mockImplementation(() => {})); });
-  afterAll(() => { for (const s of spies) s.mockRestore(); });
+  beforeAll(() => {
+    spies = METHODS.map((m) => spyOn(console, m).mockImplementation(() => {}));
+  });
+  afterAll(() => {
+    for (const s of spies) s.mockRestore();
+  });
 }

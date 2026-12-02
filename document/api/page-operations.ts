@@ -1,5 +1,5 @@
 // The document's operations on a page as it runs: view_page and eval_in_page, which render the page afresh in the
-// server's browser (cloudflare/render.ts), and the live page's (page_log, page_input, and eval_in_page with live),
+// server's browser (worker/render.ts), and the live page's (page_log, page_input, and eval_in_page with live),
 // which read and act on the page as it runs in the user's open tabs (shared/live-page.ts). operations.ts lists them
 // with the others.
 

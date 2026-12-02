@@ -29,10 +29,12 @@ import { PAGE_HEADER } from "../../shared/offline.ts";
 
 const PAGES_LABEL = /^([a-z0-9]{8})-([a-z0-9-]{1,39})$/;
 
-const DAY = 24 * 60 * 60, WEEK = 7 * DAY;
+const DAY = 24 * 60 * 60,
+  WEEK = 7 * DAY;
 
 /** Whether a request came to a document's pages origin (any of them), rather than the app's own. */
-export const isPagesSite = (url: URL, platform: Platform) => url.hostname.endsWith(`.${platform.pagesDomain(url)}`) || (!!platform.pagesShared?.(url) && url.hostname == platform.pagesShared(url));
+export const isPagesSite = (url: URL, platform: Platform) =>
+  url.hostname.endsWith(`.${platform.pagesDomain(url)}`) || (!!platform.pagesShared?.(url) && url.hostname == platform.pagesShared(url));
 
 /**
  * Whether this origin has Erga's service worker (server/pages/worker.ts): the app's own, and a document's own pages
@@ -57,7 +59,9 @@ export function pagesOrigin(owner: string, id: string, url: URL, platform: Platf
   const shared = platform.pagesShared?.(url);
   if (shared) return `https://${shared}`;
   const domain = platform.pagesDomain(url);
-  return domain == "localhost" ? `${url.protocol}//${id}-${owner.toLowerCase()}.localhost${url.port ? `:${url.port}` : ""}` : `https://${id}-${owner.toLowerCase()}.${domain}`;
+  return domain == "localhost"
+    ? `${url.protocol}//${id}-${owner.toLowerCase()}.localhost${url.port ? `:${url.port}` : ""}`
+    : `https://${id}-${owner.toLowerCase()}.${domain}`;
 }
 
 /** The document a pages origin is for, if the request came to one. */
@@ -71,7 +75,9 @@ export function pagesHost(url: URL, platform: Platform): { owner: string; id: st
       const d = claims && (JSON.parse(Result.getOrThrow(Base64Url.decodeString(claims))) as { v?: { d?: unknown } }).v?.d;
       const [owner, id] = typeof d == "string" ? d.split("/") : [];
       return owner && id && OWNER.test(owner) && ID.test(id) ? { owner, id } : null;
-    } catch { return null; }
+    } catch {
+      return null;
+    }
   }
   const domain = platform.pagesDomain(url);
   if (!url.hostname.endsWith(`.${domain}`)) return null;
@@ -100,7 +106,7 @@ const PagesToken = signed(
  * the editor needs in them (readerPage).
  * Its expiry is rounded up to the next whole day, so the token, and with it the address of every file of the page, stays the
  * same all day: the browser's cache can answer for them (they're checked by ETag, pagesRoutes and document/api/host.ts's docFile).
- * `ttl`: good for that many seconds only, not rounded (the server's own browser: cloudflare/render.ts).
+ * `ttl`: good for that many seconds only, not rounded (the server's own browser: worker/render.ts).
  * `shares`: the document's share counter now (document/model/access.ts): the token opens its files only until a share of it ends.
  */
 export async function pagesToken(
@@ -242,8 +248,13 @@ async function pageFile(request: Request, url: URL, doc: { owner: string; id: st
   else asked.delete("x-erga-ver");
   const inm = asked.get("if-none-match");
   if (page && inm) {
-    const theirs = inm.split(",").map((t) => t.trim().replace(/^W\//, "")).filter((t) => t.endsWith(`${ours}"`)).map((t) => t.slice(0, -ours.length - 1) + '"');
-    if (theirs.length) asked.set("if-none-match", theirs.join(", ")); else asked.delete("if-none-match");
+    const theirs = inm
+      .split(",")
+      .map((t) => t.trim().replace(/^W\//, ""))
+      .filter((t) => t.endsWith(`${ours}"`))
+      .map((t) => t.slice(0, -ours.length - 1) + '"');
+    if (theirs.length) asked.set("if-none-match", theirs.join(", "));
+    else asked.delete("if-none-match");
   }
   // The token names the document; the directory confirms it's still its owner's (remembered, so usually without asking the
   // database). Both at once: a file is only read, so asking the document before the answer comes costs nothing if it's no.
@@ -252,7 +263,10 @@ async function pageFile(request: Request, url: URL, doc: { owner: string; id: st
   const inner = forwarded(new Request(request.url, { method: request.method, headers: asked }), url, `/doc${rest}`, null, "files");
   inner.headers.set("x-erga-shares", String(claims.shares));
   const [route, answer] = await Promise.all([platform.directory.route(doc.id), platform.docs.fetch(at, inner)]);
-  if (!route || route.owner != at.owner) { await answer.body?.cancel(); return notFound(); }
+  if (!route || route.owner != at.owner) {
+    await answer.body?.cancel();
+    return notFound();
+  }
   // The document refused the pass (a share ended since: document/model/access.ts): the frame's page tells its viewer, too.
   if (page && answer.status == 403) {
     await answer.body?.cancel();
@@ -295,7 +309,8 @@ async function pageFile(request: Request, url: URL, doc: { owner: string; id: st
       worker: workerFor(url, shell, platform),
     }),
     {
-    status: 200,
-    headers,
-  });
+      status: 200,
+      headers,
+    }
+  );
 }

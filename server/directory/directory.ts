@@ -1,5 +1,5 @@
 // The directory: every document's address, title, owner and who may do what
-// with it, in SQL, on D1 (cloudflare/d1.ts; locally, the dev
+// with it, in SQL, on D1 (worker/d1.ts; locally, the dev
 // server's D1). It sits behind the three-method `Sql` below, so the tests
 // run it on bun:sqlite. A document's content and live room stay with its own
 // host (a DocumentObject Durable Object, named by the document's id). The server's
@@ -76,7 +76,6 @@ import {
   type Grant,
   GRANTS,
 } from "./model.ts";
-
 
 const RANK: Record<Role, number> = { viewer: 1, commenter: 2, editor: 3, owner: 4 };
 // "comment": see, add and reply to comments, and resolve one's own threads. The least role that may: a commenter,
@@ -223,7 +222,11 @@ export class Directory {
    */
   async find(ref: string): Promise<DocRow | null> {
     let path = ref.trim();
-    try { if (/^https?:\/\//i.test(path)) path = new URL(path).pathname; } catch { return null; }
+    try {
+      if (/^https?:\/\//i.test(path)) path = new URL(path).pathname;
+    } catch {
+      return null;
+    }
     if (idShaped(path)) return this.get(path);
     if (/^\/?_home\/?$/.test(path)) return (await this.locate(HOME_OWNER, HOME_SLUG))?.doc ?? null;
     const [, first, second] = /^\/?([^/]+)\/([^/?#]+)\/?$/.exec(path) ?? [];
@@ -267,7 +270,10 @@ export class Directory {
       `SELECT d.*, 0 AS via FROM documents d WHERE d.owner = ?1 AND d.slug = ?2
        UNION ALL SELECT d.*, 1 AS via FROM documents d WHERE d.owner = ?1 AND d.id = ?2
        UNION ALL SELECT d.*, 2 AS via FROM slug_history h JOIN documents d ON d.id = h.doc_id WHERE h.owner = ?1 AND h.slug = ?2
-       ORDER BY via LIMIT 1`, owner.toLowerCase(), segment.toLowerCase());
+       ORDER BY via LIMIT 1`,
+      owner.toLowerCase(),
+      segment.toLowerCase()
+    );
     return row ? { doc: fromRow(row), via: row.via == 0 ? "slug" : row.via == 1 ? "id" : "history" } : null;
   }
 
@@ -277,9 +283,10 @@ export class Directory {
    * query, since a tool call needs both before it can answer.
    */
   async openAs(who: Who, owner: string, segment: string): Promise<{ doc: DocRow; role: Role | null } | null> {
-    const found = owner == "d"
-      ? "SELECT d.*, 0 AS via FROM documents d WHERE d.id = ?2"
-      : `SELECT d.*, 0 AS via FROM documents d WHERE d.owner = ?1 AND d.slug = ?2
+    const found =
+      owner == "d"
+        ? "SELECT d.*, 0 AS via FROM documents d WHERE d.id = ?2"
+        : `SELECT d.*, 0 AS via FROM documents d WHERE d.owner = ?1 AND d.slug = ?2
          UNION ALL SELECT d.*, 1 AS via FROM documents d WHERE d.owner = ?1 AND d.id = ?2
          UNION ALL SELECT d.*, 2 AS via FROM slug_history h JOIN documents d ON d.id = h.doc_id WHERE h.owner = ?1 AND h.slug = ?2
          ORDER BY via LIMIT 1`;
@@ -375,7 +382,13 @@ export class Directory {
       if (at.modified != null && at.modified != doc.modified) await this.docChanged(id);
       return { doc: (await this.get(id)) ?? doc, renamed: false };
     }
-    return this.write(doc, { title, titleSet: false, slug: doc.slugSet ? null : slugify(title) || "untitled", slugSet: doc.slugSet, explicit: false });
+    return this.write(doc, {
+      title,
+      titleSet: false,
+      slug: doc.slugSet ? null : slugify(title) || "untitled",
+      slugSet: doc.slugSet,
+      explicit: false,
+    });
   }
 
   /**
@@ -384,7 +397,11 @@ export class Directory {
    * the title. A slug is made from what's given ("Q3 Plan" → "q3-plan");
    * one that's taken or reserved is refused with a NameError saying so.
    */
-  async rename(id: string, patch: { title?: string | null; slug?: string | null }, pageTitle: string | null): Promise<{ doc: DocRow; renamed: boolean }> {
+  async rename(
+    id: string,
+    patch: { title?: string | null; slug?: string | null },
+    pageTitle: string | null
+  ): Promise<{ doc: DocRow; renamed: boolean }> {
     const doc = await this.get(id);
     if (!doc) throw new NameError({ message: "There's no such document." });
     if (doc.owner == HOME_OWNER && patch.slug !== undefined)
@@ -394,7 +411,8 @@ export class Directory {
       const given = clip(patch.title ?? "");
       [title, titleSet] = given ? [given, true] : [clip(pageTitle ?? "") || UNTITLED, false];
     }
-    let slug: string | null = null, explicit = false;
+    let slug: string | null = null,
+      explicit = false;
     if (patch.slug !== undefined && patch.slug !== null && patch.slug.trim()) {
       slug = slugify(patch.slug);
       if (!slug) throw new NameError({ message: `"${patch.slug}" can't be an address: use letters, digits and dashes.` });
@@ -404,7 +422,8 @@ export class Directory {
       // Back to following the title (or still following it).
       [slug, slugSet] = [slugify(title) || "untitled", false];
     }
-    if (title == doc.title && titleSet == doc.titleSet && (slug == null || slug == doc.slug) && slugSet == doc.slugSet) return { doc, renamed: false };
+    if (title == doc.title && titleSet == doc.titleSet && (slug == null || slug == doc.slug) && slugSet == doc.slugSet)
+      return { doc, renamed: false };
     return this.write(doc, { title, titleSet, slug, slugSet, explicit });
   }
 
@@ -428,17 +447,27 @@ export class Directory {
   }
 
   /** Writes a new title and slug (null: keep the slug), keeping the old slug as history. */
-  private async write(doc: DocRow, next: { title: string; titleSet: boolean; slug: string | null; slugSet: boolean; explicit: boolean }): Promise<{ doc: DocRow; renamed: boolean }> {
+  private async write(
+    doc: DocRow,
+    next: { title: string; titleSet: boolean; slug: string | null; slugSet: boolean; explicit: boolean }
+  ): Promise<{ doc: DocRow; renamed: boolean }> {
     const once = async (): Promise<{ doc: DocRow; renamed: boolean }> => {
       const slug = next.slug == null || next.slug == doc.slug ? doc.slug : await this.free(doc.owner, doc.id, next.slug, next.explicit);
       const statements: Statement[] = [];
       if (slug != doc.slug) {
         statements.push(
           ["INSERT OR REPLACE INTO slug_history (owner, slug, doc_id) VALUES (?1, ?2, ?3)", doc.owner, doc.slug, doc.id],
-          ["DELETE FROM slug_history WHERE owner = ?1 AND slug = ?2", doc.owner, slug],
+          ["DELETE FROM slug_history WHERE owner = ?1 AND slug = ?2", doc.owner, slug]
         );
       }
-      statements.push(["UPDATE documents SET title = ?2, title_set = ?3, slug = ?4, slug_set = ?5 WHERE id = ?1", doc.id, next.title, next.titleSet ? 1 : 0, slug, next.slugSet ? 1 : 0]);
+      statements.push([
+        "UPDATE documents SET title = ?2, title_set = ?3, slug = ?4, slug_set = ?5 WHERE id = ?1",
+        doc.id,
+        next.title,
+        next.titleSet ? 1 : 0,
+        slug,
+        next.slugSet ? 1 : 0,
+      ]);
       await this.sql.batch(statements);
       const now = (await this.get(doc.id))!;
       return { doc: now, renamed: now.title != doc.title || now.slug != doc.slug };
@@ -464,9 +493,18 @@ export class Directory {
    */
   private async free(owner: string, id: string, base: string, explicit: boolean): Promise<string> {
     const stem = base.length > SLUG_MAX - 4 ? base.slice(0, SLUG_MAX - 4).replace(/-+$/, "") : base;
-    const taken = new Set((await this.sql.all<{ s: string; title: string }>(
-      `SELECT slug AS s, title FROM documents WHERE owner = ?1 AND id != ?2 AND (slug = ?3 OR slug LIKE ?4)
-       UNION ALL SELECT id AS s, title FROM documents WHERE owner = ?1 AND id != ?2 AND id = ?3`, owner, id, base, `${stem}-%`)).map((r) => r.s));
+    const taken = new Set(
+      (
+        await this.sql.all<{ s: string; title: string }>(
+          `SELECT slug AS s, title FROM documents WHERE owner = ?1 AND id != ?2 AND (slug = ?3 OR slug LIKE ?4)
+       UNION ALL SELECT id AS s, title FROM documents WHERE owner = ?1 AND id != ?2 AND id = ?3`,
+          owner,
+          id,
+          base,
+          `${stem}-%`
+        )
+      ).map((r) => r.s)
+    );
     if (explicit) {
       if (RESERVED.has(base)) throw new NameError({ message: `"${base}" is reserved: pick another address.` });
       if (taken.has(base)) {
@@ -519,7 +557,11 @@ export class Directory {
 
   /** The role someone's own permission gives them ("*" for anyone's), not counting anyone's. */
   async role(id: string, login: string): Promise<Role | null> {
-    const [row] = await this.sql.all<{ role: Role }>("SELECT role FROM permissions WHERE doc_id = ?1 AND login = ?2", id, login.toLowerCase());
+    const [row] = await this.sql.all<{ role: Role }>(
+      "SELECT role FROM permissions WHERE doc_id = ?1 AND login = ?2",
+      id,
+      login.toLowerCase()
+    );
     return row?.role ?? null;
   }
 
@@ -530,7 +572,12 @@ export class Directory {
    */
   async access(who: Who | null, doc: { id: string; owner: string }): Promise<Role | null> {
     if (!who || (who.onlyDoc != null && who.onlyDoc != doc.id)) return this.decide(who, doc, []);
-    const rows = await this.sql.all<{ login: string; role: Role }>("SELECT login, role FROM permissions WHERE doc_id = ?1 AND login IN (?2, ?3)", doc.id, who.login.toLowerCase(), ANYONE);
+    const rows = await this.sql.all<{ login: string; role: Role }>(
+      "SELECT login, role FROM permissions WHERE doc_id = ?1 AND login IN (?2, ?3)",
+      doc.id,
+      who.login.toLowerCase(),
+      ANYONE
+    );
     return this.decide(who, doc, rows);
   }
 
@@ -740,8 +787,16 @@ export class Directory {
   /** Everyone with a permission on a document: its owner first, then by login ("*" first among the rest). */
   async permissions(id: string): Promise<Permission[]> {
     const rows = await this.sql.all<{ login: string; role: Role; granted: number; granted_by: string | null; granted_via: string | null }>(
-      "SELECT login, role, granted, granted_by, granted_via FROM permissions WHERE doc_id = ?1 ORDER BY role = 'owner' DESC, login", id);
-    return rows.map((r) => ({ login: r.login, role: r.role, granted: Number(r.granted), grantedBy: r.granted_by, ...(r.granted_via ? { grantedVia: r.granted_via } : {}) }));
+      "SELECT login, role, granted, granted_by, granted_via FROM permissions WHERE doc_id = ?1 ORDER BY role = 'owner' DESC, login",
+      id
+    );
+    return rows.map((r) => ({
+      login: r.login,
+      role: r.role,
+      granted: Number(r.granted),
+      grantedBy: r.granted_by,
+      ...(r.granted_via ? { grantedVia: r.granted_via } : {}),
+    }));
   }
 
   /**
@@ -768,10 +823,17 @@ export class Directory {
       if (why) throw new NotAllowed({ message: why });
     }
     if (role == null) await this.sql.run("DELETE FROM permissions WHERE doc_id = ?1 AND login = ?2", id, login);
-    else await this.sql.run(
-      `INSERT INTO permissions (doc_id, login, role, granted, granted_by, granted_via) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+    else
+      await this.sql.run(
+        `INSERT INTO permissions (doc_id, login, role, granted, granted_by, granted_via) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
        ON CONFLICT (doc_id, login) DO UPDATE SET role = ?3, granted = ?4, granted_by = ?5, granted_via = ?6`,
-      id, login, role, Date.now(), who.login.toLowerCase(), who.via ?? null);
+        id,
+        login,
+        role,
+        Date.now(),
+        who.login.toLowerCase(),
+        who.via ?? null
+      );
     // The person's request for access, if they asked: answered (requests.ts).
     if (login != ANYONE) await this.requests.answered(id, login, role != null);
     const now = await this.permissions(id);

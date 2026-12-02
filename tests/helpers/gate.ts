@@ -1,4 +1,4 @@
-// What the tests of the gate's core share (tests/gate-core.test.ts, tests/gate-agents.test.ts): the four settings, a
+// What the tests of the gate's core share (tests/unit/gate/gate-core.test.ts, tests/unit/gate/gate-agents.test.ts): the four settings, a
 // request as the core reads it, and its values made and forged.
 
 import {
@@ -101,7 +101,6 @@ export function req(
     ...o,
   };
 }
-
 
 /** What Erga's answer asks, for the caller the gate finds on the request (as a mount calls it). */
 export const after = async (q: Req, c: Config, p: typeof port, ask: string | null) => {

@@ -1,5 +1,5 @@
 // Permanent verified architecture specification for Erga's unified Auth Gate +
-// Chat-Native ACP Agent Bridge demo. Guarded on every commit by tests/demos.test.ts
+// Chat-Native ACP Agent Bridge demo. Guarded on every commit by tests/unit/dev/demos.test.ts
 // and `bun run verify-demo dev/demos/chat-native-bridge.spec.ts`.
 
 import { defineDemo } from "./demo-spec.ts";
@@ -60,7 +60,7 @@ export default defineDemo({
     edge: {
       title: "Auth Gate",
       zone: "edge",
-      bindsTo: { files: ["gate/core.ts", "gate/mounts/web.ts", "gate/mounts/lambda.ts", "gate/mounts/cloudfront.ts"] },
+      bindsTo: { files: ["gate/core.ts", "gate/mounts/web.ts", "gate/mounts/aws/lambda.ts", "gate/mounts/aws/cloudfront.ts"] },
       openPaths: { $ref: "gate.openPaths" },
       constants: {
         shellCookieDays: { $ref: "gate.SIGN_IN_DAYS" },
@@ -81,7 +81,7 @@ export default defineDemo({
       title: "Document DO",
       zone: "worker",
       bindsTo: {
-        files: ["cloudflare/objects/document.ts", "contracts/http/document.ts", "document/api/page-operations.ts"],
+        files: ["worker/objects/document.ts", "contracts/http/document.ts", "document/api/page-operations.ts"],
         bindings: ["DOCUMENTS", "BROWSER"],
       },
     },
@@ -89,7 +89,7 @@ export default defineDemo({
       title: "PersonAgent DO",
       zone: "worker",
       bindsTo: {
-        files: ["cloudflare/objects/person-agent.ts", "agents/person/bridge.ts", "agents/person/sessions.ts"],
+        files: ["worker/objects/person-agent.ts", "agents/person/bridge.ts", "agents/person/sessions.ts"],
         bindings: ["AGENTS"],
         machines: ["bridgeStep"],
       },
@@ -97,7 +97,7 @@ export default defineDemo({
     r2: {
       title: "R2",
       zone: "worker",
-      bindsTo: { files: ["cloudflare/blobs.ts"], bindings: ["FILES"] },
+      bindsTo: { files: ["worker/blobs.ts"], bindings: ["FILES"] },
     },
   },
   wires: {

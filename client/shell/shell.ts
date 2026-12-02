@@ -32,9 +32,28 @@ export const $ = (id: string) => document.getElementById(id)!;
 
 /** This browser's storage, which may refuse (private mode): a read gives null, a write false. */
 export const store = {
-  get(key: string) { try { return localStorage.getItem(key); } catch { return null; } },
-  set(key: string, value: string) { try { localStorage.setItem(key, value); return true; } catch { return false; } },
-  json(key: string) { try { return JSON.parse(store.get(key) || "null"); } catch { return null; } },
+  get(key: string) {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set(key: string, value: string) {
+    try {
+      localStorage.setItem(key, value);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  json(key: string) {
+    try {
+      return JSON.parse(store.get(key) || "null");
+    } catch {
+      return null;
+    }
+  },
 };
 
 export interface Shell {

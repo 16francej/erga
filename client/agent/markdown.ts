@@ -13,7 +13,7 @@
 // line break stays a line break, as agents mean it.
 //
 // Trap: a new element or attribute here is a new way for a reply's text into the page. Escape all of it (esc), and add
-// its case to tests/agent-markdown.test.ts.
+// its case to tests/unit/client/agent-markdown.test.ts.
 
 import { esc } from "../../shared/html";
 

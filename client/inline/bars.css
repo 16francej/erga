@@ -11,8 +11,8 @@
    turn while it saves and the check's fade (.fading), and none of them stays: after the fade the mark is off the page
    (.gone: display none), as it is before the first save. With a fade-in of the mark as the editor starts, and the
    circle's animation there but paused, the browser at times stopped giving the pointer to the document's page after a
-   reload at a phone's width: every move went to the viewer, for good (e2e/shell/panels.e2e.ts failed in 1 whole run of
-   4; without them, in 0 of 8). The cause in the browser is not known. tests/unsaved.test.ts holds this. */
+   reload at a phone's width: every move went to the viewer, for good (tests/e2e/shell/panels.e2e.ts failed in 1 whole run of
+   4; without them, in 0 of 8). The cause in the browser is not known. tests/unit/shared/unsaved.test.ts holds this. */
 :root, :host {
   /* The bars' bottom edge, from the window's top: a sticky header on a page that scrolls under the bars sticks here. */
   --bars-top: max(8px, env(safe-area-inset-top)); --bars-height: 42px; --bars-bottom: calc(var(--bars-top) + var(--bars-height));

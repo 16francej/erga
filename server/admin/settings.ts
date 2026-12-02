@@ -12,7 +12,7 @@ import { setAt, shown } from "./parts.ts";
 
 /**
  * Where each setting is set: the page of what it governs, and the list on it. Every setting is in one list, or has a
- * control of its own on its page (OWN): tests/settings.test.ts holds this, so a new setting gets a place.
+ * control of its own on its page (OWN): tests/unit/server/settings.test.ts holds this, so a new setting gets a place.
  */
 export const PAGE_SETTINGS = {
   /** Sign-in: how long a sign-in lasts (after the row of how a new account gets its username: ./auth.ts, usernamesRow). */

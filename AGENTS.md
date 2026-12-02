@@ -13,7 +13,7 @@ with requests.
    editor, press real keys and look at the screenshot:
    `bun run look 'type:- Milk' Enter Tab`. A passing test alone is not
    proof.
-2. One suite, `bun run test`: under 60 seconds (`e2e/COVERAGE.md`). It
+2. One suite, `bun run test`: under 60 seconds (`tests/e2e/COVERAGE.md`). It
    runs one time for a change, on this machine: the gate
    (`bun erga test <branch>`), on the branch's merge onto main. No push
    and no GitHub run has it. While you work, and at each push:
@@ -69,20 +69,20 @@ Tests run with no model in the loop. A new check replaces a weaker one.
    in tests (use example.com). Erga's own hosts are the exception.
 
 Tests hold the other rules, and a failed one says what to do: the layers
-(`tests/imports.test.ts`), migrations that only add
-(`tests/migrations.test.ts`), a row in its file's list for each new
-route (`contracts/http/routes.ts`, `tests/agent-actions.test.ts`), source files under 48 KB
-(`tests/file-size.test.ts`), no fixed pause in a test
-(`tests/test-habits.test.ts`).
+(`tests/rules/imports.test.ts`), migrations that only add
+(`tests/rules/migrations.test.ts`), a row in its file's list for each new
+route (`contracts/http/routes.ts`, `tests/rules/agent-actions.test.ts`), source files under 48 KB
+(`tests/rules/file-size.test.ts`), no fixed pause in a test
+(`tests/rules/test-habits.test.ts`).
 
 ## Traps
 
 A trap does not go in this file: it stays under 1,300 words
-(`tests/file-size.test.ts`). When a mistake costs a loop:
+(`tests/rules/file-size.test.ts`). When a mistake costs a loop:
 
 1. Make a script or a test refuse it. `dev/guard.ts` refuses an agent's
    shell command before it runs. `bun erga push` and the gate
-   refuse the rest (`tests/test-habits.test.ts`).
+   refuse the rest (`tests/rules/test-habits.test.ts`).
 2. If no script can, write it in the comment at the top of the file that
    it is about, with the word "Trap:". Read that comment before you change
    a file.

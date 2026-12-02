@@ -1,6 +1,6 @@
 // The whole app (server/app.ts) behind the gate (server/identity/mount.ts), on a Platform in memory, for the tests of
 // what the server answers over HTTP: the directory and the grants on bun:sqlite, each document a real DocumentHost (document/life/document.ts) on MemoryStorage with
-// MemoryBlobs, as cloudflare/platform.ts and cloudflare/objects/document.ts wire them on Cloudflare. No socket, no
+// MemoryBlobs, as worker/platform.ts and worker/objects/document.ts wire them on Cloudflare. No socket, no
 // browser, no model. It is local development's server (DEV_LOGIN "tester", an admin; ?user=Ada and /auth/github?as=
 // sign anyone in), on http://localhost.
 //
@@ -15,7 +15,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
-import { mockGithubId } from "../../dev/github-mock";
+import { mockGithubId } from "../mocks/github-mock";
 import { BLOB_HEADER, serveBlob } from "../../document/store/blobs";
 import { MemoryBlobs, MemoryStorage } from "./memory-store";
 import { type DocumentDeps } from "../../document/life/document";
@@ -49,7 +49,7 @@ function textFiles(dir: string, under = ""): Record<string, string> {
   return out;
 }
 
-/** The templates' files, as the Worker has them (cloudflare/platform.ts, TEMPLATES): read one time. */
+/** The templates' files, as the Worker has them (worker/platform.ts, TEMPLATES): read one time. */
 let templates: Record<string, Record<string, string>> | null = null;
 const templatesOf = () =>
   (templates ??= Object.fromEntries(
@@ -82,7 +82,7 @@ export const MANIFEST: AssetManifest = {
   },
 };
 
-/** The default homepage's files (assets/landing/ is large: its fonts), small. */
+/** The default homepage's files (templates/landing/ is large: its fonts), small. */
 const LANDING = { "index.html": "<!doctype html><html><head><title>Erga</title></head><body><h1>Erga</h1></body></html>" };
 
 export const ROOT = "http://localhost";
@@ -98,7 +98,7 @@ export interface ServerOptions {
   /** The build's list of files, when not MANIFEST, and the static files by path (the shared parts' text: "/erga/erga.css"). */
   manifest?: AssetManifest;
   assets?: Record<string, string | Uint8Array>;
-  /** The documents' renderer (view_page: cloudflare/render.ts), made one time from the server's platform and its app behind the gate. */
+  /** The documents' renderer (view_page: worker/render.ts), made one time from the server's platform and its app behind the gate. */
   render?: (server: { platform: Platform; erga: (request: Request) => Promise<Response> }) => NonNullable<DocumentDeps["render"]>;
 }
 
@@ -114,7 +114,7 @@ export function server(o: ServerOptions = {}) {
     defaults: LOCAL_DEFAULTS,
     credentialSecret: "local:secret",
     providers: ["github", "google"],
-    // GitHub's public users API, as the pretend GitHub answers it (dev/github-mock.ts): every login is an account.
+    // GitHub's public users API, as the pretend GitHub answers it (tests/mocks/github-mock.ts): every login is an account.
     lookup: async (_provider, login) => ({ subject: String(mockGithubId(login)), handle: login }),
     changed: async (key) => {
       if (key == "public_sharing" || key == "anyone_access") forgetDecisions();
@@ -253,7 +253,7 @@ export function server(o: ServerOptions = {}) {
   // (server/documents/view.ts): a new server starts with none of the last one's answers.
   forgetDecisions();
   const route = app(() => Effect.succeed(null));
-  /** The app's answer behind the gate: only the gate calls it, and the render of the server's own browser (cloudflare/render.ts). */
+  /** The app's answer behind the gate: only the gate calls it, and the render of the server's own browser (worker/render.ts). */
   const erga = (request: Request) => respond(route, request, p);
   /** The server's answer to a request (the gate's, or the app's behind it), at a path of this server or a whole address (a document's pages origin). */
   const fetch = (at: string, init: RequestInit = {}) => gated(p, new Request(at.startsWith("/") ? ROOT + at : at, init), erga);

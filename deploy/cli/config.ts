@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import * as Schema from "effect/Schema";
 import { sh } from "../root";
 
-/** The app's address: its workers.dev address, or a hostname on one of the account's zones (deploy/pipeline/pipeline.ts, Target). */
+/** The app's address: its workers.dev address, or a hostname on one of the account's zones (deploy/hosts/cloudflare/pipeline.ts, Target). */
 const App = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("workers.dev") }),
   Schema.Struct({
@@ -33,7 +33,7 @@ const Pages = Schema.Union([
 
 /**
  * Where a deploy finds an instance on Cloudflare: the pipeline's own names for it, and the Worker's plain settings as
- * the pipeline sent them (deploy/deployer/cloudflare.ts, deployFacts). The Worker holds them too, in its binding
+ * the pipeline sent them (deploy/hosts/cloudflare/deployer/cloudflare.ts, deployFacts). The Worker holds them too, in its binding
  * ERGA_DEPLOY: `bun erga register` reads them there, through Cloudflare's API.
  */
 export const CloudflareFacts = Schema.Struct({
@@ -49,7 +49,7 @@ export const CloudflareFacts = Schema.Struct({
 });
 
 /**
- * Where a deploy finds an instance on AWS: its stack and what the stack made (deploy/deployer/aws.ts, awsVars), and the
+ * Where a deploy finds an instance on AWS: its stack and what the stack made (deploy/hosts/aws/deployer/aws.ts, awsVars), and the
  * Worker's plain settings.
  */
 export const AwsFacts = Schema.Struct({

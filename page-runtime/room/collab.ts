@@ -126,7 +126,8 @@ export interface CollabOptions {
 
 /** The message types, as the room sends them (document/room/room.ts). */
 /** How often an idle socket is checked (a PING, document/room/participants.ts), and how long its answer may take before it's given up for dead. */
-const PING_EVERY = 15_000, PONG_WITHIN = 8_000;
+const PING_EVERY = 15_000,
+  PONG_WITHIN = 8_000;
 
 /** The socket the page opened as it parsed (server/pages/viewer.ts, ergaConnect), with what came on it before this script did. */
 export type EarlySocket = WebSocket & { early?: (string | ArrayBuffer)[] };
@@ -157,7 +158,10 @@ export class Collab {
   private noHello!: (e: Error) => void;
   private greeted = false;
   /** The host's first hello (the start's); refused if neither the start nor the socket gets one (no such document, or not theirs to open). */
-  readonly hello = new Promise<Hello>((resolve, reject) => { this.gotHello = resolve; this.noHello = reject; });
+  readonly hello = new Promise<Hello>((resolve, reject) => {
+    this.gotHello = resolve;
+    this.noHello = reject;
+  });
   private gotSynced!: () => void;
   private synced = new Promise<void>((r) => (this.gotSynced = r));
   /** Set once the first sync is done; until then everything arriving is the initial state. */
@@ -201,9 +205,12 @@ export class Collab {
       writeUpdate(e, update);
       this.send(e.toBytes());
     });
-    this.awareness.on("update", ({ added, updated, removed }: { added: number[]; updated: number[]; removed: number[] }, origin: unknown) => {
-      if (origin !== this) this.sendAwareness([...added, ...updated, ...removed]);
-    });
+    this.awareness.on(
+      "update",
+      ({ added, updated, removed }: { added: number[]; updated: number[]; removed: number[] }, origin: unknown) => {
+        if (origin !== this) this.sendAwareness([...added, ...updated, ...removed]);
+      }
+    );
     const signal = this.listening.signal;
     addEventListener("pagehide", () => removeAwarenessStates(this.awareness, [this.doc.clientID], "window unload"), { signal });
     // The browser lost its network: the socket is dead, though it can't say so yet.
@@ -215,7 +222,9 @@ export class Collab {
       { signal }
     );
     files(this.doc).observeDeep((events) => this.filesChanged(events));
-    assets(this.doc).observe((e) => { if (this.live) opts.onFiles([...e.keysChanged]); });
+    assets(this.doc).observe((e) => {
+      if (this.live) opts.onFiles([...e.keysChanged]);
+    });
     // The page's socket, if it opened one (and it's not closed); else one of its own.
     this.connect(opts.early);
     void this.start(opts.start ?? Promise.resolve(null));
@@ -226,7 +235,11 @@ export class Collab {
     const [bytes, kept] = await Promise.all([answer, this.opts.keep ? readKept(this.opts.keep) : null]);
     this.kept = kept;
     let got: { hello: Hello; state: Uint8Array } | null = null;
-    try { if (bytes) got = decodeStart<Hello>(new Uint8Array(bytes)); } catch (e) { console.warn("the editor's start didn't decode", e); }
+    try {
+      if (bytes) got = decodeStart<Hello>(new Uint8Array(bytes));
+    } catch (e) {
+      console.warn("the editor's start didn't decode", e);
+    }
     if (got) {
       Y.applyUpdate(this.doc, got.state, this);
       this.startEpoch = got.hello.epoch;
@@ -515,7 +528,9 @@ export class Collab {
     }
     this.answered = false;
     this.send(PING);
-    setTimeout(() => { if (this.ws == ws && !this.answered) this.ping(); }, PONG_WITHIN);
+    setTimeout(() => {
+      if (this.ws == ws && !this.answered) this.ping();
+    }, PONG_WITHIN);
   }
 
   /**
@@ -536,7 +551,11 @@ export class Collab {
     const ws = this.ws;
     if (!ws) return;
     ws.onclose = ws.onmessage = ws.onopen = null;
-    try { ws.close(); } catch { /* gone */ }
+    try {
+      ws.close();
+    } catch {
+      /* gone */
+    }
     this.closed(1006);
   }
 
@@ -556,7 +575,11 @@ export class Collab {
     if (typeof data == "string") {
       if (data == PONG) return;
       let msg: SocketEvent;
-      try { msg = JSON.parse(data); } catch { return; }
+      try {
+        msg = JSON.parse(data);
+      } catch {
+        return;
+      }
       if (msg?.type == "hello") {
         // A socket on another history than the one this tab started from (the room lost its own in between): never merged.
         const epoch = (msg as Hello).epoch;
@@ -619,7 +642,8 @@ export class Collab {
 
   private observer = (event: Y.YTextEvent, tr: Y.Transaction) => {
     if (tr.origin === this.local) return;
-    let inserted = 0, deleted = 0;
+    let inserted = 0,
+      deleted = 0;
     for (const op of event.delta) {
       if (typeof op.insert == "string") inserted += op.insert.length;
       else if (op.delete != null) deleted += op.delete;
@@ -634,7 +658,10 @@ export class Collab {
     for (const e of events) {
       if (e.target === files(this.doc)) {
         for (const k of (e as Y.YMapEvent<Y.Text>).keysChanged) {
-          if (k != this.path) { others.add(k); continue; }
+          if (k != this.path) {
+            others.add(k);
+            continue;
+          }
           // The document itself was replaced (deleted and recreated on disk).
           const old = this.text?.toString() ?? "";
           this.bind();
@@ -661,16 +688,24 @@ export class Collab {
   }
 
   /** The room's current text of the document (to check the editor agrees). */
-  current(): string { return this.text?.toString() ?? ""; }
+  current(): string {
+    return this.text?.toString() ?? "";
+  }
 
   /** The length of the room's current text (a check that costs nothing, before the whole text is compared). */
-  currentLength(): number { return this.text?.length ?? 0; }
+  currentLength(): number {
+    return this.text?.length ?? 0;
+  }
 
   /** Publishes where this tab's caret is (null when it isn't in the document). */
   setCursor(anchor: number | null, head: number | null): void {
-    const t = this.text, aw = this.awareness;
+    const t = this.text,
+      aw = this.awareness;
     const prev = aw.getLocalState() ?? {};
-    if (!t || anchor == null) { if (prev.cursor) aw.setLocalStateField("cursor", null); return; }
+    if (!t || anchor == null) {
+      if (prev.cursor) aw.setLocalStateField("cursor", null);
+      return;
+    }
     const rel = (i: number) => Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(t, i));
     const cursor = { path: this.path, anchor: rel(anchor), head: head == null || head == anchor ? null : rel(head) };
     // A caret is a place in the text (relative to the character after it), so typing doesn't move it: nothing to
@@ -700,9 +735,13 @@ export class Collab {
    * participants, each shown as it is.
    */
   shown(): Presence[] {
-    const out: Presence[] = [], persons = new Map<string, Presence>();
+    const out: Presence[] = [],
+      persons = new Map<string, Presence>();
     for (const p of this.others()) {
-      if (p.user.kind != "person") { out.push(p); continue; }
+      if (p.user.kind != "person") {
+        out.push(p);
+        continue;
+      }
       if (p.user.user == this.me?.user) continue;
       const prev = persons.get(p.user.user);
       const newer = !prev || (p.active ?? 0) > (prev.active ?? 0) || ((p.active ?? 0) == (prev.active ?? 0) && p.client > prev.client);
@@ -798,7 +837,7 @@ export class Collab {
    */
   held(max = 1_500_000): { epoch: string; update: string } | null {
     const u = Y.encodeStateAsUpdate(this.doc);
-    if (u.length * 4 / 3 > max) return null;
+    if ((u.length * 4) / 3 > max) return null;
     return { epoch: String(roomInfo(this.doc).get("epoch") ?? ""), update: base64(u) };
   }
 
@@ -813,14 +852,25 @@ export class Collab {
   }
 
   /** This tab's state vector, so the host can wait until the room has its edits. */
-  vector(): string { return stateVector(this.doc); }
+  vector(): string {
+    return stateVector(this.doc);
+  }
 
   /** Waits until this tab has every edit some other participant had (a state vector), or gives up. */
   waitFor(vector: string, timeoutMs = 3000): Promise<boolean> {
     if (hasSeen(this.doc, vector)) return Promise.resolve(true);
     return new Promise((resolve) => {
-      const check = () => { if (hasSeen(this.doc, vector)) { this.doc.off("update", check); clearTimeout(timer); resolve(true); } };
-      const timer = setTimeout(() => { this.doc.off("update", check); resolve(false); }, timeoutMs);
+      const check = () => {
+        if (hasSeen(this.doc, vector)) {
+          this.doc.off("update", check);
+          clearTimeout(timer);
+          resolve(true);
+        }
+      };
+      const timer = setTimeout(() => {
+        this.doc.off("update", check);
+        resolve(false);
+      }, timeoutMs);
       this.doc.on("update", check);
     });
   }

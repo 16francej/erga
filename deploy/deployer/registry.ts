@@ -17,7 +17,7 @@
 
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { DeployError, type Fetch } from "./cloudflare-api";
+import { DeployError, type Fetch } from "./http";
 import { TryLater } from "./github";
 import { type Release, unpackRelease } from "./release-format";
 import {

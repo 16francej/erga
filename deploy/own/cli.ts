@@ -163,7 +163,7 @@ const hasTerminal = () => {
  * Cloudflare in .erga/secrets.json, from where the first deploy gives it to the Worker as a secret.
  */
 const putClientSecret = async (a: Answers, secret: string) =>
-  a.where == "aws" ? (await import("../aws/setup")).putOidcSecret(a, secret) : putSecret(a.host, SSO_SECRET, secret);
+  a.where == "aws" ? (await import("../hosts/aws/setup")).putOidcSecret(a, secret) : putSecret(a.host, SSO_SECRET, secret);
 /** Where the client secret goes, as the user reads it. */
 const secretPlace = (a: Answers) => (a.where == "aws" ? "AWS" : "Cloudflare, with the first deploy");
 
@@ -180,7 +180,7 @@ async function oidcInTerminal(a: Answers): Promise<string> {
 
 /** The instance's entry on AWS, from the answers and what its stack has now: the deployer's install names these. */
 async function awsEntryOf(a: Answers, seen: Seen) {
-  const { awsEntry } = await import("../aws/setup");
+  const { awsEntry } = await import("../hosts/aws/setup");
   if (!seen.stack?.outputs.Machine) return fail(`The stack of ${a.host} has no machine: setup has not made the instance yet.`);
   return awsEntry(a, seen.account, seen.stack.outputs, seen.github || undefined);
 }
@@ -220,7 +220,7 @@ async function build(a: Answers, seen: Seen, o: Run) {
   const started = Date.now();
   try {
     if (a.where == "aws") {
-      const { applyStacks, firstDeployAws, writePlan } = await import("../aws/setup");
+      const { applyStacks, firstDeployAws, writePlan } = await import("../hosts/aws/setup");
       await writePlan(DIR, a);
       const outputs = await applyStacks(DIR, a, print);
       await firstDeployAws({
@@ -396,7 +396,7 @@ async function setUp(a: Answers, o: Run): Promise<"done" | "dry" | "wait" | "pag
     if (o.dryRun && state.at == "deployer") {
       for (const c of checksOf(a, seen)) pass(c);
       if (a.where == "aws") {
-        const { deployerName, deployerResources } = await import("../aws/deployer");
+        const { deployerName, deployerResources } = await import("../hosts/aws/deployer");
         const stack = deployerName(worker);
         say(
           state.do == "install"
@@ -415,7 +415,7 @@ async function setUp(a: Answers, o: Run): Promise<"done" | "dry" | "wait" | "pag
     if (o.dryRun && (state.at == "app" || state.at == "build" || state.at == "page" || state.at == "terminal")) {
       let resources: string[] = [];
       if (a.where == "aws") {
-        await (await import("../aws/setup")).writePlan(DIR, a);
+        await (await import("../hosts/aws/setup")).writePlan(DIR, a);
         resources = (await look(a)).seen.stack?.resources ?? [];
       }
       printPlan(a, seen, resources);
@@ -515,12 +515,12 @@ async function setUp(a: Answers, o: Run): Promise<"done" | "dry" | "wait" | "pag
         if (again) return fail(`${a.host}'s deployer is not ${state.do == "install" ? "there" : "gone"} yet.`, o.again);
         if (a.where == "aws") {
           // No token and no step of the user's: the deployer's role is its credential, and this login makes its stack.
-          const { installWithAuto, removeDeployer } = await import("../aws/deployer");
+          const { installWithAuto, removeDeployer } = await import("../hosts/aws/deployer");
           const entry = await awsEntryOf(a, seen);
           const log = (line: string) => say(`  ${line.slice(0, 200)}`);
           if (state.do == "remove") {
             await removeDeployer(
-              (await import("../aws/cli")).awsCli({ profile: entry.profile, region: entry.aws.region }),
+              (await import("../hosts/aws/cli")).awsCli({ profile: entry.profile, region: entry.aws.region }),
               entry.aws.stack,
               log
             );
@@ -566,7 +566,7 @@ async function setUp(a: Answers, o: Run): Promise<"done" | "dry" | "wait" | "pag
         const stays = a.auto ? "" : " Auto-deploy stays as it is.";
         if (a.where == "aws") {
           // Its stacks, to this code's template: a new rule of the proxy reaches AWS only this way (a deploy doesn't).
-          const aws = await import("../aws/setup");
+          const aws = await import("../hosts/aws/setup");
           await aws.writePlan(DIR, a);
           if (o.dryRun) say("PLAN  Its stacks change to this code's template, if it differs (each change shows as it's made).");
           else await aws.applyStacks(DIR, a, (line) => say(`  ${line.slice(0, 200)}`));
@@ -574,7 +574,7 @@ async function setUp(a: Answers, o: Run): Promise<"done" | "dry" | "wait" | "pag
           if (there) {
             if (o.dryRun) say(`PLAN  Its deployer changes to this code's too: its stack, and the function's code.${stays}`);
             else
-              await (await import("../aws/deployer")).installDeployer(DIR, await awsEntryOf(a, seen), (line) =>
+              await (await import("../hosts/aws/deployer")).installDeployer(DIR, await awsEntryOf(a, seen), (line) =>
                 say(`  ${line.slice(0, 200)}`)
               );
           }
@@ -585,7 +585,7 @@ async function setUp(a: Answers, o: Run): Promise<"done" | "dry" | "wait" | "pag
           if (o.dryRun) say(`PLAN  Its deployer's code changes to this code's. It keeps the token that it holds.${stays}`);
           else {
             const c = await connect();
-            const { installDeployer } = await import("../pipeline/deployer");
+            const { installDeployer } = await import("../hosts/cloudflare/deployer");
             await installDeployer(c.cf, { account: a.account, worker });
             pass(`The deployer of ${a.host} has this code now. It holds what it held.${stays}`);
           }
@@ -596,7 +596,7 @@ async function setUp(a: Answers, o: Run): Promise<"done" | "dry" | "wait" | "pag
           else {
             o.auto =
               a.where == "aws"
-                ? await (await import("../aws/deployer")).setAuto(await awsEntryOf(a, seen), a.auto)
+                ? await (await import("../hosts/aws/deployer")).setAuto(await awsEntryOf(a, seen), a.auto)
                 : await autoOnCloudflare((await connect()).cf, { account: a.account, worker }, a.auto);
             pass(`Auto-deploy of ${a.host} is set, as the user chose: its deployer ${autoText(o.auto, a.branch)}.`);
           }
@@ -661,9 +661,9 @@ async function remove(host: string, yes: boolean) {
   const entry = entryOf(readConfig(DIR), host);
   const only = `Only if the user said yes: bun erga setup ${host} remove --yes`;
   if (entry && isAws(entry)) {
-    const { awsCli } = await import("../aws/cli");
-    const { CERT_REGION, stackState } = await import("../aws/stack");
-    const { idpSecretParam, paramPath } = await import("../aws/template");
+    const { awsCli } = await import("../hosts/aws/cli");
+    const { CERT_REGION, stackState } = await import("../hosts/aws/stack");
+    const { idpSecretParam, paramPath } = await import("../hosts/aws/template");
     const name = entry.aws.stack,
       where = { profile: entry.profile, region: entry.aws.region };
     if (!yes)
@@ -674,7 +674,7 @@ async function remove(host: string, yes: boolean) {
     const aws = awsCli(where);
     const bucket = (await stackState(aws, name)).outputs.Bucket;
     // The deployer first: its role names the machine and the bucket of the stack that goes.
-    if (await (await import("../aws/deployer")).removeDeployer(aws, name, (line) => say(`  ${line}`)))
+    if (await (await import("../hosts/aws/deployer")).removeDeployer(aws, name, (line) => say(`  ${line}`)))
       pass(`stack ${name}-deployer deleted`);
     // Trap: with the gate in front, CloudFront keeps copies of the Lambda@Edge function for a time after its
     // distributions are gone, and refuses to delete the function until then. The us-east-1 stack is tried again each

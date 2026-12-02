@@ -13,7 +13,6 @@ import { BASE, $, type Shell } from "./shell";
 type TreeModule = { mountTree: typeof mountTree };
 
 export function mountNaming(shell: Shell) {
-
   // The document's title, top left after the Documents link, and its address
   // in the address bar. Whoever renames it (anyone, any agent, or the title
   // following its first heading), every tab hears of it on its socket
@@ -23,12 +22,15 @@ export function mountNaming(shell: Shell) {
   //
   // A title submitted here shows at once, is kept in localStorage until rename_document succeeds (surviving offline
   // reloads, cleared on sign-out in shared/browser/offline.ts), and flushes as soon as the socket is up.
-  const titleBtn = $("doc-title"), naming = $("naming");
+  const titleBtn = $("doc-title"),
+    naming = $("naming");
   // The pages card (below: togglePages) and its tree, once opened.
   const pagesCard = $("pages");
   let tree: TreeHandle | null = null;
-  const namingForm = $("naming-form") as HTMLFormElement, namingStatus = $("naming-status");
-  const titleIn = $("naming-title") as HTMLInputElement, slugIn = $("naming-slug") as HTMLInputElement;
+  const namingForm = $("naming-form") as HTMLFormElement,
+    namingStatus = $("naming-status");
+  const titleIn = $("naming-title") as HTMLInputElement,
+    slugIn = $("naming-slug") as HTMLInputElement;
   const TITLE_KEY = `erga:title:${BASE}${shell.as}`;
   type PendingTitle = { title: string; docId: string };
   let signedOut = false;
@@ -114,10 +116,20 @@ export function mountNaming(shell: Shell) {
   }
   if (shell.info.docName) showName(shell.info.docName);
   let slugTouched = false;
-  const sayNaming = (text: string, error = false) => { namingStatus.textContent = text; namingStatus.classList.toggle("error", error); };
-  const namingHint = () => sayNaming(!titleIn.value.trim() ? "Empty, the title follows the page's first heading."
-    : !slugIn.value.trim() ? "Empty, the address follows the title."
-    : !shell.docName?.titleSet && titleIn.value.trim() == shell.docName?.title ? "The title follows the page's first heading until you change it." : "");
+  const sayNaming = (text: string, error = false) => {
+    namingStatus.textContent = text;
+    namingStatus.classList.toggle("error", error);
+  };
+  const namingHint = () =>
+    sayNaming(
+      !titleIn.value.trim()
+        ? "Empty, the title follows the page's first heading."
+        : !slugIn.value.trim()
+          ? "Empty, the address follows the title."
+          : !shell.docName?.titleSet && titleIn.value.trim() == shell.docName?.title
+            ? "The title follows the page's first heading until you change it."
+            : ""
+    );
   function toggleNaming(force?: boolean) {
     const open = typeof force == "boolean" ? force : naming.hidden;
     if (open && !shell.docName) return;
@@ -141,9 +153,17 @@ export function mountNaming(shell: Shell) {
   titleBtn.addEventListener("click", () => (!naming.hidden ? toggleNaming(false) : togglePages()));
   $("naming-cancel").addEventListener("click", () => toggleNaming(false));
   // An address that follows the title follows it here too, until it's typed in.
-  titleIn.addEventListener("input", () => { if (!shell.docName!.slugSet && !slugTouched) slugIn.value = slugify(titleIn.value) || shell.docName!.slug; namingHint(); });
-  slugIn.addEventListener("input", () => { slugTouched = true; namingHint(); });
-  document.addEventListener("pointerdown", (e) => { if (!naming.hidden && !naming.contains(e.target as Node) && !titleBtn.contains(e.target as Node)) toggleNaming(false); });
+  titleIn.addEventListener("input", () => {
+    if (!shell.docName!.slugSet && !slugTouched) slugIn.value = slugify(titleIn.value) || shell.docName!.slug;
+    namingHint();
+  });
+  slugIn.addEventListener("input", () => {
+    slugTouched = true;
+    namingHint();
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (!naming.hidden && !naming.contains(e.target as Node) && !titleBtn.contains(e.target as Node)) toggleNaming(false);
+  });
   namingForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (!shell.docName) return;
@@ -177,7 +197,6 @@ export function mountNaming(shell: Shell) {
     slugTouched = typed.slugTouched;
     sayNaming(r.error ?? "Couldn't rename it.", true);
   });
-
 
   // The document's pages: the title opens them, as a tree (pages-tree.ts, built on
   // its own as pages-tree.js, so viewing never pays for it), the same tree as on
@@ -221,28 +240,31 @@ export function mountNaming(shell: Shell) {
   const slot = $("pages-tree");
   function prepareTree(): Promise<TreeHandle> {
     if (!shell.docName) return Promise.reject(new Error("no document"));
-    return (treeReady ??= loadTree().then((t) => {
-      if (tree) return tree;
-      slot.replaceChildren();
-      return (tree = t.mountTree(slot, {
-        id: shell.docName!.id,
-        base: shell.docName!.address,
-        editing: true,
-        query: shell.as,
-        label: "Pages",
-        rootTitle: shell.docName!.title,
-        titleOf: pageTitle,
-        current: shell.pagePath,
-        hasRelativeLinks,
-        initial: kept(),
-        onChange: (a) => {
-          keep(a);
-          shell.treeEntries = a.entries as Hello["tree"]["entries"];
-        },
-        onRenameRoot: () => toggleNaming(true),
-        files: treeFiles(shell, () => tree),
-        navigate: (url, o) => { if (o.replace || !o.path || !shell.swapPage(o.path)) shell.goTo(url, o.replace); },
-      }));
+    return (treeReady ??= loadTree().then(
+      (t) => {
+        if (tree) return tree;
+        slot.replaceChildren();
+        return (tree = t.mountTree(slot, {
+          id: shell.docName!.id,
+          base: shell.docName!.address,
+          editing: true,
+          query: shell.as,
+          label: "Pages",
+          rootTitle: shell.docName!.title,
+          titleOf: pageTitle,
+          current: shell.pagePath,
+          hasRelativeLinks,
+          initial: kept(),
+          onChange: (a) => {
+            keep(a);
+            shell.treeEntries = a.entries as Hello["tree"]["entries"];
+          },
+          onRenameRoot: () => toggleNaming(true),
+          files: treeFiles(shell, () => tree),
+          navigate: (url, o) => {
+            if (o.replace || !o.path || !shell.swapPage(o.path)) shell.goTo(url, o.replace);
+          },
+        }));
       },
       (e: Error) => {
         treeReady = null;
@@ -283,13 +305,23 @@ export function mountNaming(shell: Shell) {
     }
     shell.chrome.cardOpened("pages");
     // The tree was made, and read, once the editor was idle (ready): it shows at once, and is read again behind.
-    if (tree) { tree.refresh(); tree.focus(); return; }
+    if (tree) {
+      tree.refresh();
+      tree.focus();
+      return;
+    }
     // Its script isn't in yet (the tab wasn't idle, or it failed before): a quiet line until it is.
     slot.replaceChildren(Object.assign(document.createElement("p"), { className: "naming-status", textContent: "Loading pages…" }));
-    prepareTree().then((t) => { if (!pagesCard.hidden) t.focus(); }, (e: Error) => {
-      slot.replaceChildren(Object.assign(document.createElement("p"), { className: "naming-status error", textContent: e.message }));
-      pagesCard.hidden = true; pagesCard.hidden = false;
-    });
+    prepareTree().then(
+      (t) => {
+        if (!pagesCard.hidden) t.focus();
+      },
+      (e: Error) => {
+        slot.replaceChildren(Object.assign(document.createElement("p"), { className: "naming-status error", textContent: e.message }));
+        pagesCard.hidden = true;
+        pagesCard.hidden = false;
+      }
+    );
   }
   document.addEventListener("pointerdown", (e) => {
     const t = e.target as Element;
@@ -297,10 +329,24 @@ export function mountNaming(shell: Shell) {
   });
   // ?pages opens it straight away (a link to "this document's pages"), as does following this page to where it moved
   // while it was open (goTo): it stays open across the move.
-  const reopen = (() => { try { const v = sessionStorage.getItem("erga:pages-open"); sessionStorage.removeItem("erga:pages-open"); return v == BASE; } catch { return false; } })();
+  const reopen = (() => {
+    try {
+      const v = sessionStorage.getItem("erga:pages-open");
+      sessionStorage.removeItem("erga:pages-open");
+      return v == BASE;
+    } catch {
+      return false;
+    }
+  })();
   if ((reopen || new URLSearchParams(location.search).has("pages")) && shell.editor.state.editing)
     requestAnimationFrame(() => togglePages(true));
-  pagesCard.addEventListener("keydown", (e) => { if (e.key == "Escape" && !e.defaultPrevented) { e.preventDefault(); togglePages(false); titleBtn.focus(); } });
+  pagesCard.addEventListener("keydown", (e) => {
+    if (e.key == "Escape" && !e.defaultPrevented) {
+      e.preventDefault();
+      togglePages(false);
+      titleBtn.focus();
+    }
+  });
   return {
     showName,
     viewHref,

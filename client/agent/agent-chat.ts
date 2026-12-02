@@ -253,14 +253,32 @@ export function chat(opts: ChatOptions): Chat {
   if (following) pin();
   // A wheel or touch moving up is you reading back: stop following at once,
   // before the next pin can pull you down again.
-  logEl.addEventListener("wheel", (e) => { if (e.deltaY < 0 && logEl.scrollHeight > logEl.clientHeight) following = false; }, { passive: true });
-  logEl.addEventListener("touchmove", () => { if (!atBottom()) following = false; }, { passive: true });
-  logEl.addEventListener("keydown", (e) => { if (["ArrowUp", "PageUp", "Home"].includes(e.key)) following = false; });
-  logEl.addEventListener("scroll", () => {
-    if (atBottom()) follow(true);
-    else if (following && logEl.scrollTop < lastScrollTop) following = false; // dragged the scrollbar up
-    lastScrollTop = logEl.scrollTop;
-  }, { passive: true });
+  logEl.addEventListener(
+    "wheel",
+    (e) => {
+      if (e.deltaY < 0 && logEl.scrollHeight > logEl.clientHeight) following = false;
+    },
+    { passive: true }
+  );
+  logEl.addEventListener(
+    "touchmove",
+    () => {
+      if (!atBottom()) following = false;
+    },
+    { passive: true }
+  );
+  logEl.addEventListener("keydown", (e) => {
+    if (["ArrowUp", "PageUp", "Home"].includes(e.key)) following = false;
+  });
+  logEl.addEventListener(
+    "scroll",
+    () => {
+      if (atBottom()) follow(true);
+      else if (following && logEl.scrollTop < lastScrollTop) following = false; // dragged the scrollbar up
+      lastScrollTop = logEl.scrollTop;
+    },
+    { passive: true }
+  );
   new MutationObserver(() => pin()).observe(logEl, { childList: true, subtree: true, characterData: true });
   let prevH = logEl.clientHeight;
   new ResizeObserver(() => {

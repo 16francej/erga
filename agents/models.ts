@@ -230,7 +230,7 @@ const fetchLayer = FetchHttpClient.layer.pipe(
 );
 
 // The providers' code is large (the APIs' generated schemas), and only a turn needs it: each loads at its first use,
-// in a module of its own, so the Worker starts without it (tests/worker-start.test.ts).
+// in a module of its own, so the Worker starts without it (tests/rules/worker-start.test.ts).
 
 /** Claude on Effect AI's Anthropic provider; `beta`: one more value of each request's anthropic-beta header. */
 const anthropic = (
@@ -631,7 +631,8 @@ const scriptStep = Effect.fnUntraced(function* (prompt: Prompt.Prompt, model: st
       JSON.stringify({
         images: parts.flatMap((c) => (c.type == "file" && c.mediaType.startsWith("image/") ? [c.mediaType] : [])),
         files: [...text.matchAll(/<file name="([^"]*)">/g)].map((x) => x[1]),
-    }));
+      })
+    );
   }
   return [...thought, ...said(step.text ?? "", step.tokens, step.more)];
 });

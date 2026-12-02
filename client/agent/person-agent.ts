@@ -69,8 +69,21 @@ const inThread = (path: string) => (DOC ? `${path}${path.includes("?") ? "&" : "
 /** A request to the agent's API about this page's thread, as whoever this tab is. */
 const call = (path: string, init?: RequestInit) => fetch(asUser(inThread(path)), { ...init, credentials: "same-origin" });
 const store = {
-  get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } },
-  set: (k: string, v: string | null) => { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch { /* private window */ } },
+  get: (k: string) => {
+    try {
+      return localStorage.getItem(k);
+    } catch {
+      return null;
+    }
+  },
+  set: (k: string, v: string | null) => {
+    try {
+      if (v) localStorage.setItem(k, v);
+      else localStorage.removeItem(k);
+    } catch {
+      /* private window */
+    }
+  },
 };
 
 const VERBS: Record<string, [string, string]> = {
@@ -396,7 +409,13 @@ async function postMessage(id: string, body: object, withFiles: boolean) {
     await sleep(backoff(i));
   }
   if (!(res instanceof Response) || !res.ok) {
-    const reason = res instanceof Response ? ((await res.json().catch(() => null)) as { reason?: string; error?: string } | null)?.reason ?? `the server answered ${res.status}` : res.name == "TimeoutError" ? "the server didn't answer in time" : "the server didn't answer";
+    const reason =
+      res instanceof Response
+        ? (((await res.json().catch(() => null)) as { reason?: string; error?: string } | null)?.reason ??
+          `the server answered ${res.status}`)
+        : res.name == "TimeoutError"
+          ? "the server didn't answer in time"
+          : "the server didn't answer";
     talk.failed(id, reason);
   }
   renderBusy();
@@ -500,7 +519,12 @@ input.addEventListener("input", () => {
 window.addEventListener("storage", (e) => {
   if (e.storageArea == localStorage && e.key) draft({ t: "kept", key: e.key, text: e.newValue });
 });
-input.addEventListener("keydown", (e) => { if (e.key == "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendNow(); } });
+input.addEventListener("keydown", (e) => {
+  if (e.key == "Enter" && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    sendNow();
+  }
+});
 $("agent-form").addEventListener("submit", (e) => {
   e.preventDefault();
   sendNow();
@@ -653,7 +677,9 @@ async function change(what: "model" | "disconnect", o: PickerOption, failed: str
 /** The conversation in the panel: as the tab's last page left it, until load() reads it. */
 let phase: PanelPhase = "as-left";
 // Events heard: one that comes while load() asks for the conversation may be newer than its answer, so load() asks again (up to 5 times).
-let heard = 0, down = 0, downTimer = 0;
+let heard = 0,
+  down = 0,
+  downTimer = 0;
 async function load(tries = 0, fresh = false): Promise<void> {
   const was = heard;
   clearTimeout(downTimer);
@@ -682,7 +708,10 @@ async function load(tries = 0, fresh = false): Promise<void> {
     )
     .catch((e: Error) => ({ enabled: false, reason: e.message }))) as AgentState;
   // The server restarting (a redeploy): ask again shortly, as the panel was, rather than call the agent off.
-  if (!a.enabled && again && down < 8) { downTimer = window.setTimeout(() => load(), backoff(down++)); return; }
+  if (!a.enabled && again && down < 8) {
+    downTimer = window.setTimeout(() => load(), backoff(down++));
+    return;
+  }
   down = 0;
   const l = a.log ?? (await kept)?.log;
   if (heard != was && tries < 5) return load(tries + 1, fresh);
@@ -714,7 +743,11 @@ const events = liveSocket({
   up: () => void load(),
   message(e) {
     let m: { type?: string; ev?: LogEvent } & Partial<AgentState>;
-    try { m = JSON.parse(String(e.data)); } catch { return; }
+    try {
+      m = JSON.parse(String(e.data));
+    } catch {
+      return;
+    }
     // The model or connected local agent changed (a bridge connected/disconnected, or switched in another tab).
     if (m.type == "model") {
       heard++;
@@ -757,7 +790,8 @@ const events = liveSocket({
           },
           (action) => {
             if (action == "show") window.ergaAgent?.show(true);
-        });
+          }
+        );
       // A tool call done: the document open may have changed (Undo's count).
       if (m.ev.t == "tool" && m.ev.status != "running") window.dispatchEvent(new Event("erga:agent-tool"));
     }
@@ -811,7 +845,9 @@ window.addEventListener("pagehide", () => {
 
 // A new release: the page reloads at a quiet moment and comes back as it was. The draft, the panel and
 // its layout are kept anyway; this keeps the files attached to the next message.
-interface Kept { files?: Attachment[] }
+interface Kept {
+  files?: Attachment[];
+}
 live((l) => {
   l.hold(() => (voice?.armed ? "voice mode is on" : att.reading ? "files are being read" : null));
   l.keep("agent", (): Kept => ({ files: att.files }));

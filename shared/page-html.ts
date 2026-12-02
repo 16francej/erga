@@ -40,7 +40,8 @@ export interface ReaderConfig {
 
 /** A digest of a page's text (cyrb53), which the editor compares with its own text's: the page was made from the same. */
 export function sourceDigest(src: string): string {
-  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  let h1 = 0xdeadbeef,
+    h2 = 0x41c6ce57;
   for (let i = 0; i < src.length; i++) {
     const c = src.charCodeAt(i);
     h1 = Math.imul(h1 ^ c, 2654435761);
@@ -81,7 +82,6 @@ export const GUARD_MOVE = ["pointermove", "mousemove", "touchmove"];
 export const GUARD_UP = ["pointerup", "pointercancel", "mouseup", "touchend", "touchcancel"];
 /** The release that ends a press: a mouse's (a pen's and a tap's come as mouse events too, last), or a touch's. */
 export const GUARD_END = ["mouseup", "touchend", "touchcancel"];
-
 
 /**
  * A page imports Erga's libraries by their path alone (<script type="module" src="/erga/steps.js">: shared/assets.ts,
@@ -134,4 +134,3 @@ export function pageAgain(head: string, text: string): string | null {
   );
   return replaced ? pageOf(text, next) : null;
 }
-

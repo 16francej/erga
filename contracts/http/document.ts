@@ -11,7 +11,7 @@
 // Not here: the WebSocket (/api/room: the room, and with ?events=1 the person's events), the editor's start (/api/start:
 // binary, contracts/room/socket.ts), the files (the editor's
 // own, and the document's under /doc/), and /api/stored, which moves raw
-// bytes with ETags. Those stay plain routes in document/api/host.ts and cloudflare/objects/document.ts.
+// bytes with ETags. Those stay plain routes in document/api/host.ts and worker/objects/document.ts.
 
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
@@ -91,8 +91,6 @@ export class ExplainBadRequests extends HttpApiMiddleware.Service<ExplainBadRequ
 const Ok = Schema.Struct({ ok: Schema.Literal(true) });
 /** What Undo or Redo did; `why`: it can't now (the lock for source edits is another participant's). */
 const Replayed = Schema.Struct({ ok: Schema.Boolean, why: Schema.optional(Schema.String) });
-
-
 
 export const DocInfo = Schema.Struct({
   name: Schema.String,
@@ -243,7 +241,7 @@ export const Api = HttpApi.make("erga")
 
 /**
  * The document's actions that aren't endpoints of the API above: the plain routes of document/api/host.ts and
- * cloudflare/objects/document.ts, and what a person does on the page as it runs, with no route of its own.
+ * worker/objects/document.ts, and what a person does on the page as it runs, with no route of its own.
  */
 export const ACTIONS: readonly Action[] = [
   {

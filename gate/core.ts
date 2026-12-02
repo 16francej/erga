@@ -4,13 +4,13 @@
 // tools are HMAC and SHA-256 (`Port`). So it runs as it is in CloudFront Functions (in front of Erga, on AWS) and
 // inside Erga's own Worker (on Cloudflare, and wherever anyone may come in). `gate` is three parts in turn (`agents`,
 // `edge`, `pass`): on CloudFront each part is a function of its own, for its own paths (`PATTERNS`), under
-// CloudFront's 10 KB (tests/gate-mounts.test.ts holds each there).
+// CloudFront's 10 KB (tests/unit/gate/gate-mounts.test.ts holds each there).
 //
 // Every decision about who may pass is in this folder, and most of them in this file. The two that need the network
 // are beside it: the check of Cloudflare Access's proof (access.ts) and the sign-in's code exchange (oidc.ts). A mount
 // (gate/mounts/) decides nothing: it turns its platform's request into a `Req`, does what an answer asks, calls those
 // two, and reads /oauth/token's body into a header. No other folder holds a list of open paths or a check of a
-// sign-in (tests/gate-one-place.test.ts).
+// sign-in (tests/rules/gate-one-place.test.ts).
 //
 // The configuration decides what runs, never a second design:
 //
@@ -32,7 +32,7 @@
 //                     From a code: with the mark of the code's exchange that made it (`x`).
 //   c  code           the person and the grant, with the client, its redirect and its PKCE challenge, 60 seconds.
 //   w  wire           the caller, from CloudFront's request function to its response function, 60 seconds
-//                     (gate/mounts/cloudfront.ts, WIRE).
+//                     (gate/mounts/aws/cloudfront.ts, WIRE).
 //   r  refresh grant  the same as the token, with the client, until the grant's end.
 //   d  the mark       the accept gave this browser the member cookie, 20 seconds. In the nonce's cookie, after it.
 //   (the nonce says nothing: an HMAC of the request's ID, 120 seconds, in a cookie of the content domain.)
@@ -231,7 +231,6 @@ export const FORM = "x-erga-form";
 export const ASK = "x-erga-gate";
 /** The header a pasted token goes back in. */
 export const TOKEN = "x-erga-token";
-
 
 /** The gate's own paths, and those of MCP's authorization server that are open with no proof. */
 const EDGE = "/_edge/";
@@ -647,7 +646,7 @@ async function register(q: Req, c: Config, p: Port, now: number): Promise<Answer
   const bad = (error_description: string) => json(400, { error: "invalid_client_metadata", error_description });
   let m: { redirect_uris?: unknown; client_name?: unknown; token_endpoint_auth_method?: unknown } | null = null;
   try {
-    // (A mount may start the header with "&", which keeps it from being empty: gate/mounts/lambda.ts.)
+    // (A mount may start the header with "&", which keeps it from being empty: gate/mounts/aws/lambda.ts.)
     m = JSON.parse(body.replace(/^&/, ""));
   } catch (_e) {}
   const uris = m && Array.isArray(m.redirect_uris) ? m.redirect_uris : null;

@@ -12,7 +12,7 @@
 //     The gate keeps no state: it still takes an ended sign-in's cookie for good, so the app's answer asks the gate
 //     to end that browser's cookies (`signedOut`);
 //   - nobody the gate knows, in a request of the server's own browser: while it renders a document's page in the viewer
-//     for an agent (view_page), Erga answers its requests for Erga's own addresses in process (cloudflare/render.ts),
+//     for an agent (view_page), Erga answers its requests for Erga's own addresses in process (worker/render.ts),
 //     and marks each request that the viewer's own page made (`viewRequest`). The mark names the person and one
 //     document. It signs them in only on that document's own paths (its viewer and its API), never with admin power
 //     and never with their agent (Session.view). It runs an agent's code, so it acts as an agent (whoOf) and makes no
@@ -138,7 +138,7 @@ const views = new WeakMap<Request, { login: string; doc: string }>();
 const NOT_A_PAGES = [CALLER, "authorization", "cookie", "cf-connecting-ip", "x-forwarded-for"];
 
 /**
- * A request of the server's own browser, for the app to answer in process (cloudflare/render.ts). It is nobody the
+ * A request of the server's own browser, for the app to answer in process (worker/render.ts). It is nobody the
  * gate knows, whatever its headers say (a page's script wrote some of them): it brings no caller, no token, no
  * cookie, and no address that it came from. `as`: the viewer's own page made it, so it is that person's, on the
  * document `doc` (its id).

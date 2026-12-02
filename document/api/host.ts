@@ -1,4 +1,4 @@
-// The one document that a Durable Object runs (cloudflare/objects/document.ts), with no Cloudflare in it: the
+// The one document that a Durable Object runs (worker/objects/document.ts), with no Cloudflare in it: the
 // document's life (document/life/document.ts) with everything that serves it to callers. It puts the layers together:
 // its permissions (permissions.ts), its history (document/history/history.ts), the files that arrive whole
 // (uploads.ts), what viewers see (view.ts), whoever is in it, with their tabs' sockets

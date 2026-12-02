@@ -1,5 +1,5 @@
 // One run of `bun run test` at a time on this machine, across all work folders: a run needs all the cores, so two at
-// once make both slow and their tests fail on time limits. The lock is the gate's (deploy/cli/test-run.ts):
+// once make both slow and their tests fail on time limits. The lock is the gate's (dev/workflow/test-run.ts):
 // .erga/jobs/tests.lock in the main clone. A run that must wait takes a ticket in .erga/jobs/tests.queue/, and the
 // oldest ticket goes first. While it waits, it says its place and the wait to expect, one line for each change.
 //
@@ -8,10 +8,10 @@
 
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { lockPath, takeLock } from "../deploy/cli/jobs";
-import { alive, ownStart } from "../deploy/cli/pid";
+import { lockPath, takeLock } from "./workflow/jobs";
+import { alive, ownStart } from "./workflow/pid";
 
-/** The time of the last run, in seconds (60 before the first), for the wait to expect: e2e/run.ts notes it. */
+/** The time of the last run, in seconds (60 before the first), for the wait to expect: tests/e2e/run.ts notes it. */
 const lastFile = (dir: string) => join(dir, "jobs", "tests.seconds");
 export const noteRun = (dir: string, seconds: number) => writeFileSync(lastFile(dir), `${Math.round(seconds)}\n`);
 const runSeconds = (dir: string) => {

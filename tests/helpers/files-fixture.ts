@@ -18,20 +18,27 @@ export async function setup(o: { blobs?: boolean } = {}) {
   const storage = new MemoryStorage();
   const log: string[] = [];
   const deps: DocumentDeps = {
-    storage, directory: dir,
+    storage,
+    directory: dir,
     tabs: { count: () => 0, closeAll: () => {} },
     sandbox: testSandbox,
     descriptionKey: async () => "",
     sites: { forget: async () => {} },
     timing: { idleMs: 40, maxMs: 400, writeDelay: 10 },
-    background: (w) => { void w.catch(() => {}); },
+    background: (w) => {
+      void w.catch(() => {});
+    },
     log: (line) => log.push(line),
     ...(o.blobs === false ? {} : { blobs }),
   };
   await dir.add({ id: "doc12345", owner: "ada", title: "Files", created: Date.now(), expires: null });
   const doc = promised(new DocumentHost(deps));
   await doc.create("ada", "doc12345", { "index.html": "<h1>Files</h1>" }, "index.html", { expires: null, modified: Date.now() });
-  const as = (headers: Record<string, string> = {}) => ({ "x-erga-person": JSON.stringify({ id: "ada", name: "Ada" }), "x-erga-who": JSON.stringify({ login: "ada" }), ...headers });
+  const as = (headers: Record<string, string> = {}) => ({
+    "x-erga-person": JSON.stringify({ id: "ada", name: "Ada" }),
+    "x-erga-who": JSON.stringify({ login: "ada" }),
+    ...headers,
+  });
   /** A GET as the Worker makes it: a blob pointer becomes the blob's bytes. */
   const get = async (path: string, headers: Record<string, string> = {}) => {
     const request = new Request(`http://doc${path}`, { headers: as(headers) });
@@ -52,4 +59,3 @@ export async function setup(o: { blobs?: boolean } = {}) {
 }
 
 export const bytesOf = (n: number, seed = 7) => Uint8Array.from({ length: n }, (_, i) => (i * seed + (i >> 8)) & 0xff);
-

@@ -1,9 +1,9 @@
 // Runs unit test files (bun test), each in a process of its own, many at once. `bun test` runs its files one after
 // another in one process: 160 files took 14 s on a quiet machine, and 34 s on a busy one. One process for each file
-// uses the cores: about 4 s. The quick check (dev/check.ts) and `bun run test` (e2e/run.ts) both run them this way.
+// uses the cores: about 4 s. The quick check (dev/check.ts) and `bun run test` (tests/e2e/run.ts) both run them this way.
 //
 // One process at once for every 2 cores: with one for each core, the tests that wait a fixed time for a write (their
-// number is in tests/test-habits.test.ts) failed on a busy machine.
+// number is in tests/rules/test-habits.test.ts) failed on a busy machine.
 //
 // The files that read the one release in .build/release (tests/helpers/deploys.ts) run at once too: the release is
 // built here, one time (tests/helpers/release.ts), and ERGA_RELEASE_READY tells each file to build none. Before,

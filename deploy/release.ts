@@ -19,13 +19,14 @@ import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { ReleaseIndex } from "./deployer/release-format.ts";
-import { releaseBindings } from "./deployer/bindings.ts";
+import { releaseBindings } from "./hosts/cloudflare/deployer/bindings.ts";
 import { type LargeFile, largeHash, megabytes, STATIC_MAX } from "./deployer/large.ts";
-import { DEPLOYER_MODULE } from "./deployer/worker-form.ts";
-import { deployerModule } from "./pipeline/deployer.ts";
+import { DEPLOYER_MODULE } from "./deployer/source.ts";
+import { deployerModule } from "./hosts/cloudflare/deployer.ts";
 import { ROOT } from "./root.ts";
 
-const SITE = join(ROOT, ".build"), OUT = join(SITE, "release");
+const SITE = join(ROOT, ".build"),
+  OUT = join(SITE, "release");
 
 /** Every file under `dir`, relative to it, dotfiles left out. */
 function files(dir: string): string[] {
@@ -35,7 +36,8 @@ function files(dir: string): string[] {
     for (const e of readdirSync(d, { withFileTypes: true })) {
       if (e.name.startsWith(".")) continue;
       const full = join(d, e.name);
-      if (e.isDirectory()) walk(full); else if (e.isFile()) out.push(relative(dir, full).split("\\").join("/"));
+      if (e.isDirectory()) walk(full);
+      else if (e.isFile()) out.push(relative(dir, full).split("\\").join("/"));
     }
   };
   walk(dir);
@@ -44,7 +46,7 @@ function files(dir: string): string[] {
 
 /**
  * The SHA-256 of the gate's source in this checkout (every file of gate/, by its path): which gate a commit has. The
- * release carries it, and setup on AWS records the one that it installed (deploy/aws/gate.ts, putGateHash). The source,
+ * release carries it, and setup on AWS records the one that it installed (deploy/hosts/aws/gate.ts, putGateHash). The source,
  * not the build: the same commit gives the same hash on every machine, whatever its Bun.
  * Trap: this file imports nothing of the gate's build (gate/build.ts needs Babel): a release's build stays small.
  */
@@ -79,7 +81,7 @@ export async function makeRelease(): Promise<ReleaseIndex> {
   mkdirSync(staging, { recursive: true });
   const modules = files(join(built, "bundle"));
   cpSync(join(built, "bundle"), join(staging, "bundle"), { recursive: true, filter: (p) => !p.includes("/.vite") });
-  // The Worker as one module, which celld runs on AWS (deploy/deployer/celld.ts): celld takes one, and a deploy has no
+  // The Worker as one module, which celld runs on AWS (deploy/hosts/aws/deployer/celld.ts): celld takes one, and a deploy has no
   // bundler (the deployer in the cloud is a Lambda).
   const one = await Bun.build({
     entrypoints: [join(built, "bundle", worker.manifest?.mainModule ?? "index.js")],
@@ -119,7 +121,10 @@ export async function makeRelease(): Promise<ReleaseIndex> {
     large.push({ path: `/${p}`, sha256, size, source: `templates/shared/${source}` });
     return false;
   });
-  for (const p of assets) { mkdirSync(join(staging, "assets", p, ".."), { recursive: true }); cpSync(join(SITE, p), join(staging, "assets", p)); }
+  for (const p of assets) {
+    mkdirSync(join(staging, "assets", p, ".."), { recursive: true });
+    cpSync(join(SITE, p), join(staging, "assets", p));
+  }
   const migrations = files(join(ROOT, "server/migrations")).filter((n) => n.endsWith(".sql"));
   cpSync(join(ROOT, "server/migrations"), join(staging, "migrations"), { recursive: true });
 
@@ -127,7 +132,7 @@ export async function makeRelease(): Promise<ReleaseIndex> {
     process.env.WORKERS_CI_COMMIT_SHA ||
     Bun.spawnSync(["git", "rev-parse", "--short", "HEAD"], { cwd: ROOT }).stdout.toString().trim() ||
     "dev";
-  // The deployer on Cloudflare, as one module: each deploy gives it to the instance's deployer (deploy/pipeline/deployer.ts).
+  // The deployer on Cloudflare, as one module: each deploy gives it to the instance's deployer (deploy/hosts/cloudflare/deployer.ts).
   mkdirSync(join(staging, DEPLOYER_MODULE, ".."), { recursive: true });
   writeFileSync(join(staging, DEPLOYER_MODULE), await deployerModule(sha.slice(0, 12)));
   const index: ReleaseIndex = {

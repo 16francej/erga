@@ -10,7 +10,7 @@
 // trip through the Erga domain (server/identity/domain-pass.ts) that needs the facts' `app`. The Erga domain's session
 // never counts there. A domain with nothing published answers with nothing (`nothing`).
 //
-// A test gives its server `ERGA_DEPLOY={"domains":["site.localhost"]}` (e2e/publishing/publishing.e2e.ts). The browser
+// A test gives its server `ERGA_DEPLOY={"domains":["site.localhost"]}` (tests/e2e/publishing/publishing.e2e.ts). The browser
 // reaches site.localhost; Node's and Bun's fetch can't, so send the Host header with `node:http`.
 
 import * as Effect from "effect/Effect";
@@ -126,13 +126,7 @@ export const serveRoot = Effect.flatMap(ctx, ({ request, platform }) =>
  * Erga's controls over one of the site's pages (siteHeader), for whoever asks. `file`: the page's file (null: the
  * document's own page).
  */
-async function controlsOf(
-  request: Request,
-  platform: Platform,
-  page: LivePage,
-  url: URL,
-  file: string | null
-): Promise<string> {
+async function controlsOf(request: Request, platform: Platform, page: LivePage, url: URL, file: string | null): Promise<string> {
   const session = await platform.sessionOf(request);
   const dir = platform.directory;
   const inPerson = !!session && !session.agent;
@@ -169,7 +163,10 @@ async function rootPage(request: Request, platform: Platform): Promise<Response 
     "Server-Timing": `site;desc="${from}"`,
     [OWN_ACCOUNT]: "1",
   };
-  if (request.method == "HEAD") { controls.catch(() => {}); return new Response(null, { headers }); }
+  if (request.method == "HEAD") {
+    controls.catch(() => {});
+    return new Response(null, { headers });
+  }
   const encoder = new TextEncoder();
   const body = new ReadableStream<Uint8Array>({
     async start(c) {
@@ -201,7 +198,11 @@ async function liveFile(request: Request, platform: Platform): Promise<Response>
   const url = new URL(request.url);
   const [, gen, rest] = /^\/_home-files\/([a-z0-9]+)\/(.+)$/.exec(url.pathname) ?? [];
   let path: string | null = null;
-  try { path = rest ? decodeURIComponent(rest) : null; } catch { path = null; }
+  try {
+    path = rest ? decodeURIComponent(rest) : null;
+  } catch {
+    path = null;
+  }
   if ((request.method != "GET" && request.method != "HEAD") || !gen || !path) return new Response("Not found", { status: 404 });
   const cache = platform.edge.cache;
   const key = url.origin + url.pathname;
@@ -209,7 +210,14 @@ async function liveFile(request: Request, platform: Platform): Promise<Response>
   if (hit) return request.method == "HEAD" ? new Response(null, hit) : hit;
   const file = await platform.site(ERGA).file(gen, path);
   if (!file) return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store" } });
-  const response = new Response(file.bytes as BodyInit, { headers: { "Content-Type": file.type, "Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff", ...AUTHORS_POLICY } });
+  const response = new Response(file.bytes as BodyInit, {
+    headers: {
+      "Content-Type": file.type,
+      "Cache-Control": "public, max-age=31536000, immutable",
+      "X-Content-Type-Options": "nosniff",
+      ...AUTHORS_POLICY,
+    },
+  });
   if (cache) platform.edge.background(cache.put(key, response.clone()).catch(() => {}));
   return request.method == "HEAD" ? new Response(null, response) : response;
 }

@@ -1,8 +1,8 @@
-// What a page in the server's browser has differently (cloudflare/render.ts), since Erga answers that browser's
+// What a page in the server's browser has differently (worker/render.ts), since Erga answers that browser's
 // requests in process and it asks the network nothing of Erga's. The render runs this in each page before the page's
 // own scripts. Never in a person's page.
 //
-// A WebSocket to one of Erga's own addresses is the render's (cloudflare/render-sockets.ts): a WebSocket can't be
+// A WebSocket to one of Erga's own addresses is the render's (worker/render-sockets.ts): a WebSocket can't be
 // paused as a request can. What the page does with it goes to the render (`__ergaSocket`, a binding of the
 // browser's), and the render calls `__ergaSocketIn` with what comes back. A socket to any other address is the
 // browser's own. It is only what Erga's pages use of a WebSocket: the events and their handlers, readyState,

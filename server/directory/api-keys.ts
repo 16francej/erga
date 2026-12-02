@@ -149,7 +149,15 @@ export class CredentialError extends Schema.TaggedError<CredentialError>()("Cred
   readonly status = 400;
 }
 
-interface Row { name: string; iv: string; data: string; last4: string; updated: number; updated_by: string; updated_via?: string | null }
+interface Row {
+  name: string;
+  iv: string;
+  data: string;
+  last4: string;
+  updated: number;
+  updated_by: string;
+  updated_via?: string | null;
+}
 
 const enc = new TextEncoder();
 const NO_SECRETS_KEY = "This server has no SECRETS_KEY to encrypt the key with: bun deploy/setup.ts makes it.";
@@ -250,7 +258,9 @@ export class Credentials {
   /** Every key, as an admin sees it. Admins only. */
   async list(by: Actor): Promise<CredentialEntry[]> {
     await this.users.mustAdmin(by);
-    const rows = new Map((await this.sql.all<Row>("SELECT name, iv, data, last4, updated, updated_by, updated_via FROM credentials")).map((r) => [r.name, r]));
+    const rows = new Map(
+      (await this.sql.all<Row>("SELECT name, iv, data, last4, updated, updated_by, updated_via FROM credentials")).map((r) => [r.name, r])
+    );
     return Promise.all(
       (Object.keys(CREDENTIALS) as CredentialName[]).map(async (name) => {
         const c = CREDENTIALS[name],
@@ -300,9 +310,12 @@ export class Credentials {
     if (!this.box) throw new CredentialError({ message: NO_SECRETS_KEY });
     await this.check(n, key);
     const { iv, data } = await this.box.seal(n, key);
-    const had = await this.has(n), at = Date.now(), login = by.login.toLowerCase();
+    const had = await this.has(n),
+      at = Date.now(),
+      login = by.login.toLowerCase();
     await this.sql.batch([
-      [`INSERT INTO credentials (name, iv, data, last4, updated, updated_by, updated_via) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+      [
+        `INSERT INTO credentials (name, iv, data, last4, updated, updated_by, updated_via) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
         ON CONFLICT (name) DO UPDATE SET iv = excluded.iv, data = excluded.data, last4 = excluded.last4, updated = excluded.updated, updated_by = excluded.updated_by, updated_via = excluded.updated_via`,
         n,
         iv,
@@ -323,7 +336,8 @@ export class Credentials {
     await this.users.mustAdmin(by);
     const n = nameOf(name);
     if (await this.has(n)) {
-      const at = Date.now(), login = by.login.toLowerCase();
+      const at = Date.now(),
+        login = by.login.toLowerCase();
       await this.sql.batch([["DELETE FROM credentials WHERE name = ?1", n], this.logged(n, "cleared", at, login, by.via)]);
       await this.users.pagesChanged([`apikey:${n}`]);
     }

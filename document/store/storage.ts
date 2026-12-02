@@ -2,7 +2,7 @@
 // needs: values by key (its files, its folders, its record, the room's Yjs
 // state, its versions), listed by prefix and in order, and one alarm (when
 // an unedited document expires). A Durable Object's storage is one as it is
-// (cloudflare/objects/document.ts); MemoryStorage is one for the tests, and
+// (worker/objects/document.ts); MemoryStorage is one for the tests, and
 // a folder on disk is one in local development (dev/).
 //
 // The room's history is a journal under `room/` (see `Journal`): a snapshot
@@ -35,31 +35,34 @@ export class NoSuchDocument extends Schema.TaggedError<NoSuchDocument>()("NoSuch
  * them keeps no folders of its own (the room's are then only in its state)
  * and can't delete or copy files.
  */
-export class FileStore extends Context.Service<FileStore, {
-  /** Every file's path, relative, "/"-separated. */
-  readonly list: Effect.Effect<string[], StoreError>;
-  /** A file's bytes, or null if it doesn't exist. */
-  readonly read: (path: string) => Effect.Effect<Uint8Array | null, StoreError>;
-  readonly write: (path: string, text: string) => Effect.Effect<void, StoreError>;
-  /** Writes a file that isn't text (an image moved elsewhere). */
-  readonly writeBytes?: (path: string, bytes: Uint8Array) => Effect.Effect<void, StoreError>;
-  /** Deletes a file (nothing if it isn't there). */
-  readonly remove?: (path: string) => Effect.Effect<void, StoreError>;
-  /** Every folder made as one, empty ones included (folders holding files may be left out). */
-  readonly folders?: Effect.Effect<string[], StoreError>;
-  /** Makes a folder (and those it's in). */
-  readonly mkdir?: (path: string) => Effect.Effect<void, StoreError>;
-  /** Deletes a folder and whatever is still in it. */
-  readonly rmdir?: (path: string) => Effect.Effect<void, StoreError>;
-  /** A file kept as a blob: its ref; null for any other (document/store/blobs.ts). Absent: the store keeps no blobs. */
-  readonly ref?: (path: string) => Effect.Effect<BlobRef | null, StoreError>;
-  /** Makes a file the blob `ref`, whose bytes the blob store has. */
-  readonly putBlob?: (path: string, ref: BlobRef) => Effect.Effect<void, StoreError>;
-  /** Copies a file to another path, a blob by its ref (no bytes read); false if there's no such file. */
-  readonly copy?: (from: string, to: string) => Effect.Effect<boolean, StoreError>;
-  /** What storage knows of its files beyond their bytes: a blob's size, hash and time, a text file's last write. */
-  readonly stats?: Effect.Effect<Map<string, { size?: number; at?: number; hash?: string }>, StoreError>;
-}>()("erga/FileStore") {}
+export class FileStore extends Context.Service<
+  FileStore,
+  {
+    /** Every file's path, relative, "/"-separated. */
+    readonly list: Effect.Effect<string[], StoreError>;
+    /** A file's bytes, or null if it doesn't exist. */
+    readonly read: (path: string) => Effect.Effect<Uint8Array | null, StoreError>;
+    readonly write: (path: string, text: string) => Effect.Effect<void, StoreError>;
+    /** Writes a file that isn't text (an image moved elsewhere). */
+    readonly writeBytes?: (path: string, bytes: Uint8Array) => Effect.Effect<void, StoreError>;
+    /** Deletes a file (nothing if it isn't there). */
+    readonly remove?: (path: string) => Effect.Effect<void, StoreError>;
+    /** Every folder made as one, empty ones included (folders holding files may be left out). */
+    readonly folders?: Effect.Effect<string[], StoreError>;
+    /** Makes a folder (and those it's in). */
+    readonly mkdir?: (path: string) => Effect.Effect<void, StoreError>;
+    /** Deletes a folder and whatever is still in it. */
+    readonly rmdir?: (path: string) => Effect.Effect<void, StoreError>;
+    /** A file kept as a blob: its ref; null for any other (document/store/blobs.ts). Absent: the store keeps no blobs. */
+    readonly ref?: (path: string) => Effect.Effect<BlobRef | null, StoreError>;
+    /** Makes a file the blob `ref`, whose bytes the blob store has. */
+    readonly putBlob?: (path: string, ref: BlobRef) => Effect.Effect<void, StoreError>;
+    /** Copies a file to another path, a blob by its ref (no bytes read); false if there's no such file. */
+    readonly copy?: (from: string, to: string) => Effect.Effect<boolean, StoreError>;
+    /** What storage knows of its files beyond their bytes: a blob's size, hash and time, a text file's last write. */
+    readonly stats?: Effect.Effect<Map<string, { size?: number; at?: number; hash?: string }>, StoreError>;
+  }
+>()("erga/FileStore") {}
 
 /** What a room saved: its history (a snapshot, then the updates after it, in order). */
 export interface Saved {
@@ -83,33 +86,40 @@ export interface Commit {
  * How the room keeps its history between runs (the journal in a Durable
  * Object's storage, document/store/storage.ts), and writes its files with it.
  */
-export class StateStore extends Context.Service<StateStore, {
-  /** The saved history, or null if there's none. */
-  readonly load: Effect.Effect<Saved | null, StoreError>;
-  /** Writes one commit: in one transaction where storage has them. */
-  readonly commit: (c: Commit) => Effect.Effect<void, StoreError>;
-  /**
-   * Makes the whole state (`state()`, asked only if needed) the snapshot in
-   * place of the log, if `when` calls for it: "log" when the log is long,
-   * "cut" (a version) when it's long for the snapshot, "always". Whether it did.
-   */
-  readonly compact: (state: () => Uint8Array, when: "log" | "cut" | "always") => Effect.Effect<boolean, StoreError>;
-  /** Its files may be written after the journal (lazily): it keeps the history, and nothing else changes them. */
-  readonly lazyFiles: boolean;
-}>()("erga/StateStore") {
+export class StateStore extends Context.Service<
+  StateStore,
+  {
+    /** The saved history, or null if there's none. */
+    readonly load: Effect.Effect<Saved | null, StoreError>;
+    /** Writes one commit: in one transaction where storage has them. */
+    readonly commit: (c: Commit) => Effect.Effect<void, StoreError>;
+    /**
+     * Makes the whole state (`state()`, asked only if needed) the snapshot in
+     * place of the log, if `when` calls for it: "log" when the log is long,
+     * "cut" (a version) when it's long for the snapshot, "always". Whether it did.
+     */
+    readonly compact: (state: () => Uint8Array, when: "log" | "cut" | "always") => Effect.Effect<boolean, StoreError>;
+    /** Its files may be written after the journal (lazily): it keeps the history, and nothing else changes them. */
+    readonly lazyFiles: boolean;
+  }
+>()("erga/StateStore") {
   /** No saved history: every run starts a new epoch from the files, written through the FileStore at every write. */
-  static readonly none = Layer.effect(StateStore, Effect.gen(function* () {
-    const files = yield* FileStore;
-    return StateStore.of({
-      load: Effect.succeed(null),
-      commit: (c) => Effect.gen(function* () {
-        for (const [path, text] of c.write) yield* files.write(path, text);
-        if (files.remove) for (const path of c.remove) yield* files.remove(path);
-      }),
-      compact: () => Effect.succeed(false),
-      lazyFiles: false,
-    });
-  }));
+  static readonly none = Layer.effect(
+    StateStore,
+    Effect.gen(function* () {
+      const files = yield* FileStore;
+      return StateStore.of({
+        load: Effect.succeed(null),
+        commit: (c) =>
+          Effect.gen(function* () {
+            for (const [path, text] of c.write) yield* files.write(path, text);
+            if (files.remove) for (const path of c.remove) yield* files.remove(path);
+          }),
+        compact: () => Effect.succeed(false),
+        lazyFiles: false,
+      });
+    })
+  );
 }
 
 /** The storage a document's versions live in: Durable Object storage's shape (get and put of many keys at once). */
@@ -169,12 +179,22 @@ export class RefIndex {
   constructor(private storage: Storage) {}
   /** Read at the first use (a room that only opens reads nothing more). */
   load(): Promise<Set<string>> {
-    return (this.paths ??= this.storage.list({ prefix: KEYS.ref }).then((m) => new Set([...m.keys()].map((k) => k.slice(KEYS.ref.length)))));
+    return (this.paths ??= this.storage
+      .list({ prefix: KEYS.ref })
+      .then((m) => new Set([...m.keys()].map((k) => k.slice(KEYS.ref.length)))));
   }
-  async has(path: string): Promise<boolean> { return (await this.load()).has(path); }
-  async add(path: string): Promise<void> { (await this.load()).add(path); }
-  async drop(path: string): Promise<boolean> { return (await this.load()).delete(path); }
-  async all(): Promise<string[]> { return [...(await this.load())]; }
+  async has(path: string): Promise<boolean> {
+    return (await this.load()).has(path);
+  }
+  async add(path: string): Promise<void> {
+    (await this.load()).add(path);
+  }
+  async drop(path: string): Promise<boolean> {
+    return (await this.load()).delete(path);
+  }
+  async all(): Promise<string[]> {
+    return [...(await this.load())];
+  }
 }
 
 /**
@@ -186,7 +206,9 @@ export class TimeIndex {
   private times: Promise<Map<string, number>> | null = null;
   constructor(private storage: Storage) {}
   load(): Promise<Map<string, number>> {
-    return (this.times ??= this.storage.list<number>({ prefix: KEYS.at }).then((m) => new Map([...m].map(([k, v]) => [k.slice(KEYS.at.length), Number(v) || 0]))));
+    return (this.times ??= this.storage
+      .list<number>({ prefix: KEYS.at })
+      .then((m) => new Map([...m].map(([k, v]) => [k.slice(KEYS.at.length), Number(v) || 0]))));
   }
   /** A file written at `now`: true if its time should be written (it's new, or a step old). */
   async written(path: string, now: number): Promise<boolean> {
@@ -196,7 +218,9 @@ export class TimeIndex {
     return true;
   }
   /** Forgets a file's time; whether it had one. */
-  async drop(path: string): Promise<boolean> { return (await this.load()).delete(path); }
+  async drop(path: string): Promise<boolean> {
+    return (await this.load()).delete(path);
+  }
 }
 
 /** A text file's time is written at most this often (ms). */
@@ -208,7 +232,11 @@ export const TIME_STEP = 60_000;
  * `blobs`, a file that isn't text is a blob there (its ref here), and
  * `refs` is the index the room's writes share.
  */
-export function fileStoreOf(storage: Storage, hooks: { touch: () => Promise<void> }, opts: { blobs?: BlobStore; refs?: RefIndex; times?: TimeIndex } = {}): FileStore["Service"] {
+export function fileStoreOf(
+  storage: Storage,
+  hooks: { touch: () => Promise<void> },
+  opts: { blobs?: BlobStore; refs?: RefIndex; times?: TimeIndex } = {}
+): FileStore["Service"] {
   const { file: FILE, ref: REF, at: AT, dir: DIR } = KEYS;
   const { blobs } = opts;
   const refs = opts.refs ?? new RefIndex(storage);
@@ -224,7 +252,9 @@ export function fileStoreOf(storage: Storage, hooks: { touch: () => Promise<void
     await hooks.touch();
   };
   /** Drops a file's ref (written as text now, or gone). */
-  const dropRef = async (path: string) => { if (await refs.drop(path)) await storage.delete(REF + path); };
+  const dropRef = async (path: string) => {
+    if (await refs.drop(path)) await storage.delete(REF + path);
+  };
   return FileStore.of({
     list: io(async () => [
       ...new Set([...[...(await storage.list({ prefix: FILE })).keys()].map((k) => k.slice(FILE.length)), ...(await refs.all())]),
@@ -239,7 +269,10 @@ export function fileStoreOf(storage: Storage, hooks: { touch: () => Promise<void
       io(() => Promise.all([storage.put(FILE + path, new TextEncoder().encode(text)), dropRef(path), hooks.touch()]).then(() => {})),
     writeBytes: (path, bytes) =>
       io(async () => {
-        if (!blobs) { await Promise.all([storage.put(FILE + path, bytes), hooks.touch()]); return; }
+        if (!blobs) {
+          await Promise.all([storage.put(FILE + path, bytes), hooks.touch()]);
+          return;
+        }
         await putBlob(path, await Effect.runPromise(storeBlob(blobs, bytes)));
       }),
     remove: (path) =>
@@ -253,7 +286,9 @@ export function fileStoreOf(storage: Storage, hooks: { touch: () => Promise<void
       const [refMap, timeMap] = await Promise.all([storage.list<BlobRef>({ prefix: REF }), times.load()]);
       const out = new Map<string, { size?: number; at?: number; hash?: string }>();
       for (const [path, at] of timeMap) out.set(path, { at });
-      for (const [key, ref] of refMap) if (isBlobRef(ref)) out.set(key.slice(REF.length), { ...out.get(key.slice(REF.length)), size: ref.size, at: ref.at, hash: ref.hash });
+      for (const [key, ref] of refMap)
+        if (isBlobRef(ref))
+          out.set(key.slice(REF.length), { ...out.get(key.slice(REF.length)), size: ref.size, at: ref.at, hash: ref.hash });
       return out;
     }),
     ...(blobs
@@ -287,7 +322,13 @@ export function fileStoreOf(storage: Storage, hooks: { touch: () => Promise<void
         for (const p of inRefs) await refs.drop(p);
         const inTimes = [...(await times.load()).keys()].filter((p) => p.startsWith(path + "/"));
         for (const p of inTimes) await times.drop(p);
-        const keys = [...(await storage.list({ prefix: FILE + path + "/" })).keys(), ...inRefs.map((p) => REF + p), ...inTimes.map((p) => AT + p), ...(await storage.list({ prefix: DIR + path + "/" })).keys(), DIR + path];
+        const keys = [
+          ...(await storage.list({ prefix: FILE + path + "/" })).keys(),
+          ...inRefs.map((p) => REF + p),
+          ...inTimes.map((p) => AT + p),
+          ...(await storage.list({ prefix: DIR + path + "/" })).keys(),
+          DIR + path,
+        ];
         for (let i = 0; i < keys.length; i += BATCH) await storage.delete(keys.slice(i, i + BATCH));
         await hooks.touch();
       }),
@@ -308,13 +349,20 @@ const BATCH = 128;
  */
 export const COMPACT = { logEntries: 500, logBytes: 1 << 20, cutEntries: 100, cutBytes: 64 << 10 };
 
-const HEAD = "room/head", SNAP = "room/s/", LOG = "room/u/";
+const HEAD = "room/head",
+  SNAP = "room/s/",
+  LOG = "room/u/";
 /** A part's key after its record's prefix: `<record>/<part>-<parts>`. */
 const PART_KEY = /^(\d{12})\/(\d{4})-(\d{4})$/;
 const pad = (n: number, width: number) => String(n).padStart(width, "0");
 
 /** Which snapshot is the history's (`gen`, in `parts` parts, `bytes` long), and the last log entry it holds (`through`). */
-interface Head { gen: number; parts: number; through: number; bytes: number }
+interface Head {
+  gen: number;
+  parts: number;
+  through: number;
+  bytes: number;
+}
 
 /** A record (a snapshot, a log entry) as keys of at most PART bytes each. */
 function partsOf(record: string, bytes: Uint8Array): [string, Uint8Array][] {
@@ -330,7 +378,10 @@ function concat(parts: Uint8Array[]): Uint8Array {
   if (parts.length == 1) return parts[0];
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let at = 0;
-  for (const p of parts) { out.set(p, at); at += p.length; }
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
   return out;
 }
 
@@ -340,7 +391,8 @@ function concat(parts: Uint8Array[]): Uint8Array {
  * the same transaction (the document's record).
  */
 async function writeAll(storage: Storage, put: Record<string, unknown>, del: string[], also?: () => Promise<void>): Promise<void> {
-  const keys = Object.keys(put), work: Promise<unknown>[] = [];
+  const keys = Object.keys(put),
+    work: Promise<unknown>[] = [];
   for (let i = 0; i < keys.length; i += BATCH) work.push(storage.put(Object.fromEntries(keys.slice(i, i + BATCH).map((k) => [k, put[k]]))));
   for (let i = 0; i < del.length; i += BATCH) work.push(storage.delete(del.slice(i, i + BATCH)));
   if (also) work.push(also());
@@ -374,7 +426,10 @@ export class Journal {
   /** The unwritten files as stored. */
   private unwritten = "";
 
-  constructor(private storage: Storage, private limits = COMPACT) {}
+  constructor(
+    private storage: Storage,
+    private limits = COMPACT
+  ) {}
 
   /**
    * The history, in order (the snapshot, then each log entry), and the files
@@ -384,16 +439,24 @@ export class Journal {
     const all = await this.storage.list<unknown>({ prefix: KEYS.room });
     if (!all.size) return null;
     const head = (all.get(HEAD) as Head | undefined) ?? { gen: 0, parts: 0, through: 0, bytes: 0 };
-    const snap: Uint8Array[] = [], snapKeys: string[] = [], stale: string[] = [];
+    const snap: Uint8Array[] = [],
+      snapKeys: string[] = [],
+      stale: string[] = [];
     const entries = new Map<number, { parts: Uint8Array[]; keys: string[]; count: number }>();
     for (const [key, value] of all) {
       const record = key.startsWith(SNAP) ? SNAP : key.startsWith(LOG) ? LOG : null;
       if (!record) continue;
       const m = PART_KEY.exec(key.slice(record.length));
-      if (!m) { stale.push(key); continue; }
+      if (!m) {
+        stale.push(key);
+        continue;
+      }
       const [n, i, count] = [Number(m[1]), Number(m[2]), Number(m[3])];
       if (record == SNAP) {
-        if (n == head.gen && count == head.parts) { snap[i] = value as Uint8Array; snapKeys.push(key); } else stale.push(key);
+        if (n == head.gen && count == head.parts) {
+          snap[i] = value as Uint8Array;
+          snapKeys.push(key);
+        } else stale.push(key);
       } else if (n <= head.through) stale.push(key);
       else {
         const e = entries.get(n) ?? { parts: [], keys: [], count };
@@ -408,13 +471,23 @@ export class Journal {
     const log: Journal["log"] = [];
     for (const [seq, e] of [...entries].sort(([a], [b]) => a - b)) {
       // Each entry is written in one transaction: one that isn't whole was never written.
-      if (Array.from({ length: e.count }, (_, i) => e.parts[i]).some((p) => !p)) { stale.push(...e.keys); continue; }
+      if (Array.from({ length: e.count }, (_, i) => e.parts[i]).some((p) => !p)) {
+        stale.push(...e.keys);
+        continue;
+      }
       const bytes = concat(e.parts);
       updates.push(bytes);
       log.push({ seq, keys: e.keys, bytes: bytes.length });
     }
     const unwritten = (all.get(KEYS.unwritten) as string[] | undefined) ?? [];
-    Object.assign(this, { head, snapKeys, log, stale, seq: Math.max(head.through, ...log.map((e) => e.seq)), unwritten: [...unwritten].sort().join("\n") });
+    Object.assign(this, {
+      head,
+      snapKeys,
+      log,
+      stale,
+      seq: Math.max(head.through, ...log.map((e) => e.seq)),
+      unwritten: [...unwritten].sort().join("\n"),
+    });
     return { updates, unwritten };
   }
 
@@ -423,7 +496,10 @@ export class Journal {
    * files deleted (and other keys: `drop`), and the unwritten list if it
    * changed, in one transaction.
    */
-  async commit(c: { update: Uint8Array | null; files: Record<string, unknown>; remove: string[]; unwritten: string[]; drop?: string[] }, also?: () => Promise<void>): Promise<void> {
+  async commit(
+    c: { update: Uint8Array | null; files: Record<string, unknown>; remove: string[]; unwritten: string[]; drop?: string[] },
+    also?: () => Promise<void>
+  ): Promise<void> {
     const put: Record<string, unknown> = { ...c.files };
     const del = [...c.remove.map((p) => KEYS.file + p), ...(c.drop ?? []), ...this.stale];
     let entry: Journal["log"][number] | null = null;
@@ -434,9 +510,15 @@ export class Journal {
       entry = { seq, keys: parts.map(([k]) => k), bytes: c.update.length };
     }
     const unwritten = [...c.unwritten].sort().join("\n");
-    if (unwritten != this.unwritten) { if (unwritten) put[KEYS.unwritten] = [...c.unwritten].sort(); else del.push(KEYS.unwritten); }
+    if (unwritten != this.unwritten) {
+      if (unwritten) put[KEYS.unwritten] = [...c.unwritten].sort();
+      else del.push(KEYS.unwritten);
+    }
     await writeAll(this.storage, put, del, also);
-    if (entry) { this.seq = entry.seq; this.log.push(entry); }
+    if (entry) {
+      this.seq = entry.seq;
+      this.log.push(entry);
+    }
     this.unwritten = unwritten;
     this.stale = [];
   }
@@ -444,7 +526,8 @@ export class Journal {
   /** Whether the log is long enough to become a snapshot: at a write ("log"), at a version ("cut"), or "always". */
   wants(when: "log" | "cut" | "always"): boolean {
     if (when == "always") return true;
-    const n = this.log.length, bytes = this.log.reduce((s, e) => s + e.bytes, 0);
+    const n = this.log.length,
+      bytes = this.log.reduce((s, e) => s + e.bytes, 0);
     if (!n) return false;
     if (when == "log") return n >= this.limits.logEntries || bytes >= Math.max(this.limits.logBytes, this.head.bytes);
     return n >= this.limits.cutEntries || bytes >= Math.max(this.limits.cutBytes, this.head.bytes / 4);
@@ -478,7 +561,10 @@ export class Journal {
  * stored copy would be over OBJECT_MAX is stored as a blob (its ref, in
  * `refs`): the file stays text in the room, whatever its size.
  */
-export function stateStoreOf(storage: Storage, opts: { reconcile?: boolean; edited?: () => Promise<void>; journal?: Journal; blobs?: BlobStore; refs?: RefIndex; times?: TimeIndex } = {}): StateStore["Service"] {
+export function stateStoreOf(
+  storage: Storage,
+  opts: { reconcile?: boolean; edited?: () => Promise<void>; journal?: Journal; blobs?: BlobStore; refs?: RefIndex; times?: TimeIndex } = {}
+): StateStore["Service"] {
   const journal = opts.journal ?? new Journal(storage);
   const refs = opts.refs ?? new RefIndex(storage);
   const times = opts.times ?? new TimeIndex(storage);
@@ -490,7 +576,8 @@ export function stateStoreOf(storage: Storage, opts: { reconcile?: boolean; edit
     }),
     commit: (c) =>
       io(async () => {
-        const files: Record<string, unknown> = {}, drop: string[] = [];
+        const files: Record<string, unknown> = {},
+          drop: string[] = [];
         const now = Date.now();
         for (const [path, text] of c.write) {
           if (await times.written(path, now)) files[KEYS.at + path] = now;
@@ -509,7 +596,10 @@ export function stateStoreOf(storage: Storage, opts: { reconcile?: boolean; edit
           if (await refs.drop(path)) drop.push(KEYS.ref + path);
           if (await times.drop(path)) drop.push(KEYS.at + path);
         }
-        await journal.commit({ update: c.update, files, remove: c.remove, unwritten: c.unwritten, drop }, c.write.length || c.remove.length ? opts.edited : undefined);
+        await journal.commit(
+          { update: c.update, files, remove: c.remove, unwritten: c.unwritten, drop },
+          c.write.length || c.remove.length ? opts.edited : undefined
+        );
       }),
     compact: (state, when) =>
       io(async () => {

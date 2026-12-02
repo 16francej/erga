@@ -72,7 +72,7 @@ export const documentRoutes: HttpRoute = Effect.gen(function* () {
   const home = /^\/_home(\/.*)?$/.exec(path);
   const routed = home ? `/${HOME_OWNER}/${HOME_SLUG}${home[1] ?? ""}` : path;
   const [, first, second, rest] = /^\/([^/]+)\/([^/]+)(\/.*)?$/.exec(routed) ?? [];
-  const nothing = () => page("Not found", "There's no document here. <a href=\"/\">Back to the start</a>.", 404);
+  const nothing = () => page("Not found", 'There\'s no document here. <a href="/">Back to the start</a>.', 404);
   if (!first || (first != "d" && !OWNER.test(first))) return notFound();
   // A document's page: its row is asked for while the session is found (view.ts, locating).
   const viewing = !/^\/(api|doc)(\/|$)/.test(rest ?? "");
@@ -173,23 +173,23 @@ export const documentRoutes: HttpRoute = Effect.gen(function* () {
 /** /documents: the signed-in person's documents, most recently edited first; /documents/archived, /documents/scratch: those lists of theirs. */
 const listDocuments = (view: ListView) =>
   Effect.gen(function* () {
-  const { request, url, platform } = yield* ctx;
-  const session = yield* call(() => platform.sessionOf(request));
-  if (!session) return signInFirst(url.pathname);
-  if (session.onlyDoc != null) return page("One document only", "This token is for one document: it can't list others.", 403);
-  const [docs, hours, asks] = yield* call(() =>
-    Promise.all([
-      platform.docs.list(session.login, { view }),
-      platform.directory.config.get("delete_docs_after_hours"),
-      view == "documents" ? platform.directory.requests.waiting(session.login) : [],
-    ])
-  );
-  // The browser keeps the list for Back, for this person only: it shows at once, and follows what changed since (its
-  // rows are live: server/news/). Any other visit asks the server again.
-  return html(documentsPage(session, docs, Date.now(), hours, view, asks, handOff(platform, url)?.warm), 200, {
-    "Cache-Control": "private, no-cache",
-    Vary: "Cookie",
-  });
+    const { request, url, platform } = yield* ctx;
+    const session = yield* call(() => platform.sessionOf(request));
+    if (!session) return signInFirst(url.pathname);
+    if (session.onlyDoc != null) return page("One document only", "This token is for one document: it can't list others.", 403);
+    const [docs, hours, asks] = yield* call(() =>
+      Promise.all([
+        platform.docs.list(session.login, { view }),
+        platform.directory.config.get("delete_docs_after_hours"),
+        view == "documents" ? platform.directory.requests.waiting(session.login) : [],
+      ])
+    );
+    // The browser keeps the list for Back, for this person only: it shows at once, and follows what changed since (its
+    // rows are live: server/news/). Any other visit asks the server again.
+    return html(documentsPage(session, docs, Date.now(), hours, view, asks, handOff(platform, url)?.warm), 200, {
+      "Cache-Control": "private, no-cache",
+      Vary: "Cookie",
+    });
   });
 
 /** The pages of the documents list, and a new document. (Each function answers any method.) */

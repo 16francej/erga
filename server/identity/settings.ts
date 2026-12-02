@@ -254,7 +254,8 @@ async function localStatus(platform: SignInPlatform, origin: string, provider: P
  * who's asking (Users.mustAdmin), as server/directory/api-keys.ts does.
  */
 export function authOps(platform: SignInPlatform, origin: string): AuthOps {
-  const mustAdmin = (by: Act & { admin?: boolean }) => platform.directory.users.mustAdmin({ login: by.login, admin: by.admin, via: by.via ?? undefined });
+  const mustAdmin = (by: Act & { admin?: boolean }) =>
+    platform.directory.users.mustAdmin({ login: by.login, admin: by.admin, via: by.via ?? undefined });
   return {
     async status(by) {
       await mustAdmin(by);

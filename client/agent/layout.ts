@@ -4,7 +4,7 @@
  * the other side (the sides are magnets, with hysteresis, and a ghost shows where it lands). On every page they drag
  * its inner edge to make it wider or narrower. The side and the width are kept in this browser (localStorage, KEY):
  * one width for every page; on a page outside a document the panel is always at the left (client/inline/app.css).
- * A presentation's list of steps is the page's own (libs/steps), over the page: it takes no room here.
+ * A presentation's list of steps is the page's own (templates/shared/steps), over the page: it takes no room here.
  *
  * The first half is the layout's state and geometry, pure; mountLayout puts it on the page, as CSS variables that
  * the pages' rules read (client/inline/viewer-band.css, client/styles/editor.css, client/inline/app.css).
@@ -13,22 +13,35 @@
 export type Panel = "agent";
 export type Item = Panel | "doc";
 export type Side = "left" | "right";
-export interface Layout { order: Item[]; agentWidth: number }
+export interface Layout {
+  order: Item[];
+  agentWidth: number;
+}
 /** The window: its width, and the notch's insets on either side. */
-export interface View { width: number; safeL: number; safeR: number }
+export interface View {
+  width: number;
+  safeL: number;
+  safeR: number;
+}
 /** Whether the agent takes room: open. */
 export type Shown = Record<Panel, boolean>;
-export interface Box { x: number; w: number }
+export interface Box {
+  x: number;
+  w: number;
+}
 export interface Geometry {
   /** Narrower than NARROW: the agent covers the page at its side. */
   narrow: boolean;
   /** The document's frame: its distance from the window's left and right edges. */
-  frameL: number; frameR: number;
+  frameL: number;
+  frameR: number;
   agent: Box;
 }
 
 export const KEY = "erga:layout:v1";
-export const AGENT_DEFAULT = 380, AGENT_MIN = 300, AGENT_MAX = 760;
+export const AGENT_DEFAULT = 380,
+  AGENT_MIN = 300,
+  AGENT_MAX = 760;
 /** The narrowest the document gets while the agent is resized. */
 export const DOC_MIN = 360;
 /**
@@ -134,11 +147,17 @@ export function resized(start: number, dx: number, side: Side, view: View): numb
 }
 
 export function load(storage: Pick<Storage, "getItem"> | null): Layout {
-  try { return normalize(JSON.parse(storage?.getItem(KEY) || "null")); } catch { return normalize(null); }
+  try {
+    return normalize(JSON.parse(storage?.getItem(KEY) || "null"));
+  } catch {
+    return normalize(null);
+  }
 }
 
 export function save(storage: Pick<Storage, "setItem"> | null, layout: Layout) {
-  try { storage?.setItem(KEY, JSON.stringify(layout)); } catch {}
+  try {
+    storage?.setItem(KEY, JSON.stringify(layout));
+  } catch {}
 }
 
 // ---------------------------------------------------------------- on the page
@@ -147,7 +166,13 @@ const FAB = 44;
 /** How far the pointer moves on a head before it's a drag, not a click. */
 const DRAG_START = 5;
 const px = (n: number) => Math.round(n) + "px";
-const localStore = () => { try { return localStorage; } catch { return null; } };
+const localStore = () => {
+  try {
+    return localStorage;
+  } catch {
+    return null;
+  }
+};
 
 /** The window as CSS has it: its width, and the notch's insets (before the stylesheet's --safe-l and --safe-r are in, the same values). */
 export function windowView(): View {
@@ -178,7 +203,10 @@ export interface GripOptions {
   /** Let go, or a double-click: keep the width. */
   done(): void;
 }
-export interface Grip { el: HTMLElement; show(side: Side, width: number, max: number): void }
+export interface Grip {
+  el: HTMLElement;
+  show(side: Side, width: number, max: number): void;
+}
 
 /**
  * The handle on a panel's inner edge (style.css's .agent-resize), in `parent`:
@@ -218,7 +246,10 @@ export function mountGrip(parent: HTMLElement, o: GripOptions): Grip {
     grip.addEventListener("pointerup", end);
     grip.addEventListener("pointercancel", end);
   });
-  grip.addEventListener("dblclick", () => { o.set(AGENT_DEFAULT); o.done(); });
+  grip.addEventListener("dblclick", () => {
+    o.set(AGENT_DEFAULT);
+    o.done();
+  });
   return {
     el: grip,
     show(side, width, max) {
@@ -241,9 +272,12 @@ export function mountGhost(): HTMLElement {
 
 export interface DockOptions {
   /** The panel, what it's dragged by (its head), and the ghost. */
-  el: HTMLElement; handle: HTMLElement; ghost: HTMLElement;
+  el: HTMLElement;
+  handle: HTMLElement;
+  ghost: HTMLElement;
   /** The slots' magnets, left to right (window x), and the slot the panel is in. */
-  marks: number[]; slot: number;
+  marks: number[];
+  slot: number;
   /** Lays the page out as if the panel were in `slot`; where the panel goes there. */
   preview(slot: number): Box;
   /** Let go over `slot`, or put back (null: Escape, or the pointer lost). */
@@ -262,16 +296,23 @@ export interface DockOptions {
 export function dragToDock(e: PointerEvent, o: DockOptions) {
   if (e.button != 0) return;
   if ((e.target as Element).closest("button, select, input, a, textarea")) return;
-  const { el, handle, ghost } = o, body = document.body;
+  const { el, handle, ghost } = o,
+    body = document.body;
   handle.setPointerCapture(e.pointerId);
-  const startX = e.clientX, startY = e.clientY, vw = document.documentElement.clientWidth || innerWidth;
-  let slot = o.slot, dragging = false, grab = 0, w = 0;
+  const startX = e.clientX,
+    startY = e.clientY,
+    vw = document.documentElement.clientWidth || innerWidth;
+  let slot = o.slot,
+    dragging = false,
+    grab = 0,
+    w = 0;
   const move = (m: PointerEvent) => {
     if (!dragging) {
       if (Math.hypot(m.clientX - startX, m.clientY - startY) < DRAG_START) return;
       dragging = true;
       const r = el.getBoundingClientRect();
-      grab = startX - r.left; w = r.width;
+      grab = startX - r.left;
+      w = r.width;
       o.lift?.();
       el.classList.add("layout-dragged");
       body.classList.add("layout-dragging");
@@ -304,8 +345,15 @@ export function dragToDock(e: PointerEvent, o: DockOptions) {
     delete ghost.dataset.at;
     o.land?.(from);
   };
-  const up = () => end(false), cancelled = () => end(true);
-  const key = (k: KeyboardEvent) => { if (k.key == "Escape" && dragging) { k.preventDefault(); k.stopPropagation(); end(true); } };
+  const up = () => end(false),
+    cancelled = () => end(true);
+  const key = (k: KeyboardEvent) => {
+    if (k.key == "Escape" && dragging) {
+      k.preventDefault();
+      k.stopPropagation();
+      end(true);
+    }
+  };
   handle.addEventListener("pointermove", move);
   handle.addEventListener("pointerup", up);
   handle.addEventListener("pointercancel", cancelled);
@@ -328,9 +376,11 @@ declare global {
  * LAYOUT_EARLY, puts the same on before the first paint).
  */
 export function layoutVars(layout: Layout, view: View, shown: Shown): Record<string, number> {
-  const g = geometry(layout, view, shown), agentSide = sideOf(layout.order, "agent");
+  const g = geometry(layout, view, shown),
+    agentSide = sideOf(layout.order, "agent");
   const fabX = agentSide == "left" ? g.agent.x : g.agent.x + g.agent.w - FAB;
-  const fabLeft = !shown.agent && agentSide == "left", fabRight = !shown.agent && agentSide == "right";
+  const fabLeft = !shown.agent && agentSide == "left",
+    fabRight = !shown.agent && agentSide == "right";
   return {
     "--agent-x": g.agent.x,
     "--agent-w": g.agent.w,
@@ -351,7 +401,8 @@ export function layoutVars(layout: Layout, view: View, shown: Shown): Record<str
  */
 export function mountLayout(agent: HTMLElement, dock: boolean): LayoutHandle {
   if (window.ergaLayout) return window.ergaLayout;
-  const root = document.documentElement, body = document.body;
+  const root = document.documentElement,
+    body = document.body;
   const storage = localStore();
   let layout = load(storage);
   let corners = (_left: number, _right: number) => {};
@@ -366,7 +417,10 @@ export function mountLayout(agent: HTMLElement, dock: boolean): LayoutHandle {
       return v.width < NARROW ? null : { width: agentWidth(layout, v, dock), side: side(layout) };
     },
     max: () => agentMax(windowView(), dock),
-    set: (agentWidth) => { layout = { ...layout, agentWidth }; apply(); },
+    set: (agentWidth) => {
+      layout = { ...layout, agentWidth };
+      apply();
+    },
     done: () => save(storage, layout),
   });
 
@@ -398,7 +452,8 @@ export function mountLayout(agent: HTMLElement, dock: boolean): LayoutHandle {
     agent.classList.add("agent-docks");
     agentHead.addEventListener("pointerdown", (e) => {
       if (body.classList.contains("layout-narrow")) return;
-      const from = layout, s = shown();
+      const from = layout,
+        s = shown();
       dragToDock(e, {
         el: agent,
         handle: agentHead,
@@ -416,7 +471,9 @@ export function mountLayout(agent: HTMLElement, dock: boolean): LayoutHandle {
   }
 
   // Follow everything that moves the panel.
-  const refresh = () => { if (!body.classList.contains("layout-dragging")) apply(); };
+  const refresh = () => {
+    if (!body.classList.contains("layout-dragging")) apply();
+  };
   new MutationObserver(refresh).observe(body, { attributes: true, attributeFilter: ["class"] });
   addEventListener("resize", refresh);
   apply();
@@ -427,4 +484,3 @@ export function mountLayout(agent: HTMLElement, dock: boolean): LayoutHandle {
     },
   });
 }
-

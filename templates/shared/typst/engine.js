@@ -7,7 +7,7 @@
 // typefaces (fonts/), all from this folder: nothing comes from another server. The compiler is 28 MB, so the folder
 // holds it as gzip (11 MB), in three parts of 4 MB at most, and the browser joins and unpacks them while they
 // arrive. No server needs to compress it, every host takes the files, and Erga's own view of a page for agents takes
-// them too: it gives a page no file over 8 MB (cloudflare/render.ts). NOTICE.md says where each file is from. To use
+// them too: it gives a page no file over 8 MB (worker/render.ts). NOTICE.md says where each file is from. To use
 // other typefaces, add their files to fonts/ and to FONTS.
 //
 // An engine is a plug for typeset.js: it puts itself in the list window.ergaEngines, and sends the event erga-engine

@@ -130,7 +130,10 @@ export class Users {
   private seenAt = new Map<string, number>();
 
   /** `admins`: the bootstrap admins (locally, DEV_LOGIN), always admins and always allowed in. */
-  constructor(private sql: Sql, admins: Iterable<string> = []) {
+  constructor(
+    private sql: Sql,
+    admins: Iterable<string> = []
+  ) {
     this.admins = new Set([...admins].map((a) => a.trim().toLowerCase()).filter(Boolean));
   }
 
@@ -223,7 +226,8 @@ export class Users {
     if (!user && !opts.create) return null;
     if (user && !(await this.gate(user))) return null;
     // A bootstrap admin with no row yet has created 0.
-    if (user && user.created != 0 && (given == null || user.name == given) && now - (this.seenAt.get(login) ?? 0) < SEEN_EVERY_MS) return user;
+    if (user && user.created != 0 && (given == null || user.name == given) && now - (this.seenAt.get(login) ?? 0) < SEEN_EVERY_MS)
+      return user;
     this.seenAt.set(login, now);
     if (this.seenAt.size > 10_000) this.seenAt.clear();
     await this.sql.batch([
@@ -345,7 +349,10 @@ export class Users {
     const user = await this.get(login);
     if (!user) throw new NotFound({ message: `${login} isn't a user: add them first.` });
     if (role != "admin" && user.role == "admin") await this.mustKeepAnAdmin(by, login);
-    await this.sql.batch([["UPDATE users SET role = ?2 WHERE login = ?1", login, role], this.logged(by, Date.now(), { login, event: "role", role })]);
+    await this.sql.batch([
+      ["UPDATE users SET role = ?2 WHERE login = ?1", login, role],
+      this.logged(by, Date.now(), { login, event: "role", role }),
+    ]);
     this.known.delete(login);
     this.accessChanged();
     await this.pagesChanged([`user:${login}`]);
@@ -396,7 +403,8 @@ export class Users {
   }
 
   private fromRow(r: Row): User {
-    const bootstrap = this.isBootstrapAdmin(r.login), role = bootstrap ? "admin" : r.role;
+    const bootstrap = this.isBootstrapAdmin(r.login),
+      role = bootstrap ? "admin" : r.role;
     return {
       login: r.login,
       name: r.name,

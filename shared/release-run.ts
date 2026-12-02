@@ -14,7 +14,7 @@ import { esc } from "./html";
 
 /**
  * The jobs of the release's workflow (.github/workflows/release.yml), in its order: only publish makes the release. It
- * runs no test: the suite ran before the merge (deploy/cli/gate.ts).
+ * runs no test: the suite ran before the merge (dev/workflow/gate.ts).
  */
 export const RELEASE_JOBS = ["build", "publish"];
 

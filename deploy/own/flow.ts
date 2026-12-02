@@ -80,7 +80,7 @@ export interface Account {
   keeps: string | null;
 }
 
-/** What the command observed (facts.ts; deploy/aws/setup.ts on AWS). */
+/** What the command observed (facts.ts; deploy/hosts/aws/setup.ts on AWS). */
 export interface Seen {
   /** The login of the host's CLI (cf, or aws with the profile): null before the first look. */
   login: { ok: true } | { ok: false; why: string } | null;

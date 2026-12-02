@@ -89,7 +89,11 @@ export type LogEvent =
   | { t: "undoable"; count: number; redo: number }
   | { t: "reset" };
 
-export interface Log { items: LogItem[]; busy: boolean; undoable: number }
+export interface Log {
+  items: LogItem[];
+  busy: boolean;
+  undoable: number;
+}
 
 export const emptyLog = (): Log => ({ items: [], busy: false, undoable: 0 });
 
@@ -312,11 +316,17 @@ export function reduce(log: Log, ev: LogEvent): number {
       });
       return items.length - 1;
     case "text":
-      if (last?.kind == "assistant") { last.text += ev.delta; return items.length - 1; }
+      if (last?.kind == "assistant") {
+        last.text += ev.delta;
+        return items.length - 1;
+      }
       items.push({ kind: "assistant", text: ev.delta, ...timed(ev.at) });
       return items.length - 1;
     case "thinking":
-      if (last?.kind == "thinking") { last.text += ev.delta; return items.length - 1; }
+      if (last?.kind == "thinking") {
+        last.text += ev.delta;
+        return items.length - 1;
+      }
       items.push({ kind: "thinking", text: ev.delta, ...timed(ev.at) });
       return items.length - 1;
     case "tool": {

@@ -1,6 +1,6 @@
 // A route is an address the server answers. Each file that answers routes has them in one list in code: a row holds the
 // method, the address, the function that answers (`run`), and the audit: the agent tool that does the same action, or
-// why there's none. The file answers requests from its list (`routeFor`), and tests/agent-actions.test.ts reads the
+// why there's none. The file answers requests from its list (`routeFor`), and tests/rules/agent-actions.test.ts reads the
 // same lists. So a new route is one row, and the row's type demands the audit.
 //
 // The rule the audit keeps: an agent can do everything its person can do, so they can ask for anything in words. Each

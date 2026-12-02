@@ -45,7 +45,9 @@ import { ASSET_PREFIX, stemOf } from "../../shared/assets";
 
 declare global {
   /** The editor's files a page uses that its elements don't name, by name ("frame.js": the address it loaded): the viewer's, once editing. */
-  interface Window { ergaBuilt?: Record<string, string> }
+  interface Window {
+    ergaBuilt?: Record<string, string>;
+  }
 }
 
 const KEYS = { last: "erga:live:reloads" };
@@ -58,8 +60,21 @@ const MADE_FOR = document.querySelector<HTMLMetaElement>('meta[name="erga-build"
 const now = () => Date.now();
 const nativeFetch = window.fetch.bind(window);
 const session = {
-  get(k: string) { try { return sessionStorage.getItem(k); } catch { return null; } },
-  set(k: string, v: string) { try { sessionStorage.setItem(k, v); return true; } catch { return false; } },
+  get(k: string) {
+    try {
+      return sessionStorage.getItem(k);
+    } catch {
+      return null;
+    }
+  },
+  set(k: string, v: string) {
+    try {
+      sessionStorage.setItem(k, v);
+      return true;
+    } catch {
+      return false;
+    }
+  },
 };
 
 // ------------------------------------------------------------------ what the page tells us
@@ -67,14 +82,24 @@ const session = {
 const keepers = new Map<string, { save: () => unknown; everyReload: boolean }>();
 const holds: (() => string | null)[] = [];
 const flushes: (() => Promise<boolean>)[] = [];
-let lastActivity = 0, pointerHeld = false, composing = false;
+let lastActivity = 0,
+  pointerHeld = false,
+  composing = false;
 const connections = new Map<string, { state: ConnectionState; since: number; wasUp: boolean; note?: string | null }>();
 
 const api: Live = {
-  keep(name, save, opts) { keepers.set(name, { save, everyReload: !!opts?.everyReload }); },
-  hold(why) { holds.push(why); },
-  flush(fn) { flushes.push(fn); },
-  activity() { lastActivity = now(); },
+  keep(name, save, opts) {
+    keepers.set(name, { save, everyReload: !!opts?.everyReload });
+  },
+  hold(why) {
+    holds.push(why);
+  },
+  flush(fn) {
+    flushes.push(fn);
+  },
+  activity() {
+    lastActivity = now();
+  },
   connection(name, state, note) {
     if (state == null) {
       connections.delete(name);
@@ -129,11 +154,44 @@ function asMe(input: RequestInfo | URL, init?: RequestInit): boolean {
   );
 }
 
-for (const type of ["keydown", "input", "pointerdown", "wheel", "touchmove"]) addEventListener(type, () => { lastActivity = now(); }, { capture: true, passive: true });
-addEventListener("pointerdown", () => { pointerHeld = true; }, true);
-for (const type of ["pointerup", "pointercancel", "blur"]) addEventListener(type, () => { pointerHeld = false; }, true);
-addEventListener("compositionstart", () => { composing = true; }, true);
-addEventListener("compositionend", () => { composing = false; lastActivity = now(); }, true);
+for (const type of ["keydown", "input", "pointerdown", "wheel", "touchmove"])
+  addEventListener(
+    type,
+    () => {
+      lastActivity = now();
+    },
+    { capture: true, passive: true }
+  );
+addEventListener(
+  "pointerdown",
+  () => {
+    pointerHeld = true;
+  },
+  true
+);
+for (const type of ["pointerup", "pointercancel", "blur"])
+  addEventListener(
+    type,
+    () => {
+      pointerHeld = false;
+    },
+    true
+  );
+addEventListener(
+  "compositionstart",
+  () => {
+    composing = true;
+  },
+  true
+);
+addEventListener(
+  "compositionend",
+  () => {
+    composing = false;
+    lastActivity = now();
+  },
+  true
+);
 
 // ------------------------------------------------------------------ the note
 
@@ -142,7 +200,8 @@ addEventListener("compositionend", () => { composing = false; lastActivity = now
 // later), and goes when every connection is back. In the editor's colours where the page has them (client/style.css,
 // client/styles/editor.css).
 const NOTE_AFTER_MS = 4000;
-let note: HTMLElement | null = null, noteTimer = 0;
+let note: HTMLElement | null = null,
+  noteTimer = 0;
 function showNote() {
   clearTimeout(noteTimer);
   const gone = [...connections.values()].filter((c) => c.state == "gone");
@@ -154,7 +213,10 @@ function showNote() {
     return;
   }
   const left = !out && navigator.onLine && !gone.length ? Math.min(...down.map((c) => c.since)) + NOTE_AFTER_MS - now() : 0;
-  if (left > 0) { noteTimer = window.setTimeout(showNote, left); return; }
+  if (left > 0) {
+    noteTimer = window.setTimeout(showNote, left);
+    return;
+  }
   if (!note) {
     note = document.createElement("div");
     note.className = "erga-live-note";
@@ -191,7 +253,12 @@ for (const type of ["online", "offline"]) addEventListener(type, () => showNote(
 function inUse(): Map<string, string> {
   const out = new Map<string, string>();
   const add = (u: string | null | undefined) => {
-    try { const path = u ? new URL(u, location.href).pathname : ""; if (path.startsWith(ASSET_PREFIX)) out.set(stemOf(path), path); } catch { /* not an address */ }
+    try {
+      const path = u ? new URL(u, location.href).pathname : "";
+      if (path.startsWith(ASSET_PREFIX)) out.set(stemOf(path), path);
+    } catch {
+      /* not an address */
+    }
   };
   for (const s of document.querySelectorAll<HTMLScriptElement>("script[src]")) add(s.getAttribute("src"));
   for (const l of document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')) add(l.getAttribute("href"));
@@ -232,7 +299,7 @@ let release: string | null = null;
 async function run(why: string): Promise<void> {
   const r = await nativeFetch("/api/release", { cache: "no-store", credentials: "same-origin" });
   if (!r.ok) throw new Error(`release: ${r.status}`);
-  const { files, version } = await r.json() as { files: Record<string, string>; version?: string };
+  const { files, version } = (await r.json()) as { files: Record<string, string>; version?: string };
   const changed: string[] = [];
   const have = inUse();
   for (const [n, url] of Object.entries(files)) {
@@ -257,7 +324,10 @@ async function run(why: string): Promise<void> {
   }
   release = version ?? null;
   if (!changed.length) return;
-  if (changed.every((n) => n == "style.css")) { restyle(files["style.css"]); return; }
+  if (changed.every((n) => n == "style.css")) {
+    restyle(files["style.css"]);
+    return;
+  }
   console.info(`erga: a new release (${changed.join(", ")}): this page reloads at the next quiet moment`);
   reloadSoon();
 }
@@ -278,20 +348,30 @@ function restyle(url: string) {
 
 const QUIET_MS = 2500;
 
-
 function blocker(): string | null {
   if (document.visibilityState == "hidden") return null;
   if (composing) return "composing";
   if (pointerHeld) return "pointer";
   if (now() - lastActivity < QUIET_MS) return "active";
-  for (const h of holds) { try { const why = h(); if (why) return why; } catch { /* a broken hold doesn't hold */ } }
+  for (const h of holds) {
+    try {
+      const why = h();
+      if (why) return why;
+    } catch {
+      /* a broken hold doesn't hold */
+    }
+  }
   return null;
 }
 
 /** A page that reloaded for a release a moment ago and is stale again waits: 0 s, 20 s, 40 s, 80 s... up to 10 minutes. */
 function loopDelay(): number {
   let past: number[] = [];
-  try { past = (JSON.parse(session.get(KEYS.last) || "[]") as number[]).filter((t) => now() - t < 15 * 60_000); } catch { /* none */ }
+  try {
+    past = (JSON.parse(session.get(KEYS.last) || "[]") as number[]).filter((t) => now() - t < 15 * 60_000);
+  } catch {
+    /* none */
+  }
   return past.length ? Math.min(600_000, 10_000 * 2 ** past.length) - (now() - past[past.length - 1]) : 0;
 }
 
@@ -322,7 +402,11 @@ function reload() {
   checkGo({ type: "reloading" });
   keepAll([...keepers.keys()], false);
   let past: number[] = [];
-  try { past = JSON.parse(session.get(KEYS.last) || "[]"); } catch { /* none */ }
+  try {
+    past = JSON.parse(session.get(KEYS.last) || "[]");
+  } catch {
+    /* none */
+  }
   session.set(KEYS.last, JSON.stringify([...past.slice(-5), now()]));
   location.reload();
 }
@@ -330,7 +414,13 @@ function reload() {
 /** Keeps what the page shows and what the keepers named keep, for the reloaded page; `hand`: a reload by hand. */
 function keepAll(names: string[], hand: boolean) {
   const keep: Record<string, unknown> = {};
-  for (const name of names) { try { keep[name] = keepers.get(name)!.save(); } catch (e) { console.error(e); } }
+  for (const name of names) {
+    try {
+      keep[name] = keepers.get(name)!.save();
+    } catch (e) {
+      console.error(e);
+    }
+  }
   const saved: Saved = { url: location.pathname + location.search, at: now(), page: savePage(), keep, ...(hand ? { hand } : {}) };
   if (!session.set(RESTORE_KEY, JSON.stringify(saved))) {
     // Too much to keep (files attached to a draft, say): keep the rest.
@@ -359,34 +449,69 @@ interface PageState {
 function keyOf(el: Element): string | null {
   const parts: string[] = [];
   for (let e: Element | null = el; e && e != document.documentElement; e = e.parentElement) {
-    if (e.id && document.querySelectorAll(`#${CSS.escape(e.id)}`).length == 1) { parts.unshift(`#${CSS.escape(e.id)}`); return parts.join(">"); }
+    if (e.id && document.querySelectorAll(`#${CSS.escape(e.id)}`).length == 1) {
+      parts.unshift(`#${CSS.escape(e.id)}`);
+      return parts.join(">");
+    }
     const p = e.parentElement;
     if (!p) return null;
     parts.unshift(`${e.tagName.toLowerCase()}:nth-child(${[...p.children].indexOf(e) + 1})`);
   }
   return parts.length ? `:root>${parts.join(">")}` : null;
 }
-const find = (key: string) => { try { return document.querySelector(key); } catch { return null; } };
+const find = (key: string) => {
+  try {
+    return document.querySelector(key);
+  } catch {
+    return null;
+  }
+};
 const isField = (el: Element): el is HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement =>
-  el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || (el instanceof HTMLInputElement && !["password", "file", "hidden", "submit", "button", "reset", "image"].includes(el.type));
+  el instanceof HTMLTextAreaElement ||
+  el instanceof HTMLSelectElement ||
+  (el instanceof HTMLInputElement && !["password", "file", "hidden", "submit", "button", "reset", "image"].includes(el.type));
 const valueOf = (el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement): string | boolean =>
   el instanceof HTMLInputElement && (el.type == "checkbox" || el.type == "radio") ? el.checked : el.value;
 const isDefault = (el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement): boolean =>
-  el instanceof HTMLSelectElement ? [...el.options].every((o) => o.selected == o.defaultSelected)
-    : el instanceof HTMLInputElement && (el.type == "checkbox" || el.type == "radio") ? el.checked == el.defaultChecked : el.value == el.defaultValue;
+  el instanceof HTMLSelectElement
+    ? [...el.options].every((o) => o.selected == o.defaultSelected)
+    : el instanceof HTMLInputElement && (el.type == "checkbox" || el.type == "radio")
+      ? el.checked == el.defaultChecked
+      : el.value == el.defaultValue;
 
 function savePage(): PageState {
   const s: PageState = { scroll: [], fields: [], details: [] };
   if (scrollX || scrollY) s.scroll.push(["", scrollX, scrollY]);
   for (const el of document.body.querySelectorAll("*")) {
-    if ((el.scrollTop || el.scrollLeft) && el.scrollHeight > el.clientHeight - 1) { const k = keyOf(el); if (k) s.scroll.push([k, el.scrollLeft, el.scrollTop]); }
-    if (isField(el) && !isDefault(el) && !el.closest("[data-live-skip]")) { const k = keyOf(el); if (k) s.fields.push([k, valueOf(el)]); }
-    if (el instanceof HTMLDetailsElement) { const k = keyOf(el); if (k) s.details.push([k, el.open]); }
+    if ((el.scrollTop || el.scrollLeft) && el.scrollHeight > el.clientHeight - 1) {
+      const k = keyOf(el);
+      if (k) s.scroll.push([k, el.scrollLeft, el.scrollTop]);
+    }
+    if (isField(el) && !isDefault(el) && !el.closest("[data-live-skip]")) {
+      const k = keyOf(el);
+      if (k) s.fields.push([k, valueOf(el)]);
+    }
+    if (el instanceof HTMLDetailsElement) {
+      const k = keyOf(el);
+      if (k) s.details.push([k, el.open]);
+    }
   }
   const a = document.activeElement;
   if (a && a != document.body && a.tagName != "IFRAME") {
     const k = keyOf(a);
-    if (k) s.focus = { key: k, ...(a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement ? (() => { try { return { start: a.selectionStart, end: a.selectionEnd }; } catch { return {}; } })() : {}) };
+    if (k)
+      s.focus = {
+        key: k,
+        ...(a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement
+          ? (() => {
+              try {
+                return { start: a.selectionStart, end: a.selectionEnd };
+              } catch {
+                return {};
+              }
+            })()
+          : {}),
+      };
   }
   return s;
 }
@@ -397,10 +522,19 @@ function savePage(): PageState {
  */
 function restorePage(s: PageState) {
   const scrolls = new Map(s.scroll.map(([k, x, y]) => [k, [x, y] as const]));
-  const fields = new Map(s.fields), details = new Map(s.details);
-  let focus = s.focus, touched = false;
+  const fields = new Map(s.fields),
+    details = new Map(s.details);
+  let focus = s.focus,
+    touched = false;
   const until = now() + 8000;
-  for (const type of ["keydown", "pointerdown", "wheel", "touchmove"]) addEventListener(type, () => { touched = true; }, { capture: true, once: true, passive: true });
+  for (const type of ["keydown", "pointerdown", "wheel", "touchmove"])
+    addEventListener(
+      type,
+      () => {
+        touched = true;
+      },
+      { capture: true, once: true, passive: true }
+    );
   const step = () => {
     const last = now() >= until;
     for (const [k, v] of fields) {
@@ -408,29 +542,46 @@ function restorePage(s: PageState) {
       if (!el || !isField(el)) continue;
       fields.delete(k);
       if (!isDefault(el) && valueOf(el) != v) continue;
-      if (typeof v == "boolean" && el instanceof HTMLInputElement) el.checked = v; else if (typeof v == "string") el.value = v;
+      if (typeof v == "boolean" && el instanceof HTMLInputElement) el.checked = v;
+      else if (typeof v == "string") el.value = v;
       el.dispatchEvent(new Event("input", { bubbles: true }));
     }
-    for (const [k, open] of details) { const el = find(k); if (el instanceof HTMLDetailsElement) { el.open = open; details.delete(k); } }
-    if (!touched) for (const [k, [x, y]] of scrolls) {
-      const el = k ? find(k) : document.scrollingElement;
-      if (!el) continue;
-      // Only once there's room to scroll that far (its content may still be loading), or at the end.
-      if (el.scrollHeight - el.clientHeight + 1 < y && !last) continue;
-      if (k) { el.scrollLeft = x; el.scrollTop = y; } else scrollTo(x, y);
-      if (Math.abs(el.scrollTop - y) <= 2 || last) scrolls.delete(k);
+    for (const [k, open] of details) {
+      const el = find(k);
+      if (el instanceof HTMLDetailsElement) {
+        el.open = open;
+        details.delete(k);
+      }
     }
+    if (!touched)
+      for (const [k, [x, y]] of scrolls) {
+        const el = k ? find(k) : document.scrollingElement;
+        if (!el) continue;
+        // Only once there's room to scroll that far (its content may still be loading), or at the end.
+        if (el.scrollHeight - el.clientHeight + 1 < y && !last) continue;
+        if (k) {
+          el.scrollLeft = x;
+          el.scrollTop = y;
+        } else scrollTo(x, y);
+        if (Math.abs(el.scrollTop - y) <= 2 || last) scrolls.delete(k);
+      }
     if (focus && !touched) {
       const el = find(focus.key) as HTMLElement | null;
       if (el && el.offsetParent !== null) {
         el.focus({ preventScroll: true });
-        if ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && focus.start != null) try { el.setSelectionRange(focus.start, focus.end ?? focus.start); } catch { /* not a text field */ }
+        if ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && focus.start != null)
+          try {
+            el.setSelectionRange(focus.start, focus.end ?? focus.start);
+          } catch {
+            /* not a text field */
+          }
         if (document.activeElement == el) focus = undefined;
       }
     }
     if (!last && (fields.size || details.size || (scrolls.size && !touched) || (focus && !touched))) setTimeout(step, 100);
   };
-  if (document.readyState == "loading") addEventListener("DOMContentLoaded", step, { once: true }); else step();
+  if (document.readyState == "loading") addEventListener("DOMContentLoaded", step, { once: true });
+  else step();
 }
 
 const back = restored();
@@ -444,7 +595,12 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const r = await nativeFetch(input, init);
     if (r.status == 401 && asMe(input, init)) signedOut();
     // (An API that answers 400 or 404 may be one this page's code calls the old way.)
-    if (r.status >= 500 || ((r.status == 404 || r.status == 400) && /\/api\//.test(typeof input == "string" ? input : input instanceof URL ? input.href : input.url))) check("a request failed");
+    if (
+      r.status >= 500 ||
+      ((r.status == 404 || r.status == 400) &&
+        /\/api\//.test(typeof input == "string" ? input : input instanceof URL ? input.href : input.url))
+    )
+      check("a request failed");
     return r;
   } catch (e) {
     if ((e as Error).name != "AbortError" && (e as Error).name != "TimeoutError") check("a request failed");
@@ -454,17 +610,36 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 // The tab shown again after a while; and every minute while it's shown.
 let hiddenAt = 0;
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState == "hidden") { hiddenAt = now(); return; }
+  if (document.visibilityState == "hidden") {
+    hiddenAt = now();
+    return;
+  }
   if (now() - hiddenAt > 30_000) check("shown");
 });
 // (Every minute: one small answer, the files' builds and the release; the page itself only when the release changed.)
 const POLL_MS = (window as { __ergaLivePoll?: number }).__ergaLivePoll ?? 60_000;
-setInterval(() => { if (document.visibilityState == "visible") check("every minute"); }, POLL_MS);
+setInterval(() => {
+  if (document.visibilityState == "visible") check("every minute");
+}, POLL_MS);
 // The first look: the builds of the files this page uses, before any redeploy could change them.
 check("loaded");
 
 // The page's calls from before this loaded (live-client.ts), now that all of this is set up: a connection that went down
 // and came back meanwhile rechecks (recheck, above), which wasn't there yet when they ran mid-way.
 window.ergaLive = api;
-for (const fn of window.ergaLiveQueue?.splice(0) ?? []) try { fn(api); } catch (e) { console.error(e); }
-window.ergaLiveQueue = { push: (fn: (l: Live) => void) => { try { fn(api); } catch (e) { console.error(e); } return 0; } } as unknown as ((l: Live) => void)[];
+for (const fn of window.ergaLiveQueue?.splice(0) ?? [])
+  try {
+    fn(api);
+  } catch (e) {
+    console.error(e);
+  }
+window.ergaLiveQueue = {
+  push: (fn: (l: Live) => void) => {
+    try {
+      fn(api);
+    } catch (e) {
+      console.error(e);
+    }
+    return 0;
+  },
+} as unknown as ((l: Live) => void)[];

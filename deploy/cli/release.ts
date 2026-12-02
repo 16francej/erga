@@ -8,11 +8,11 @@
 import type { AutoMode } from "../deployer/tags";
 import { type Entry, readConfig, repoName } from "./config";
 import { nextVersion, latestTag, releaseNotes, releaseRefusal, runRefusal } from "./flow";
-import { gateRefusal, testOf } from "./gate";
+import { gateRefusal, testOf } from "../../dev/workflow/gate";
 import { autoOn, reachOf, sqlOf } from "./instance";
 import { commitsIn, fetchOrigin, headOf, repoOf, tagsOf } from "./observe";
 import { type Ask, instanceReader } from "./running";
-import { readRuns, type Suite, testRun, treeOf } from "./test-run";
+import { readRuns, type Suite, testRun, treeOf } from "../../dev/workflow/test-run";
 import { ROOT, sh } from "../root";
 
 export interface ReleaseOptions {

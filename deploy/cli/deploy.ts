@@ -18,15 +18,16 @@
 // with it (--write-spec makes the entry's values the spec), and an instance with no spec yet gets the entry's. A deploy runs only a commit
 // whose tests passed (gate.ts: bun run test): the record .erga/tests/<tree>.json of the commit's tree, which its merge wrote.
 //
-// ERGA_DEPLOY_MOCK=1: against the mock Cloudflare's example account (dev/mock-cloudflare.ts, the fleet), with
+// ERGA_DEPLOY_MOCK=1: against the mock Cloudflare's example account (tests/mocks/mock-cloudflare.ts, the fleet), with
 // .build/release/ for the build: nothing real is touched, and no repository and no registry is asked: with no commit
 // named, the checkout's own deploys. In a clone that a test gives, the repository is asked as always.
 
 import * as Effect from "effect/Effect";
-import { type Carry, liveDeployment, liveRelease, rollbackTo } from "../deployer/cloudflare";
+import { type Carry, liveDeployment, liveRelease, rollbackTo } from "../hosts/cloudflare/deployer/cloudflare";
 import { deploy } from "../deployer/deploy";
 import { fetchRelease, releaseAddress } from "../deployer/registry";
-import { Cloudflare, DeployError, type Fetch, tried, Unhealthy } from "../deployer/cloudflare-api";
+import { Cloudflare } from "../hosts/cloudflare/deployer/cloudflare-api";
+import { DeployError, type Fetch, tried, Unhealthy } from "../deployer/http";
 import {
   STEPS,
   boundDatabaseName,
@@ -38,22 +39,12 @@ import {
   targetFacts,
   targetHost,
   targetPagesShown,
-} from "../pipeline/pipeline";
-import {
-  type CloudflareEntry,
-  type Entry,
-  entryOf,
-  entryOrigin,
-  isAws,
-  readConfig,
-  remoteOf,
-  withEntry,
-  writeConfig,
-} from "./config";
+} from "../hosts/cloudflare/pipeline";
+import { type CloudflareEntry, type Entry, entryOf, entryOrigin, isAws, readConfig, remoteOf, withEntry, writeConfig } from "./config";
 import type { LargeFile } from "../deployer/large";
 import { rollback } from "../deployer/rollback";
-import { testRun, type Suite, treeOf } from "./test-run";
-import { gateRefusal } from "./gate";
+import { testRun, type Suite, treeOf } from "../../dev/workflow/test-run";
+import { gateRefusal } from "../../dev/workflow/gate";
 import { heldSecrets, putSpec, specDiff, specOf, specOn, sqlOf, startInstanceJob } from "./instance";
 import { askUnpublish, detach, removalOf, withoutDomains } from "./remove-domain";
 import { parseDeployed } from "../../server/directory/index.ts";
@@ -74,7 +65,7 @@ function withLarge<R extends { large?: LargeFile[] }>(release: R, clone: string,
   return { ...release, large };
 }
 
-/** git in a clone. `push`: as `bun erga`, which the pre-push hook lets through (deploy/cli/pre-push.ts). */
+/** git in a clone. `push`: as `bun erga`, which the pre-push hook lets through (dev/workflow/pre-push.ts). */
 const gitIn = (clone: string, args: string[], push = false) =>
   sh(["git", ...args], { cwd: clone, env: push ? { ...process.env, ERGA_CLI_PUSH: "1" } : process.env });
 
@@ -209,7 +200,7 @@ interface Quick {
 /** The Cloudflare API, with this machine's credential; under ERGA_DEPLOY_MOCK, a new mock Cloudflare. */
 export async function netOf(o: { net?: Fetch; token?: string }): Promise<{ net: Fetch; token: string; quick: Quick }> {
   if (mocked()) {
-    const { mockCloudflare } = await import("../../dev/mock-cloudflare");
+    const { mockCloudflare } = await import("../../tests/mocks/mock-cloudflare");
     return {
       net: o.net ?? mockCloudflare({ fleet: true }).fetch,
       token: o.token ?? "mock-machine-token",
@@ -363,8 +354,8 @@ export async function deployInstance(o: DeployOptions): Promise<string> {
       log(
         `  ${entryOrigin(aws)}, documents' pages on ${aws.aws.pages.kind == "domain" ? `*.${aws.aws.pages.domain}` : aws.aws.pages.host}`
       );
-      const { awsCli } = await import("../aws/cli");
-      const { deployToAws, liveOnAws } = await import("../aws/deploy");
+      const { awsCli } = await import("../hosts/aws/cli");
+      const { deployToAws, liveOnAws } = await import("../hosts/aws/deploy");
       // The files of the release that the instance runs now (AWS says which), as this machine kept them.
       const serving = await liveOnAws(awsCli({ profile: aws.profile, region: aws.aws.region }), aws.aws.stack).catch(() => null);
       const release = withLarge(keepLast(await built(sha), { dir: o.dir, host: o.host, serving }, log), clone, sha);
@@ -435,7 +426,7 @@ export async function deployInstance(o: DeployOptions): Promise<string> {
       log(`Deployed ${sha.slice(0, 12)} to https://${targetHost(t)}: healthy.`);
       // Its deployer, when it has one: the release's own deployer code, as the deployer in the cloud gives itself.
       if (!o.deployerStays) {
-        const { updateDeployer } = await import("../pipeline/deployer");
+        const { updateDeployer } = await import("../hosts/cloudflare/deployer");
         const said = await updateDeployer(cf, { account: t.accountId, worker: t.workerName }, release).catch(
           (e: Error) => `The deployer keeps its code: ${e.message}`
         );
@@ -485,7 +476,7 @@ export async function rollbackInstance(o: RollbackOptions): Promise<string> {
     print: o.print,
   });
   try {
-    const cloud = aws ? { aws: (await import("../aws/deploy")).awsApi(aws) } : { cloudflare: cf };
+    const cloud = aws ? { aws: (await import("../hosts/aws/deploy")).awsApi(aws) } : { cloudflare: cf };
     // The person's yes, after the log says where the rollback goes.
     const ok = Effect.sync(() => !o.ask || o.ask("Roll back now? [y/N]"));
     const now = await runWith(o.sleep ?? quick.sleep, rollback(specOf(entry, []), { ...cloud, log: job.log, waitMs: quick.waitMs, ok }));

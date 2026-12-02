@@ -24,7 +24,12 @@ export interface Attachment {
 }
 
 /** An attachment as the transcript shows it. */
-export interface FileRef { name: string; kind: "image" | "text"; size: number; thumb?: string }
+export interface FileRef {
+  name: string;
+  kind: "image" | "text";
+  size: number;
+  thumb?: string;
+}
 
 export const MAX_FILES = 8;
 /** A text file's limit. */
@@ -35,13 +40,28 @@ export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 export const MAX_IMAGE_DATA = 5 * 1024 * 1024;
 const MAX_THUMB = 200 * 1024;
 
-export const IMAGE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
-const TEXT_EXT = new Set(("txt md markdown csv tsv json jsonl ndjson yaml yml toml ini cfg conf env log xml svg html htm css scss sass less " +
-  "js mjs cjs jsx ts mts cts tsx vue svelte py rb go rs java kt swift c h cc cpp hpp cs php pl lua r sql sh bash zsh fish " +
-  "diff patch tex bib rst org adoc gitignore dockerfile makefile").split(" "));
-const TEXT_MIME = /^(text\/|application\/(json|ld\+json|xml|javascript|x-javascript|typescript|x-sh|x-yaml|yaml|toml|sql|x-ndjson)$|image\/svg\+xml$)/;
+export const IMAGE_TYPES: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+};
+const TEXT_EXT = new Set(
+  (
+    "txt md markdown csv tsv json jsonl ndjson yaml yml toml ini cfg conf env log xml svg html htm css scss sass less " +
+    "js mjs cjs jsx ts mts cts tsx vue svelte py rb go rs java kt swift c h cc cpp hpp cs php pl lua r sql sh bash zsh fish " +
+    "diff patch tex bib rst org adoc gitignore dockerfile makefile"
+  ).split(" ")
+);
+const TEXT_MIME =
+  /^(text\/|application\/(json|ld\+json|xml|javascript|x-javascript|typescript|x-sh|x-yaml|yaml|toml|sql|x-ndjson)$|image\/svg\+xml$)/;
 
-const ext = (name: string) => { const base = name.toLowerCase().split("/").pop()!; const i = base.lastIndexOf("."); return i >= 0 ? base.slice(i + 1) : base; };
+const ext = (name: string) => {
+  const base = name.toLowerCase().split("/").pop()!;
+  const i = base.lastIndexOf(".");
+  return i >= 0 ? base.slice(i + 1) : base;
+};
 
 /** What a file can be sent as, from its name and type; null: neither. */
 export function classify(name: string, mimeType: string): { kind: "image" | "text"; mimeType: string } | null {
@@ -52,14 +72,16 @@ export function classify(name: string, mimeType: string): { kind: "image" | "tex
   return null;
 }
 
-export const kb = (n: number) => n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
+export const kb = (n: number) =>
+  n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
 
 /** Why this file can't be attached, or null. */
 export function refusal(name: string, mimeType: string, size: number): string | null {
   const c = classify(name, mimeType);
   if (!c) return `“${name}” can't be attached: only images (PNG, JPEG, GIF, WebP) and text files (code, Markdown, CSV, JSON) can.`;
   if (c.kind == "image" && size > MAX_IMAGE_BYTES) return `“${name}” is too big (${kb(size)}): images can be up to ${kb(MAX_IMAGE_BYTES)}.`;
-  if (c.kind == "text" && size > MAX_TEXT_BYTES) return `“${name}” is too big (${kb(size)}): text files can be up to ${kb(MAX_TEXT_BYTES)}.`;
+  if (c.kind == "text" && size > MAX_TEXT_BYTES)
+    return `“${name}” is too big (${kb(size)}): text files can be up to ${kb(MAX_TEXT_BYTES)}.`;
   return null;
 }
 
@@ -70,7 +92,8 @@ export function checkAttachments(v: unknown): Attachment[] | string {
   if (v.length > MAX_FILES) return `at most ${MAX_FILES} files can go with one message`;
   const out: Attachment[] = [];
   for (const a of v as Record<string, unknown>[]) {
-    if (!a || typeof a != "object" || typeof a.name != "string" || typeof a.data != "string" || typeof a.mimeType != "string") return "an attachment is malformed";
+    if (!a || typeof a != "object" || typeof a.name != "string" || typeof a.data != "string" || typeof a.mimeType != "string")
+      return "an attachment is malformed";
     const name = a.name.slice(0, 200) || "file";
     const size = Number(a.size) || 0;
     if (a.kind == "image") {
@@ -79,7 +102,10 @@ export function checkAttachments(v: unknown): Attachment[] | string {
       // (The panel scales a picture down to 2000 px a side before it sends it: client/agent/attach-ui.ts.)
       const large = tooLarge(base64PictureSize(a.data), 0);
       if (large) return `“${name}” is ${large}`;
-      const thumb = typeof a.thumb == "string" && /^data:image\/(png|jpeg|webp|gif);base64,/.test(a.thumb) && a.thumb.length <= MAX_THUMB ? a.thumb : undefined;
+      const thumb =
+        typeof a.thumb == "string" && /^data:image\/(png|jpeg|webp|gif);base64,/.test(a.thumb) && a.thumb.length <= MAX_THUMB
+          ? a.thumb
+          : undefined;
       out.push({ name, kind: "image", mimeType: a.mimeType, data: a.data, size, thumb });
     } else if (a.kind == "text") {
       if (a.data.length > MAX_TEXT_BYTES) return `“${name}” is too big: text files can be up to ${kb(MAX_TEXT_BYTES)}`;
@@ -89,7 +115,8 @@ export function checkAttachments(v: unknown): Attachment[] | string {
   return out;
 }
 
-export const fileRefs = (files: Attachment[]): FileRef[] => files.map((f) => ({ name: f.name, kind: f.kind, size: f.size, ...(f.thumb ? { thumb: f.thumb } : {}) }));
+export const fileRefs = (files: Attachment[]): FileRef[] =>
+  files.map((f) => ({ name: f.name, kind: f.kind, size: f.size, ...(f.thumb ? { thumb: f.thumb } : {}) }));
 
 /** A part of a message, as Effect AI's prompt has it (agents/run.ts): text, or a file (an image, base64). */
 type Part = { type: "text"; text: string } | { type: "file"; mediaType: string; data: string };

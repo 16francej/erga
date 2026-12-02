@@ -29,7 +29,7 @@ export function useAssets(m: AssetManifest | null): void {
 export async function loadAssets(platform: Platform, url: URL): Promise<void> {
   if (settled) return;
   const r = await platform.assets(new Request(new URL("/manifest.json", url))).catch(() => null);
-  const m = r?.ok ? await r.json().catch(() => null) as AssetManifest | null : (await r?.body?.cancel(), null);
+  const m = r?.ok ? ((await r.json().catch(() => null)) as AssetManifest | null) : (await r?.body?.cancel(), null);
   if (m?.files) useAssets(m);
   else if (!manifest) console.error("erga: the client isn't built (no manifest.json in the static assets): run bun run build");
   settled = !!m?.files && !!platform.deploy.version;

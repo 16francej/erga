@@ -1,11 +1,11 @@
 // The typecheck has three projects, one for each place the code runs (bun run typecheck checks all three):
 //
-//   tsconfig.json           the tools: what runs under Bun (deploy/, dev/, tests/, e2e/, the build scripts), DOM and Bun types
-//   tsconfig.workers.json   the Worker: server/, document/, agents/, cloudflare/, Workers types, no DOM
+//   tsconfig.json           the tools: what runs under Bun (deploy/, dev/, tests/, tests/e2e/, the build scripts), DOM and Bun types
+//   tsconfig.workers.json   the Worker: server/, document/, agents/, worker/, Workers types, no DOM
 //   tsconfig.browser.json   the browser: client/ and shared/, DOM types, no Bun
 //
 // A file a project imports is checked with that project's types too: shared/ under all three.
-// tests/typecheck.test.ts fails on a .ts file that no project names.
+// tests/rules/typecheck.test.ts fails on a .ts file that no project names.
 {
   "compilerOptions": {
     "target": "ES2022",
@@ -26,13 +26,12 @@
     "deploy",
     "dev",
     "tests",
-    "e2e",
     "e2e.config.ts",
     "vite.config.ts",
     "client/build.ts",
     "client/build-shared.ts",
-    "assets/logo"
+    "shared/logo/make.ts"
   ],
   // They test Worker files with the Workers' types: tsconfig.workers.json checks them.
-  "exclude": ["tests/r2-blobs.test.ts", "tests/render-browser.test.ts"]
+  "exclude": ["tests/unit/worker/r2-blobs.test.ts", "tests/unit/worker/render-browser.test.ts"]
 }

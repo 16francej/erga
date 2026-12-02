@@ -28,7 +28,7 @@ export {
   type Hello,
 } from "./document.ts";
 
-/** Every HttpApi in the codebase and its mount prefix, for the route audit (tests/agent-actions.test.ts) and route discovery. */
+/** Every HttpApi in the codebase and its mount prefix, for the route audit (tests/rules/agent-actions.test.ts) and route discovery. */
 export const HTTP_APIS: readonly { readonly api: HttpApi.Constraint; readonly prefix: string }[] = [
   { api: DocumentApi, prefix: "/d/<id>" },
   { api: AgentApi, prefix: "" },

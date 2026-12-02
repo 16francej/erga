@@ -1,7 +1,15 @@
 // The agent's requests to use the live page, which this tab answers: page_log, page_input and eval_in_page with live.
-// (view_page renders on the server: cloudflare/render.ts.)
+// (view_page renders on the server: worker/render.ts.)
 
-import { ConsoleLog, liveWatch, queryConsole, shownInTab, type ConsoleLevel, type LiveRequest, type LiveResult } from "../../shared/live-page";
+import {
+  ConsoleLog,
+  liveWatch,
+  queryConsole,
+  shownInTab,
+  type ConsoleLevel,
+  type LiveRequest,
+  type LiveResult,
+} from "../../shared/live-page";
 import { ms } from "../../shared/browser/timescale";
 import { $, type Shell } from "./shell";
 import { PageTools } from "./page-tools";
@@ -26,7 +34,6 @@ export function mountPageRequests(shell: Shell) {
     new URL(document.querySelector<HTMLMetaElement>('meta[name="erga-pages"]')!.content, location.href).origin
   );
 
-
   // The agent's page_log and page_input: the page as it runs
   // in this tab (live-page.ts, in the frame). Every tab of the person's answers; the host takes the focused one's,
   // else a visible one's. page_log frames, eval_in_page live and page_input show a line here each time, so the person sees what
@@ -41,10 +48,16 @@ export function mountPageRequests(shell: Shell) {
     liveBar.hidden = !line;
     if (line) liveTimer = window.setTimeout(() => renderLiveBar(), ms(4000));
   }
-  const lineFor = (req: LiveRequest) => req.kind == "click" ? `The agent clicked ${req.selector ?? `the point (${req.x}, ${req.y})`}`
-    : req.kind == "key" ? `The agent pressed ${req.key}${req.selector ? ` on ${req.selector}` : ""}`
-    : req.kind == "inspect" ? (req.expression ? `The agent inspected the page: ${req.expression.replace(/\s+/g, " ").slice(0, 80)}` : "The agent read the page's media and permissions")
-    : "";
+  const lineFor = (req: LiveRequest) =>
+    req.kind == "click"
+      ? `The agent clicked ${req.selector ?? `the point (${req.x}, ${req.y})`}`
+      : req.kind == "key"
+        ? `The agent pressed ${req.key}${req.selector ? ` on ${req.selector}` : ""}`
+        : req.kind == "inspect"
+          ? req.expression
+            ? `The agent inspected the page: ${req.expression.replace(/\s+/g, " ").slice(0, 80)}`
+            : "The agent read the page's media and permissions"
+          : "";
   async function answerLive(id: string, req: LiveRequest) {
     const tab = { page: shell.pagePath, visible: document.visibilityState == "visible", focused: document.hasFocus() };
     if (shownInTab(req)) renderLiveBar(lineFor(req));
@@ -52,11 +65,24 @@ export function mountPageRequests(shell: Shell) {
     if (req.kind == "console" && result.console) {
       // The page's entries and this window's, together.
       const r = queryConsole([...result.console.entries, ...queryConsole(shellConsole.entries(), { ...req, limit: 200 }).entries], req);
-      result.console = { entries: r.entries, matched: Math.max(r.matched, result.console.matched), total: result.console.total + shellConsole.total, dropped: result.console.dropped + shellConsole.dropped };
+      result.console = {
+        entries: r.entries,
+        matched: Math.max(r.matched, result.console.matched),
+        total: result.console.total + shellConsole.total,
+        dropped: result.console.dropped + shellConsole.dropped,
+      };
     }
     if (req.kind == "inspect" && Array.isArray(result.inspect?.facts)) {
       const ua = (navigator as Navigator & { userActivation?: { isActive: boolean; hasBeenActive: boolean } }).userActivation;
-      result.inspect!.facts = [{ frame: "the editor (the tab itself)", url: location.origin, userActivation: ua ? { isActive: ua.isActive, hasBeenActive: ua.hasBeenActive } : "not supported here", editorFrame: { sandbox: shell.frame.getAttribute("sandbox"), allow: shell.frame.getAttribute("allow") } }, ...result.inspect!.facts as unknown[]];
+      result.inspect!.facts = [
+        {
+          frame: "the editor (the tab itself)",
+          url: location.origin,
+          userActivation: ua ? { isActive: ua.isActive, hasBeenActive: ua.hasBeenActive } : "not supported here",
+          editorFrame: { sandbox: shell.frame.getAttribute("sandbox"), allow: shell.frame.getAttribute("allow") },
+        },
+        ...(result.inspect!.facts as unknown[]),
+      ];
     }
     const declined = result.error != null;
     const rank = tab.focused ? 2 : tab.visible ? 1 : 0;

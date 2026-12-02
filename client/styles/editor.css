@@ -27,7 +27,7 @@ body { background: transparent; }
 
 /* The floating cards (the menus and cards under the controls) take the editor's light text, or on a dark page its dark
    theme's (style.css). The bars, the agent and the cards are glass of the page's own colour (below); the notes are the
-   editor's own cards, with no colour of the page's. (The style bar is the page's editor's: libs/text/ui/controls.ts.) */
+   editor's own cards, with no colour of the page's. (The style bar is the page's editor's: templates/shared/text/ui/controls.ts.) */
 html.page-dark body :is(.agent, .ds-menu, .help) {
   --bg: #18181b; --fg: #cacad2; --fg-strong: #ececf1; --list-mark: #6c6c75; --soft: #8f8f99;
   --chrome: #6c6c75; --chrome-hover: #d4d4da; --rule: #2c2c31; --code-bg: #232327; --caret: #6aa1ff; --link: #7aa9ff;

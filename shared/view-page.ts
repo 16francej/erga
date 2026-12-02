@@ -1,11 +1,11 @@
 // view_page and eval_in_page: what an agent asks of a render of the page (ViewRequest), what the render answers
 // (ViewResult), the render's tools inside the page (PageRender) and the limits of both. Shared by the agent's tools
-// (document/api/page-operations.ts), the server's browser (cloudflare/render.ts) and the page (page-runtime/tools/).
+// (document/api/page-operations.ts), the server's browser (worker/render.ts) and the page (page-runtime/tools/).
 
 import type { TextEdit } from "./text-edits";
 
 /**
- * The agent asks to see the page: the server's browser opens it (cloudflare/render.ts) and answers a picture of each
+ * The agent asks to see the page: the server's browser opens it (worker/render.ts) and answers a picture of each
  * place asked for, or an expression's result.
  */
 export interface ViewRequest {
@@ -127,7 +127,7 @@ export type Clip = { x: number; y: number; width: number; height: number };
 
 /**
  * The render's tools in the page (window.__ergaRender: page-runtime/tools/capture.ts), which the server's browser calls
- * one at a time, between its own pictures (cloudflare/render.ts).
+ * one at a time, between its own pictures (worker/render.ts).
  */
 export interface PageRender {
   /** Waits for the fonts and images (a few seconds at most), and answers what still hadn't loaded. */
@@ -166,7 +166,7 @@ export const evalTimeout = (req: { timeout?: number }) =>
   Math.max(100, Math.min(EVAL_TIMEOUT.max, Number(req.timeout) || EVAL_TIMEOUT.default));
 
 /**
- * Which addresses are Erga's own, for the server's browser, which asks the network nothing of them (cloudflare/render.ts):
+ * Which addresses are Erga's own, for the server's browser, which asks the network nothing of them (worker/render.ts):
  * the app's origin, and every document's pages origin, all at one scheme and port.
  */
 export interface OwnAddresses {

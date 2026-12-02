@@ -82,7 +82,10 @@ const NAME = /^[a-z0-9](?:[a-z0-9-]{0,38})$/;
 
 /** A rule's WHO as given, checked and tidied; a NotAllowed says what's wrong. */
 export function ruleValue(kind: RuleKind, raw: unknown): string {
-  const v = String(raw ?? "").trim().toLowerCase().replace(/^@/, "");
+  const v = String(raw ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/^@/, "");
   if (!v) throw new NotAllowed({ message: `Give the ${KIND_LABEL[kind]}'s ${kind == "workspace" ? "domain" : "login"}.` });
   if (kind == "workspace" && !DOMAIN.test(v))
     throw new NotAllowed({ message: `"${v}" isn't a domain: a Google Workspace organization is named by its domain, like example.com.` });
@@ -92,7 +95,9 @@ export function ruleValue(kind: RuleKind, raw: unknown): string {
 
 /** A rule's access as given, checked; a NotAllowed says what's wrong. */
 export function accessValue(raw: unknown): RuleAccess {
-  const a = String(raw ?? "").trim().toLowerCase();
+  const a = String(raw ?? "")
+    .trim()
+    .toLowerCase();
   if (a == "read" || a == "write") return a;
   throw new NotAllowed({
     message: `A group's access is read (${ACCESS_LABEL.read}) or write (${ACCESS_LABEL.write}). To take its access away, remove its rule.`,
@@ -129,7 +134,10 @@ export class AccessRules {
   /** Goes up at each change here, so what's remembered of a person's access is asked again (Directory.accessOf). */
   version = 0;
 
-  constructor(private sql: Sql, private users: Users) {}
+  constructor(
+    private sql: Sql,
+    private users: Users
+  ) {}
 
   /** Every group rule, by kind and value (remembered a few seconds: every request asks). */
   async all(): Promise<AccessRule[]> {
@@ -170,8 +178,16 @@ export class AccessRules {
     const had = (await this.all()).find((r) => r.kind == kind && r.value == value);
     const at = Date.now();
     await this.sql.batch([
-      [`INSERT INTO access_rules (kind, value, access, created, added_by, added_via) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-        ON CONFLICT (kind, value) DO UPDATE SET access = ?3`, kind, value, access, at, by.login.toLowerCase(), by.via ?? null],
+      [
+        `INSERT INTO access_rules (kind, value, access, created, added_by, added_via) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        ON CONFLICT (kind, value) DO UPDATE SET access = ?3`,
+        kind,
+        value,
+        access,
+        at,
+        by.login.toLowerCase(),
+        by.via ?? null,
+      ],
       logged(by, at, had ? { event: "changed", kind, value, access, from: had.access } : { event: "added", kind, value, access }),
     ]);
     this.forget();
@@ -199,7 +215,10 @@ export class AccessRules {
     await this.users.mustAdmin(by);
     const rule = (await this.all()).find((r) => r.id == id);
     if (!rule) throw new NotAllowed({ message: `There's no rule ${id}: people lists them.` });
-    await this.sql.batch([["DELETE FROM access_rules WHERE id = ?1", id], logged(by, Date.now(), { event: "removed", kind: rule.kind, value: rule.value, access: rule.access })]);
+    await this.sql.batch([
+      ["DELETE FROM access_rules WHERE id = ?1", id],
+      logged(by, Date.now(), { event: "removed", kind: rule.kind, value: rule.value, access: rule.access }),
+    ]);
     this.forget();
     await this.users.pagesChanged([ruleKey(rule.kind, rule.value)]);
   }
@@ -222,5 +241,8 @@ export class AccessRules {
 }
 
 /** The changelog's entry for a change to the rules. */
-const logged = (by: Actor, at: number, access: { event: "added" | "changed" | "removed"; kind: RuleKind; value: string; access: Access; from?: Access }) =>
-  changeLogEntry(at, by.login, by.via, [{ key: "access", from: null, to: null, access }]);
+const logged = (
+  by: Actor,
+  at: number,
+  access: { event: "added" | "changed" | "removed"; kind: RuleKind; value: string; access: Access; from?: Access }
+) => changeLogEntry(at, by.login, by.via, [{ key: "access", from: null, to: null, access }]);

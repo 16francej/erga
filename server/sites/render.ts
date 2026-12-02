@@ -64,10 +64,18 @@ function fileUrl(value: string, base: URL, files: Set<string>, prefix: string): 
   const v = value.trim();
   if (!v || v.startsWith("#") || v.startsWith("/") || /^[a-z][a-z0-9+.-]*:/i.test(v)) return null;
   let u: URL;
-  try { u = new URL(v, base); } catch { return null; }
+  try {
+    u = new URL(v, base);
+  } catch {
+    return null;
+  }
   if (u.origin != base.origin) return null;
   let path: string;
-  try { path = decodeURIComponent(u.pathname.slice(1)); } catch { return null; }
+  try {
+    path = decodeURIComponent(u.pathname.slice(1));
+  } catch {
+    return null;
+  }
   if (!files.has(path)) return null;
   return prefix + path.split("/").map(encodeURIComponent).join("/") + u.search + u.hash;
 }
@@ -75,18 +83,27 @@ function fileUrl(value: string, base: URL, files: Set<string>, prefix: string): 
 /** url(...) and @import "..." in CSS, pointed at the snapshot's files. */
 function rewriteCss(css: string, to: (v: string) => string | null): string {
   return css
-    .replace(/url\(\s*(['"]?)([^'")]+?)\1\s*\)/gi, (m, q: string, v: string) => { const t = to(v); return t ? `url(${q}${t}${q})` : m; })
-    .replace(/@import\s+(['"])([^'"]+)\1/gi, (m, q: string, v: string) => { const t = to(v); return t ? `@import ${q}${t}${q}` : m; });
+    .replace(/url\(\s*(['"]?)([^'")]+?)\1\s*\)/gi, (m, q: string, v: string) => {
+      const t = to(v);
+      return t ? `url(${q}${t}${q})` : m;
+    })
+    .replace(/@import\s+(['"])([^'"]+)\1/gi, (m, q: string, v: string) => {
+      const t = to(v);
+      return t ? `@import ${q}${t}${q}` : m;
+    });
 }
 
 /** A srcset, each candidate's URL pointed at the snapshot's files. */
 function rewriteSrcset(srcset: string, to: (v: string) => string | null): string {
-  return srcset.split(",").map((part) => {
-    const m = /^(\s*)(\S+)(.*)$/s.exec(part);
-    if (!m) return part;
-    const t = to(m[2]);
-    return t ? `${m[1]}${t}${m[3]}` : part;
-  }).join(",");
+  return srcset
+    .split(",")
+    .map((part) => {
+      const m = /^(\s*)(\S+)(.*)$/s.exec(part);
+      if (!m) return part;
+      const t = to(m[2]);
+      return t ? `${m[1]}${t}${m[3]}` : part;
+    })
+    .join(",");
 }
 
 /**
@@ -130,7 +147,8 @@ export async function renderSite(opts: {
   // And first, window.ergaLLM, the Document LLM API, before any script of its own (client/inline/site-llm.ts), with the slot
   // for its page token, which serve.ts fills for each visitor (withToken).
   const extra = `${VIEWPORT}<script>${inlineCall("site-llm", opts.doc, TOKEN_SLOT, opts.address)}</script>${STILL}${titled ? "" : `<title>${esc(title)}</title>`}`;
-  let css = "", titleDone = false;
+  let css = "",
+    titleDone = false;
   const rewriter = new HTMLRewriter()
     .on("base[href]", {
       element(e) {
@@ -165,11 +183,25 @@ export async function renderSite(opts: {
     .on("style", {
       text(t) {
         css += t.text;
-        if (t.lastInTextNode) { t.replace(rewriteCss(css, to), { html: true }); css = ""; } else t.remove();
+        if (t.lastInTextNode) {
+          t.replace(rewriteCss(css, to), { html: true });
+          css = "";
+        } else t.remove();
       },
     })
-    .on("body", { element(e) { e.onEndTag((end) => { end.before(MARK, { html: true }); }); } });
-  if (head) rewriter.on("head", { element(e) { e.prepend(extra, { html: true }); } });
+    .on("body", {
+      element(e) {
+        e.onEndTag((end) => {
+          end.before(MARK, { html: true });
+        });
+      },
+    });
+  if (head)
+    rewriter.on("head", {
+      element(e) {
+        e.prepend(extra, { html: true });
+      },
+    });
   let html = await rewriter.transform(new Response(source, { headers: { "Content-Type": "text/html; charset=utf-8" } })).text();
   // No <head> of its own: what it would have gets in just after the doctype (before it, the page would be in quirks mode).
   if (!head) {
@@ -226,13 +258,7 @@ export function withControls(html: string, header: string): string {
  * the page's CSS could give it. The script then moves the host out of the page's <body> (so nothing the page does to its
  * body moves it) and runs the bars, the account menu and the tooltips.
  */
-export function siteHeader(o: {
-  clone: string;
-  edit: string | null;
-  account: Account | null;
-  here: string;
-  doc?: string;
-}): string {
+export function siteHeader(o: { clone: string; edit: string | null; account: Account | null; here: string; doc?: string }): string {
   const session = o.account?.session ?? null;
   const bars = barsHtml({
     session,

@@ -1,18 +1,19 @@
-// What the tests of the deployer's Worker share (deploy/deployer/worker.ts): an instance on the mock Cloudflare whose
+// What the tests of the deployer's Worker share (deploy/hosts/cloudflare/deployer/worker.ts): an instance on the mock Cloudflare whose
 // database is a real D1 binding (the Workers runtime on this machine), with its spec; a pretend GitHub that has the
 // release of SHA2; the instance's own /api/health, which answers for the release that the mock serves; and the
 // deployer's store, its real class on a Map, with a token for the instance's Worker and the deployer's in it, sealed
 // as the deployer seals the one that a person pastes.
 
 import * as Effect from "effect/Effect";
-import { Cloudflare, DeployError } from "../../deploy/deployer/cloudflare-api";
-import type { D1 } from "../../deploy/deployer/d1-binding";
+import { Cloudflare } from "../../deploy/hosts/cloudflare/deployer/cloudflare-api";
+import { DeployError } from "../../deploy/deployer/http";
+import type { D1 } from "../../deploy/hosts/cloudflare/deployer/d1-binding";
 import { NoTable, type Sql, writeSpec } from "../../deploy/deployer/instance";
 import type { Spec } from "../../deploy/deployer/spec";
-import { seal } from "../../deploy/deployer/token";
-import { DeployerState, type Env, type Fetch, type IO } from "../../deploy/deployer/worker";
-import { installDeployer } from "../../deploy/pipeline/deployer";
-import { FLEET_ACCOUNT, mockCloudflare } from "../../dev/mock-cloudflare";
+import { seal } from "../../deploy/hosts/cloudflare/deployer/token";
+import { DeployerState, type Env, type Fetch, type IO } from "../../deploy/hosts/cloudflare/deployer/worker";
+import { installDeployer } from "../../deploy/hosts/cloudflare/deployer";
+import { FLEET_ACCOUNT, mockCloudflare } from "../mocks/mock-cloudflare";
 import { bindingsOf, bootstrap, databaseOf, release, SHA1, SHA2 } from "./deploys.ts";
 import { builtBundle, github } from "./github.ts";
 
@@ -80,7 +81,7 @@ export async function instanceOn(d1: D1, made?: ReturnType<typeof mockCloudflare
   if (!mock.state.scripts["erga-next-deployer"])
     await installDeployer(new Cloudflare("mock-setup-token", mock.fetch), { account: FLEET_ACCOUNT, worker: "erga-next" });
   await d1.prepare("CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE)").all();
-  const { statementsOf } = await import("../../deploy/deployer/d1-binding");
+  const { statementsOf } = await import("../../deploy/hosts/cloudflare/deployer/d1-binding");
   for (const name of Object.keys(release.migrations).sort())
     await d1.batch(
       [...statementsOf(release.migrations[name]), `INSERT INTO d1_migrations (name) VALUES ('${name}')`].map((s) => d1.prepare(s))

@@ -49,10 +49,10 @@ export const SHARED_PREFIX = "/erga/";
  *
  *   room.js    room sync (page-runtime/room/frame.ts): the page in the document's room, with its undo history and its own
  *              edits (ergaEditor). Erga adds it to a page as it is edited; no page imports it.
- *   text.js    the text editor (libs/text/ui/text.ts): typing, the caret, the style bar. Room sync loads its build
+ *   text.js    the text editor (templates/shared/text/ui/text.ts): typing, the caret, the style bar. Room sync loads its build
  *              where the page takes typing. The address itself is one line that asks for it: a page with an editor of
  *              its own imports it to have the text editor too.
- *   steps.js   a presentation's steps (libs/steps/ui/library.ts), which a presentation's page imports itself.
+ *   steps.js   a presentation's steps (templates/shared/steps/ui/library.ts), which a presentation's page imports itself.
  */
 export const LIBRARIES: Record<string, string> = { "room.js": "frame.js", "text.js": "text.js", "steps.js": "steps.js" };
 

@@ -34,7 +34,10 @@ export interface Live {
 }
 
 declare global {
-  interface Window { ergaLive?: Live; ergaLiveQueue?: ((l: Live) => void)[] }
+  interface Window {
+    ergaLive?: Live;
+    ergaLiveQueue?: ((l: Live) => void)[];
+  }
 }
 
 /** Runs `fn` with live.ts, now or once it's loaded. */
@@ -47,4 +50,5 @@ export function live(fn: (l: Live) => void): void {
 export const backoff = (n: number) => Math.min(10_000, 500 * 2 ** n) * (0.75 + Math.random() * 0.5);
 
 /** A failure that is worth trying again after a while: no answer, or a gateway's (502, 503, 504) while a server restarts. */
-export const transient = (r: Response | Error) => r instanceof Response ? r.status == 502 || r.status == 503 || r.status == 504 : r.name != "AbortError";
+export const transient = (r: Response | Error) =>
+  r instanceof Response ? r.status == 502 || r.status == 503 || r.status == 504 : r.name != "AbortError";

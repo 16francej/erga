@@ -7,7 +7,7 @@
 //           settings.ts keep each provider's app).
 //   gate    Only the organization's people come in: the gate signs them in at the organization's own sign-in, and
 //           lets nobody else through. It runs in one of two places:
-//             front    in front of the server (AWS: CloudFront, gate/mounts/cloudfront.ts), and nothing else reaches
+//             front    in front of the server (AWS: CloudFront, gate/mounts/aws/cloudfront.ts), and nothing else reaches
 //                      this Worker. The deploy gives both the same key (GATE_KEY), which the gate sends with each
 //                      request: a request without it is refused.
 //             inside   inside this Worker, as its first call (Cloudflare: gate/sso.ts). Cloudflare Access is in

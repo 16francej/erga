@@ -1,5 +1,5 @@
 // A document's files that aren't held as text: their bytes, by the sha256
-// of the bytes (a "blob"). On Cloudflare they're in R2 (cloudflare/blobs.ts,
+// of the bytes (a "blob"). On Cloudflare they're in R2 (worker/blobs.ts,
 // the FILES bucket); the tests keep them in memory. A blob never changes:
 // a new upload or write of a file makes a new blob, and the file points at
 // it (`refs/<path>` in the document's storage: document/store/storage.ts). So the
@@ -29,7 +29,12 @@ export const isBlobRef = Schema.is(BlobRef);
 export class BlobMismatch extends Schema.TaggedError<BlobMismatch>()("BlobMismatch", { message: Schema.String }) {}
 
 /** Bytes of a blob, or a range of them. */
-export interface BlobBody { body: ReadableStream<Uint8Array> | Uint8Array; size: number; range?: { start: number; end: number }; cached?: boolean }
+export interface BlobBody {
+  body: ReadableStream<Uint8Array> | Uint8Array;
+  size: number;
+  range?: { start: number; end: number };
+  cached?: boolean;
+}
 
 /** Where blobs are. Every write names the hash, and the store checks the bytes against it. */
 export interface BlobStore {
@@ -77,15 +82,19 @@ export const storeBlob = (blobs: BlobStore, bytes: Uint8Array, at = Date.now()):
 
 /**
  * The headers a document's answer carries for a file that is a blob, in
- * place of its bytes: the Worker in front of it (cloudflare/platform.ts)
+ * place of its bytes: the Worker in front of it (worker/platform.ts)
  * sends the blob itself, from the edge's cache or the blob store, so the
  * bytes never pass through the document's object.
  */
-export const BLOB_HEADER = "x-erga-blob", BLOB_SIZE_HEADER = "x-erga-blob-size";
+export const BLOB_HEADER = "x-erga-blob",
+  BLOB_SIZE_HEADER = "x-erga-blob-size";
 
 /** A document's answer for a blob: which blob, its size and type; no bytes. */
 export function blobPointer(ref: BlobRef, type: string, extra: Record<string, string> = {}): Response {
-  return new Response(null, { status: 200, headers: { [BLOB_HEADER]: ref.hash, [BLOB_SIZE_HEADER]: String(ref.size), "Content-Type": type, ...extra } });
+  return new Response(null, {
+    status: 200,
+    headers: { [BLOB_HEADER]: ref.hash, [BLOB_SIZE_HEADER]: String(ref.size), "Content-Type": type, ...extra },
+  });
 }
 
 /**
@@ -153,11 +162,11 @@ async function blobAnswer(answer: Response, request: Request, blobs: BlobStore |
     headers.set("Content-Range", cr);
     headers.set("Content-Length", String(r.end - r.start + 1));
     timed(` ${cr}`);
-    return new Response(head ? null : got.body as BodyInit, { status: 206, headers });
+    return new Response(head ? null : (got.body as BodyInit), { status: 206, headers });
   }
   headers.set("Content-Length", String(got.size));
   timed(` bytes 0-${Math.max(0, got.size - 1)}/${got.size}`);
-  return new Response(head ? null : got.body as BodyInit, { status: 200, headers });
+  return new Response(head ? null : (got.body as BodyInit), { status: 200, headers });
 }
 
 /** Whether bytes that arrive whole are a text file (D5): a text file's name, at most TEXT_MAX bytes, and UTF-8. */

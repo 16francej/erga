@@ -1,6 +1,6 @@
 // Agent conversations in a Durable Object's SQLite (agents/checkpoint.ts
 // says what a conversation holds). Each conversation has a scope: the
-// person's object (cloudflare/objects/person-agent.ts) keeps one for each
+// person's object (worker/objects/person-agent.ts) keeps one for each
 // thread of their agent (agents/person/sessions.ts: "thread:<doc>:<login>"
 // for a document, "you:<login>" for the rest of Erga). A checkpoint writes only what changed: the new
 // messages, the transcript items from the first that changed, and the
@@ -25,12 +25,17 @@ export const GIVE_UP_MS = 30 * 60_000;
 
 export class ChatTables {
   constructor(private sql: ChatSql) {
-    sql.exec(`CREATE TABLE IF NOT EXISTS chat_parts (scope TEXT NOT NULL, kind TEXT NOT NULL, seq INTEGER NOT NULL, part INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY (scope, kind, seq, part))`);
+    sql.exec(
+      `CREATE TABLE IF NOT EXISTS chat_parts (scope TEXT NOT NULL, kind TEXT NOT NULL, seq INTEGER NOT NULL, part INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY (scope, kind, seq, part))`
+    );
     sql.exec(`CREATE TABLE IF NOT EXISTS chats (scope TEXT PRIMARY KEY, running INTEGER NOT NULL, at INTEGER NOT NULL)`);
   }
 
   load(scope: string): StoredChat | null {
-    const rows = this.sql.exec<{ kind: string; seq: number; part: number; body: string }>("SELECT kind, seq, part, body FROM chat_parts WHERE scope = ? ORDER BY kind, seq, part", scope);
+    const rows = this.sql.exec<{ kind: string; seq: number; part: number; body: string }>(
+      "SELECT kind, seq, part, body FROM chat_parts WHERE scope = ? ORDER BY kind, seq, part",
+      scope
+    );
     if (!rows.length) return null;
     const whole = new Map<string, string>();
     for (const r of rows) whole.set(`${r.kind}:${r.seq}`, (whole.get(`${r.kind}:${r.seq}`) ?? "") + r.body);
@@ -49,7 +54,12 @@ export class ChatTables {
       this.put(scope, "m", c.messages.from, c.messages.items);
       this.put(scope, "l", c.log.from, c.log.items);
       this.put(scope, "s", 0, [c.state]);
-      this.sql.exec("INSERT OR REPLACE INTO chats (scope, running, at) VALUES (?, ?, ?)", scope, c.state.running || c.state.queued.length ? 1 : 0, c.state.at);
+      this.sql.exec(
+        "INSERT OR REPLACE INTO chats (scope, running, at) VALUES (?, ?, ?)",
+        scope,
+        c.state.running || c.state.queued.length ? 1 : 0,
+        c.state.at
+      );
     });
   }
 
@@ -87,7 +97,15 @@ export class ChatTables {
     this.sql.exec("DELETE FROM chat_parts WHERE scope = ? AND kind = ? AND seq >= ?", scope, kind, from);
     items.forEach((item, i) => {
       const body = JSON.stringify(item);
-      for (let p = 0; p * PART < body.length || p == 0; p++) this.sql.exec("INSERT INTO chat_parts (scope, kind, seq, part, body) VALUES (?, ?, ?, ?, ?)", scope, kind, from + i, p, body.slice(p * PART, (p + 1) * PART));
+      for (let p = 0; p * PART < body.length || p == 0; p++)
+        this.sql.exec(
+          "INSERT INTO chat_parts (scope, kind, seq, part, body) VALUES (?, ?, ?, ?, ?)",
+          scope,
+          kind,
+          from + i,
+          p,
+          body.slice(p * PART, (p + 1) * PART)
+        );
     });
   }
 }
@@ -96,7 +114,10 @@ export class ChatTables {
 export function tableStore(tables: ChatTables, scope: string, saved?: (running: boolean) => void): ChatStore {
   return {
     load: async () => tables.load(scope),
-    save: async (c) => { tables.save(scope, c); saved?.(c.state.running || c.state.queued.length > 0); },
+    save: async (c) => {
+      tables.save(scope, c);
+      saved?.(c.state.running || c.state.queued.length > 0);
+    },
     clear: async () => tables.clear(scope),
   };
 }
@@ -107,12 +128,22 @@ export function tableStore(tables: ChatTables, scope: string, saved?: (running: 
  * step: waking a run that goes on does nothing), gives up on one quiet for
  * GIVE_UP_MS. Answers whether to look again (some still run).
  */
-export async function wakeRuns(tables: ChatTables, wake: (scope: string, state: ChatState) => Promise<unknown>, now = Date.now()): Promise<boolean> {
+export async function wakeRuns(
+  tables: ChatTables,
+  wake: (scope: string, state: ChatState) => Promise<unknown>,
+  now = Date.now()
+): Promise<boolean> {
   let more = false;
   for (const r of tables.running()) {
-    if (now - r.at > GIVE_UP_MS) { tables.stop(r.scope); continue; }
+    if (now - r.at > GIVE_UP_MS) {
+      tables.stop(r.scope);
+      continue;
+    }
     more = true;
-    if (now - r.at > STALE_MS) await wake(r.scope, r.state).catch((e: unknown) => console.log(`couldn't wake the agent's run ${r.scope}: ${e instanceof Error ? e.message : e}`));
+    if (now - r.at > STALE_MS)
+      await wake(r.scope, r.state).catch((e: unknown) =>
+        console.log(`couldn't wake the agent's run ${r.scope}: ${e instanceof Error ? e.message : e}`)
+      );
   }
   return more;
 }

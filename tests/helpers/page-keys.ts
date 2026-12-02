@@ -1,5 +1,5 @@
 // The page editor's keys with no browser: Page + createTextEditor in headless mode (page-runtime/room/page.ts,
-// libs/text/ui/editor.ts), run on a source string with no DOM. The source shows the caret as "|", and a selection
+// templates/shared/text/ui/editor.ts), run on a source string with no DOM. The source shows the caret as "|", and a selection
 // as "[" (anchor) and "]" (head) or "]" … "[" for one made backwards.
 
 // shared/browser/app-keys.ts checks `navigator` at import time.
@@ -13,12 +13,12 @@ import type { SlashKind } from "../../contracts/page/editor";
 import { stepTypedSpan } from "../../contracts/page/source";
 import { history } from "../../page-runtime/room/history";
 import { Page } from "../../page-runtime/room/page";
-import { createTextEditor } from "../../libs/text/ui/editor";
-import { pasteBlocks, type TextState } from "../../libs/text/ui/edit";
-import { styleKey } from "../../libs/text/ui/format";
-import { tableRow } from "../../libs/text/ui/markdown";
-import { cellStep } from "../../libs/text/ui/input";
-import { cut, paste } from "../../libs/text/ui/clipboard";
+import { createTextEditor } from "../../templates/shared/text/ui/editor";
+import { pasteBlocks, type TextState } from "../../templates/shared/text/ui/edit";
+import { styleKey } from "../../templates/shared/text/ui/format";
+import { tableRow } from "../../templates/shared/text/ui/markdown";
+import { cellStep } from "../../templates/shared/text/ui/input";
+import { cut, paste } from "../../templates/shared/text/ui/clipboard";
 // (The editor's globals, for the type check: page-runtime/room/frame.ts declares them.)
 import type {} from "../../page-runtime/room/frame";
 
@@ -120,7 +120,7 @@ class Keys {
     return this;
   }
 
-  /** A paste of plain text, through the editor's own paste handler (libs/text/ui/clipboard.ts), with an event made for it. */
+  /** A paste of plain text, through the editor's own paste handler (templates/shared/text/ui/clipboard.ts), with an event made for it. */
   pasteText(text: string): this {
     paste(this.ts, clip({ "text/plain": text }));
     return this;

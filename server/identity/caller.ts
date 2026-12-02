@@ -5,10 +5,10 @@
 // Where the gate runs is the deploy's choice (mode.ts): inside this Worker, as its first call (mount.ts), or in front
 // of it. Erga's code is the same in both: it reads the caller here, and answers with the header that asks the gate.
 //
-// Trap: the caller's header counts only because nothing reaches the app but through the gate. cloudflare/index.ts
+// Trap: the caller's header counts only because nothing reaches the app but through the gate. worker/index.ts
 // passes every request through `gated` (mount.ts), and nothing else may call the app with an outside request.
 // Trap: the gate's settings (gateConfig) read the database only on the sign-in's callback. Each request passes here
-// before the app, and a new server's first ones come before its database has a table (cloudflare/dev.ts,
+// before the app, and a new server's first ones come before its database has a table (worker/dev.ts,
 // /__erga/migrate): a read on every path stops them all.
 
 import { ASK, CALLBACK, type Caller, type Config, HEALTH, type Identity, SIGN_IN, signInCookies } from "../../gate/core.ts";

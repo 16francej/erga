@@ -1,6 +1,6 @@
 // The app: its parts in order, read top to bottom, over web Requests and the
 // Platform (what the app needs from where it runs, server/platform.ts).
-// The app is an Effect (server/http.ts): cloudflare/index.ts turns it into the
+// The app is an Effect (server/http.ts): worker/index.ts turns it into the
 // Worker's fetch handler, and the unit tests may run it on a Platform in memory.
 //
 // Every request comes through the gate (gate/core.ts; server/identity/mount.ts), which says who calls. The gate
@@ -55,7 +55,7 @@
 // (contracts/http/routes.ts); this file's own are ROUTES, below.
 //
 // The routes that run only on Cloudflare (the server's health report, the
-// dev server's) are `outside`'s: cloudflare/index.ts answers them, at their place
+// dev server's) are `outside`'s: worker/index.ts answers them, at their place
 // in the table.
 
 import * as Effect from "effect/Effect";
@@ -159,10 +159,10 @@ export const app = (outside: Outside): Route =>
       withAccount(
         response,
         async () => {
-        const session = await p.sessionOf(request);
-        if (!session) return null;
-        const dir = p.directory;
-        return accountOf(session, ...(await Promise.all([dir.users.isAdmin(whoOf(session)), dir.config.get("feedback")])));
+          const session = await p.sessionOf(request);
+          if (!session) return null;
+          const dir = p.directory;
+          return accountOf(session, ...(await Promise.all([dir.users.isAdmin(whoOf(session)), dir.config.get("feedback")])));
         },
         url.pathname + url.search
       )

@@ -1,7 +1,7 @@
 // A server as `bun erga setup` leaves it with single sign-on (deploy/own/plan.ts, firstRows): no admin and no user,
 // and everybody whom the organization's sign-in lets through may join. With its deployer as the binding answers
-// (deploy/deployer/token.ts): it holds no token, and takes only TOKEN. For the tests of the setup page behind the
-// gate, wherever the gate runs (tests/gate-erga.test.ts, tests/gate-front.test.ts).
+// (deploy/hosts/cloudflare/deployer/token.ts): it holds no token, and takes only TOKEN. For the tests of the setup page behind the
+// gate, wherever the gate runs (tests/unit/gate/gate-erga.test.ts, tests/unit/gate/gate-front.test.ts).
 
 import { firstRows, noAnswers } from "../../deploy/own/plan";
 import { Directory } from "../../server/directory/index.ts";

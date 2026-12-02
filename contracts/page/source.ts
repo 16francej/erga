@@ -23,7 +23,24 @@ export const STYLE_TAGS: Record<InlineStyle, string[]> = {
 };
 
 /** Inline elements that only style text, which clearing formatting takes off. */
-export const FORMAT_TAGS = new Set(["strong", "b", "em", "i", "code", "a", "u", "s", "strike", "del", "ins", "mark", "small", "sub", "sup", "kbd"]);
+export const FORMAT_TAGS = new Set([
+  "strong",
+  "b",
+  "em",
+  "i",
+  "code",
+  "a",
+  "u",
+  "s",
+  "strike",
+  "del",
+  "ins",
+  "mark",
+  "small",
+  "sub",
+  "sup",
+  "kbd",
+]);
 
 /** Units that go whole when a selection across units is deleted (replaceRange). */
 export const WHOLE_BLOCKS = /^(p|h[1-6]|li|pre|blockquote|figcaption|dt|dd)$/;
@@ -34,18 +51,52 @@ export function findDiff(a: string, b: string, preferredPos: number): { from: nu
   let from = 0;
   while (from < minLen && a.charCodeAt(from) == b.charCodeAt(from)) from++;
   if (from == minLen && a.length == b.length) return null;
-  let toA = a.length, toB = b.length;
-  while (toA > 0 && toB > 0 && a.charCodeAt(toA - 1) == b.charCodeAt(toB - 1)) { toA--; toB--; }
+  let toA = a.length,
+    toB = b.length;
+  while (toA > 0 && toB > 0 && a.charCodeAt(toA - 1) == b.charCodeAt(toB - 1)) {
+    toA--;
+    toB--;
+  }
   if (toA < from && a.length < b.length) {
     const move = preferredPos <= from && preferredPos >= toA ? from - preferredPos : 0;
-    from -= move; toB = from + (toB - toA); toA = from;
+    from -= move;
+    toB = from + (toB - toA);
+    toA = from;
   } else if (toB < from) {
     const move = preferredPos <= from && preferredPos >= toB ? from - preferredPos : 0;
-    from -= move; toA = from + (toA - toB); toB = from;
+    from -= move;
+    toA = from + (toA - toB);
+    toB = from;
   }
   return { from, toA, toB };
 }
-export const BLOCK_SPLIT = new Set(["p", "li", "div", "h1", "h2", "h3", "h4", "h5", "h6", "dd", "dt", "blockquote", "figcaption", "section", "article", "aside", "header", "footer", "nav", "main", "address", "summary", "span", "label", "legend"]);
+export const BLOCK_SPLIT = new Set([
+  "p",
+  "li",
+  "div",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "dd",
+  "dt",
+  "blockquote",
+  "figcaption",
+  "section",
+  "article",
+  "aside",
+  "header",
+  "footer",
+  "nav",
+  "main",
+  "address",
+  "summary",
+  "span",
+  "label",
+  "legend",
+]);
 export const HEADING = /^h[1-6]$/;
 /** Units a paste of several paragraphs splits (pasteBlocks); into others, they go as lines. */
 export const SPLITS = /^(p|div|h[1-6]|blockquote|section|article|aside|header|footer|main|address|dd|dt|figcaption)$/;
@@ -83,15 +134,21 @@ export function balanceWhitespace(text: string): string {
 
 /** The units that overlap [from, to] (content, ends included), in order. */
 export function unitsIn(units: M.Unit[], from: number, to: number): M.Unit[] {
-  let lo = 0, hi = units.length;
-  while (lo < hi) { const mid = (lo + hi) >> 1; if (units[mid].contentTo < from) lo = mid + 1; else hi = mid; }
+  let lo = 0,
+    hi = units.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (units[mid].contentTo < from) lo = mid + 1;
+    else hi = mid;
+  }
   const out: M.Unit[] = [];
   for (let i = lo; i < units.length && units[i].contentFrom <= to; i++) out.push(units[i]);
   return out;
 }
 
 /** How many characters `drops` take out of the source before `pos`. */
-export const dropped = (drops: { from: number; to: number }[], pos: number) => drops.reduce((n, d) => n + (d.to <= pos ? d.to - d.from : 0), 0);
+export const dropped = (drops: { from: number; to: number }[], pos: number) =>
+  drops.reduce((n, d) => n + (d.to <= pos ? d.to - d.from : 0), 0);
 
 /** Elements that are content of their own, so a block holding one isn't empty. */
 export const CONTENT_TAG = /<(br|img|svg|video|audio|canvas|input|iframe|object|embed|picture|hr|math)\b/i;
@@ -160,7 +217,8 @@ export function textIn(units: M.Unit[], from: number, to: number): string {
   for (const u of unitsIn(units, from, to)) {
     let unitText = "";
     for (const r of u.runs) {
-      const s = Math.max(from, r.from), e = Math.min(to, r.to);
+      const s = Math.max(from, r.from),
+        e = Math.min(to, r.to);
       if (s < e) unitText += r.text.slice(M.runOffset(r, s), M.runOffset(r, e));
     }
     if (unitText) out += (out ? " " : "") + unitText;
@@ -437,7 +495,13 @@ export function mergeSpaceChanges(
 }
 
 /** An attribute's value as text: only the references escapeAttr and esc write (decodeEntities makes &nbsp; a plain space). */
-export const decodeAttr = (v: string) => v.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+export const decodeAttr = (v: string) =>
+  v
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
 
 /** Finds an attribute (case-insensitive) in an opening tag, skipping over quoted attribute values; null if absent. */
 function findAttr(open: string, name: string): { from: number; to: number; value: string } | null {

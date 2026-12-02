@@ -14,7 +14,7 @@
 // through the editor's own handlers. The host sends the request to the person's tabs ({ type: "live" }), and each
 // answers on POST /api/live: the LiveResult as JSON.
 //
-// Pure: the logs and the words for the agent are here, tested in tests/live-page.test.ts;
+// Pure: the logs and the words for the agent are here, tested in tests/unit/document/live-page.test.ts;
 // the tab's side is page-runtime/tools/live-page-tab.ts.
 
 import { plural } from "./time";
@@ -98,13 +98,18 @@ export class ConsoleLog {
   }
 
   /** Every entry, oldest last-seen first. */
-  entries(): ConsoleEntry[] { return [...this.byKey.values()].map((e) => ({ ...e })); }
+  entries(): ConsoleEntry[] {
+    return [...this.byKey.values()].map((e) => ({ ...e }));
+  }
 }
 
 /** A pattern as the agent gives it: a regular expression (case-insensitive), or, if it isn't one, plain text. */
 export function matcher(pattern: string | undefined): (s: string) => boolean {
   if (!pattern) return () => true;
-  try { const re = new RegExp(pattern, "i"); return (s) => re.test(s); } catch {
+  try {
+    const re = new RegExp(pattern, "i");
+    return (s) => re.test(s);
+  } catch {
     const p = pattern.toLowerCase();
     return (s) => s.toLowerCase().includes(p);
   }
@@ -115,7 +120,10 @@ export function matcher(pattern: string | undefined): (s: string) => boolean {
  * (an entry seen at or after `since`), the last `limit` of them. Entries from
  * several logs (the editor's, the page's) go together, by when last seen.
  */
-export function queryConsole(entries: ConsoleEntry[], q: { levels?: ConsoleLevel[]; pattern?: string; since?: number; limit?: number }): { entries: ConsoleEntry[]; matched: number } {
+export function queryConsole(
+  entries: ConsoleEntry[],
+  q: { levels?: ConsoleLevel[]; pattern?: string; since?: number; limit?: number }
+): { entries: ConsoleEntry[]; matched: number } {
   const levels = q.levels?.length ? new Set(q.levels) : null;
   const test = matcher(q.pattern);
   const found = entries
@@ -194,10 +202,14 @@ export interface NetworkEntry {
 export function fromTiming(t: TimingLike, origin: number, docBase: string, frame: string): NetworkEntry {
   const erga = t.serverTiming?.find((s) => s.name == "file");
   const ours = t.name.startsWith(docBase);
-  const via = t.workerStart && t.workerStart > 0 ? "service worker"
-    : ours ? "erga"
-    : t.deliveryType == "cache" || (t.transferSize === 0 && (t.decodedBodySize ?? 0) > 0) ? "cache"
-    : "network";
+  const via =
+    t.workerStart && t.workerStart > 0
+      ? "service worker"
+      : ours
+        ? "erga"
+        : t.deliveryType == "cache" || (t.transferSize === 0 && (t.decodedBodySize ?? 0) > 0)
+          ? "cache"
+          : "network";
   const e: NetworkEntry = { url: t.name, at: Math.round(origin + t.startTime), duration: Math.round(t.duration), via, frame };
   if (t.initiatorType) e.initiator = t.initiatorType;
   if (t.responseStatus) e.status = t.responseStatus;
@@ -224,7 +236,16 @@ export function mergeHooked(entries: NetworkEntry[], hooked: HookedRequest[]): N
       if (used.has(e) || e.url != h.url || Math.abs(e.at - h.at) > 2000) continue;
       if (!best || Math.abs(e.at - h.at) < Math.abs(best.at - h.at)) best = e;
     }
-    const e = best ?? { url: h.url, at: h.at, duration: 0, via: "network", frame: "page", initiator: h.via == "xhr" ? "xmlhttprequest" : "fetch" } as NetworkEntry;
+    const e =
+      best ??
+      ({
+        url: h.url,
+        at: h.at,
+        duration: 0,
+        via: "network",
+        frame: "page",
+        initiator: h.via == "xhr" ? "xmlhttprequest" : "fetch",
+      } as NetworkEntry);
     if (!best) out.push(e);
     used.add(e);
     e.method = h.method;
@@ -238,11 +259,16 @@ export function mergeHooked(entries: NetworkEntry[], hooked: HookedRequest[]): N
 }
 
 /** The entries a page_log network request asks for: by pattern (on the URL, the type and the error), time, and failures only. */
-export function queryNetwork(entries: NetworkEntry[], q: { pattern?: string; since?: number; limit?: number; failed?: boolean }): { entries: NetworkEntry[]; matched: number } {
+export function queryNetwork(
+  entries: NetworkEntry[],
+  q: { pattern?: string; since?: number; limit?: number; failed?: boolean }
+): { entries: NetworkEntry[]; matched: number } {
   const test = matcher(q.pattern);
   const failed = (e: NetworkEntry) => !!e.error || (e.status != null && e.status >= 400);
   const found = entries
-    .filter((e) => (q.since == null || e.at >= q.since) && (!q.failed || failed(e)) && (test(e.url) || test(e.type ?? "") || test(e.error ?? "")))
+    .filter(
+      (e) => (q.since == null || e.at >= q.since) && (!q.failed || failed(e)) && (test(e.url) || test(e.type ?? "") || test(e.error ?? ""))
+    )
     .sort((a, b) => a.at - b.at);
   const limit = clampLimit(q.limit, 50, 300);
   return { entries: found.slice(-limit), matched: found.length };
@@ -273,7 +299,19 @@ export interface EventEntry {
   frame: string;
 }
 
-export const EVENT_TYPES = ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "contextmenu", "keydown", "keyup", "touchstart", "touchend"];
+export const EVENT_TYPES = [
+  "pointerdown",
+  "pointerup",
+  "mousedown",
+  "mouseup",
+  "click",
+  "dblclick",
+  "contextmenu",
+  "keydown",
+  "keyup",
+  "touchstart",
+  "touchend",
+];
 
 /** The event log's entries since `since`, the last `limit`. */
 export function queryEvents(entries: EventEntry[], q: { since?: number; limit?: number }): { entries: EventEntry[]; matched: number } {
@@ -287,8 +325,16 @@ export class Ring<T> {
   private items: T[] = [];
   dropped = 0;
   constructor(readonly max: number) {}
-  push(item: T): void { this.items.push(item); if (this.items.length > this.max) { this.items.shift(); this.dropped++; } }
-  all(): T[] { return [...this.items]; }
+  push(item: T): void {
+    this.items.push(item);
+    if (this.items.length > this.max) {
+      this.items.shift();
+      this.dropped++;
+    }
+  }
+  all(): T[] {
+    return [...this.items];
+  }
 }
 
 // ------------------------------------------------------------------ times
@@ -344,29 +390,41 @@ export interface ActResult {
   console?: ConsoleEntry[];
 }
 
-export interface Activation { isActive: boolean; hasBeenActive: boolean }
+export interface Activation {
+  isActive: boolean;
+  hasBeenActive: boolean;
+}
 
 // ------------------------------------------------------------------ the words for the agent
 
-
 export function describeConsole(r: NonNullable<LiveResult["console"]>): string {
-  if (!r.entries.length) return r.total ? `No console messages match (the tab has logged ${plural(r.total, "message")}).` : "The console is empty: nothing logged since the page loaded in this tab.";
-  const lines = r.entries.map((e) => `${e.count > 1 ? `[×${e.count}, ${clock(e.first)}–${clock(e.last)}]` : `[${clock(e.last)}]`} ${e.level} (${e.source}): ${e.text}`);
+  if (!r.entries.length)
+    return r.total
+      ? `No console messages match (the tab has logged ${plural(r.total, "message")}).`
+      : "The console is empty: nothing logged since the page loaded in this tab.";
+  const lines = r.entries.map(
+    (e) => `${e.count > 1 ? `[×${e.count}, ${clock(e.first)}–${clock(e.last)}]` : `[${clock(e.last)}]`} ${e.level} (${e.source}): ${e.text}`
+  );
   const head = `${plural(r.matched, "distinct message")} match${r.matched > r.entries.length ? `; the last ${r.entries.length} shown` : ""}. ${plural(r.total, "message")} logged in all${r.dropped ? `; ${r.dropped} older ones dropped from the ring` : ""}.`;
   return `${head}\n${lines.join("\n")}`;
 }
 
-const bytes = (n: number) => n >= 1_048_576 ? `${(n / 1_048_576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`;
+const bytes = (n: number) => (n >= 1_048_576 ? `${(n / 1_048_576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
 
 export function describeNetwork(r: NonNullable<LiveResult["network"]>): string {
   if (!r.entries.length) return `No requests match.${r.note ? `\n${r.note}` : ""}`;
   const lines = r.entries.map((e) => {
     const parts = [
-      `[${clock(e.at)}]`, e.method ?? "GET", e.url,
+      `[${clock(e.at)}]`,
+      e.method ?? "GET",
+      e.url,
       e.error ? `failed: ${e.error}` : e.status ? String(e.status) : "status unknown",
-      e.type ?? "", e.size != null ? bytes(e.size) : "",
-      e.range ? `Range: ${e.range}` : "", e.contentRange ? `Content-Range: ${e.contentRange}` : "",
-      `${e.duration} ms`, `(${[e.initiator, `via ${e.via}`, e.frame != "page" ? e.frame : ""].filter(Boolean).join(", ")})`,
+      e.type ?? "",
+      e.size != null ? bytes(e.size) : "",
+      e.range ? `Range: ${e.range}` : "",
+      e.contentRange ? `Content-Range: ${e.contentRange}` : "",
+      `${e.duration} ms`,
+      `(${[e.initiator, `via ${e.via}`, e.frame != "page" ? e.frame : ""].filter(Boolean).join(", ")})`,
       e.erga ? `Erga: ${e.erga}` : "",
     ];
     return parts.filter(Boolean).join("  ");
@@ -374,7 +432,8 @@ export function describeNetwork(r: NonNullable<LiveResult["network"]>): string {
   return `${plural(r.matched, "request")} match${r.matched > r.entries.length ? `; the last ${r.entries.length} shown` : ""}${r.dropped ? `; ${r.dropped} older dropped` : ""}.\n${lines.join("\n")}${r.note ? `\n${r.note}` : ""}`;
 }
 
-export const describeConsumer = (c: Consumer) => `the ${c.by} called ${c.how} (its listener on ${c.on}, ${c.phase} phase${c.where ? `, ${c.where}` : ""})`;
+export const describeConsumer = (c: Consumer) =>
+  `the ${c.by} called ${c.how} (its listener on ${c.on}, ${c.phase} phase${c.where ? `, ${c.where}` : ""})`;
 
 export function describeEvents(r: NonNullable<LiveResult["events"]>): string {
   if (!r.entries.length) return "No pointer or key events on the page yet.";
@@ -393,10 +452,15 @@ export function describeAct(kind: "click" | "key", a: ActResult): string {
     ...(a.covered ? [`Note: at that point the page shows ${a.covered} on top, so a user's click there would reach it instead.`] : []),
     `Trusted: ${a.trusted} (the browser marks every event a script sends untrusted, so it gives no user activation of its own).`,
     `User activation in the page's frame: before ${act(a.activation.before)}; after ${act(a.activation.after)}.`,
-    a.consumed.length ? `Consumed: ${a.consumed.map(describeConsumer).join("; ")}.` : "Nobody called preventDefault or stopPropagation on it.",
+    a.consumed.length
+      ? `Consumed: ${a.consumed.map(describeConsumer).join("; ")}.`
+      : "Nobody called preventDefault or stopPropagation on it.",
   ];
   if (a.media?.length) out.push(`The page's media after: ${JSON.stringify(a.media)}`);
-  if (a.console?.length) out.push(`The console right after:\n${a.console.map((e) => `${e.level} (${e.source}): ${e.text}${e.count > 1 ? ` [×${e.count}]` : ""}`).join("\n")}`);
+  if (a.console?.length)
+    out.push(
+      `The console right after:\n${a.console.map((e) => `${e.level} (${e.source}): ${e.text}${e.count > 1 ? ` [×${e.count}]` : ""}`).join("\n")}`
+    );
   return out.join("\n");
 }
 
@@ -417,16 +481,34 @@ export function liveWatch(o: { events: boolean; net: boolean; types: string[] })
   let q: [string, unknown][] = [];
   const send = (kind: string, data: unknown) => {
     const s = w.__ergaLiveSink;
-    if (s) { try { s(kind, data); } catch { /* the editor's to handle */ } }
-    else if (q.length < 5000) q.push([kind, data]);
+    if (s) {
+      try {
+        s(kind, data);
+      } catch {
+        /* the editor's to handle */
+      }
+    } else if (q.length < 5000) q.push([kind, data]);
   };
-  w.__ergaLiveTake = (sink: (k: string, d: unknown) => void) => { w.__ergaLiveSink = sink; const held = q; q = []; for (const [k, d] of held) sink(k, d); };
+  w.__ergaLiveTake = (sink: (k: string, d: unknown) => void) => {
+    w.__ergaLiveSink = sink;
+    const held = q;
+    q = [];
+    for (const [k, d] of held) sink(k, d);
+  };
   const text = (x: unknown): string => {
     if (typeof x == "string") return x;
     if (x instanceof Error) return `${x.name}: ${x.message}`;
     if (x && typeof x == "object") {
-      if ((x as { nodeType?: number }).nodeType == 1) { const el = x as { localName: string; id: string }; return `<${el.localName}${el.id ? "#" + el.id : ""}>`; }
-      try { const j = JSON.stringify(x); if (j !== undefined) return j.length > 500 ? j.slice(0, 500) + "…" : j; } catch { /* a cycle */ }
+      if ((x as { nodeType?: number }).nodeType == 1) {
+        const el = x as { localName: string; id: string };
+        return `<${el.localName}${el.id ? "#" + el.id : ""}>`;
+      }
+      try {
+        const j = JSON.stringify(x);
+        if (j !== undefined) return j.length > 500 ? j.slice(0, 500) + "…" : j;
+      } catch {
+        /* a cycle */
+      }
     }
     return String(x);
   };
@@ -438,52 +520,98 @@ export function liveWatch(o: { events: boolean; net: boolean; types: string[] })
       try {
         // console.log("%c styled", "css"): the format's %c parts are the page's styling, not its words.
         let a = args;
-        if (typeof a[0] == "string" && a[0].includes("%c")) { const n = (a[0].match(/%c/g) ?? []).length; a = [a[0].replace(/%c/g, ""), ...a.slice(1 + n)]; }
+        if (typeof a[0] == "string" && a[0].includes("%c")) {
+          const n = (a[0].match(/%c/g) ?? []).length;
+          a = [a[0].replace(/%c/g, ""), ...a.slice(1 + n)];
+        }
         send("console", { level, text: a.map(text).join(" "), at: Date.now() });
-      } catch { /* never in the page's way */ }
+      } catch {
+        /* never in the page's way */
+      }
       return orig.apply(this, args);
     };
   }
   const MEDIA_ERR = ["", "MEDIA_ERR_ABORTED", "MEDIA_ERR_NETWORK", "MEDIA_ERR_DECODE", "MEDIA_ERR_SRC_NOT_SUPPORTED"];
-  w.addEventListener("error", (e: any) => {
-    const t = e.target as any;
-    if (t && (t as unknown) !== w && t.nodeType == 1) {
-      const media = t.localName == "audio" || t.localName == "video";
-      const src = t.getAttribute("src") || t.getAttribute("href") || (media ? t.currentSrc : "") || "";
-      const why = media && t.error ? ` (${MEDIA_ERR[t.error.code] ?? t.error.code}${t.error.message ? `: ${t.error.message}` : ""})` : "";
-      send("console", { level: "error", text: `<${t.localName}${t.id ? "#" + t.id : ""}> failed to load ${src || "its source"}${why}`, at: Date.now() });
-    } else {
-      const ev = e;
-      send("console", { level: "error", text: `Uncaught ${ev.error instanceof Error ? `${ev.error.name}: ${ev.error.message}` : ev.message}${ev.filename ? ` (${ev.filename}${ev.lineno ? `:${ev.lineno}` : ""})` : ""}`, at: Date.now() });
-    }
-  }, true);
-  w.addEventListener("unhandledrejection", (e: any) => send("console", { level: "error", text: `Unhandled rejection: ${text(e.reason)}`, at: Date.now() }));
+  w.addEventListener(
+    "error",
+    (e: any) => {
+      const t = e.target as any;
+      if (t && (t as unknown) !== w && t.nodeType == 1) {
+        const media = t.localName == "audio" || t.localName == "video";
+        const src = t.getAttribute("src") || t.getAttribute("href") || (media ? t.currentSrc : "") || "";
+        const why = media && t.error ? ` (${MEDIA_ERR[t.error.code] ?? t.error.code}${t.error.message ? `: ${t.error.message}` : ""})` : "";
+        send("console", {
+          level: "error",
+          text: `<${t.localName}${t.id ? "#" + t.id : ""}> failed to load ${src || "its source"}${why}`,
+          at: Date.now(),
+        });
+      } else {
+        const ev = e;
+        send("console", {
+          level: "error",
+          text: `Uncaught ${ev.error instanceof Error ? `${ev.error.name}: ${ev.error.message}` : ev.message}${ev.filename ? ` (${ev.filename}${ev.lineno ? `:${ev.lineno}` : ""})` : ""}`,
+          at: Date.now(),
+        });
+      }
+    },
+    true
+  );
+  w.addEventListener("unhandledrejection", (e: any) =>
+    send("console", { level: "error", text: `Unhandled rejection: ${text(e.reason)}`, at: Date.now() })
+  );
   if (o.net) {
-    try { w.performance.setResourceTimingBufferSize(2000); } catch { /* not here */ }
+    try {
+      w.performance.setResourceTimingBufferSize(2000);
+    } catch {
+      /* not here */
+    }
     const of = w.fetch;
     if (typeof of == "function") {
       w.fetch = function (this: unknown, input: any, init?: any) {
         const at = Date.now();
-        let url = "", method = "GET", range: string | undefined;
+        let url = "",
+          method = "GET",
+          range: string | undefined;
         try {
           const req = input instanceof w.Request ? input : null;
           url = new URL(req ? req.url : String(input), w.location.href).href;
           method = (init?.method ?? req?.method ?? "GET").toUpperCase();
           range = new w.Headers(init?.headers ?? req?.headers).get("range") ?? undefined;
-        } catch { /* the request will say what's wrong */ }
+        } catch {
+          /* the request will say what's wrong */
+        }
         const p = of.call(this, input, init);
-        p.then((r: any) => send("request", { url, method, range, status: r.status, type: r.headers.get("content-type") ?? undefined, contentRange: r.headers.get("content-range") ?? undefined, length: Number(r.headers.get("content-length")) || undefined, at, via: "fetch" }),
-          (err: unknown) => send("request", { url, method, range, error: text(err), at, via: "fetch" }));
+        p.then(
+          (r: any) =>
+            send("request", {
+              url,
+              method,
+              range,
+              status: r.status,
+              type: r.headers.get("content-type") ?? undefined,
+              contentRange: r.headers.get("content-range") ?? undefined,
+              length: Number(r.headers.get("content-length")) || undefined,
+              at,
+              via: "fetch",
+            }),
+          (err: unknown) => send("request", { url, method, range, error: text(err), at, via: "fetch" })
+        );
         return p;
       };
     }
     const X = w.XMLHttpRequest?.prototype;
     if (X) {
-      const open = X.open, setHeader = X.setRequestHeader, sendX = X.send;
+      const open = X.open,
+        setHeader = X.setRequestHeader,
+        sendX = X.send;
       type Rec = { url: string; method: string; range?: string; at: number };
       const recs = new WeakMap<object, Rec>();
       X.open = function (this: any, method: string, url: unknown, ...rest: unknown[]) {
-        try { recs.set(this, { url: new URL(String(url), w.location.href).href, method: String(method).toUpperCase(), at: 0 }); } catch { /* as the browser will say */ }
+        try {
+          recs.set(this, { url: new URL(String(url), w.location.href).href, method: String(method).toUpperCase(), at: 0 });
+        } catch {
+          /* as the browser will say */
+        }
         return (open as (...a: unknown[]) => void).call(this, method, url, ...rest);
       };
       X.setRequestHeader = function (this: any, name: string, value: string) {
@@ -497,7 +625,20 @@ export function liveWatch(o: { events: boolean; net: boolean; types: string[] })
           r.at = Date.now();
           this.addEventListener("loadend", () => {
             const failed = this.status == 0;
-            send("request", { url: r.url, method: r.method, range: r.range, at: r.at, via: "xhr", ...(failed ? { error: "the request failed (network error, CORS, or aborted)" } : { status: this.status, type: this.getResponseHeader("content-type") ?? undefined, contentRange: this.getResponseHeader("content-range") ?? undefined }) });
+            send("request", {
+              url: r.url,
+              method: r.method,
+              range: r.range,
+              at: r.at,
+              via: "xhr",
+              ...(failed
+                ? { error: "the request failed (network error, CORS, or aborted)" }
+                : {
+                    status: this.status,
+                    type: this.getResponseHeader("content-type") ?? undefined,
+                    contentRange: this.getResponseHeader("content-range") ?? undefined,
+                  }),
+            });
           });
         }
         return sendX.call(this, body);
@@ -510,7 +651,12 @@ export function liveWatch(o: { events: boolean; net: boolean; types: string[] })
     for (const how of ["preventDefault", "stopPropagation", "stopImmediatePropagation"]) {
       const orig = P[how];
       P[how] = function (this: any, ...a: unknown[]) {
-        try { if (watched.has(this.type)) send("consume", { ev: this, how, phase: this.eventPhase, on: this.currentTarget, stack: String(new Error().stack ?? "") }); } catch { /* never in the page's way */ }
+        try {
+          if (watched.has(this.type))
+            send("consume", { ev: this, how, phase: this.eventPhase, on: this.currentTarget, stack: String(new Error().stack ?? "") });
+        } catch {
+          /* never in the page's way */
+        }
         return orig.apply(this, a);
       };
     }

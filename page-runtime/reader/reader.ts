@@ -973,8 +973,7 @@ export default function reader(C: ReaderConfig): void {
       );
     } else if (type == "erga-live") {
       if (typeof e.data.id == "number") askTools(e.data as ToolAsk);
-    }
-    else if (type == "erga-room" && typeof e.data.px == "number" && e.data.px >= 0 && e.data.px <= 400) {
+    } else if (type == "erga-room" && typeof e.data.px == "number" && e.data.px >= 0 && e.data.px <= 400) {
       const side = (n: unknown) => (typeof n == "number" && n >= 0 && n <= 4000 ? n : 0),
         i = e.data.inset || {};
       if (bars != e.data.px) {

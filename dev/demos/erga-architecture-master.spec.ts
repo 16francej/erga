@@ -94,13 +94,13 @@ export default defineDemo({
       zone: "page",
       bindsTo: {
         files: [
-          "libs/text/ui/editor.ts",
-          "libs/text/ui/edit.ts",
-          "libs/text/ui/input.ts",
+          "templates/shared/text/ui/editor.ts",
+          "templates/shared/text/ui/edit.ts",
+          "templates/shared/text/ui/input.ts",
           "contracts/page/source.ts",
           "shared/manuscript.ts",
         ],
-        exports: [{ file: "libs/text/ui/editor.ts", symbol: "createTextEditor" }],
+        exports: [{ file: "templates/shared/text/ui/editor.ts", symbol: "createTextEditor" }],
       },
     },
     sframe: {
@@ -139,7 +139,7 @@ export default defineDemo({
       zone: "app",
       bindsTo: {
         files: [
-          "cloudflare/index.ts",
+          "worker/index.ts",
           "server/app.ts",
           "server/api.ts",
           "server/identity/admit.ts",
@@ -204,7 +204,7 @@ export default defineDemo({
       title: "PersonAgent",
       zone: "server",
       bindsTo: {
-        files: ["cloudflare/objects/person-agent.ts", "agents/person/sessions.ts", "agents/person/bridge.ts"],
+        files: ["worker/objects/person-agent.ts", "agents/person/sessions.ts", "agents/person/bridge.ts"],
         bindings: ["AGENTS", "PersonAgent"],
         machines: ["bridgeStep"],
       },
@@ -214,7 +214,7 @@ export default defineDemo({
       zone: "docin",
       bindsTo: {
         files: [
-          "cloudflare/objects/document.ts",
+          "worker/objects/document.ts",
           "document/api/host.ts",
           "document/room/room.ts",
           "document/room/participants.ts",
@@ -252,7 +252,7 @@ export default defineDemo({
       title: "Files",
       zone: "docin",
       bindsTo: {
-        files: ["document/room/writes.ts", "document/store/blobs.ts", "cloudflare/blobs.ts"],
+        files: ["document/room/writes.ts", "document/store/blobs.ts", "worker/blobs.ts"],
         exports: [{ file: "document/room/writes.ts", symbol: "nextWrites" }],
         bindings: ["FILES"],
       },

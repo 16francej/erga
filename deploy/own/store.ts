@@ -22,7 +22,7 @@ export function namesAt(host: string, dir = DIR) {
   return namesOf(host, entry && !isAws(entry) ? entry : null);
 }
 
-/** Single sign-on on Cloudflare with an issuer: the name of the client's secret, in the file and on the Worker (cloudflare/env.ts). */
+/** Single sign-on on Cloudflare with an issuer: the name of the client's secret, in the file and on the Worker (worker/env.ts). */
 export const SSO_SECRET = "SSO_CLIENT_SECRET";
 
 /** By host: that server's secrets, by name. */

@@ -221,17 +221,26 @@ export function catchZoomGestures(
   when: (zoom: ZoomBy | null) => boolean = () => true
 ): () => void {
   const off: (() => void)[] = [];
-  const on = (type: string, f: (e: Event) => void, opts?: AddEventListenerOptions) => { win.addEventListener(type, f, opts); off.push(() => win.removeEventListener(type, f, opts)); };
-  const stop = () => { for (const f of off) f(); };
-  on("wheel", (e) => {
-    const w = e as WheelEvent;
-    // (Not cancelable: the browser zooms the window with this pinch already.)
-    if (!w.ctrlKey || w.defaultPrevented || !w.cancelable) return;
-    const z = wheelZoom(w);
-    if (!when(z)) return;
-    w.preventDefault();
-    if (z) to(z, w);
-  }, { passive: false });
+  const on = (type: string, f: (e: Event) => void, opts?: AddEventListenerOptions) => {
+    win.addEventListener(type, f, opts);
+    off.push(() => win.removeEventListener(type, f, opts));
+  };
+  const stop = () => {
+    for (const f of off) f();
+  };
+  on(
+    "wheel",
+    (e) => {
+      const w = e as WheelEvent;
+      // (Not cancelable: the browser zooms the window with this pinch already.)
+      if (!w.ctrlKey || w.defaultPrevented || !w.cancelable) return;
+      const z = wheelZoom(w);
+      if (!when(z)) return;
+      w.preventDefault();
+      if (z) to(z, w);
+    },
+    { passive: false }
+  );
   if (!("GestureEvent" in win) || navigator.maxTouchPoints > 0) return stop;
   const pinch: ZoomBy = { by: 1 };
   let last = 1;

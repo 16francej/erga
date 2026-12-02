@@ -2,7 +2,7 @@
 // script and image), cut now and then as it's edited: its history, to look
 // back at and restore. Readers always see the document as it is now.
 //
-// Storage is the document's own (its Durable Object, cloudflare/objects/document.ts),
+// Storage is the document's own (its Durable Object, worker/objects/document.ts),
 // behind the small `KV` interface so the unit tests run it on a Map, and the
 // blob store (R2: document/store/blobs.ts). Files are content-addressed blobs, by
 // their sha-256, shared by every version that has them, so a version that
@@ -44,15 +44,26 @@ export interface Version {
 }
 
 /** What versions answers (without from or to), but canEdit (the operation adds it); `pending`: edits since the current version. */
-export interface VersionsState { current: Version; versions: Version[]; total: number; pending: boolean }
+export interface VersionsState {
+  current: Version;
+  versions: Version[];
+  total: number;
+  pending: boolean;
+}
 
 /** A restore: the new current version, the version it came from, and the files it brought back. */
 export type RestoreResult = { ok: true; current: Version; from: string; files: string[] } | { ok: false; status: number; error: string };
 
 /** A version as stored: also its files (path -> digest), the document's page then, and its folders made as such (empty ones too). */
-export interface StoredVersion extends Version { files: Record<string, string>; index: string; folders?: string[] }
+export interface StoredVersion extends Version {
+  files: Record<string, string>;
+  index: string;
+  folders?: string[];
+}
 
-const HEAD = "versions/head", VERSION = "versions/", BLOB = "blobs/";
+const HEAD = "versions/head",
+  VERSION = "versions/",
+  BLOB = "blobs/";
 /** Durable Object storage takes at most 128 keys in one get or put. */
 const BATCH = 128;
 /** How many blobs a version's read asks the blob store for at once. */
@@ -66,12 +77,22 @@ export function versionNumber(ref: unknown): number | null {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
-export const publicVersion = (v: StoredVersion): Version => ({ id: v.id, n: v.n, at: v.at, authors: v.authors, description: v.description });
+export const publicVersion = (v: StoredVersion): Version => ({
+  id: v.id,
+  n: v.n,
+  at: v.at,
+  authors: v.authors,
+  description: v.description,
+});
 
 export class Versions {
   /** Versions already read, by number: they never change, except their description. */
   private cache = new Map<number, StoredVersion>();
-  constructor(private kv: KV, private now: () => number = Date.now, private blobs?: BlobStore) {}
+  constructor(
+    private kv: KV,
+    private now: () => number = Date.now,
+    private blobs?: BlobStore
+  ) {}
 
   /** The latest version's number (0: none yet). */
   get head(): Effect.Effect<number, StoreError> {
@@ -111,13 +132,22 @@ export class Versions {
       const manifest: Record<string, string> = {};
       const bytesOf = new Map<string, Uint8Array>();
       for (const [path, data] of [...files].sort(([a], [b]) => a.localeCompare(b))) {
-        if (!(data instanceof Uint8Array)) { manifest[path] = data.hash; continue; }
+        if (!(data instanceof Uint8Array)) {
+          manifest[path] = data.hash;
+          continue;
+        }
         const digest = yield* io(() => sha256Hex(data));
         manifest[path] = digest;
         bytesOf.set(digest, data);
       }
       const dirs = [...new Set(folders)].sort();
-      if (previous && sameFiles(previous.files, manifest) && previous.index == index && (previous.folders ?? []).join("\n") == dirs.join("\n")) return null;
+      if (
+        previous &&
+        sameFiles(previous.files, manifest) &&
+        previous.index == index &&
+        (previous.folders ?? []).join("\n") == dirs.join("\n")
+      )
+        return null;
       // Blobs the latest version has are stored; the rest are checked, and written if they're new.
       const known = new Set(previous ? Object.values(previous.files) : []);
       const unknown = [...bytesOf.keys()].filter((d) => !known.has(d));
@@ -240,9 +270,18 @@ export class Versions {
       const parts: string[] = [];
       let used = 0;
       const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
-      const text = (b: Uint8Array | null) => { try { return b ? decoder.decode(b) : ""; } catch { return null; } };
+      const text = (b: Uint8Array | null) => {
+        try {
+          return b ? decoder.decode(b) : "";
+        } catch {
+          return null;
+        }
+      };
       for (const path of [...changed, ...added]) {
-        if (used >= maxChars) { parts.push(`(and more)`); break; }
+        if (used >= maxChars) {
+          parts.push(`(and more)`);
+          break;
+        }
         const now = text(yield* self.file(version, path));
         const was = previous && path in before ? text(yield* self.file(previous, path)) : "";
         if (now == null || was == null) {
@@ -262,7 +301,12 @@ export class Versions {
   }
 }
 
-export interface Changes { added: string[]; removed: string[]; changed: string[]; diff: string }
+export interface Changes {
+  added: string[];
+  removed: string[];
+  changed: string[];
+  diff: string;
+}
 
 /**
  * A unified diff for each file that differs from `before` to `after` (two
@@ -271,25 +315,41 @@ export interface Changes { added: string[]; removed: string[]; changed: string[]
  * folder). Binary files say only that they changed. The text stops at about
  * `maxChars`, with a note of the files it left out. Empty if nothing differs.
  */
-export function unifiedDiff(before: Map<string, Uint8Array>, after: Map<string, Uint8Array>, opts: { path?: string; context?: number; maxChars?: number } = {}): { files: string[]; diff: string } {
+export function unifiedDiff(
+  before: Map<string, Uint8Array>,
+  after: Map<string, Uint8Array>,
+  opts: { path?: string; context?: number; maxChars?: number } = {}
+): { files: string[]; diff: string } {
   const want = opts.path?.replace(/^\.?\//, "").replace(/\/$/, "");
   const wanted = (p: string) => !want || p == want || p.startsWith(want + "/");
   const same = (a: Uint8Array, b: Uint8Array) => a.length == b.length && a.every((x, i) => x == b[i]);
   const rank = (p: string) => (before.has(p) && after.has(p) ? 0 : after.has(p) ? 1 : 2);
-  const files = [...new Set([...before.keys(), ...after.keys()])].filter(wanted)
+  const files = [...new Set([...before.keys(), ...after.keys()])]
+    .filter(wanted)
     .filter((p) => !before.has(p) || !after.has(p) || !same(before.get(p)!, after.get(p)!))
     .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
-  const text = (b: Uint8Array | undefined) => { if (!b) return ""; try { return decoder.decode(b); } catch { return null; } };
+  const text = (b: Uint8Array | undefined) => {
+    if (!b) return "";
+    try {
+      return decoder.decode(b);
+    } catch {
+      return null;
+    }
+  };
   const max = opts.maxChars ?? 50 * 1024;
-  const cut = (i: number) => `[The diff stops here, at about ${Math.round(max / 1024)}KB. Not shown: ${files.slice(i).join(", ")}. Pass path for one file.]`;
+  const cut = (i: number) =>
+    `[The diff stops here, at about ${Math.round(max / 1024)}KB. Not shown: ${files.slice(i).join(", ")}. Pass path for one file.]`;
   const parts: string[] = [];
   let used = 0;
   for (const [i, path] of files.entries()) {
-    const was = before.get(path), now = after.get(path);
-    const a = text(was), b = text(now);
+    const was = before.get(path),
+      now = after.get(path);
+    const a = text(was),
+      b = text(now);
     let piece: string;
-    if (a == null || b == null) piece = `Binary file ${path} ${!was ? "added" : !now ? "deleted" : "changed"} (${was?.length ?? 0} -> ${now?.length ?? 0} bytes)`;
+    if (a == null || b == null)
+      piece = `Binary file ${path} ${!was ? "added" : !now ? "deleted" : "changed"} (${was?.length ?? 0} -> ${now?.length ?? 0} bytes)`;
     else {
       piece = unifiedPatch(was ? `a/${path}` : "/dev/null", now ? `b/${path}` : "/dev/null", a, b, opts.context ?? 3).trimEnd();
       if (!was) piece = `new file ${path}\n${piece}`;
@@ -310,7 +370,8 @@ export function unifiedDiff(before: Map<string, Uint8Array>, after: Map<string, 
 }
 
 function sameFiles(a: Record<string, string>, b: Record<string, string>): boolean {
-  const ka = Object.keys(a), kb = Object.keys(b);
+  const ka = Object.keys(a),
+    kb = Object.keys(b);
   return ka.length == kb.length && ka.every((k) => a[k] == b[k]);
 }
 
@@ -322,7 +383,8 @@ function sameFiles(a: Record<string, string>, b: Record<string, string>): boolea
  */
 export function fallbackDescription(c: Pick<Changes, "added" | "removed" | "changed">, first = false): string {
   if (first) return "First version";
-  const name = (paths: string[]) => paths.length == 1 ? paths[0] : paths.length == 2 ? `${paths[0]} and ${paths[1]}` : `${paths[0]} and ${paths.length - 1} more files`;
+  const name = (paths: string[]) =>
+    paths.length == 1 ? paths[0] : paths.length == 2 ? `${paths[0]} and ${paths[1]}` : `${paths[0]} and ${paths.length - 1} more files`;
   const verbs: string[] = [];
   if (c.changed.length) verbs.push(`Edited ${name(c.changed)}`);
   if (c.added.length) verbs.push(`${verbs.length ? "added" : "Added"} ${name(c.added)}`);
@@ -381,7 +443,14 @@ export function describeChange(
 
 /** The model's answer as a description: one line, no quotes or final period, at most eight words. */
 export function cleanDescription(text: string): string | null {
-  const line = text.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
-  const words = line.replace(/^["'“‘]+|["'”’.]+$/g, "").split(/\s+/).filter(Boolean);
+  const line =
+    text
+      .split("\n")
+      .map((l) => l.trim())
+      .find(Boolean) ?? "";
+  const words = line
+    .replace(/^["'“‘]+|["'”’.]+$/g, "")
+    .split(/\s+/)
+    .filter(Boolean);
   return words.length ? words.slice(0, 8).join(" ") : null;
 }

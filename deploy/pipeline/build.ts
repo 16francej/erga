@@ -23,7 +23,6 @@ import { join, relative } from "node:path";
 import { loadRelease, type Release, unpackRelease } from "../deployer/release-format";
 import { git, ROOT } from "../root";
 
-
 /**
  * Builds `commit` of this clone in a scratch worktree: the release. Under the mock, the checkout's own .build/release/,
  * stamped. `at` is for the tests: a clone of their own, and a fake runner.
@@ -51,7 +50,10 @@ export async function buildHere(commit: string, log: Log, mock = false, at: { cl
 
 export type Log = (line: string) => void;
 /** Runs a command in `cwd`, each line it prints to `log`; throws if it fails. */
-export type Runner = (cmd: string[], o: { cwd: string; env?: Record<string, string>; log: Log; secret?: string; signal?: AbortSignal }) => Promise<void>;
+export type Runner = (
+  cmd: string[],
+  o: { cwd: string; env?: Record<string, string>; log: Log; secret?: string; signal?: AbortSignal }
+) => Promise<void>;
 
 /** Steps 1 to 4 in a checkout of `commit` at `dir`: the release bundle's bytes. */
 export async function buildIn(o: { dir: string; commit: string; log: Log; run?: Runner }): Promise<Uint8Array> {
@@ -88,7 +90,13 @@ export function packRelease(dir: string): Uint8Array {
 
 /** Bun.spawn, with every line it prints logged (a secret in it, as it is or as HTTP Basic auth's base64, replaced by ***). */
 export const spawnRunner: Runner = async (cmd, o) => {
-  const proc = Bun.spawn(cmd, { cwd: o.cwd, env: { ...process.env, CI: "1", NO_COLOR: "1", CF_QUIET: "1", ...o.env }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawn(cmd, {
+    cwd: o.cwd,
+    env: { ...process.env, CI: "1", NO_COLOR: "1", CF_QUIET: "1", ...o.env },
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
   const kill = () => proc.kill();
   o.signal?.addEventListener("abort", kill, { once: true });
   const tail: string[] = [];
@@ -103,7 +111,7 @@ export const spawnRunner: Runner = async (cmd, o) => {
     }
     if (buf) emit(buf);
   };
-  const hide = (s: string) => o.secret ? [o.secret, btoa(`x:${o.secret}`)].reduce((s, x) => s.split(x).join("***"), s) : s;
+  const hide = (s: string) => (o.secret ? [o.secret, btoa(`x:${o.secret}`)].reduce((s, x) => s.split(x).join("***"), s) : s);
   const emit = (line: string) => {
     const clean = hide(line);
     if (!clean.trim()) return;

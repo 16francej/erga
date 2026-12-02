@@ -36,14 +36,27 @@ export function byLine(by: string | null | undefined, via?: string | null): stri
   return via ? `${by}, via ${via}` : by;
 }
 
-
 /** The statement that adds an entry to the changelog (server_config_versions, server/directory/settings.ts): `changes` (SettingChange[]), by `by`, via `via`. */
-export function changeLogEntry(at: number, by: string, via: string | null | undefined, changes: object[]): [string, number, string, string, string | null] {
-  return ["INSERT INTO server_config_versions (at, by, changes, via) VALUES (?1, ?2, ?3, ?4)", at, by.toLowerCase(), JSON.stringify(changes), via ?? null];
+export function changeLogEntry(
+  at: number,
+  by: string,
+  via: string | null | undefined,
+  changes: object[]
+): [string, number, string, string, string | null] {
+  return [
+    "INSERT INTO server_config_versions (at, by, changes, via) VALUES (?1, ?2, ?3, ?4)",
+    at,
+    by.toLowerCase(),
+    JSON.stringify(changes),
+    via ?? null,
+  ];
 }
 
 /** Someone acting: their login, and how when not in person (VIA). */
-export interface Act { login: string; via?: string | null }
+export interface Act {
+  login: string;
+  via?: string | null;
+}
 
 /**
  * What a person's comment with @erga did (server/operations/comments.ts, the answer's `agent`): their agent took the
