@@ -1,9 +1,9 @@
 // The page's own edits (ergaEditor.call), made in the page: the editor runs the page's API module (its code, as the
 // room has it) here, where the page's own scripts run anyway, and turns its answer into a change to the source
-// (shared/page-ops.ts, the same checks the server makes on the sandbox's answer). No round trip: the change shows in the
+// (contracts/page/ops.ts, the same checks the server makes on the sandbox's answer). No round trip: the change shows in the
 // frame the person dropped or clicked in, as a typed letter does, and goes to the room as their own edit.
 
-import { apiPathOf, changesOf, type Planned } from "../../../shared/page-ops";
+import { apiPathOf, changesOf, type Planned } from "../../../contracts/page/ops";
 
 type Api = { apply?: (html: string, edit: string, input: unknown) => unknown };
 

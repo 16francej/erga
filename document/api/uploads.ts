@@ -23,7 +23,7 @@ import { cleanRel, parentsOf } from "../model/pages.ts";
 import { type Participant } from "../room/room.ts";
 import { io, NoSuchDocument, type StoreError } from "../store/storage.ts";
 import { KEYS } from "../store/storage.ts";
-import type { UploadsMessage } from "../../shared/room-socket.ts";
+import type { UploadsMessage } from "../../contracts/room/socket.ts";
 import { NO_WAIT, pendingOf, step, waitingFor, type Wait, type WaitEvent, type Waits, type Writer } from "./waits.ts";
 
 const { file: FILE, ref: REF, wait: WAIT } = KEYS;

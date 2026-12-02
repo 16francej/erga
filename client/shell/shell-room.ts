@@ -9,7 +9,7 @@
 
 import type { Hello } from "../../document/api/api";
 import type { Author } from "../../shared/author";
-import { PING, PONG } from "../../shared/room-socket";
+import { PING, PONG } from "../../contracts/room/socket";
 import { SIGNED_OUT, socketStep, type PhaseEffect, type PhaseEvent, type SocketPhase } from "../../shared/socket-phase";
 import { keepWrite } from "../common/offline";
 

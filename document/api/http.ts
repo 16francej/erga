@@ -66,7 +66,7 @@ import type { ViewRequest, ViewResult } from "../../shared/view-page";
 import { liveWait, type LiveAnswer, type LiveRequest } from "../../shared/live-page";
 import { aimEdits, applySpans } from "../../shared/text-edits";
 import type { RenderJob } from "../life/document";
-import { encodeStart } from "../../shared/room-socket";
+import { encodeStart } from "../../contracts/room/socket";
 import { blobPointer } from "../store/blobs";
 import * as Y from "yjs";
 
@@ -436,7 +436,7 @@ export function makeHttp(opts: HostOptions) {
     },
   };
   const routes: Array<HttpRouter.Route<unknown>> = [
-    // An editor's start, in one answer: its hello and the room's whole state (shared/room-socket.ts).
+    // An editor's start, in one answer: its hello and the room's whole state (contracts/room/socket.ts).
     HttpRouter.route("GET", "/api/start", Effect.gen(function* () {
       const req = yield* HttpServerRequest.HttpServerRequest;
       const hello = yield* Effect.promise(() => helloFor(opts.personOf(req), opts.mayPut?.(req) ?? true));

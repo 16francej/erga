@@ -49,14 +49,6 @@ export function step(s: ReloadState, e: ReloadEvent): { state: ReloadState; effe
   return { state: { phase: "stopped", tries: s.tries, lastAt: e.now }, effects: ["stop"] };
 }
 
-/** Validates an `erga-nav` path sent by the frame: "" (root page) or a clean document-relative .html path, else null. */
-export function validNavPath(path: unknown): string | null {
-  if (typeof path != "string" || path.length > 1000) return null;
-  if (!path) return "";
-  if (!/\.html$/i.test(path) || path.split("/").some((p) => !p || p == ".." || p.startsWith("."))) return null;
-  return path;
-}
-
 /**
  * Decides the editor's current page when the frame reports `erga-nav`. While editing, the editor follows the frame's
  * page so `erga-mode` always names the page that actually loaded; while viewing (standby), `pagePath` stays on the

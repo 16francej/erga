@@ -19,7 +19,7 @@ import { hostname } from "node:os";
 import { realpath, rm } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import type { Attachment } from "../../shared/attach.ts";
-import type { ToBridge } from "../../shared/bridge-protocol.ts";
+import type { ToBridge } from "../../contracts/bridge/protocol.ts";
 import { createAcpDriver } from "../drivers/acp.ts";
 import { detectAgents, resolveAgentPreset } from "../drivers/presets.ts";
 import type { AgentDriver, AgentHandle, DriverEvent, LocalAttachment, McpServerSpec } from "../drivers/stdio.ts";

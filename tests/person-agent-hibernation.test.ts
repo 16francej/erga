@@ -12,8 +12,8 @@ import {
   type PanelSocketEntry,
 } from "../agents/person/sessions.ts";
 import type { Platform } from "../server/platform.ts";
-import { localChoice } from "../shared/bridge-protocol.ts";
-import { PING, PONG } from "../shared/room-socket.ts";
+import { localChoice } from "../contracts/bridge/protocol.ts";
+import { PING, PONG } from "../contracts/room/socket.ts";
 import { objectSql } from "./helpers/memory-sql.ts";
 import { until } from "./helpers/until.ts";
 

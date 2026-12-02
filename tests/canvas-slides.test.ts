@@ -1,8 +1,8 @@
 // The Canvas Slides template's own edits (templates/canvas-slides/api.js): each answer, made one change to the page's
-// source as Erga makes it (shared/page-ops.ts). The talk's strip, its drags and agents all call these.
+// source as Erga makes it (contracts/page/ops.ts). The talk's strip, its drags and agents all call these.
 import { readFileSync } from "node:fs";
 import { expect, test } from "bun:test";
-import { applyChanges, planPageOps } from "../shared/page-ops";
+import { applyChanges, planPageOps } from "../contracts/page/ops";
 
 type Api = { edits: { name: string }[]; apply(html: string, edit: string, input: unknown): unknown };
 const api: Api = (await import("../templates/canvas-slides/api.js" as string)).default;

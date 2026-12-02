@@ -1,6 +1,6 @@
-// A presentation's step, as the agent names it to view_page and eval_in_page (libs/steps/api/steps.ts).
+// A presentation's step, as the agent names it to view_page and eval_in_page (contracts/page/steps.ts).
 import { expect, test } from "bun:test";
-import { findStep, goToStep, stepNumber, stepSpec } from "../libs/steps/api/steps";
+import { findStep, goToStep, stepNumber, stepSpec } from "../contracts/page/steps";
 
 // Slide 1 in three parts, slide 2 in one, slide 3 in two.
 const SLIDES = [0, 0, 0, 1, 2, 2];

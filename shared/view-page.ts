@@ -31,7 +31,7 @@ export interface ViewRequest {
   /** The page opened in the editor (?edit), not in the viewer. */
   editor?: boolean;
   /**
-   * A presentation's steps to show (libs/steps/api/steps.ts, stepSpec): each its number ("3.2"), or a hash ("#3.2") the
+   * A presentation's steps to show (contracts/page/steps.ts, stepSpec): each its number ("3.2"), or a hash ("#3.2") the
    * render opens at. One picture each, in order, from one render; eval_in_page takes one.
    */
   steps?: string[];

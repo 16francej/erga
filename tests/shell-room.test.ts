@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { Hello } from "../document/api/api";
-import { PING, PONG } from "../shared/room-socket";
+import { PING, PONG } from "../contracts/room/socket";
 import { ShellRoom, type EarlySocket, type RoomStatus, type ShellPresence, type SocketEvent } from "../client/shell/shell-room";
 import { until } from "./helpers/until";
 

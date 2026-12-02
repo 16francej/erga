@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as Y from "yjs";
-import { Awareness } from "../shared/yjs-protocol";
+import { Awareness } from "../contracts/room/yjs";
 import { Room } from "../document/room/room";
 import { FileStore, StateStore } from "../document/store/storage";
 import { fileStoreOf, Journal, KEYS, PART, stateStoreOf, type Storage } from "../document/store/storage";

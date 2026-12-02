@@ -6,7 +6,7 @@
 
 import { LivePage } from "./live-page-tab";
 import type { LiveRequest } from "../../shared/live-page";
-import type { ToolAsk } from "../common/reader-api";
+import type { ToolAsk } from "../../contracts/page/reader";
 
 const reader = window.__ergaReader!;
 const { shell: SHELL, prefix: BASE } = reader.config;

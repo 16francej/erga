@@ -10,8 +10,9 @@
 // Trap: an address that differs from the frame's only by its hash loads nothing: the browser moves the page to the
 // hash. Someone who can edit has no version in the files' address, so the version goes in the query too (?erga-v).
 
+import { decodeFromPage } from "../../contracts/page/messages";
 import { liveSocket } from "../live/socket";
-import { DELETED_NOTE } from "../../shared/room-socket";
+import { DELETED_NOTE } from "../../contracts/room/socket";
 import { diffDigests, normalizePagePath, scopeViewPaths } from "../common/live-scope";
 import { DONE_MS, QUIET_MS, writerName, writerStep, writerText, type WriterEvent, type WriterPhase } from "../common/writer-phase";
 
@@ -55,8 +56,10 @@ export function viewerLive(base: string): void {
         resolve(result);
       };
       const heard = (e: MessageEvent) => {
-        if (!ergaFrames.from(e) || e.data?.type != replyType || e.data.id !== id) return;
-        done(valid(e.data.result) ?? "reload");
+        if (!ergaFrames.from(e)) return;
+        const m = decodeFromPage(e.data);
+        if (!m || (m.type != "erga-files-done" && m.type != "erga-patch-done") || m.type != replyType || m.id !== id) return;
+        done(valid(m.result) ?? "reload");
       };
       const late = setTimeout(() => done("reload"), 3000);
       addEventListener("message", heard);
@@ -114,7 +117,7 @@ export function viewerLive(base: string): void {
   document.addEventListener("visibilitychange", show);
   // In-frame navigation loaded a fresh page from the server: drop pending paths from the previous page.
   addEventListener("message", (e) => {
-    if (!ergaFrames.from(e) || e.data?.type != "erga-nav") return;
+    if (!ergaFrames.from(e) || decodeFromPage(e.data)?.type != "erga-nav") return;
     changed = new Set();
     pendingBy = "";
     shown = wanted;

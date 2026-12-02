@@ -9,8 +9,8 @@ import { saveToken } from "../bridge/core/auth.ts";
 import { ErgaDaemon } from "../bridge/core/daemon.ts";
 import { daemonSocketPath, LOCAL_COPY_RULES } from "../bridge/core/daemon-io.ts";
 import { files, roomInfo } from "../document/model/content.ts";
-import { encodeStart } from "../shared/room-socket.ts";
-import { Decoder, Encoder, readSyncMessage, writeSyncStep1 } from "../shared/yjs-protocol.ts";
+import { encodeStart } from "../contracts/room/socket.ts";
+import { Decoder, Encoder, readSyncMessage, writeSyncStep1 } from "../contracts/room/yjs.ts";
 
 const CLI = join(import.meta.dir, "..", "bridge", "core", "cli.ts");
 

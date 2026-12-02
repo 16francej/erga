@@ -1,6 +1,6 @@
 // Deterministic verification engine for Erga architecture demos (Layers 1-4):
 //   L1 Static Grounding    — routes, bindings, D1 tables, files, exports, constants, planned-mode guard
-//   L2 Executable Oracles  — real gate(req, cfg, port), bridge-schema.ts decoders, real *Step() state machines
+//   L2 Executable Oracles  — real gate(req, cfg, port), contracts/bridge/protocol.ts decoders, real *Step() state machines
 //   L3 Lifecycle Typestate — pure lifecycleStep across all valid toggle matrix combinations
 //   L4 Trace Conformance   — real Erga execution traces checked for order-preserving soundness & explicit elisions
 
@@ -36,7 +36,7 @@ import {
 } from "../../gate/core.ts";
 import { GRANT_DAYS } from "../../server/identity/grants.ts";
 import { OPERATIONS } from "../../server/operations/index.ts";
-import { parseFromBridge, parseToBridge } from "../../shared/bridge-schema.ts";
+import { parseFromBridge, parseToBridge } from "../../contracts/bridge/protocol.ts";
 import {
   expandMatrix,
   initialLifecycle,
@@ -548,7 +548,7 @@ export async function verifyDemoSpec(spec: DemoSpec, opts: { trace?: boolean } =
           const raw = JSON.stringify(step.bridgeFrame.frame);
           const ok = step.bridgeFrame.direction == "fromBridge" ? parseFromBridge(raw) : parseToBridge(raw);
           if (!ok) {
-            push("L2", "BRIDGE_SCHEMA", where, `${step.bridgeFrame.direction} frame failed shared/bridge-schema.ts decode: ${raw}`);
+            push("L2", "BRIDGE_SCHEMA", where, `${step.bridgeFrame.direction} frame failed contracts/bridge/protocol.ts decode: ${raw}`);
           }
         }
 

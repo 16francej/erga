@@ -2,7 +2,8 @@
 // is, the document and the page it edits, the page editor, and each part's own calls. A part reads what another
 // part keeps through here at the moment it needs it, so the parts can mount in any order the page allows.
 
-import type { PageContext, PageFrame } from "./page-frame";
+import type { PageContext } from "../../contracts/page/messages";
+import type { PageFrame } from "./page-frame";
 import type { Editor } from "./editor";
 import type { ShellRoom } from "./shell-room";
 import type { Author } from "../../shared/author";

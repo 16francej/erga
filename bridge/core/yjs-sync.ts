@@ -1,6 +1,6 @@
 // Local Yjs replica of an Erga document room (/d/<id>/api/room) synced
 // bidirectionally to a local folder on disk. Reuses Erga's wire protocol
-// (shared/yjs-protocol.ts), Y.Doc schema (document/model/content.ts), and
+// (contracts/room/yjs.ts), Y.Doc schema (document/model/content.ts), and
 // 3-way word-level rebase (document/model/merge.ts) so edits made by any local
 // coding agent merge cleanly with live human typing in the browser.
 //
@@ -18,7 +18,7 @@ import * as Y from "yjs";
 import { applyChanges, assets, files, folders, isTextPath, roomInfo } from "../../document/model/content.ts";
 import { rebase, rebaseOnce } from "../../document/model/merge.ts";
 import { cleanRel, ignored } from "../../document/model/pages.ts";
-import { decodeStart, PING, PONG } from "../../shared/room-socket.ts";
+import { decodeStart, PING, PONG } from "../../contracts/room/socket.ts";
 import {
   Awareness,
   Decoder,
@@ -33,7 +33,7 @@ import {
   removeAwarenessStates,
   writeSyncStep1,
   writeUpdate,
-} from "../../shared/yjs-protocol.ts";
+} from "../../contracts/room/yjs.ts";
 
 const TEXT_MAX = 512 * 1024;
 const PING_EVERY_MS = 15_000;

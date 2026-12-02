@@ -3,7 +3,7 @@
 
 import { copyOf } from "../../libs/text/ui/clipboard-read";
 import { placeOf } from "../common/link-target";
-import type {} from "../common/reader-api";
+import type {} from "../../contracts/page/reader";
 
 addEventListener("copy", (e) => {
   const C = window.__ergaReader?.config;

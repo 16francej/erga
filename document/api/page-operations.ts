@@ -7,14 +7,8 @@ import * as Schema from "effect/Schema";
 import type { DocumentOperation, Reach, ToolContent } from "./operations";
 import type { TextEdit } from "../../shared/text-edits";
 import { EDITS } from "../room/workspace";
-import { stepSpec } from "../../libs/steps/api/steps";
-import {
-  FRAMES,
-  type ColorScheme,
-  type Shot,
-  type StepShown,
-  type ViewResult,
-} from "../../shared/view-page";
+import { stepSpec } from "../../contracts/page/steps";
+import { FRAMES, type ColorScheme, type Shot, type StepShown, type ViewResult } from "../../shared/view-page";
 import {
   CONSOLE_LEVELS,
   describeAct,

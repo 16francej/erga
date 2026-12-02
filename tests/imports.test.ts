@@ -5,6 +5,9 @@
 //                     in this layer too: it needs no browser, and the document's object runs it for agents.
 //                     gate/ too (the auth gate: its core and its mounts): it imports nothing of ours, and runs apart
 //                     from Erga where the deploy puts it in front. gate/build.ts is a tool.
+//   1.5 contracts/    cross-runtime boundaries (page/, room/, bridge/). Imports only shared/, contracts/ and Effect.
+//                     contracts/page/ and contracts/room/ are plain TS (never value-import Effect) so browsers can use them.
+//                     Browser code may import Effect-using contracts (e.g. contracts/bridge/) with `import type` only.
 //   2. document/      shared/. It gets the directory and the sandbox through DocumentDeps. It knows no agent. Its
 //                     files are in six folders, highest first: a file imports only its own folder and those below.
 //                       api/      serves the document to callers
@@ -79,10 +82,14 @@ function imports(file: string): { spec: string; type: boolean }[] {
   return out;
 }
 
+const BROWSER_CONTRACTS = ["contracts/page/", "contracts/room/"];
+const isEffect = (spec: string) => spec == "effect" || spec.startsWith("effect/") || spec.startsWith("@effect/");
+
 /** A file's layer (1-7, as above), or 8 for the tools. */
 function layer(path: string): number {
   const top = path.split("/")[0];
   if (top == "shared") return 1;
+  if (top == "contracts") return 1.5;
   if (top == "gate") return path == "gate/build" ? 8 : 1;
   if (top == "libs") return path.split("/")[2] == "api" ? 1 : 7;
   if (top == "document") return 2;
@@ -100,20 +107,29 @@ function wrong(from: string, to: string, type: boolean): string | null {
       ? null
       : "deploy/deployer/ imports only its own files and Effect";
   if (to.startsWith("cloudflare:")) return from.startsWith("cloudflare/") ? null : "only cloudflare/ imports cloudflare:workers";
+  const mine = layer(from);
+  // Effect stays on the server: browser code and browser-imported contracts may use `import type` only.
+  if (!type && isEffect(to) && (mine == 7 || BROWSER_CONTRACTS.some((p) => from.startsWith(p))))
+    return "browser code and browser contracts may import Effect with `import type` only";
   if (!REPO.includes(to.split("/")[0])) return null;
-  const mine = layer(from),
-    theirs = layer(to);
+  const theirs = layer(to);
   if (mine == 8 || to.startsWith("assets/")) return null;
+  if (from.startsWith("contracts/")) {
+    if (to.startsWith("shared/") || to.startsWith("contracts/")) return null;
+    return "contracts/ imports only shared/, contracts/ and packages";
+  }
   if (mine == 7) {
     if (
       to.startsWith("client/") ||
       to.startsWith("shared/") ||
       to.startsWith("libs/") ||
+      BROWSER_CONTRACTS.some((p) => to.startsWith(p)) ||
+      (type && to.startsWith("contracts/")) ||
       BROWSER_DOCUMENT.includes(to) ||
       (type && (to == "document/api/api" || to.startsWith("document/model/")))
     )
       return null;
-    return "the browser imports only shared/ and a few files of document/";
+    return "the browser imports only shared/, browser contracts (or `import type` from Effect contracts), and a few files of document/";
   }
   if (theirs == 8) {
     return "nothing above the tools imports them";
@@ -138,7 +154,7 @@ function wrong(from: string, to: string, type: boolean): string | null {
 
 test("every import keeps the layers", () => {
   const found: string[] = [];
-  const code = ["shared", "gate", "libs", "document", "server", "agents", "cloudflare", "client", "deploy", "dev", "bridge"];
+  const code = ["shared", "contracts", "gate", "libs", "document", "server", "agents", "cloudflare", "client", "deploy", "dev", "bridge"];
   for (const f of files(code)) {
     const from = f.replace(/\.ts$/, "");
     for (const { spec, type } of imports(f)) {
@@ -200,12 +216,31 @@ test("the rules catch what they are for", () => {
     ["libs/text/api/rules", "client/common/link-target"],
     ["libs/text/ui/core", "document/api/host"],
     ["document/api/operations", "libs/text/ui/editor"],
+    ["shared/html", "contracts/page/ops"],
+    ["contracts/page/ops", "server/app"],
+    ["contracts/page/ops", "document/model/pages"],
+    ["contracts/page/ops", "client/shell/main"],
   ];
   for (const [from, to] of no) expect([from, to, wrong(from, to, true)]).not.toEqual([from, to, null]);
+  // Value imports that must be `import type` (or forbidden) for browser code and browser contracts:
+  const noValue = [
+    ["contracts/page/messages", "effect/Schema"],
+    ["contracts/room/socket", "effect/Effect"],
+    ["client/shell/main", "effect/Schema"],
+    ["client/shell/main", "contracts/bridge/protocol"],
+    ["libs/text/ui/frame", "contracts/bridge/protocol"],
+  ];
+  for (const [from, to] of noValue) expect([from, to, wrong(from, to, false)]).not.toEqual([from, to, null]);
   const yes = [
     ["client/shell/main", "document/api/api", true],
     ["client/shell/main", "document/model/names", true],
     ["client/shell/main", "document/model/pages", false],
+    ["client/shell/main", "contracts/page/messages", false],
+    ["client/shell/main", "contracts/room/socket", false],
+    ["client/shell/main", "contracts/bridge/protocol", true],
+    ["client/shell/main", "effect/Schema", true],
+    ["contracts/bridge/protocol", "effect/Schema", false],
+    ["contracts/bridge/protocol", "shared/agent-log", true],
     ["document/api/host", "document/life/document", false],
     ["document/room/open", "document/history/history", true],
     ["libs/text/ui/edit", "libs/text/api/rules", false],

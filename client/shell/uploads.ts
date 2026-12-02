@@ -11,7 +11,7 @@
 
 import { sha256Hex } from "../../shared/bytes";
 import { ms } from "../../libs/text/ui/timescale";
-import type { Pending } from "../../shared/room-socket";
+import type { Pending } from "../../contracts/room/socket";
 import { DISMISS, type Raise } from "../common/alerts";
 import { placeIn } from "../common/dropped";
 import { asUser, runTool } from "../common/tools";

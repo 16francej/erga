@@ -4,9 +4,8 @@
 // chat-native LogEvents, and dispatches incoming prompt/reset/answer/update frames.
 
 import type { LogEvent } from "../../shared/agent-log.ts";
-import type { FromBridge, ToBridge } from "../../shared/bridge-protocol.ts";
-import { parseToBridge } from "../../shared/bridge-schema.ts";
-import { PING, PONG } from "../../shared/room-socket.ts";
+import { parseToBridge, type FromBridge, type ToBridge } from "../../contracts/bridge/protocol.ts";
+import { PING, PONG } from "../../contracts/room/socket.ts";
 import { BRIDGE_VERSION } from "./updater.ts";
 
 const PING_MS = 15_000;

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
 import { EditorState } from "@codemirror/state";
 import { applyPageEdit, describePageApi } from "../document/api/page-api";
-import { apiPathOf, applyChanges, planPageOps } from "../shared/page-ops";
+import { apiPathOf, applyChanges, planPageOps } from "../contracts/page/ops";
 import { keys } from "./helpers/page-keys";
 import { testSandbox } from "./helpers/sandbox";
 

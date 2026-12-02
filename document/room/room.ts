@@ -84,7 +84,7 @@ import {
   removeAwarenessStates,
   encodeAwarenessUpdate,
   mapAwarenessUpdate,
-} from "../../shared/yjs-protocol.ts";
+} from "../../contracts/room/yjs.ts";
 import { rebase } from "../model/merge";
 import { applyChanges, assets, authors, files, folders, isTextPath, roomInfo } from "../model/content";
 import { sameAuthor, type Author } from "../../shared/author.ts";

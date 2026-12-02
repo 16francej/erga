@@ -23,7 +23,7 @@
 // second, and the three tries, 0.9 s in all, ended as "The server did not take …". Each try now waits first (PAUSES).
 
 import { agentLabel } from "../../shared/attribution";
-import type { Pending } from "../../shared/room-socket";
+import type { Pending } from "../../contracts/room/socket";
 import type { Action, Raise, Row } from "./alerts";
 
 export const SLOTS = 3,

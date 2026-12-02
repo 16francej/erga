@@ -2,7 +2,7 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "types": [] },
-  "include": ["client", "libs", "shared"],
+  "include": ["client", "libs", "shared", "contracts/page", "contracts/room"],
   // The build scripts run under Bun: tsconfig.json checks them.
   "exclude": ["client/build.ts", "client/build-shared.ts"]
 }

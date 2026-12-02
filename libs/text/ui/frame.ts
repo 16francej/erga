@@ -41,13 +41,13 @@ import { watchUnsaved } from "./unsaved";
 import { imageSize, pathFor } from "./uploads";
 import { mountPending } from "./pending";
 import { apiCode, runPageEdit, warm } from "./page-edits";
-import type { EditMode } from "./mode";
+import type { EditMode } from "../../../contracts/page/mode";
 import { step, type Editing, type FrameEvent, type State } from "./frame-state";
 import { changesBetween } from "../../../document/model/merge";
 import { baseName, encodePath } from "../../../document/model/pages";
 import { assets, authors, files, stamp } from "../../../document/model/content";
 import { colorFor, type Author } from "../../../shared/author";
-import type { UploadsMessage } from "../../../shared/room-socket";
+import type { UploadsMessage } from "../../../contracts/room/socket";
 import { sourceNear } from "../../../shared/feedback-context";
 import { sourceDigest } from "../../../shared/page-html";
 import { sleep } from "../../../shared/time";
@@ -61,8 +61,7 @@ import { afterPause } from "./pause";
 import { carried, carry, type Carry } from "./carry";
 import { pageTone } from "./tone";
 import { fileHandle, filePathOf, type FileHandle } from "./file-handle";
-// (window.__ergaReader: the page's first script, which loads this one.)
-import type {} from "../../../client/common/reader-api";
+import type {} from "../../../contracts/page/reader";
 
 declare global {
   interface Window {

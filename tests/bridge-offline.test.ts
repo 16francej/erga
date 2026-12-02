@@ -11,8 +11,8 @@ import { saveToken } from "../bridge/core/auth.ts";
 import { ErgaDaemon } from "../bridge/core/daemon.ts";
 import { assets, files, roomInfo } from "../document/model/content.ts";
 import { digest } from "../document/room/room.ts";
-import { encodeStart } from "../shared/room-socket.ts";
-import { Decoder, Encoder, readSyncMessage, writeSyncStep1, writeUpdate } from "../shared/yjs-protocol.ts";
+import { encodeStart } from "../contracts/room/socket.ts";
+import { Decoder, Encoder, readSyncMessage, writeSyncStep1, writeUpdate } from "../contracts/room/yjs.ts";
 import { until } from "./helpers/until.ts";
 
 /** An Erga server with one document (doc1, /ada/trip): its start state, its room, and its files that aren't text. */

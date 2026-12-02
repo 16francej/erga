@@ -7,7 +7,7 @@ import type { LogEvent } from "../../shared/agent-log";
 import type { LiveRequest } from "../../shared/live-page";
 import { live } from "../live/client";
 import type { Shell } from "./shell";
-import { DELETED_NOTE, type UploadsMessage } from "../../shared/room-socket";
+import { DELETED_NOTE, type UploadsMessage } from "../../contracts/room/socket";
 
 export function mountRoom(shell: Shell) {
 

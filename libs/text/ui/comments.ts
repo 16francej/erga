@@ -20,7 +20,7 @@ import type * as Y from "yjs";
 import { MARK } from "../../../assets/logo/logo";
 import { agentByline, VIA, type AgentNote } from "../../../shared/attribution";
 import { esc } from "../../../shared/html";
-import { anchorFromJSON, anchorOf, anchorToJSON, resolveAnchor, type Anchor } from "../api/anchors";
+import { anchorFromJSON, anchorOf, anchorToJSON, resolveAnchor, type Anchor } from "../../../contracts/page/anchors";
 import {
   agentOf,
   boxOf,

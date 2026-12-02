@@ -7,10 +7,10 @@ import {
   pageForNav,
   RELOAD_WINDOW_MS,
   step,
-  validNavPath,
   type ReloadEvent,
   type ReloadState,
 } from "../client/shell/reload-state.ts";
+import { validNavPath } from "../contracts/page/messages.ts";
 
 function run(...events: ReloadEvent[]) {
   let s: ReloadState = initial;

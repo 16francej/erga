@@ -17,7 +17,7 @@ import {
   writeSyncStep1,
   writeUpdate,
   readSyncMessage,
-} from "../shared/yjs-protocol";
+} from "../contracts/room/yjs";
 import { type DocumentDeps } from "../document/life/document";
 import { DocumentHost } from "../document/api/host";
 import { KEYS } from "../document/store/storage";
@@ -25,7 +25,7 @@ import { MemoryStorage } from "./helpers/memory-store";
 import type { Participants, Tab, TabSocket } from "../document/room/participants";
 import { authorOf, authors, files, introduce } from "../document/model/content";
 import { colorFor, type Author } from "../shared/author";
-import { decodeStart } from "../shared/room-socket";
+import { decodeStart } from "../contracts/room/socket";
 import { Directory } from "../server/directory/index.ts";
 import { descriptionKey } from "../agents/models";
 import { testSandbox } from "./helpers/sandbox";
@@ -372,7 +372,7 @@ test("truncated, corrupt and unknown Yjs messages: the room keeps its text, and 
   // A message the room can't read closes its own socket (4400: malformed), and no other. A corrupt update or step 2 is
   // dropped, and one of a type the room doesn't know is passed over: those sockets stay.
   const CLOSED = [4400, 4400, null, null, 4400, null, 4400];
-  // (An update that Yjs can't read is logged where it is dropped: shared/yjs-protocol.ts.)
+  // (An update that Yjs can't read is logged where it is dropped: contracts/room/yjs.ts.)
   const logged = spyOn(console, "error").mockImplementation(() => {});
   try {
     for (const m of bad) {

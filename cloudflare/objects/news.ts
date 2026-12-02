@@ -5,7 +5,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { News } from "../../server/directory/index.ts";
 import { Hub, type Listener } from "../../server/news/index.ts";
-import { PING, PONG } from "../../shared/room-socket.ts";
+import { PING, PONG } from "../../contracts/room/socket.ts";
 import type { Env } from "../env";
 
 type Who = Pick<Listener, "login" | "admin">;

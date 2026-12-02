@@ -28,6 +28,7 @@
 // move, press and wheel on it came to the viewer, on the frame's element (1 run in 20 on Linux with 4 cores). With the
 // size last and alone, the last picture that moves the frame has the page's newest name.
 
+import { decodeFromPage } from "../../contracts/page/messages";
 import { isMac } from "../common/app-keys";
 import {
   catchZoomGestures,
@@ -264,10 +265,10 @@ export function mountZoom(): void {
     { passive: false }
   );
   addEventListener("message", (e) => {
-    if (!ergaFrames.from(e) || typeof e.data?.type != "string") return;
-    const m = e.data as Record<string, unknown>,
-      num = (n: unknown): n is number => typeof n == "number" && Number.isFinite(n),
-      scale = ergaFrames.scale();
+    if (!ergaFrames.from(e)) return;
+    const m = decodeFromPage(e.data);
+    if (!m) return;
+    const scale = ergaFrames.scale();
     if (m.type == "erga-hello") {
       // (A page in the frame, again: it hears the zoom, and says whether it zooms itself.)
       zoomsItself = false;
@@ -278,21 +279,19 @@ export function mountZoom(): void {
       keep();
       draw();
     } else if (m.type == "erga-steps") {
-      fits = m.on === true;
+      fits = m.on;
       keep();
-    } else if (m.type == "erga-pan" && num(m.dx) && num(m.dy) && Math.abs(m.dx) < 5000 && Math.abs(m.dy) < 5000) {
+    } else if (m.type == "erga-pan") {
       const p = place();
       send({ type: "pan", dx: m.dx, dy: m.dy, w: p.width, h: p.height });
     } else if (m.type == "erga-zooms") {
-      zoomsItself = m.on === true;
+      zoomsItself = m.on;
       draw();
-    } else if (m.type == "erga-zoom-key" && (m.dir === 1 || m.dir === -1 || m.dir === "reset")) key(m.dir);
+    } else if (m.type == "erga-zoom-key") key(m.dir);
     else if (m.type == "erga-zoom") {
-      const z = m.zoom as { step?: unknown; by?: unknown } | undefined,
-        r = frame().getBoundingClientRect(),
-        at = num(m.x) && num(m.y) ? { x: r.left + m.x * scale, y: r.top + m.y * scale } : null;
-      if (z?.step === 1 || z?.step === -1) zoomBy({ step: z.step }, at);
-      else if (num(z?.by) && z.by > 0.1 && z.by < 10) zoomBy({ by: z.by }, at);
+      const r = frame().getBoundingClientRect(),
+        at = m.x != null && m.y != null ? { x: r.left + m.x * scale, y: r.top + m.y * scale } : null;
+      zoomBy(m.zoom, at);
     }
   });
   // The zoom's menu, under the level in the bar or over the one in the corner. − and + step and leave it open; a level

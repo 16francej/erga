@@ -1,5 +1,5 @@
 // The document's page, in the viewer's one frame on its own origin: the viewer's one word to the editor in it (edit or
-// standby, with the edit key, or view: libs/text/ui/mode.ts), and what the page's first script (client/inline/reader.ts, Erga's)
+// standby, with the edit key, or view: contracts/page/mode.ts), and what the page's first script (client/inline/reader.ts, Erga's)
 // tells the viewer while editing: the viewer's shortcuts pressed in the page, a press on it, a link to another of the document's pages, the page's
 // problems. The editor itself asks for one thing: the page loaded again (erga-reload), which the viewer does with the
 // page's view kept (viewer-frames.ts). It says how far its edits are saved (erga-save: client/common/save-mark.ts). And it
@@ -12,16 +12,17 @@
 // before `erga-hello` calls `say()`; otherwise `erga-mode` names the previous page and the frame loops on sourceDigest
 // mismatch against `meta[name="erga-page"]`.
 
-import type { EditMode } from "../../libs/text/ui/mode";
+import type { EditMode } from "../../contracts/page/mode";
+import { decodeFromPage, type PageContext, type ToPage } from "../../contracts/page/messages";
 import type { Word } from "./editor-state";
-import { initial as initialReload, step as stepReload, validNavPath } from "./reload-state";
+import { initial as initialReload, step as stepReload } from "./reload-state";
 import { followMod, type Keys } from "../common/app-keys";
 import type { Pressed } from "../../shared/feedback-context";
 import type { RawProblem } from "./problems";
 import { readMessage, type AlertAct, type Event as AlertEvent } from "../common/alerts";
 import type { At } from "../common/save-mark";
 import type { PageFile } from "../common/uploads";
-import type { Pending } from "../../shared/room-socket";
+import type { Pending } from "../../contracts/room/socket";
 import type { NewFile } from "./uploads";
 
 /** What the keys of the page's alerts start with here: the page can't name one of the viewer's own. */
@@ -29,15 +30,6 @@ const PAGE_KEY = "page/";
 
 /** What "edit" says, but the notes, the corners and the tests' settings, which this adds. */
 export type EditWord = Omit<Exclude<EditMode, { mode: "view" }>, "type" | "mode" | "notes" | "corners" | "timescale" | "check">;
-
-/** Caret and selection context reported by the page editor for agent prompts and feedback. */
-export interface PageContext {
-  line: number;
-  endLine: number;
-  selected?: string;
-  lineText: string;
-  near: { html: string; htmlFrom: number; line: number; column: number };
-}
 
 export interface PageFrameConfig {
   /** The frame now: a load of the page again puts a new one in its place (client/inline/viewer-frames.ts). */
@@ -86,13 +78,6 @@ export interface PageFrameConfig {
   onSteps: (on: boolean) => void;
 }
 
-/** A key as the page said it (the page could have sent anything): null for none. */
-function keysOf(sent: unknown): Keys | null {
-  const k = sent as Record<string, unknown> | null | undefined;
-  if (!k || typeof k.key != "string" || k.key.length > 30) return null;
-  return { key: k.key, metaKey: !!k.metaKey, ctrlKey: !!k.ctrlKey, shiftKey: !!k.shiftKey, altKey: !!k.altKey };
-}
-
 export function mountPageFrame(c: PageFrameConfig) {
   /** In the editor: the page in the frame runs the editor. */
   const active = () => c.told().mode == "edit";
@@ -105,7 +90,7 @@ export function mountPageFrame(c: PageFrameConfig) {
   /** Guard against an editor frame asking for erga-reload in a loop (reload-state.ts). */
   let reloads = initialReload;
 
-  const post = (m: unknown) => {
+  const post = (m: ToPage) => {
     // A frame whose page hasn't come yet (its first, empty document is this origin's): the page says hello when it comes.
     const frame = c.frame();
     try {
@@ -153,11 +138,11 @@ export function mountPageFrame(c: PageFrameConfig) {
   window.addEventListener("blur", () => setMod(false));
   document.addEventListener("visibilitychange", () => setMod(false));
 
-  const num = (n: unknown): n is number => typeof n == "number" && Number.isFinite(n);
   window.addEventListener("message", (e) => {
     const frame = c.frame();
-    if (e.source != frame.contentWindow || e.origin != c.origin || typeof e.data?.type != "string") return;
-    const m = e.data as Record<string, unknown> & { type: string };
+    if (e.source != frame.contentWindow || e.origin != c.origin) return;
+    const m = decodeFromPage(e.data);
+    if (!m) return;
     // A page in the frame (again: it loaded again, or went to another page): the editor in it, if in the editor.
     if (m.type == "erga-hello") {
       c.onLoad();
@@ -166,137 +151,84 @@ export function mountPageFrame(c: PageFrameConfig) {
       if (out) post({ type: "erga-out" });
       return;
     }
-    if (m.type == "erga-problem" && m.problem && typeof m.base == "string") {
-      const p = m.problem as Record<string, unknown>;
-      const s = (k: string, max: number) => (typeof p[k] == "string" ? (p[k] as string).slice(0, max) : null);
-      if (p.kind == "resource" && s("tag", 50) && s("url", 2000))
-        c.onProblem({ kind: "resource", tag: s("tag", 50)!, url: s("url", 2000)! }, m.base);
-      else if (p.kind == "script" && s("message", 500) != null)
-        c.onProblem(
-          {
-            kind: "script",
-            message: s("message", 500)!,
-            file: s("file", 2000) ?? "",
-            line: num(p.line) ? p.line : 0,
-            stack: s("stack", 4000) ?? undefined,
-          },
-          m.base
-        );
+    if (m.type == "erga-problem") {
+      c.onProblem(m.problem, m.base);
+      return;
     }
-    if (m.type == "erga-steps") c.onSteps(m.on === true);
+    if (m.type == "erga-steps") {
+      c.onSteps(m.on);
+      return;
+    }
     // The page that came says which of the document's pages it is (before its hello; nav.ts has already updated
     // meta[name="erga-page"]). Sync the editor's current page while editing; out of the editor, rejoin standby if here.
     if (m.type == "erga-nav") {
-      const path = validNavPath(m.path);
-      if (path != null) {
-        if (c.onNav(path)) reloads = stepReload(reloads, { type: "reset" }).state;
-        if (c.told().mode == "standby") say();
-      }
+      if (c.onNav(m.path)) reloads = stepReload(reloads, { type: "reset" }).state;
+      if (c.told().mode == "standby") say();
       return;
     }
     // (Also from an editor that stops, out of the editor: its edits no longer count for the mark.)
-    if (m.type == "erga-save" && (m.at == "saved" || m.at == "saving" || m.at == "error")) c.onSave(m.at as At);
+    if (m.type == "erga-save") {
+      c.onSave(m.at as At);
+      return;
+    }
     if (!active()) return;
     switch (m.type) {
       // The page's editor asks for the page made again from its files (libs/text/ui/frame.ts, reloadNow): with its view kept,
       // bounded by reload-state.ts so no mismatch can reload the frame forever.
       case "erga-reload": {
-        const reason = typeof m.reason == "string" ? m.reason.slice(0, 120) : "";
         const next = stepReload(reloads, { type: "reload", now: Date.now() });
         reloads = next.state;
         for (const effect of next.effects)
           if (effect == "reload") window.ergaFrames.reload("?erga-edit");
           else if (effect == "stop") {
             const tries = reloads.phase == "stopped" ? reloads.tries : 0;
-            console.error(`page editor: stopped reload loop on ${c.edit("").path} after ${tries} reloads${reason ? ` (${reason})` : ""}`);
-            c.onReloadLoop(reason);
+            console.error(
+              `page editor: stopped reload loop on ${c.edit("").path} after ${tries} reloads${m.reason ? ` (${m.reason})` : ""}`
+            );
+            c.onReloadLoop(m.reason);
             post({ type: "erga-reload-stop" });
           } else post({ type: "erga-reload-stop" });
         return;
       }
-      case "erga-key": {
-        const k = keysOf(m.keys);
-        if (k) c.onKey(k);
+      case "erga-key":
+        c.onKey(m.keys);
         return;
-      }
       case "erga-press":
         c.onPress();
         return;
       case "erga-alert": {
-        const event = readMessage(m, PAGE_KEY);
+        const event = readMessage(m.raw, PAGE_KEY);
         if (event) c.onAlert(event);
         return;
       }
-      case "erga-upload": {
-        const list = (Array.isArray(m.files) ? m.files : []).slice(0, 50) as { file?: unknown; path?: unknown; noPlace?: unknown }[];
-        const at = m.point as { x?: unknown; y?: unknown } | undefined;
-        c.onUpload(
-          list.flatMap((f) =>
-            f?.file instanceof File && typeof f.path == "string"
-              ? [
-                  {
-                    file: f.file,
-                    path: f.path.slice(0, 500),
-                    ...(typeof f.noPlace == "string" ? { noPlace: f.noPlace.slice(0, 300) } : {}),
-                  },
-                ]
-              : []
-          ),
-          num(at?.x) && num(at?.y) ? { x: Math.round(at.x), y: Math.round(at.y) } : undefined
-        );
+      case "erga-upload":
+        c.onUpload(m.files, m.point);
         return;
-      }
       case "erga-uploads-ask":
         c.onUploadsAsk();
         return;
       case "erga-upload-act":
-        if (typeof m.path == "string" && typeof m.action == "string") c.onUploadAct(m.path.slice(0, 500), m.action.slice(0, 20));
+        c.onUploadAct(m.path, m.action);
         return;
       case "erga-pointer": {
-        if (!num(m.x) || !num(m.y) || m.tap) return;
+        if (m.tap) return;
         const r = frame.getBoundingClientRect(),
           zoom = window.ergaFrames.scale();
         c.onPointer(r.left + m.x * zoom, r.top + m.y * zoom);
         return;
       }
       case "erga-activity":
-        if (m.kind == "focus" || m.kind == "key" || m.kind == "edit") c.onActivity(m.kind as "focus" | "key" | "edit");
-        if (m.kind == "key" && keysOf(m.keys)) c.onPressed(keysOf(m.keys)!);
+        c.onActivity(m.kind);
+        if (m.keys) c.onPressed(m.keys);
         return;
-      case "erga-context": {
-        if (typeof m.path != "string" || m.path.length >= 1000 || !m.context || typeof m.context != "object") return;
-        const ctx = m.context as Record<string, unknown>;
-        const near = ctx.near as Record<string, unknown> | undefined;
-        if (
-          !num(ctx.line) ||
-          !num(ctx.endLine) ||
-          typeof ctx.lineText != "string" ||
-          !near ||
-          typeof near.html != "string" ||
-          !num(near.htmlFrom) ||
-          !num(near.line) ||
-          !num(near.column)
-        )
-          return;
-        c.onContext(m.path, {
-          line: Math.max(1, Math.floor(ctx.line)),
-          endLine: Math.max(1, Math.floor(ctx.endLine)),
-          ...(typeof ctx.selected == "string" ? { selected: ctx.selected.slice(0, 4100) } : {}),
-          lineText: ctx.lineText.slice(0, 450),
-          near: {
-            html: near.html.slice(0, 4100),
-            htmlFrom: Math.max(1, Math.floor(near.htmlFrom)),
-            line: Math.max(1, Math.floor(near.line)),
-            column: Math.max(1, Math.floor(near.column)),
-          },
-        });
+      case "erga-context":
+        c.onContext(m.path, m.context);
         return;
-      }
       case "erga-typed":
-        if (typeof m.text == "string" && m.text) c.onPressed({ text: m.text.slice(0, 200) });
+        c.onPressed({ text: m.text });
         return;
       case "erga-open":
-        if (typeof m.path == "string" && m.path.length < 1000) c.onOpen(m.path);
+        c.onOpen(m.path);
         return;
     }
   });

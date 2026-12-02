@@ -8,7 +8,7 @@ import { asksAgent } from "../server/operations/comments";
 import * as Y from "yjs";
 import { CommentTables, placeQuote } from "../document/api/comments";
 import { files } from "../document/model/content";
-import { anchorFromJSON, resolveAnchor } from "../libs/text/api/anchors";
+import { anchorFromJSON, resolveAnchor } from "../contracts/page/anchors";
 import { Directory } from "../server/directory/index.ts";
 import type { Caller } from "../server/operations/index.ts";
 import type { Platform } from "../server/platform";

@@ -1,11 +1,12 @@
 // Comments for a person who may comment and not edit (a commenter: server/documents/view.ts). The page in the frame
-// runs its half of the editor for the comments alone (libs/text/ui/mode.ts, `comment`): read-only, with a "Comment"
+// runs its half of the editor for the comments alone (contracts/page/mode.ts, `comment`): read-only, with a "Comment"
 // button at the selection. This script says so to each page that comes in the frame, with an edit key for the document
 // (POST <base>/api/key: it opens the room to read, and names the person for the comment ops), and a new key before
 // the last one ends. A comment, a reply and an edit go from the box this window draws over the page, with the
 // person's session (client/common/comment-box.ts), never with that key. The page answers "erga-commenting" once its comments are up: from then on it shows each change in
 // place, and the viewer's own reload stops (client/viewer/live.ts reads the class).
 
+import { decodeFromPage } from "../../contracts/page/messages";
 import { asUser } from "../common/tools";
 import { mountCommentBox } from "../common/comment-box";
 import { live } from "../live/client";
@@ -54,10 +55,11 @@ export function mountComment(base: string, me: Commenter): void {
   // (After client/viewer/nav.ts's own listener: the meta erga-page names the page that came.)
   addEventListener("message", (e) => {
     if (!ergaFrames.from(e)) return;
-    if (e.data?.type == "erga-nav") {
+    const m = decodeFromPage(e.data);
+    if (m?.type == "erga-nav") {
       document.body.classList.remove("erga-commenting");
       say();
-    } else if (e.data?.type == "erga-commenting") document.body.classList.add("erga-commenting");
+    } else if (m?.type == "erga-commenting") document.body.classList.add("erga-commenting");
   });
   void fresh();
 }

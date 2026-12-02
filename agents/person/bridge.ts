@@ -7,7 +7,14 @@
 // The person can disconnect one from the page (`dismiss`): it leaves the list, and
 // its bridge, which is told to end the session and forget it, is not let back in.
 
-import { bridgeIdOf, EMBEDDED_THREAD, isLocalChoice, localChoice, localThreadKey, type PanelOption } from "../../shared/bridge-protocol.ts";
+import {
+  bridgeIdOf,
+  EMBEDDED_THREAD,
+  isLocalChoice,
+  localChoice,
+  localThreadKey,
+  type PanelOption,
+} from "../../contracts/bridge/protocol.ts";
 
 /** One connected local agent bridge. */
 export interface ConnectedBridge {

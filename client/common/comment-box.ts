@@ -9,6 +9,7 @@
 // The state is comment-box-state.ts; this draws it and does what its steps say. Everything from the page is checked:
 // the page itself could have sent it.
 
+import { decodeFromPage } from "../../contracts/page/messages";
 import { LOOK } from "../../libs/text/ui/look";
 import { initial, step, type Ask, type BoxEvent, type Effect } from "./comment-box-state";
 import { runTool } from "./tools";
@@ -186,8 +187,9 @@ export function mountCommentBox(doc: string, page: () => string, on: () => boole
   }
 
   addEventListener("message", (e) => {
-    if (!ergaFrames.from(e) || typeof e.data?.type != "string") return;
-    const m = e.data as Record<string, unknown>;
+    if (!ergaFrames.from(e)) return;
+    const m = decodeFromPage(e.data);
+    if (!m) return;
     // A page that came in the frame: the box of the one before closes.
     if (m.type == "erga-hello" || m.type == "erga-nav") {
       place = null;
@@ -195,7 +197,7 @@ export function mountCommentBox(doc: string, page: () => string, on: () => boole
       return;
     }
     if (m.type != "erga-comment-box") return;
-    const a = on() ? askOf(m) : { ask: null, place: null, dark: false, focus: false };
+    const a = on() ? askOf(m.raw) : { ask: null, place: null, dark: false, focus: false };
     if (!a) return;
     place = a.place;
     look.classList.toggle("dark", a.dark);

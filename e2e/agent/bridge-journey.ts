@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ErgaBridgeClient } from "../../bridge/core/bridge-client";
 import { YjsDiskSync } from "../../bridge/core/yjs-sync";
-import type { ToBridge } from "../../shared/bridge-protocol";
+import type { ToBridge } from "../../contracts/bridge/protocol";
 import { openEditor } from "../helpers/editor";
 import { expect, settle, until, type Server, type Tab } from "../helpers/fixtures";
 import { newToken } from "../helpers/new-token";

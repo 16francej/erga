@@ -23,7 +23,7 @@ import {
   SYNC_STEP2,
   writeSyncStep1,
   writeUpdate,
-} from "../../shared/yjs-protocol";
+} from "../../contracts/room/yjs";
 import { until } from "./fixtures";
 
 /** The address of the room's WebSocket, for the document at `address`. */

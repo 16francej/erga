@@ -1,7 +1,7 @@
 // A page's own API: the edits a document offers beyond Erga's (erga/text's: edits.ts), as one standard way. The page
 // names a module of its own files (<meta name="erga-api" content="api.js">) whose default export is its API: its name, a
 // description, its edits (each a name, a description and its input's JSON Schema), and `apply(html, edit, input)`,
-// which answers operations on the page's elements (shared/page-ops.ts), or { refused: why }.
+// which answers operations on the page's elements (contracts/page/ops.ts), or { refused: why }.
 //
 // On the server the module runs only in a sandbox: a Worker of its own, which the document's object loads for that code
 // alone, with no access to the network (cloudflare/sandbox.ts). It gets the page's HTML and the call's input, and
@@ -10,7 +10,7 @@
 // the same module in the page instead, where its code runs anyway, so their change shows at once
 // (libs/text/ui/page-edits.ts).
 
-import { changesOf, type Change } from "../../shared/page-ops";
+import { changesOf, type Change } from "../../contracts/page/ops";
 
 /**
  * Runs a page's API module (its code) in a sandbox: the call goes to the module's default export, and the answer

@@ -39,11 +39,11 @@ import {
   isLocalChoice,
   localChoice,
   localThreadKey,
+  parseFromBridge,
   type PanelOption,
   type ToBridge,
-} from "../../shared/bridge-protocol.ts";
-import { parseFromBridge } from "../../shared/bridge-schema.ts";
-import { PING, PONG } from "../../shared/room-socket.ts";
+} from "../../contracts/bridge/protocol.ts";
+import { PING, PONG } from "../../contracts/room/socket.ts";
 import { authOps } from "../../server/identity/index.ts";
 import type { Platform } from "../../server/platform.ts";
 import * as Effect from "effect/Effect";

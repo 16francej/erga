@@ -5,12 +5,13 @@
 // its code loads (`scripts`: it and its first chunks), which takes the socket over; it loads the editor's half into the
 // page in the frame, which stays as it is (client/shell/page-frame.ts). The editor's controls fade in over the viewer's
 // once it's ready (client/shell/main.ts calls ergaShell.ready), and out again on the way back; the editor keeps running
-// meanwhile (its half in the page stops, and stays in the room: libs/text/ui/mode.ts, standby), so going back in is
+// meanwhile (its half in the page stops, and stays in the room: contracts/page/mode.ts, standby), so going back in is
 // immediate and connects nothing more.
 // Viewing, it fetches the editor's files while the browser is idle, and starts the editor, out of sight, as the pointer or
 // the focus comes to the pencil: the click finds it running, or nearly. `built`: the
 // editor's files this page uses that its elements don't name (client/live/live.ts compares them with the server's).
 
+import { decodeFromPage } from "../../contracts/page/messages";
 import { isMac } from "../common/app-keys";
 import { type EditEvent, type Effect, looks, next, start } from "../common/edit-phase";
 import { asUser } from "../common/tools";
@@ -132,7 +133,7 @@ export function mountEditBoot(scripts: string[], built: Record<string, string>):
     pencil();
   });
   addEventListener("message", (e) => {
-    if (ergaFrames.from(e) && e.data?.type == "erga-edit-key") pencil();
+    if (ergaFrames.from(e) && decodeFromPage(e.data)?.type == "erga-edit-key") pencil();
   });
   // Back and forward: editing follows the address. The entry's page is the editor's to open, in place (client/shell/main.ts,
   // popstate: it reads the entry's ergaPage), never the page shown, which the frame's own history may not have brought back yet.

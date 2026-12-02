@@ -2,6 +2,7 @@
 // a drag that selects text, page navigation, the Document LLM API, the band and canvas, full screen, zoom, going into the editor, comments,
 // the pages tree and live reloads.
 
+import { decodeFromPage } from "../../contracts/page/messages";
 import { isMac } from "../common/app-keys";
 import { mountBars } from "../common/bars";
 import { newDocPicker } from "../common/new-doc";
@@ -36,11 +37,11 @@ function mountLlm(doc: string): void {
   // Signed out: the page's token, for a page whose owner lets all viewers call its model.
   const token = document.querySelector<HTMLMetaElement>('meta[name="erga-llm-token"]')?.content || undefined;
   addEventListener("message", async (e) => {
-    if (!ergaFrames.from(e) || e.data?.type != "erga-llm" || typeof e.data.id != "number") return;
-    const { id, op } = e.data as { id: number; op: unknown };
-    if (op != "status" && op != "ask" && op != "sign-in") return;
-    const answer = await llmFetch(doc, { ...e.data, op } as LlmOp, ergaPageAddress() + location.search + location.hash, token);
-    ergaFrames.send({ type: "erga-llm-answer", id, answer });
+    if (!ergaFrames.from(e)) return;
+    const m = decodeFromPage(e.data);
+    if (m?.type != "erga-llm") return;
+    const answer = await llmFetch(doc, { ...m.raw, op: m.op } as LlmOp, ergaPageAddress() + location.search + location.hash, token);
+    ergaFrames.send({ type: "erga-llm-answer", id: m.id, answer });
   });
 }
 

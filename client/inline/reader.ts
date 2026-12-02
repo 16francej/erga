@@ -21,7 +21,7 @@
 // there. A change made only through the CSSOM (`insertRule`) reaches the viewer at the next such event.
 
 import { sourceDigest, type ReaderConfig } from "../../shared/page-html";
-import type { ToolAsk } from "../common/reader-api";
+import type { ToolAsk } from "../../contracts/page/reader";
 import { editClick, linkTarget, placeOf } from "../common/link-target";
 import { BOTTOM_ROOM, TOP_ROOM, topRoom, type Seat } from "../common/top-room";
 import { readView, showView, viewOf, type View } from "../common/page-view";
@@ -922,7 +922,7 @@ export default function reader(C: ReaderConfig): void {
       llmWaits.delete(e.data.id);
       done(e.data.answer);
     }
-    // The viewer's word on editing (libs/text/ui/mode.ts, EditMode): kept for the editor, which loads on the first edit
+    // The viewer's word on editing (contracts/page/mode.ts, EditMode): kept for the editor, which loads on the first edit
     // or standby.
     else if (type == "erga-mode") {
       window.__ergaReader!.mode = e.data;

@@ -1,7 +1,7 @@
 // The editor in the page, as the shell decides it: one state, and `step`, the one function that says what the page is
 // told (edit or standby, with a key, or view) and when to ask the host for an edit key. The page's editor runs only
 // while editing, out of full screen (there the page's own keys work: a deck's arrows). Else, with a key, it stands by:
-// in the room, off the page, so the pencil finds it there (libs/text/ui/mode.ts). It opens its
+// in the room, off the page, so the pencil finds it there (contracts/page/mode.ts). It opens its
 // socket with an edit key (server/documents/edit-key.ts), which the shell asks for, and again before it ends.
 // No IO here: client/shell/editor.ts does what `step` returns.
 //

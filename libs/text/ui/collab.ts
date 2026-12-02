@@ -1,12 +1,12 @@
 // A replica of the document room's shared Yjs doc, synced with the host over one WebSocket (/api/room?events=1:
-// Yjs's sync and awareness messages (shared/yjs-protocol.ts) as binary frames, the person's events as text frames of JSON:
+// Yjs's sync and awareness messages (contracts/room/yjs.ts) as binary frames, the person's events as text frames of JSON:
 // document/room/participants.ts), and the binding between it and an editor's CodeMirror state. The page's editor (frame.ts) has
 // one, on its socket from the pages origin with an edit key; the viewer (client/shell/main.ts) has one for the source
 // view, the people in the document and the agent's events.
 //
 // The viewer starts before its script has loaded (server/pages/viewer.ts, ergaConnect, as the page parses): one
 // request for the document's details (its hello) and the room's whole state, on the connection the page came on
-// (GET /api/start: shared/room-socket.ts), and the socket at the same time. A Collab takes both over (`start`,
+// (GET /api/start: contracts/room/socket.ts), and the socket at the same time. A Collab takes both over (`start`,
 // `early`: the socket with whatever came on it before then). Without a start, the socket's own sync brings the state.
 // Once the state is in and the socket open, the replica asks for what changed since (sync step 1), as one that
 // reconnects does; that one also names the history it holds (its epoch), and a socket on another history than the
@@ -38,7 +38,7 @@ import {
   applyAwarenessUpdate,
   removeAwarenessStates,
   encodeAwarenessUpdate,
-} from "../../../shared/yjs-protocol.ts";
+} from "../../../contracts/room/yjs.ts";
 import type { ChangeSet } from "@codemirror/state";
 import type { Hello } from "../../../document/api/api";
 import {
@@ -55,7 +55,7 @@ import {
 } from "../../../document/model/content";
 import type { Author } from "../../../shared/author";
 import { changesBetween, rebaseOnce } from "../../../document/model/merge";
-import { decodeStart, PING, PONG } from "../../../shared/room-socket";
+import { decodeStart, PING, PONG } from "../../../contracts/room/socket";
 import { base64, fromBase64 } from "../../../shared/bytes";
 import { sleep } from "../../../shared/time";
 import { claimKept, keepReplica, readKept, type Keeper, type Kept } from "./kept";

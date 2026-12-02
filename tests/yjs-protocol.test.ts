@@ -1,8 +1,8 @@
-// shared/yjs-protocol.ts: the wire format of y-protocols and lib0, byte for byte (checked against them before they went).
+// contracts/room/yjs.ts: the wire format of y-protocols and lib0, byte for byte (checked against them before they went).
 
 import { expect, test } from "bun:test";
 import * as Y from "yjs";
-import { applyAwarenessUpdate, Awareness, Decoder, Encoder, encodeAwarenessUpdate, removeAwarenessStates } from "../shared/yjs-protocol";
+import { applyAwarenessUpdate, Awareness, Decoder, Encoder, encodeAwarenessUpdate, removeAwarenessStates } from "../contracts/room/yjs";
 
 test("numbers are varints, strings and bytes come after their length", () => {
   const e = new Encoder();

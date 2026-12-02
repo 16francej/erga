@@ -16,8 +16,8 @@ import { daemonLockPath, daemonRpc, daemonSocketPath } from "../bridge/core/daem
 import { YjsDiskSync } from "../bridge/core/yjs-sync.ts";
 import { assets, files, roomInfo } from "../document/model/content.ts";
 import { digest } from "../document/room/room.ts";
-import { encodeStart } from "../shared/room-socket.ts";
-import { Decoder, Encoder, readSyncMessage, writeSyncStep1, writeUpdate } from "../shared/yjs-protocol.ts";
+import { encodeStart } from "../contracts/room/socket.ts";
+import { Decoder, Encoder, readSyncMessage, writeSyncStep1, writeUpdate } from "../contracts/room/yjs.ts";
 import { fakePlatform } from "./helpers/platform.ts";
 import { objectSql as sqliteChat } from "./helpers/memory-sql.ts";
 import { until } from "./helpers/until.ts";

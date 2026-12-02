@@ -8,6 +8,7 @@
 // and filtered here. Before anything is typed it shows where to go from here (start): a few of the open project's
 // pages, the documents opened last, and Erga's pages. Its list is never empty under the line: it has no line then.
 
+import { decodeFromPage } from "../../contracts/page/messages";
 import { readable } from "../../document/model/pages";
 import { esc } from "../../shared/html";
 import { isMac } from "./app-keys";
@@ -281,6 +282,6 @@ export function installQuickSearch(fromFrame: (e: MessageEvent) => boolean = () 
     true
   );
   addEventListener("message", (e) => {
-    if (e.data?.type == "erga-quick-search" && fromFrame(e)) open();
+    if (fromFrame(e) && decodeFromPage(e.data)?.type == "erga-quick-search") open();
   });
 }

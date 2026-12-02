@@ -281,24 +281,8 @@ async function build(): Promise<void> {
   files["editor.html"] = put(`editor-${hashOf(enc(editor))}.html`, enc(editor));
 
   // The local bridge: one JavaScript file, served at /bridge/bridge.js and named by /bridge/latest.json (server/pages/bridge.ts).
-  const bridgeSrcHash = (() => {
-    const h = new Bun.CryptoHasher("sha256");
-    for (const dir of ["bridge/core", "bridge/drivers"]) {
-      for (const f of readdirSync(join(ROOT, dir))
-        .filter((n) => n.endsWith(".ts"))
-        .sort()) {
-        h.update(`${dir}/${f}\0`)
-          .update(readFileSync(join(ROOT, dir, f)))
-          .update("\0");
-      }
-    }
-    for (const f of ["shared/bridge-protocol.ts", "shared/bridge-schema.ts"]) {
-      h.update(`${f}\0`)
-        .update(readFileSync(join(ROOT, f)))
-        .update("\0");
-    }
-    return h.digest("hex").slice(0, 10);
-  })();
+  // Hash the actual bundled output so changes to any imported file (bridge/, contracts/, document/model/, shared/) bump the version.
+  const BRIDGE_VERSION_STAMP = "__ERGA_BRIDGE_VERSION__";
   const bridgeBuilt = await Bun.build({
     entrypoints: [join(ROOT, "bridge/core/cli.ts")],
     target: "bun",
@@ -306,13 +290,16 @@ async function build(): Promise<void> {
     minify: true,
     splitting: false,
     sourcemap: "none",
-    define: { "process.env.ERGA_BRIDGE_VERSION": JSON.stringify(bridgeSrcHash) },
+    define: { "process.env.ERGA_BRIDGE_VERSION": JSON.stringify(BRIDGE_VERSION_STAMP) },
   });
   if (!bridgeBuilt.success) {
     for (const l of bridgeBuilt.logs) console.error(l);
     process.exit(1);
   }
-  const bridgeBytes = new Uint8Array(await bridgeBuilt.outputs[0].arrayBuffer());
+  const bridgeRawText = await bridgeBuilt.outputs[0].text();
+  if (!bridgeRawText.includes(BRIDGE_VERSION_STAMP)) throw new Error("bridge bundle missing version stamp placeholder");
+  const bridgeSrcHash = sha(enc(bridgeRawText)).digest("hex").slice(0, 10);
+  const bridgeBytes = enc(bridgeRawText.replaceAll(BRIDGE_VERSION_STAMP, bridgeSrcHash));
   const bridgeSha256 = sha(bridgeBytes).digest("hex");
   const bridgeFile = put(`bridge-${bridgeSrcHash}.js`, bridgeBytes);
 

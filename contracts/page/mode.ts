@@ -12,7 +12,7 @@
 // changes, the viewer says "erga-corners"), and what the tests set (`timescale`, `check`). `comment`: for a person who may comment and not edit (a commenter:
 // client/viewer/comment.ts sends it): the comments alone, on a page that nothing here changes.
 
-import type { Author } from "../../../shared/author";
+import type { Author } from "../../shared/author";
 
 export type EditMode =
   | {

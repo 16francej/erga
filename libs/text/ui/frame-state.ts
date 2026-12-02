@@ -9,7 +9,7 @@
 //   joining --failed--> joining (it waits for the room again, and says so)
 //   any --view--> stopped (the editor stops, leaves the room, and lets go of the keys it held)
 
-import type { EditMode } from "./mode";
+import type { EditMode } from "../../../contracts/page/mode";
 
 /** The viewer's word, edit or standby, with what both say: where the room is, the key, who this is. */
 export type Editing = Exclude<EditMode, { mode: "view" }>;

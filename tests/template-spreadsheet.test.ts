@@ -1,9 +1,9 @@
 // The spreadsheet template (templates/spreadsheet, templates/shared/sheet): its formulas, and its page API on Erga's
-// own operations (shared/page-ops.ts), as the editor and an agent's call_edit apply them. The grid itself (keys,
+// own operations (contracts/page/ops.ts), as the editor and an agent's call_edit apply them. The grid itself (keys,
 // pointer, touch) is a journey's matter.
 
 import { expect, test } from "bun:test";
-import { applyChanges, changesOf } from "../shared/page-ops";
+import { applyChanges, changesOf } from "../contracts/page/ops";
 
 type Cell = { t: string };
 type Calc = { show(si: number, r: number, c: number): string; why(si: number, r: number, c: number): string };

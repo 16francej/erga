@@ -26,8 +26,8 @@ import { files, roomInfo } from "../document/model/content.ts";
 import { respond } from "../server/http.ts";
 import { serveBridgeBundle, serveBridgeInstaller, serveBridgeLatest, useAssets } from "../server/pages/index.ts";
 import { launcherScript } from "../shared/bridge-install.ts";
-import { encodeStart } from "../shared/room-socket.ts";
-import { Decoder, Encoder, readSyncMessage, writeSyncStep1 } from "../shared/yjs-protocol.ts";
+import { encodeStart } from "../contracts/room/socket.ts";
+import { Decoder, Encoder, readSyncMessage, writeSyncStep1 } from "../contracts/room/yjs.ts";
 import { fakePlatform } from "./helpers/platform.ts";
 import { until } from "./helpers/until.ts";
 

@@ -7,9 +7,9 @@
 // viewer's (client/viewer/full.ts): it says when it's on, and the bar's way out asks it to leave. A page served as it
 // is has no viewer: there the bar has a button for the browser's own full screen.
 
-import type {} from "../../../client/common/reader-api";
+import type {} from "../../../contracts/page/reader";
 import type { StepShown } from "../../../shared/view-page";
-import { goToStep, labelOf, slidesOf, STEP_MAX, stepNumber, type Steps, whole } from "../api/steps";
+import { goToStep, labelOf, slidesOf, STEP_MAX, stepNumber, type Steps, whole } from "../../../contracts/page/steps";
 
 declare global {
   interface Window {

@@ -10,7 +10,7 @@ import type { Author } from "../shared/author";
 import type { Room } from "../document/room/room";
 import { joinLocal } from "./helpers/join-local";
 import { VIA } from "../shared/attribution";
-import { Awareness } from "../shared/yjs-protocol";
+import { Awareness } from "../contracts/room/yjs";
 import { setup } from "./helpers/files-fixture";
 import { until } from "./helpers/until";
 

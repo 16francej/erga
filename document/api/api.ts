@@ -9,7 +9,7 @@
 //
 //
 // Not here: the WebSocket (/api/room: the room, and with ?events=1 the person's events), the editor's start (/api/start:
-// binary, shared/room-socket.ts), the files (the editor's
+// binary, contracts/room/socket.ts), the files (the editor's
 // own, and the document's under /doc/), and /api/stored, which moves raw
 // bytes with ETags. Those stay plain routes in document/api/host.ts and cloudflare/objects/document.ts.
 

@@ -17,7 +17,7 @@
 // takes no others. Never add a wait that takes bytes it can't check.
 
 import type { Asker } from "../model/access.ts";
-import type { UploadsMessage } from "../../shared/room-socket.ts";
+import type { UploadsMessage } from "../../contracts/room/socket.ts";
 
 /** How long a write waits for its bytes. */
 export const WAIT_MINUTES = 15;

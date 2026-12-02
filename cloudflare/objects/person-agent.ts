@@ -18,7 +18,7 @@ import {
   type PanelSocketEntry,
   type PersonAgentObject,
 } from "../../agents/person/sessions.ts";
-import { PING, PONG } from "../../shared/room-socket.ts";
+import { PING, PONG } from "../../contracts/room/socket.ts";
 import { blobsOf } from "../blobs";
 import type { Env } from "../env";
 import { platform } from "../platform";

@@ -5,7 +5,7 @@
 // (client/agent/person-agent.ts) each give it an address and what to do with what comes.
 
 import { asUser } from "../common/tools";
-import { PING, PONG } from "../../shared/room-socket";
+import { PING, PONG } from "../../contracts/room/socket";
 import { SIGNED_OUT, socketStep, type PhaseEvent, type PhaseRules, type SocketPhase } from "../../shared/socket-phase";
 import { backoff, live } from "./client";
 

@@ -17,7 +17,7 @@ import {
   writeSyncStep1,
   writeUpdate,
   type AwarenessChange,
-} from "../../shared/yjs-protocol";
+} from "../../contracts/room/yjs";
 
 /**
  * A tab's connection to the room, which hears the room's messages as a participant's tabs do. (The room keeps no list

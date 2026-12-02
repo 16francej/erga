@@ -1,11 +1,11 @@
 // The Slides template's own edits (templates/slides/api.js): each answers operations that Erga's planner makes into
-// one change to the deck's source (shared/page-ops.ts), or refuses, saying why. Run on the template's own page. And
+// one change to the deck's source (contracts/page/ops.ts), or refuses, saying why. Run on the template's own page. And
 // the deck editor's rules for a box under a hand (templates/shared/deck/hands.js).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { describePageApi } from "../document/api/page-api";
-import { applyChanges, changesOf } from "../shared/page-ops";
+import { applyChanges, changesOf } from "../contracts/page/ops";
 // @ts-expect-error: the deck editor's module is plain JavaScript, as every Erga gives it out.
 import { freeSpot, isOver, moveBox, panTo, resizeBox, slidePlace, snapLines } from "../templates/shared/deck/hands.js";
 // @ts-expect-error: the template's module is plain JavaScript, as a document has it.

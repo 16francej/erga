@@ -16,7 +16,7 @@ import { fileStoreOf, Journal, KEYS, stateStoreOf } from "../document/store/stor
 import { MemoryStorage } from "./helpers/memory-store";
 import { applyChanges, files } from "../document/model/content";
 import { rebaseOnce } from "../document/model/merge";
-import { Awareness, Decoder, MSG_STORED } from "../shared/yjs-protocol";
+import { Awareness, Decoder, MSG_STORED } from "../contracts/room/yjs";
 import { Collab } from "../libs/text/ui/collab";
 import { until } from "./helpers/until";
 

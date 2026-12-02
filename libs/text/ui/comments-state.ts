@@ -18,7 +18,7 @@
 //                                            --expired--> the pill goes
 
 import type { AgentNote } from "../../../shared/attribution";
-import type { AnchorJSON } from "../api/anchors";
+import type { AnchorJSON } from "../../../contracts/page/anchors";
 
 /** A comment, as the server sends it (document/api/comments.ts). */
 export interface Comment {

@@ -4,7 +4,7 @@
 // rename or a new room has none of the old characters. Pure: the editor and the server decide the same way.
 
 import * as Y from "yjs";
-import { base64, fromBase64 } from "../../../shared/bytes";
+import { base64, fromBase64 } from "../../shared/bytes";
 
 /** Where a thread is: its first and last characters (Y.encodeRelativePosition), and the text they covered. */
 export interface Anchor {

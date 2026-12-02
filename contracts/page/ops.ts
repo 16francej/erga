@@ -20,9 +20,9 @@
 //
 // New HTML is indented to match the code around it. All of it is pure.
 
-import { escapeAttr, escapeRe } from "./html";
-import * as M from "./manuscript";
-import { selectInSource } from "./source-select";
+import { escapeAttr, escapeRe } from "../../shared/html";
+import * as M from "../../shared/manuscript";
+import { selectInSource } from "../../shared/source-select";
 
 /** Where new or moved HTML goes, by an element of the page. */
 export type Where<R> = { before: R } | { after: R } | { into: R } | { prepend: R };

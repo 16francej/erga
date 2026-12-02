@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
-import { applyChanges, changesOf } from "../shared/page-ops";
+import { applyChanges, changesOf } from "../contracts/page/ops";
 
 const ROOT = join(import.meta.dir, "..");
 type Api = { edits: { name: string }[]; apply(html: string, edit: string, input: unknown): unknown };

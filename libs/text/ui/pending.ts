@@ -8,7 +8,7 @@
 // elements and its source stay as they are. When the bytes are there, the element loads them in place.
 
 import type { PageFile } from "../../../client/common/uploads";
-import type { Pending } from "../../../shared/room-socket";
+import type { Pending } from "../../../contracts/room/socket";
 import { agentLabel } from "../../../shared/attribution";
 import { ICON, PARTS, partsLayer } from "./drop";
 

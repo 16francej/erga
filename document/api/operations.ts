@@ -29,7 +29,7 @@ import { findInSource } from "../../shared/source-select";
 import { textApi } from "../../libs/text/api/edits";
 import { inputProblem } from "./edit-input";
 import { applyPageEdit, describePageApi, type PageEdits, type Sandbox } from "./page-api";
-import { apiPathOf } from "../../shared/page-ops";
+import { apiPathOf } from "../../contracts/page/ops";
 import { checkNewName, cleanTreePath, isPage, parentsOf, TreeError, type TreeOp } from "../model/pages";
 import type { Participant, Room } from "../room/room";
 import type { StoreError } from "../store/storage";

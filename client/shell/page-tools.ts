@@ -1,6 +1,7 @@
 // The agent's asks to Erga's page tools in the page (client/page-tools/tools.ts, which the page's first script loads):
 // the live page's tools. What the page sends back goes to the agent as data: the page itself could have sent it.
 
+import { decodeFromPage } from "../../contracts/page/messages";
 import type { LiveRequest, LiveResult } from "../../shared/live-page";
 
 export class PageTools {
@@ -14,8 +15,8 @@ export class PageTools {
   ) {
     window.addEventListener("message", (e) => {
       if (e.source != frame().contentWindow || e.origin != origin) return;
-      const m = e.data as { type?: unknown; id?: unknown; result?: unknown } | null;
-      if (m?.type != "erga-lived" || typeof m.id != "number") return;
+      const m = decodeFromPage(e.data);
+      if (m?.type != "erga-lived") return;
       this.waiting.get(m.id)?.(m.result);
       this.waiting.delete(m.id);
     });

@@ -17,6 +17,8 @@
 // names it all webkit…; where a page can't go full screen (an iPhone), the button stays hidden (viewer.css:
 // html.erga-can-full).
 
+import { decodeFromPage } from "../../contracts/page/messages";
+
 type Doc = Document & { webkitFullscreenElement?: Element | null; webkitFullscreenEnabled?: boolean; webkitExitFullscreen?: () => void };
 type Root = HTMLElement & { webkitRequestFullscreen?: () => void };
 
@@ -84,10 +86,12 @@ export function mountFull(): void {
   // The page's controls: their way out, and their ask as they come (another page in the frame).
   addEventListener("message", (e) => {
     if (!ergaFrames.from(e)) return;
-    if (e.data?.type == "erga-full" && e.data.on === false && full()) leave();
+    const m = decodeFromPage(e.data);
+    if (!m) return;
+    if (m.type == "erga-full" && !m.on && full()) leave();
     // (Only after a person's press: a page never takes the window by itself.)
-    else if (e.data?.type == "erga-full" && e.data.on === true && !full() && navigator.userActivation?.isActive !== false) enter(true);
-    else if (e.data?.type == "erga-full-ask") ergaFrames.send({ type: "erga-full", on: full() });
+    else if (m.type == "erga-full" && m.on && !full() && navigator.userActivation?.isActive !== false) enter(true);
+    else if (m.type == "erga-full-ask") ergaFrames.send({ type: "erga-full", on: full() });
   });
   document.addEventListener("fullscreenchange", changed);
   document.addEventListener("webkitfullscreenchange", changed);

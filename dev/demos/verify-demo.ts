@@ -6,7 +6,7 @@
 //   bun run verify-demo --html path/to/index.html [--status proposal|verified]
 //   bun run verify-demo dev/demos/chat-native-bridge.spec.ts --no-trace --no-ui --json
 //
-// Runs L1 Static Grounding, L2 Executable Oracles (gate(), bridge-schema.ts, *Step()),
+// Runs L1 Static Grounding, L2 Executable Oracles (gate(), contracts/bridge/protocol.ts, *Step()),
 // L3 Lifecycle Typestate across all toggle combos, L4 Real Execution Traces,
 // L5 Playwright DOM/Scrubber verification at desktop (1058px) and phone (390px)
 // in light & dark mode, and L6 Live Erga UI Fidelity checks against Erga's real

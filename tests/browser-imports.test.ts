@@ -61,22 +61,35 @@ function reached(): Map<string, string> {
 test("the browser's bundles import nothing of the server, Cloudflare, the agents, the deploy or the dev server", () => {
   const outside = [...reached()]
     .map(([f, by]) => [relative(ROOT, f), by] as const)
-    .filter(([f]) => !f.startsWith("client/") && !f.startsWith("shared/") && !f.startsWith("libs/"));
+    .filter(
+      ([f]) =>
+        !f.startsWith("client/") &&
+        !f.startsWith("shared/") &&
+        !f.startsWith("libs/") &&
+        !f.startsWith("contracts/page/") &&
+        !f.startsWith("contracts/room/")
+    );
   const wrong = outside.filter(([f]) => !ALLOWED.has(f));
   expect(wrong.map(([f, by]) => `${f} (imported by ${by})`)).toEqual([]);
   // What the browser has of document/: the list above, so a new one is a decision.
   expect(outside.map(([f]) => f).sort()).toEqual([...ALLOWED].sort());
 });
 
-test("the browser's bundles never import effect", () => {
-  // client/'s and the libraries' files too: the inline scripts (build.ts --inline) aren't entries.
-  const files = new Set([...reached().keys(), ...new Bun.Glob("{client,libs}/**/*.ts").scanSync({ cwd: ROOT, absolute: true })]);
+test("the browser's bundles never import effect (import type only)", () => {
+  // client/'s, libraries' and browser-contract files too: the inline scripts (build.ts --inline) aren't entries.
+  const files = new Set([
+    ...reached().keys(),
+    ...new Bun.Glob("{client,libs,contracts/page,contracts/room}/**/*.ts").scanSync({ cwd: ROOT, absolute: true }),
+  ]);
   const wrong = [...files].flatMap((f) =>
     valueImports(readFileSync(f, "utf8"), true)
       .filter((s) => s == "effect" || s.startsWith("effect/") || s.startsWith("@effect/"))
       .map((s) => `${relative(ROOT, f)}: ${s}`)
   );
   expect(wrong).toEqual([]);
+  // Verify the detector distinguishes `import type` (allowed) from value imports (caught).
+  expect(valueImports('import type * as Schema from "effect/Schema";', true)).toEqual([]);
+  expect(valueImports('import * as Schema from "effect/Schema";', true)).toEqual(["effect/Schema"]);
 });
 
 test("room sync loads the text editor only later (import()): what it loads first has none of the text editor's files", () => {

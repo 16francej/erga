@@ -29,7 +29,7 @@ import {
   roomMessage as message,
   writeSyncStep1,
   writeUpdate,
-} from "../shared/yjs-protocol";
+} from "../contracts/room/yjs";
 import { until } from "./helpers/until";
 import { promised, type Promised } from "./helpers/promised";
 import { memory } from "./helpers/memory-sql";

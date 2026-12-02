@@ -24,7 +24,7 @@ import type { Writer } from "../../document/api/waits";
 import type { TreeOp } from "../../document/model/pages";
 import type { FileList, NameAnswer, TreeAnswer, TreeState } from "../../document/api/http";
 import type { Tab } from "../../document/room/participants";
-import { PING, PONG } from "../../shared/room-socket";
+import { PING, PONG } from "../../contracts/room/socket";
 import type { Who } from "../../server/directory/index.ts";
 import { askerFrom, personOf, viaOf, type Role } from "../../document/model/access";
 import type { NamedRow } from "../../document/model/names";

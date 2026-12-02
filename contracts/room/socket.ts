@@ -9,7 +9,7 @@
 // Once the state is in, the tab asks the socket for what changed since
 // (sync step 1), and edits made meanwhile go over it as soon as it's open.
 
-import { Encoder, Decoder } from "./yjs-protocol.ts";
+import { Encoder, Decoder } from "./yjs.ts";
 
 /** A text frame a tab sends to see that its idle socket is alive; the host answers PONG (the Durable Object without waking: setWebSocketAutoResponse). */
 export const PING = "ping", PONG = "pong";

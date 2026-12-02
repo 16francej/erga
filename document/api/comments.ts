@@ -10,7 +10,7 @@
 
 import type * as Y from "yjs";
 import { base64, fromBase64, randomToken } from "../../shared/bytes.ts";
-import { anchorOfQuote, anchorToJSON } from "../../libs/text/api/anchors.ts";
+import { anchorOfQuote, anchorToJSON } from "../../contracts/page/anchors.ts";
 
 /** A Durable Object's SQLite, as the tables need it (bun:sqlite stands in for the tests). */
 export interface CommentSql {

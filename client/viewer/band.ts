@@ -1,24 +1,8 @@
 // The band's colour and the page's canvas on a document's page (server/pages/viewer.ts), as the page tells them
 // (server/pages/reader.ts); the page shows once that's painted, so a first visit's page shows only under its own colour.
 
+import { decodeFromPage, type PageCanvas as Canvas } from "../../contracts/page/messages";
 import { insetOf, seatOf } from "../common/top-room";
-
-/** The page's canvas, as the page in the frame says it is (server/pages/reader.ts, canvas). */
-type Canvas = {
-  image?: unknown;
-  color?: unknown;
-  size?: unknown;
-  position?: unknown;
-  repeat?: unknown;
-  x?: unknown;
-  y?: unknown;
-  w?: unknown;
-  h?: unknown;
-  tile?: unknown;
-  fixed?: unknown;
-  zoom?: unknown;
-  files?: unknown[];
-};
 type Look = {
   backgroundColor: string;
   backgroundImage: string;
@@ -158,12 +142,14 @@ export function mountBand(): void {
   addEventListener("resize", () => tellRoom());
   addEventListener("message", (e) => {
     if (!ergaFrames.from(e)) return;
-    if (e.data?.type == "erga-hello") return tellRoom(true);
-    if (e.data?.type == "erga-seat") {
+    const m = decodeFromPage(e.data);
+    if (!m) return;
+    if (m.type == "erga-hello") return tellRoom(true);
+    if (m.type == "erga-seat") {
       // (Said before the page's scripts ran: a canvas has no window.ergaInset yet. For a page seen before, the seat it
       // had then holds until the page says it for good, so its frame moves at most one time.)
-      if (e.data.early === true && (root.classList.contains("erga-fills") || root.classList.contains("erga-whole"))) return;
-      const seat = seatOf(e.data.seat == "below", e.data.seat == "whole");
+      if (m.early && (root.classList.contains("erga-fills") || root.classList.contains("erga-whole"))) return;
+      const seat = seatOf(m.seat == "below", m.seat == "whole");
       root.classList.toggle("erga-fills", seat == "below");
       root.classList.toggle("erga-whole", seat == "whole");
       try {
@@ -172,15 +158,15 @@ export function mountBand(): void {
       } catch {}
       return;
     }
-    if (e.data?.type == "erga-scroll") {
-      sx = Number(e.data.sx) || 0;
-      sy = Number(e.data.sy) || 0;
+    if (m.type == "erga-scroll") {
+      sx = m.sx;
+      sy = m.sy;
       return scrolled();
     }
-    if (e.data?.type == "erga-canvas") {
-      const c = e.data.canvas;
+    if (m.type == "erga-canvas") {
+      const c = m.canvas;
       // (In the page's own terms: the shell draws it at the scale it draws the page, the editor's zoom.)
-      if (c && typeof c == "object") c.zoom = ergaFrames.scale();
+      if (c) c.zoom = ergaFrames.scale();
       paintCanvas(c, c?.files);
       try {
         if (c && !c.files?.length) localStorage.setItem(KEY, JSON.stringify({ ...c, files: [] }));
@@ -188,10 +174,8 @@ export function mountBand(): void {
       } catch {}
       return;
     }
-    if (e.data?.type != "erga-band") return;
-    const c = e.data.color;
-    if (typeof c != "string" || c.length > 200 || /url\(/i.test(c)) return;
-    window.ergaBand(id, c);
+    if (m.type != "erga-band") return;
+    window.ergaBand(id, m.color);
     // Painted: the page shows (it waited, on a first visit: viewer-band-wait.ts).
     requestAnimationFrame(() => document.documentElement.classList.remove("erga-band-wait"));
   });

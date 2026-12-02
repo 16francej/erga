@@ -107,7 +107,7 @@ export default defineDemo({
       title: "The document's page · its room sync",
       zone: "page",
       bindsTo: {
-        files: ["libs/text/ui/frame.ts", "libs/text/ui/collab.ts", "libs/text/ui/mode.ts", "server/documents/edit-key.ts"],
+        files: ["libs/text/ui/frame.ts", "libs/text/ui/collab.ts", "contracts/page/mode.ts", "server/documents/edit-key.ts"],
         exports: [{ file: "libs/text/ui/collab.ts", symbol: "Collab" }],
       },
     },

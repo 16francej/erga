@@ -1,11 +1,11 @@
-// A comment's anchor (libs/text/api/anchors.ts) through the edits a document gets: typing, an agent's write (merged
+// A comment's anchor (contracts/page/anchors.ts) through the edits a document gets: typing, an agent's write (merged
 // word by word, as document/room/workspace.ts does), a delete, an undo (Yjs's own, and the editor's, which puts the
 // text back as new characters), and a rename (new characters at another path).
 import { expect, test } from "bun:test";
 import * as Y from "yjs";
 import { applyChanges, files } from "../document/model/content";
 import { changesBetween } from "../document/model/merge";
-import { anchorFromJSON, anchorOf, anchorToJSON, resolveAnchor, type Anchor } from "../libs/text/api/anchors";
+import { anchorFromJSON, anchorOf, anchorToJSON, resolveAnchor, type Anchor } from "../contracts/page/anchors";
 
 const QUOTE = "Lisbon in May";
 const TEXT = "<p>We go to Lisbon in May, before the crowds.</p>";

@@ -6,7 +6,7 @@
 import { expect, test } from "bun:test";
 import { Collab, type EarlySocket } from "../libs/text/ui/collab";
 import type { Author } from "../shared/author";
-import { applyAwarenessUpdate, encodeAwarenessUpdate } from "../shared/yjs-protocol";
+import { applyAwarenessUpdate, encodeAwarenessUpdate } from "../contracts/room/yjs";
 
 const person = (name: string): Author => ({ user: name.toLowerCase(), name, color: "#2f6fec", kind: "person" });
 

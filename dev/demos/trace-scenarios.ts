@@ -18,8 +18,8 @@ import { DriverEvents, type AgentDriver, type AgentHandle, type OpenSessionOptio
 import { PAGE_OPERATIONS } from "../../document/api/page-operations.ts";
 import { files, roomInfo } from "../../document/model/content.ts";
 import { DEVICE_AUTH, DEVICE_DONE, DEVICE_POLL } from "../../gate/core.ts";
-import { encodeStart } from "../../shared/room-socket.ts";
-import { Encoder, MSG_STORED, writeSyncStep1 } from "../../shared/yjs-protocol.ts";
+import { encodeStart } from "../../contracts/room/socket.ts";
+import { Encoder, MSG_STORED, writeSyncStep1 } from "../../contracts/room/yjs.ts";
 import { withTrace, type TraceEvent } from "./trace.ts";
 
 function sqliteChat(): ChatSql {

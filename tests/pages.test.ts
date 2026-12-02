@@ -7,7 +7,7 @@ import { expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Y from "yjs";
-import { Awareness } from "../shared/yjs-protocol";
+import { Awareness } from "../contracts/room/yjs";
 import { Room } from "../document/room/room";
 import { FileStore, StateStore } from "../document/store/storage";
 import { joinLocal, participant } from "./helpers/join-local";
