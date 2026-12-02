@@ -24,8 +24,11 @@ export async function handler(event: CfEvent): Promise<CfResponse> {
     // The caller as the request function found it, under its seal (cloudfront.ts, WIRE); else from the request's own
     // proof. Never from a header without the seal: a viewer writes any header.
     const sealed = event.request.headers[WIRE] && event.request.headers[WIRE].value;
-    const wire = sealed ? await open<{ c: Caller }>(port, c.key, "w", sealed, Math.floor(q.now / 1000)) : null;
-    const who = wire ? wire.c : await callerOf(q, c, port);
+    let wire: { c: Caller; e: number } | null = null;
+    if (sealed) wire = await open<{ c: Caller }>(port, c.key, "w", sealed, Math.floor(q.now / 1000));
+    let who: Caller | "bad";
+    if (wire) who = wire.c;
+    else who = await callerOf(q, c, port);
     if (who != "bad") {
       change = await after(q, c, port, ask, who);
       // A person's page that came with no member cookie gets one, as the request function's `pass` found (it can set

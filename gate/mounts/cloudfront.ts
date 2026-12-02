@@ -22,8 +22,9 @@
 // the distribution knows (x-erga-front: the value of Erga's GATE_KEY, set as the origin's custom header, which
 // replaces any header of that name from a viewer). Erga answers no request without it. The caller's header is written here on every request that goes on.
 //
-// The runtime (cloudfront-js-2.0) refuses much of this file's syntax and the core's: gate/build.ts lowers each build
-// (gate/lower.ts), and fails on what is left of it. A real distribution ran the four functions as built (2026-11-18),
+// The runtime (cloudfront-js-2.0) refuses spread, destructuring, default params, ?., ??, for...of, bare catch {}, and
+// unsettled await: this file and gate/core.ts are written in CloudFront-compatible JS directly, and gate/build.ts checks
+// each bundle with Vite's parseAst and fails on any refused syntax. A real distribution ran the four functions as built (2026-11-18),
 // and showed that a viewer-response function runs after an origin-request Lambda's own response, and that a
 // WebSocket's first request passes the request function. The response function's event has the request as the viewer
 // sent it (AWS's documentation: "the actual request that CloudFront received from the viewer"), with the viewer's
@@ -77,12 +78,15 @@ export const port: Port = {
 };
 
 /** The deploy's settings, with the edge key from the KeyValueStore. */
-export const config = async (): Promise<Config> => ({ ...GATE_CONFIG, key: await kvs.get("key") });
+export async function config(): Promise<Config> {
+  const key = await kvs.get("key");
+  return Object.assign({}, GATE_CONFIG, { key });
+}
 
 const plain = (s: string) => {
   try {
     return decodeURIComponent(s.replace(/\+/g, " "));
-  } catch {
+  } catch (_e) {
     return "";
   }
 };
@@ -109,14 +113,14 @@ export const reqOf = (event: CfEvent): Req => {
 
 /** A response's cookies, from Set-Cookie lines. */
 export const setCookies = (to: Record<string, Value>, lines: string[]) => {
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     const at = line.indexOf("="),
       end = line.indexOf("; ");
     to[line.slice(0, at)] = { value: line.slice(at + 1, end), attributes: line.slice(end + 2) };
   }
 };
 
-/** A request that goes on, without the gate's own headers: whatever came in under their names is not the gate's. */
 /**
  * The caller as the request function found it, sealed under the edge key (kind "w"), for the response function.
  * Trap: the viewer-response event has the request as the viewer-request function left it (seen on a real
@@ -126,8 +130,10 @@ export const setCookies = (to: Record<string, Value>, lines: string[]) => {
  */
 export const WIRE = "x-erga-wire";
 
+const SCRUB_HEADERS = [CALLER, WIRE, EXCHANGE, IDENTITY, ASK];
+
 export const scrub = (r: CfRequest): CfRequest => {
-  for (const h of [CALLER, WIRE, EXCHANGE, IDENTITY, ASK]) delete r.headers[h];
+  for (let i = 0; i < SCRUB_HEADERS.length; i++) delete r.headers[SCRUB_HEADERS[i]];
   return r;
 };
 

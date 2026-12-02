@@ -12,11 +12,13 @@ export async function handler(event: CfEvent): Promise<CfRequest | CfResponse> {
   // On to Erga: without the gate's cookies and tokens, with the caller as the gate found it. (The cookies that the
   // core adds to Erga's answer, `a.cookies`, are the response function's to set: cloudfront-response.ts.)
   const r = scrub(event.request);
-  for (const name of GATE_COOKIES(c)) delete r.cookies[name];
+  const drop = GATE_COOKIES(c);
+  for (let i = 0; i < drop.length; i++) delete r.cookies[drop[i]];
   if (/^Bearer\s/i.test(q.headers.authorization || "")) delete r.headers.authorization;
   r.headers[CALLER] = { value: port.enc(JSON.stringify(a.caller)) };
   // The same caller, sealed, for the response function (cloudfront.ts, WIRE): for this request only, so a minute.
-  r.headers[WIRE] = { value: await seal(port, c.key, "w", { c: a.caller }, Math.floor(q.now / 1000) + 60) };
+  const wire = await seal(port, c.key, "w", { c: a.caller }, Math.floor(q.now / 1000) + 60);
+  r.headers[WIRE] = { value: wire };
   // The host the viewer asked for, which Erga's server behind CloudFront (celld) takes for its own: written here on
   // every request, over whatever came in.
   // Trap: not x-forwarded-proto. CloudFront refuses a function that writes it, with a 502 for the request ("The
