@@ -267,6 +267,103 @@ test("a block put in before a block that someone deletes at the same time stays 
   expect(together(three, one, other)).toBe(main(details, log));
 });
 
+// (One write put in a paragraph and also words at the end of the paragraph before it: the diff was one change,
+// " Three.</p>\n<p>New.", in that paragraph. Merged with a deletion of that paragraph, "</p>" had no "<p>", and "<p>" no "</p>".)
+test("a block put in or taken out with a change of the tag beside it is the block, between tags, and the rest", () => {
+  const { details, state, projects } = block;
+  for (const [a, b, ...hunks] of [
+    // Words at the end of the block before it.
+    [
+      "<p>One two.</p>\n<p>Next.</p>",
+      "<p>One two. Three.</p>\n<p>New.</p>\n<p>Next.</p>",
+      "p>One two.| Three.",
+      "e two.</p>|\n<p>New.</p>",
+    ],
+    // Its last word changed.
+    ["<p>One two.</p>\n<p>Next.</p>", "<p>One three.</p>\n<p>New.</p>\n<p>Next.</p>", "<p>One |two", "e two.</p>|\n<p>New.</p>"],
+    // And the new block ends as the old one did: the diff kept the old "built." for the new one.
+    [
+      "<ul><li>Admin: built.</li></ul>",
+      "<ul><li>Admin: in review.</li><li>Bridge: built.</li></ul>",
+      "li>Admin: |built",
+      "uilt.</li>|<li>Bridge: built.</li>",
+    ],
+    // An attribute of the block after it.
+    [
+      main(details, projects),
+      main(details, state, projects.replace("<section>", '<section class="wide">')),
+      `</details>|\n\n${state}`,
+      `  <section| class="wide"`,
+    ],
+    // An attribute of it changed: the diff kept its '="' for one of the new block's.
+    [
+      main(projects.replace("<section>", '<section id="projects">')),
+      main(state, projects.replace("<section>", '<section class="wide">')),
+      `ss="page">|\n${state}\n`,
+      " <section |id",
+      `ction id="|projects`,
+    ],
+    // Words at its start, and blocks in blocks.
+    [
+      "<ul><li>One</li><li>two</li></ul>",
+      "<ul><li>One</li><li>New</li><li>and two</li></ul>",
+      "i>One</li>|<li>New</li>",
+      "e</li><li>|and ",
+    ],
+    [
+      "<ul><li>One</li></ul><p>Next.</p>",
+      "<ul><li>One more</li></ul><ol><li>New</li></ol><p>Next.</p>",
+      "ul><li>One| more",
+      "</li></ul>|<ol><li>New</li></ol>",
+    ],
+  ]) {
+    expect(changes(a, b)).toEqual(hunks);
+    expect(apply(a, changesBetween(a, b))).toBe(b);
+    // Taken out again: the same parts, each tag whole in each.
+    const back: string[] = [];
+    changesBetween(b, a).iterChanges((fa, ta, _fb, _tb, ins) => back.push(b.slice(fa, ta), `${ins}`));
+    expect(back.filter((text) => !sound(text))).toEqual([]);
+    expect(back.length).toBe(2 * hunks.length);
+    expect(apply(b, changesBetween(b, a))).toBe(a);
+  }
+  // A paragraph cut in two stays the small change that it is: the text that is the second one's now is not taken out
+  // and put in again (a comment on it stays).
+  expect(changes("<p>One two three four five six.</p>", "<p>One two three</p>\n<p>four five six.</p>")).toEqual([" two three| "]);
+});
+
+test("a block put in with a change of the tag beside it, when someone deletes that neighbour at the same time, stays whole", () => {
+  const { details, state, projects } = block;
+  for (const [base, added, deleted, kept] of [
+    // The words typed in the deleted paragraph stay, as any typed there do.
+    [
+      "<main>\n<p>One two.</p>\n<p>Next.</p>\n</main>",
+      "<main>\n<p>One two. Three.</p>\n<p>New.</p>\n<p>Next.</p>\n</main>",
+      "<main>\n<p>Next.</p>\n</main>",
+      "<main> Three.\n<p>New.</p>\n<p>Next.</p>\n</main>",
+    ],
+    [main(details, projects), main(details, state, projects.replace("<section>", '<section class="wide">')), main(details), state],
+  ]) {
+    for (const merged of [
+      apply(deleted, rebase(base, deleted, added)),
+      apply(added, rebase(base, added, deleted)),
+      together(base, added, deleted),
+    ]) {
+      expect(merged).toContain(kept);
+      expect(merged).not.toContain("Projects");
+      expect(sound(merged)).toBe(true);
+    }
+  }
+});
+
+/** Whether each tag of a text is whole, and closes. */
+const sound = (text: string) => {
+  const open: string[] = [];
+  for (const [, close, name] of text.matchAll(/<(\/?)(\w+)[^<>]*>|[<>]/g)) {
+    if (!name || (close ? open.pop() != name : !open.push(name))) return false;
+  }
+  return !open.length;
+};
+
 test("blocks put in, taken out and typed in by two at the same time leave each tag whole, on random edits", () => {
   let seed = 5;
   const rnd = (n: number) => {
@@ -279,25 +376,25 @@ test("blocks put in, taken out and typed in by two at the same time leave each t
   const some = (pretty: boolean) => {
     const tag = ["section", "ul", "div"][rnd(3)],
       open = `<${tag}${rnd(3) ? "" : ` id="${word()}"`}>`;
+    if (rnd(3) == 0) return `${pretty ? "  " : ""}<p>${word()} ${word()}</p>`;
     return pretty
       ? `  ${open}\n    <h2>${word()}</h2>\n    <p>${word()} ${word()}</p>\n  </${tag}>`
       : `${open}<h2>${word()}</h2><p>${word()} ${word()}</p></${tag}>`;
   };
   const change = (blocks: string[], pretty: boolean) => {
     const to = [...blocks],
-      i = rnd(to.length + 1);
-    if (!to.length || rnd(3) == 0) to.splice(i, 0, some(pretty));
-    else if (rnd(2)) to.splice(i % to.length, 1);
-    else to[i % to.length] = to[i % to.length].replace("</p>", ` ${word()}</p>`);
-    return to;
-  };
-  /** Whether each tag of a text is whole, and closes. */
-  const sound = (text: string) => {
-    const open: string[] = [];
-    for (const [, close, name] of text.matchAll(/<(\/?)(\w+)[^<>]*>|[<>]/g)) {
-      if (!name || (close ? open.pop() != name : !open.push(name))) return false;
+      i = rnd(to.length + 1),
+      kind = rnd(4);
+    if (!to.length || kind == 0) to.splice(i, 0, some(pretty));
+    else if (kind == 1) to.splice(i % to.length, 1);
+    else if (kind == 2) to[i % to.length] = to[i % to.length].replace("</p>", ` ${word()}</p>`);
+    else {
+      // A block, with a change of the tag beside it: an attribute of the block after it, or words at the end of the one before.
+      if (i < to.length && rnd(2)) to[i] = to[i].replace(/<(\w+)[^<>]*>/, `<$1 class="${word()}">`);
+      else if (i > 0) to[i - 1] = to[i - 1].replace(/(\s*)<\/(\w+)>$/, (_, space, tag) => ` ${word()}.${space}</${tag}>`);
+      to.splice(i, 0, some(pretty));
     }
-    return !open.length;
+    return to;
   };
   for (let i = 0; i < 2000; i++) {
     const pretty = rnd(2) == 0,

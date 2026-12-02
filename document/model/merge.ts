@@ -8,25 +8,53 @@ import { diffWords } from "../../shared/diff.ts";
 
 /** The changes that turn `a` into `b`, word by word. */
 export function changesBetween(a: string, b: string): ChangeSet {
-  if (a == b) return ChangeSet.empty(a.length);
+  return ChangeSet.of(diff(a, { from: 0, to: a.length, insert: b }, 0, a.length), a.length);
+}
+
+/** A stretch of a text, and the text that takes its place. */
+type Hunk = { from: number; to: number; insert: string };
+
+/** Whether a text goes from one element into the next: it has a tag that closes an element, and one that opens one. */
+const crosses = (s: string) => /<\/[^<>]*>/.test(s) && /<[^/<>][^<>]*>/.test(s);
+
+/** Whether one of some hunks cuts a tag: a text that it takes out or puts in is no whole elements, and has a part of a tag. */
+const cuts = (a: string, hunks: Hunk[]) => hunks.some((h) => !sound(h.insert) || !sound(a.slice(h.from, h.to)));
+
+/** Whether some hunks are a better reading of a change than others: they cut no tag, or else take out and put in less. */
+function better(a: string, one: Hunk[], than: Hunk[]): boolean {
+  const size = (hunks: Hunk[]) => hunks.reduce((n, h) => n + h.to - h.from + h.insert.length, 0);
+  return cuts(a, one) != cuts(a, than) ? cuts(a, than) : size(one) < size(than);
+}
+
+/** A hunk without the text that its two sides share at their ends: at its start first, or (`last`) at its end first. */
+function trim(a: string, { from, to, insert }: Hunk, last = false): Hunk {
+  let start = 0,
+    end = 0;
+  const max = Math.min(to - from, insert.length);
+  const atStart = () => {
+    while (start < max - end && a.charCodeAt(from + start) == insert.charCodeAt(start)) start++;
+  };
+  if (!last) atStart();
+  while (end < max - start && a.charCodeAt(to - 1 - end) == insert.charCodeAt(insert.length - 1 - end)) end++;
+  atStart();
+  return { from: from + start, to: to - end, insert: insert.slice(start, insert.length - end) };
+}
+
+/** The small changes that one change is, word by word. They may only move within the unchanged text around it, from `lo` to `hi`. */
+function diff(a: string, change: Hunk, lo: number, hi: number): Hunk[] {
   // Trim the common ends first: most edits touch one spot of a long file.
-  let start = 0;
-  const max = Math.min(a.length, b.length);
-  while (start < max && a.charCodeAt(start) == b.charCodeAt(start)) start++;
-  let end = 0;
-  while (end < max - start && a.charCodeAt(a.length - 1 - end) == b.charCodeAt(b.length - 1 - end)) end++;
-  const midA = a.slice(start, a.length - end),
-    midB = b.slice(start, b.length - end);
+  const { from, to, insert } = trim(a, change);
+  if (from == to && !insert) return [];
   // Give up on a diff that would be big (a rewrite) and replace the middle
   // whole: past 2000 edits, the diff stops.
-  const parts = midA && midB ? diffWords(midA, midB, 2000) : undefined;
+  const parts = from < to && insert ? diffWords(a.slice(from, to), insert, 2000) : undefined;
   // Gather the parts into hunks (a stretch of a replaced by a stretch of b).
-  const hunks: { from: number; to: number; insert: string }[] = [];
+  const hunks: Hunk[] = [];
   if (!parts) {
-    hunks.push({ from: start, to: start + midA.length, insert: midB });
+    hunks.push({ from, to, insert });
   } else {
-    let pos = start;
-    let open: { from: number; to: number; insert: string } | null = null;
+    let pos = from;
+    let open: Hunk | null = null;
     for (const p of parts) {
       if (!p.added && !p.removed) {
         open = null;
@@ -42,10 +70,33 @@ export function changesBetween(a: string, b: string): ChangeSet {
     }
   }
   joinHunks(a, hunks);
-  // Each hunk may only move within the unchanged text between its neighbours.
-  const tidied: { from: number; to: number; insert: string }[] = [];
-  hunks.forEach((h, i) => tidied.push(tidy(a, h, tidied[i - 1]?.to ?? 0, hunks[i + 1]?.from ?? a.length)));
-  return ChangeSet.of(tidied, a.length);
+  const out: Hunk[] = [];
+  // The hunks of one text or of one run of tags, together: those with no text between them that goes from one element
+  // into the next.
+  for (let i = 0, j = 1; i < hunks.length; i = j++) {
+    while (j < hunks.length && !crosses(a.slice(hunks[j - 1].to, hunks[j].from))) j++;
+    const low = out.at(-1)?.to ?? lo,
+      high = hunks[j]?.from ?? hi;
+    // Each hunk may only move within the unchanged text between its neighbours.
+    let done: Hunk[] = [];
+    for (let k = i; k < j; k++) done.push(...tidy(a, hunks[k], done.at(-1)?.to ?? low, hunks[k + 1]?.from ?? hi));
+    // The word diff takes a new block's text for the old text beside it where it can: the '="' of an attribute that
+    // changed for one in the block, and all of a block's start for the start of a new block of its kind before it (the
+    // old block then reads as the new one, with tags put around its words). So when the hunks cut a tag, or are more
+    // than one: they as one change, and that change with the text that is the same at its end kept first. Each may be
+    // a block and a rest (`split`), and is then the change if it cuts no tag, or else if it is smaller.
+    if (j > i + 1 || cuts(a, done)) {
+      let text = "";
+      for (let k = i; k < j; k++) text += hunks[k].insert + (k + 1 < j ? a.slice(hunks[k].to, hunks[k + 1].from) : "");
+      const all = { from: hunks[i].from, to: hunks[j - 1].to, insert: text };
+      for (const h of [all, trim(a, { from: low, to: all.to, insert: a.slice(low, all.from) + text }, true)]) {
+        const one = split(a, h, low, high);
+        if (one && better(a, one, done)) done = one;
+      }
+    }
+    out.push(...done);
+  }
+  return out;
 }
 
 /**
@@ -54,7 +105,7 @@ export function changesBetween(a: string, b: string): ChangeSet {
  * after it). Then a change made between them elsewhere (rebase) lands in the wrong place: inside the second mark. Two
  * hunks next to each other that are together one plain insertion or deletion become that one (in place).
  */
-function joinHunks(a: string, hunks: { from: number; to: number; insert: string }[]): void {
+function joinHunks(a: string, hunks: Hunk[]): void {
   for (let i = 0; i + 1 < hunks.length; ) {
     const h = hunks[i],
       n = hunks[i + 1];
@@ -77,7 +128,6 @@ function joinHunks(a: string, hunks: { from: number; to: number; insert: string 
 }
 
 const WORD = /[\p{L}\p{N}_]/u;
-const SPACE = /\s/;
 /**
  * Text that starts with an opening bracket and ends with a closing one, white space at its ends aside: a tag, an
  * element, a mark, a block with the line break that parts it from the next. An insertion or a deletion that can be
@@ -85,10 +135,9 @@ const SPACE = /\s/;
  * ("<li>b</li>" between two items reads as "b</li><li>" after the next item's "<li>"): when someone elsewhere deletes
  * that neighbour at the same time, its bracket goes, and the new text is left broken.
  */
-function whole(s: string, from = 0, to = s.length): boolean {
-  while (from < to && SPACE.test(s[from])) from++;
-  while (to > from && SPACE.test(s[to - 1])) to--;
-  return from < to && "<⟦([{".includes(s[from]) && ">⟧)]}".includes(s[to - 1]);
+function whole(s: string): boolean {
+  const text = s.trim();
+  return text != "" && "<⟦([{".includes(text[0]) && ">⟧)]}".includes(text[text.length - 1]);
 }
 
 const TAG = /<(\/?)([a-z][^\s/<>]*)[^<>]*>|[<>]/gi;
@@ -114,77 +163,159 @@ function elements(s: string): boolean {
   return any && !open.length;
 }
 
+const BRACKET = /[<>]/;
+/** Whether a text leaves the tags around it whole: it has no part of a tag, or is whole elements. */
+const sound = (s: string) => !BRACKET.test(s) || elements(s);
+
+/** Where each tag of a text ends that closes an element from before the text, and where each starts that no tag in it closes. */
+function loose(s: string): { closes: number[]; opens: number[] } {
+  const closes: number[] = [],
+    opens: number[] = [];
+  for (const m of s.matchAll(TAG)) {
+    const [tag, slash, name] = m;
+    if (tag == ">" || (name && (VOID.test(name) || tag.endsWith("/>")))) continue;
+    if (!slash) opens.push(m.index);
+    else if (!opens.length) closes.push(m.index + tag.length);
+    else opens.pop();
+  }
+  return { closes, opens };
+}
+
+/** Each place where a plain insertion or deletion is the same change, from the leftmost on. */
+function* places(a: string, h: Hunk, lo: number, hi: number): Generator<Hunk> {
+  let { from, to, insert } = h;
+  if (insert) {
+    while (from > lo && a[from - 1] == insert[insert.length - 1]) {
+      from--;
+      insert = a[from] + insert.slice(0, -1);
+    }
+    for (; ; from++) {
+      yield { from, to: from, insert };
+      if (from >= hi || a[from] != insert[0]) return;
+      insert = insert.slice(1) + a[from];
+    }
+  }
+  while (from > lo && a[from - 1] == a[to - 1]) {
+    from--;
+    to--;
+  }
+  for (; ; from++, to++) {
+    yield { from, to, insert: "" };
+    if (to >= hi || a[from] != a[to]) return;
+  }
+}
+
+/**
+ * A change that puts in or takes out a block and also changes the tag beside it, as two changes: the block, as whole
+ * elements between tags, and the rest. Words put in at the end of a paragraph with a paragraph after it read, to the
+ * diff, as one text in the first (" more</p>\n<p>New"), and a block before a block that gets an attribute as one text
+ * in that block's open tag (' id="a">…</section>\n<section class="b"'): merged with a deletion of that neighbour, a
+ * tag was left open.
+ *
+ * The text before the change is the same in both texts. So the first tag in the change that closes an element from
+ * before it is the same tag in both: the end of the block before. On the side with the block, what is after that tag
+ * is the block, and what is before it the rest. The second such tag is the end of the block around that one, and so
+ * on. Likewise from the end, for the tags that nothing in the change closes: the start of the block after.
+ *
+ * The other side is read past the change's ends for its tag, but no further than the change is long: the diff may
+ * have kept the block's last words for the neighbour's ("done." of "<li>Admin: done.</li>", when that became
+ * "in review." and "<li>Bridge: done.</li>" came after it), and those words are then taken out and put in again. A
+ * paragraph cut in two has long text after the cut, and stays the small change that it is.
+ */
+function split(a: string, h: Hunk, lo: number, hi: number): Hunk[] | null {
+  const was = a.slice(h.from, h.to);
+  if (!BRACKET.test(h.insert + was)) return null;
+  let best: Hunk[] | null = null;
+  /** The two parts, if the block's is whole elements, at one of its places, and the rest cuts no tag. */
+  const take = (rest: Hunk, part: Hunk, first: boolean) => {
+    const r = trim(a, rest),
+      p = trim(a, part);
+    if (!sound(r.insert) || !sound(a.slice(r.from, r.to)) || !p.insert == (p.from == p.to)) return;
+    for (const found of first ? places(a, p, lo, p.to) : places(a, p, p.from, hi)) {
+      if (!elements(found.insert || a.slice(found.from, found.to))) continue;
+      const all = first ? [found, ...diff(a, rest, found.to, hi)] : [...diff(a, rest, lo, found.from), found];
+      if (!best || better(a, all, best)) best = all;
+      return;
+    }
+  };
+  // The block is put in, or taken out.
+  for (const put of [true, false]) {
+    const text = put ? h.insert : was,
+      other = put ? was : h.insert,
+      { closes, opens } = loose(text);
+    const after = a.slice(h.to, Math.min(hi, h.to + text.length)),
+      before = a.slice(Math.max(lo, h.from - text.length), h.from),
+      ends = loose(other + after).closes,
+      starts = loose(before + other).opens;
+    closes.forEach((close, k) => {
+      const all = other + after,
+        end = ends[k] ?? 0,
+        past = Math.max(0, end - other.length);
+      let n = 0;
+      while (n < close && n < end && text[close - 1 - n] == all[end - 1 - n]) n++;
+      const mid = h.from + (put ? end : close);
+      if (put)
+        take(
+          { from: h.from, to: mid - n, insert: text.slice(0, close - n) },
+          { from: mid, to: Math.max(mid, h.to), insert: text.slice(close) + after.slice(0, past) },
+          false
+        );
+      else
+        take({ from: h.from, to: mid - n, insert: all.slice(0, end - n) }, { from: mid, to: h.to + past, insert: other.slice(end) }, false);
+    });
+    opens.forEach((open, k) => {
+      const all = before + other,
+        start = starts.at(k - opens.length) ?? all.length,
+        past = Math.max(0, before.length - start);
+      let n = 0;
+      while (open + n < text.length && start + n < all.length && text[open + n] == all[start + n]) n++;
+      const mid = h.from + (put ? start - before.length : open);
+      if (put)
+        take(
+          { from: mid + n, to: h.to, insert: text.slice(open + n) },
+          { from: Math.min(mid, h.from), to: mid, insert: before.slice(start) + text.slice(0, open) },
+          true
+        );
+      else
+        take(
+          { from: mid + n, to: h.to, insert: all.slice(start + n) },
+          { from: h.from - past, to: mid, insert: other.slice(0, Math.max(0, start - before.length)) },
+          true
+        );
+    });
+  }
+  return best;
+}
+
 /**
  * The word diff can align a hunk loosely ("Where th" -> "Wher" rather than
  * deleting "the"). Trim what both sides share. A pure insertion or deletion
  * then slides along repeated characters to where it meets word boundaries,
  * if it can, and otherwise stays exactly as small as it is (adding an "s"
  * marks the "s"). A replacement is widened to whole words ("quick" ->
- * "quack", not "i" -> "a").
+ * "quack", not "i" -> "a"). (Never moved needlessly: when this change is
+ * merged with others, which characters it sits between matters.) A change
+ * with a block in it is the block and the rest (`split`).
  */
-function tidy(
-  a: string,
-  h: { from: number; to: number; insert: string },
-  lo: number,
-  hi: number
-): { from: number; to: number; insert: string } {
-  let { from, to, insert } = h;
-  while (from < to && insert && a[from] == insert[0]) {
-    from++;
-    insert = insert.slice(1);
-  }
-  while (from < to && insert && a[to - 1] == insert[insert.length - 1]) {
-    to--;
-    insert = insert.slice(0, -1);
-  }
+function tidy(a: string, h: Hunk, lo: number, hi: number): Hunk[] {
+  let { from, to, insert } = trim(a, h);
   const isWord = (c: string | undefined) => c != null && WORD.test(c);
-  const clean = (before: string | undefined, first: string | undefined, last: string | undefined, after: string | undefined) =>
-    !(isWord(before) && isWord(first)) && !(isWord(last) && isWord(after));
-
-  if (!insert && from < to) {
-    // A deletion: where it is, if that's at word boundaries; otherwise every
-    // equivalent position, leftmost first. (Never moved needlessly: when this
-    // change is merged with others, which characters it sits between matters.)
-    const minimal = { from, to, insert };
-    while (from > lo && a[from - 1] == a[to - 1]) {
-      from--;
-      to--;
-    }
-    const find = (ok: (f: number, t: number) => boolean) => {
-      if (ok(minimal.from, minimal.to)) return minimal;
-      for (let f = from, t = to; ; f++, t++) {
-        if (ok(f, t)) return { from: f, to: t, insert: "" };
-        if (t >= hi || a[f] != a[t]) return null;
-      }
-    };
-    return (
-      find((f, t) => elements(a.slice(f, t))) ??
-      find((f, t) => whole(a, f, t)) ??
-      find((f, t) => clean(a[f - 1], a[f], a[t - 1], a[t])) ??
-      minimal
-    );
-  }
-  if (insert && from == to) {
-    // An insertion, likewise.
-    const minimal = { from, to, insert };
-    while (from > lo && a[from - 1] == insert[insert.length - 1]) {
-      from--;
-      insert = a[from] + insert.slice(0, -1);
-    }
-    const find = (ok: (f: number, ins: string) => boolean) => {
-      if (ok(minimal.from, minimal.insert)) return minimal;
-      for (let f = from, ins = insert; ; f++) {
-        if (ok(f, ins)) return { from: f, to: f, insert: ins };
-        if (f >= hi || a[f] != ins[0]) return null;
-        ins = ins.slice(1) + a[f];
-      }
-    };
-    return (
-      find((_, ins) => elements(ins)) ??
-      find((_, ins) => whole(ins)) ??
-      find((f, ins) => clean(a[f - 1], ins[0], ins[ins.length - 1], a[f])) ??
-      minimal
-    );
+  const here = { from, to, insert },
+    plain = !insert != (from == to),
+    text = insert || a.slice(from, to);
+  /** The first of its places where the change's text is of a kind: where it is, and else from the leftmost on. */
+  const place = (ok: (text: string, p: Hunk) => boolean) => {
+    if (ok(text, here)) return here;
+    for (const p of places(a, here, lo, hi)) if (ok(p.insert || a.slice(p.from, p.to), p)) return p;
+  };
+  // A block first, whole. (A text has a bracket at each of its places, or at none.)
+  const block = plain && text.includes("<") && place(elements);
+  if (block) return [block];
+  const parts = split(a, here, lo, hi);
+  if (parts) return parts;
+  if (plain) {
+    const clean = (s: string, p: Hunk) => !(isWord(a[p.from - 1]) && isWord(s[0])) && !(isWord(s[s.length - 1]) && isWord(a[p.to]));
+    return [(/[<⟦([{]/.test(text) && place(whole)) || place(clean) || here];
   }
   // Widen to word boundaries. Outside the hunk a and b agree, so the characters
   // taken in are the same on both sides.
@@ -196,7 +327,7 @@ function tidy(
     insert += a[to];
     to++;
   }
-  return { from, to, insert };
+  return [{ from, to, insert }];
 }
 
 /**
