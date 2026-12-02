@@ -122,17 +122,28 @@ function install([id, url, flags, method, body, header, each]: Args) {
     return (open as (...a: unknown[]) => void).call(this, method, url, ...rest);
   } as typeof open;
   const post = XMLHttpRequest.prototype.send;
+  /** What takes a request that waits out of its hold. */
+  const leave = new WeakMap<XMLHttpRequest, () => void>();
   XMLHttpRequest.prototype.send = function (this: XMLHttpRequest, body?: Document | XMLHttpRequestBodyInit | null) {
     const [method, url] = asked.get(this) ?? ["GET", ""];
     const h = taker(url, method, typeof body == "string" ? body : "", () => null);
     if (!h) return post.call(this, body);
-    take(h, (fate) => {
-      // (Stopped meanwhile, by the page: it is not open any more, and nothing goes.)
-      if (this.readyState != XMLHttpRequest.OPENED) return Promise.resolve();
+    const decide: Decide = (fate) => {
       if (fate == "pass") post.call(this, body);
       else this.dispatchEvent(new ProgressEvent("error"));
       return Promise.resolve();
-    });
+    };
+    leave.set(this, () => (h.queue = h.queue.filter((d) => d != decide)));
+    take(h, decide);
+  };
+  // The page stops a request that waits here: it leaves the hold, and nothing of it goes, as with a request on its
+  // way. Trap: its state doesn't say that it was stopped (a request that was never sent stays open at abort()). The
+  // hold's end sent it all the same, once: the bytes of an upload that the person had undone, and when they came
+  // before the tab's `rm` of its write, the file was in the document for a moment (a flaky failure of steady.e2e.ts).
+  const abort = XMLHttpRequest.prototype.abort;
+  XMLHttpRequest.prototype.abort = function (this: XMLHttpRequest) {
+    leave.get(this)?.();
+    return abort.call(this);
   };
 }
 

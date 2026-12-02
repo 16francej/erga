@@ -162,9 +162,9 @@ export function step(s: State, e: Event): [State, Effect[]] {
       return [{ ...s, files: [...s.files.filter((u) => !ids.has(u.id)), ...added] }, [...checks, show]];
     }
     case "checked": {
-      if (!old) return [s, []];
-      // (Cancelled while the server was asked: the write that waits there now is taken back.)
-      if (old.state.t == "cancelled") return [s, [{ t: "remove", id: old.id }]];
+      // Cancelled while the server was asked (and out of the state, if its batch is over): the write that waits there
+      // now is taken back.
+      if (!old || old.state.t == "cancelled") return [s, [{ t: "remove", id: e.id }]];
       if (old.state.t != "checking") return [s, []];
       if (e.have) return settle(put({ ...old, state: { t: "done" }, received: old.size }), [{ t: "landed", id: old.id }]);
       return settle(put({ ...old, state: { t: "waiting" } }));

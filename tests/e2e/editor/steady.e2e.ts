@@ -681,6 +681,9 @@ journey("files dropped and pasted on a page in a folder", () => {
     await go();
     expect(await files()).not.toEqual(expect.arrayContaining(["images/slow.png"]));
     expect(await files()).not.toEqual(expect.arrayContaining(["images/undone.png"]));
+    // Nor is one on its way in the file tree. (Before: when Undo came before the server's answer to the file's write,
+    // the write waited on, and undone.png stayed in the tree, pale, for 15 minutes.)
+    await expect.poll(() => ed.page.evaluate(() => document.querySelectorAll(".et-row.pending").length)).toBe(0);
     await ed.eval(`delete window.__ergaTimescale`);
     expected(tab);
   });

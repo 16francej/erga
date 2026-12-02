@@ -152,6 +152,9 @@ test("cancel in each state before done: the request stops, and the element leave
   expect(kinds(fx)).toEqual(["remove images/b.jpg", "show"]);
   [s, fx] = run([{ t: "checked", id: "images/b.jpg", have: false }], s);
   expect([states(s), kinds(fx)]).toEqual(["sending cancelled refused", ["remove images/b.jpg"]]);
+  // And when it has left the state by then (its batch is over): before, its write waited on.
+  [s] = run([add(file("images/d.jpg")), { t: "cancel", id: "images/d.jpg" }]);
+  expect(kinds(U.step(U.swept(s), { t: "checked", id: "images/d.jpg", have: false })[1])).toEqual(["remove images/d.jpg"]);
   // Refused: Remove is a cancel.
   expect(kinds(run([{ t: "cancel", id: "files/c.mov" }], start)[1])).toEqual(["remove files/c.mov", "show"]);
   // Done: nothing to cancel.
