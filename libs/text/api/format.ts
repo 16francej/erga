@@ -21,8 +21,9 @@ import {
   textIn,
   unitsIn,
   type InlineStyle,
+  type StoredStyles,
   undoOf,
-} from "./source";
+} from "../../../contracts/page/source";
 
 export type Segment = { u: M.Unit; from: number; to: number };
 
@@ -291,9 +292,6 @@ export function applyLink(
   if (replaced) changes.push({ from: textFrom, to: textTo, insert: escapeHtmlText(text!) });
   return { changes, text: { from: textFrom, to: textTo, replaced } };
 }
-
-/** Stored styles toggled at a caret for the text typed next: each style explicitly turned on or off. */
-export type StoredStyles = Map<InlineStyle, boolean>;
 
 /**
  * Toggles `style` in the stored styles for a caret at `pos`: returns the updated map, or why the caret can't store

@@ -35,7 +35,7 @@
 // Nothing here knows Typst, and only typeset/layout.js knows the engine's picture.
 //
 // Trap: the page's top is under Erga's bars. Erga gives a page that defines window.ergaInset the whole window and
-// says what its bars cover (--erga-inset-top…, client/common/top-room.ts): typeset.css keeps clear of that itself.
+// says what its bars cover (--erga-inset-top…, shared/browser/top-room.ts): typeset.css keeps clear of that itself.
 
 import { button, chooser, icons, keyRow, quiet } from "./controls.js";
 import { boxKeys } from "./typeset/keys.js";

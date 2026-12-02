@@ -1,4 +1,4 @@
-// The save mark, left of the buttons' bar (client/common/save-mark.ts), as a person sees it: in the editor and on the
+// The save mark, left of the buttons' bar (shared/browser/save-mark.ts), as a person sees it: in the editor and on the
 // admin pages.
 import type { Page } from "playwright-core";
 

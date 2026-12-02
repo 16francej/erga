@@ -4,9 +4,9 @@
 import type { Settings } from "../pages/settings";
 import { live } from "../live/client";
 import { mountQuick } from "../common/quick";
-import { watchViewport } from "../common/viewport";
+import { watchViewport } from "../../shared/browser/viewport";
 import { $, type Shell } from "./shell";
-import { isMac } from "../common/app-keys";
+import { isMac } from "../../shared/browser/app-keys";
 
 export function mountChrome(shell: Shell) {
 
@@ -35,7 +35,7 @@ export function mountChrome(shell: Shell) {
   window.addEventListener("keydown", () => { lastKeyAt = performance.now(); }, true);
   window.addEventListener("mousemove", pointerMoved, { passive: true });
 
-  // The on-screen keyboard: shared across View mode, Edit mode, and app pages (client/common/viewport.ts).
+  // The on-screen keyboard: shared across View mode, Edit mode, and app pages (shared/browser/viewport.ts).
   watchViewport();
 
   // Breadcrumbs' room on a phone (narrower than 760px): quick actions stay open by default (client/common/quick.ts).

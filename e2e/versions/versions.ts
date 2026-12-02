@@ -90,7 +90,7 @@ export async function openDocEditor(page: Page, server: Server, address: string,
   await page.setViewportSize(WIDE);
   await agentClosed(page);
   await page.addInitScript(() => {
-    // The page editor checks after each change that the page shows its HTML (libs/text/ui/check.ts).
+    // The page editor checks after each change that the page shows its HTML (page-runtime/room/check.ts).
     if (window.top == window) (window as any).__ergaCheck = true;
   });
   await page.goto(`${server.root}${address}${user ? `?user=${user}&edit` : "?edit"}`);

@@ -1,5 +1,5 @@
 // The room tells each participant what its files hold ("stored": document/room/room.ts), and a page's replica takes only
-// that as the base of its edits (libs/text/ui/collab.ts). A room that loses its history starts from its files, and the
+// that as the base of its edits (page-runtime/room/collab.ts). A room that loses its history starts from its files, and the
 // page then puts in what it has and the base has not. So an edit that the room had and did not store arrives one
 // time, and so does one that it stored. A real Collab on a socket of this file's, which carries each message to a
 // real room on storage in memory.
@@ -17,7 +17,7 @@ import { MemoryStorage } from "./helpers/memory-store";
 import { applyChanges, files } from "../document/model/content";
 import { rebaseOnce } from "../document/model/merge";
 import { Awareness, Decoder, MSG_STORED } from "../contracts/room/yjs";
-import { Collab } from "../libs/text/ui/collab";
+import { Collab } from "../page-runtime/room/collab";
 import { until } from "./helpers/until";
 
 const PAGE = "index.html";

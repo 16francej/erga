@@ -44,7 +44,7 @@ test("only a tab's own GET goes anywhere: a frame, a page's fetch, a socket, a f
       expect(goes(at, dest), `${dest} ${at}`).toBeNull();
     expect(goes(at, "document", deployed(), { method: "POST" })).toBeNull();
     expect(goes(at, "document", deployed(), { method: "HEAD" })).toBeNull();
-    // (libs/text/ui/offline-page.ts, and the worker's own fetch for a frame: client/inline/offline-sw.ts.)
+    // (page-runtime/room/offline-page.ts, and the worker's own fetch for a frame: client/inline/offline-sw.ts.)
     expect(goes(at, "empty", deployed(), { headers: { [PAGE_HEADER]: "1" } })).toBeNull();
   }
 });

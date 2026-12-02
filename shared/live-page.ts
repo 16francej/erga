@@ -3,7 +3,7 @@
 // in it. The tab keeps three logs, each a ring with a cap:
 //
 //   the console    errors, warnings and logs from the editor's windows and the page's frames, and each problem
-//                  the editor's card shows the person (client/common/alerts.ts); identical messages collapse
+//                  the editor's card shows the person (shared/browser/alerts.ts); identical messages collapse
 //                  into one entry with a count and the first and last time
 //   the network    each request of the page's frames: Resource Timing, what the page's fetch and XHR
 //                  sent and got (method, Range, Content-Range), and what Erga's server added (Server-Timing)
@@ -15,7 +15,7 @@
 // answers on POST /api/live: the LiveResult as JSON.
 //
 // Pure: the logs and the words for the agent are here, tested in tests/live-page.test.ts;
-// the tab's side is client/page-tools/live-page-tab.ts.
+// the tab's side is page-runtime/tools/live-page-tab.ts.
 
 import { plural } from "./time";
 import { evalTimeout } from "./view-page";

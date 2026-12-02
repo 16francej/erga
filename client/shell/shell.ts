@@ -17,7 +17,7 @@ import type { Chrome } from "./chrome";
 import type { Sharing } from "./sharing";
 import type { Toast } from "./toast";
 import type { Alerts } from "./alerts";
-import type { SaveMark } from "../common/save-mark";
+import type { SaveMark } from "../../shared/browser/save-mark";
 import type { Uploads } from "./uploads";
 import type { PageRequests } from "./page-requests";
 
@@ -80,9 +80,9 @@ export interface Shell {
   sharing: Sharing;
   toast: Toast;
   alerts: Alerts;
-  /** Pending title renames made here, watched until the server has them (libs/text/ui/unsaved.ts). */
+  /** Pending title renames made here, watched until the server has them (shared/browser/unsaved.ts). */
   unsaved: { edit(): void };
-  /** The save mark, left of the buttons' bar: each copy of the room tells it how far its edits are (client/common/save-mark.ts). */
+  /** The save mark, left of the buttons' bar: each copy of the room tells it how far its edits are (shared/browser/save-mark.ts). */
   save: SaveMark;
   uploads: Uploads;
   requests: PageRequests;

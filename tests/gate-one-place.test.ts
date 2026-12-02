@@ -13,7 +13,7 @@ import { ACCESS_OPEN, CALLER, FRONT, PATTERNS } from "../gate/core.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 /** The app and its deploy. (dev/, tests/ and e2e/ check the gate from outside, by its addresses.) */
-const FOLDERS = ["server", "cloudflare", "deploy", "agents", "document", "client", "shared", "libs"];
+const FOLDERS = ["server", "cloudflare", "deploy", "agents", "document", "contracts", "client", "page-runtime", "shared", "libs"];
 /** The gate's own: its paths, Access's proof (its header and its cookie), and the gate's two headers to Erga. */
 const OWN = ["/_edge/", ...PATTERNS.forms, "/.well-known/oauth-", "cf-access-jwt-assertion", "CF_Authorization", FRONT, CALLER];
 

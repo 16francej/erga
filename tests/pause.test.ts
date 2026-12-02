@@ -1,8 +1,8 @@
-// Work for when the typing pauses (libs/text/ui/pause.ts): many asks run it once, after the pause; a hidden tab and a
+// Work for when the typing pauses (page-runtime/room/pause.ts): many asks run it once, after the pause; a hidden tab and a
 // tab that goes run it at once.
 
 import { expect, test } from "bun:test";
-import { afterPause, type PauseWindow } from "../libs/text/ui/pause";
+import { afterPause, type PauseWindow } from "../page-runtime/room/pause";
 
 function fakeWindow() {
   const heard = new Map<string, () => void>();

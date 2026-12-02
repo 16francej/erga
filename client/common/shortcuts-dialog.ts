@@ -3,7 +3,7 @@
 // editing (client/shell/main.ts). It lists the editor's keys and its Markdown. The browser's own modal dialog: Esc, the
 // ✕ or a click outside it closes it, and the focus goes back where it was. No bar has a button for it.
 
-import { isMac } from "./app-keys";
+import { isMac } from "../../shared/browser/app-keys";
 
 let dialog: HTMLDialogElement | null = null;
 

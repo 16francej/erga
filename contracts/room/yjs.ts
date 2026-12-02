@@ -1,4 +1,4 @@
-// The messages a Yjs room and its peers send (document/room/room.ts, libs/text/ui/collab.ts, document/room/participants.ts):
+// The messages a Yjs room and its peers send (document/room/room.ts, page-runtime/room/collab.ts, document/room/participants.ts):
 // the binary encoding, the sync steps and the awareness (who is here, and their carets). The wire format is the one
 // of y-protocols and lib0, byte for byte, so a peer that uses them still talks to the room.
 

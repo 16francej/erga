@@ -2,7 +2,7 @@
 // real viewer, as its person does, at the document's address (/d/<id>/<page>, ?edit for the editor): the viewer on the
 // app's origin, the bars as the document's settings give them, and the page in its frame on the document's pages
 // origin; in a browser context of the person's own (cloudflare/browser.ts). In the frame,
-// client/page-tools/capture.ts waits for its fonts, shows a step and holds its animations; the browser takes each
+// page-runtime/tools/capture.ts waits for its fonts, shows a step and holds its animations; the browser takes each
 // picture itself, of the whole window.
 //
 // The browser asks the network nothing of Erga's. Each request is paused before it goes out (CDP's Fetch domain), in
@@ -29,7 +29,7 @@
 // Trap: what does not pause still goes to the network, as nobody: a window that a page opens, a worker's socket. Local
 // development signs in a browser with no sign-in (the dev login): this one comes as a browser that signed out
 // (`signedOut`).
-// Trap: a page here has no service worker (client/inline/page-in-process.ts): a worker's own requests would be
+// Trap: a page here has no service worker (page-runtime/inline/page-in-process.ts): a worker's own requests would be
 // nobody's, the viewer's page among them.
 //
 // Trap: a browser of our own (the dev server's Chrome, the AWS host's) is on the server's machine, so the render
@@ -391,7 +391,7 @@ async function renderIn(page: Page, place: Place, job: Job): Promise<ViewResult>
       page.colorScheme(scheme),
       // The person's agent stays closed (the agent that asked is beside it): the page has the window's whole width.
       page.send("Page.addScriptToEvaluateOnNewDocument", { source: AGENT_CLOSED }),
-      // The viewer's Content-Security-Policy allows no eval, which the expression needs (client/page-tools/evaluate.ts).
+      // The viewer's Content-Security-Policy allows no eval, which the expression needs (page-runtime/tools/evaluate.ts).
       req.shell && req.evaluate != null ? page.send("Page.setBypassCSP", { enabled: true }) : null,
       pause(page, true),
       sockets.watch(page, true),

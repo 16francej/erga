@@ -1,7 +1,7 @@
 // erga/steps' API: a presentation's steps, as the page says them (window.ergaSteps, the contract) and as the agent names
 // them (view_page's and eval_in_page's `step`): a number as the steps' list shows it ("3.2": slide 3, its second part;
 // "4": slide 4, or its first part), or a hash ("#3.2"). Pure. The steps library on the page (libs/steps/ui/steps.ts)
-// answers the agent's render (client/page-tools/capture.ts) with goToStep; the agent's tool cleans the step with stepSpec.
+// answers the agent's render (page-runtime/tools/capture.ts) with goToStep; the agent's tool cleans the step with stepSpec.
 
 import type { StepShown } from "../../shared/view-page";
 

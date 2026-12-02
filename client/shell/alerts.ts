@@ -1,11 +1,11 @@
-// The alerts' card, at the bottom of the page's part of the window: it keeps the one state (client/common/alerts.ts
+// The alerts' card, at the bottom of the page's part of the window: it keeps the one state (shared/browser/alerts.ts
 // decides it), draws it, runs its timers, and tells each alert's source of its buttons. Every alert of the editor shows
 // here, together: a new one adds to the card, never a second card. The card never takes the focus: the caret stays in
 // the text. What the page's editor raised is the page's text: it goes in as text, never as HTML.
 
-import { ms } from "../../libs/text/ui/timescale";
+import { ms } from "../../shared/browser/timescale";
 import { FIX_ALL_REPORTED, FIX_REPORTED, pageReport } from "../../shared/page-report";
-import * as A from "../common/alerts";
+import * as A from "../../shared/browser/alerts";
 import { afterPress } from "../common/pressed";
 import { editorContext } from "./agent-context";
 import { problemShown } from "./page-requests";

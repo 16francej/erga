@@ -14,9 +14,9 @@ import * as M from "../../../shared/manuscript";
 import { findInSource } from "../../../shared/source-select";
 import { rules, type Page } from "./rules";
 import { applyLink, clearStyles, hasStyle, toggleStyle } from "./format";
-import { BLOCK_TYPES, setBlockType } from "./block-type";
-import { fromText, toSource } from "./clipboard";
-import type { InlineStyle } from "./source";
+import { setBlockType } from "./block-type";
+import { fromText, toSource } from "../../../contracts/page/clipboard";
+import { BLOCK_TYPES, type InlineStyle } from "../../../contracts/page/source";
 import type { Change } from "./lists";
 
 /** A JSON Schema, as an edit's input is described. */

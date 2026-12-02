@@ -1,6 +1,6 @@
 // The document's page loads again (an edit that needs it) with no start position on the screen: the page that shows
 // stays as it is, the new one loads in a second frame, out of sight, and takes the first one's place once it shows the
-// same view (client/inline/reader.ts says erga-placed), or WAIT_MS after it is up. One state, and `step`, the one
+// same view (page-runtime/reader/reader.ts says erga-placed), or WAIT_MS after it is up. One state, and `step`, the one
 // function that says what the viewer does. No IO here: client/inline/viewer-frames.ts does what `step` returns.
 //
 // Trap: a frame's entries in the tab's history go with the frame. A page whose frame has entries of its own (`deep`:

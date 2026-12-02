@@ -165,7 +165,7 @@ export async function secondPage(tab: Tab, first: Editor, user?: string, how: "e
   const ed = editor(page, { address: first.address, dir: first.dir, file: first.file });
   if (how == "pencil") {
     // In by the viewer and the pencil, as a person: the pointer on the pencil starts the editor, and the click shows it.
-    // The browser's copy of the tab's page is the viewer's then (client/common/offline.ts), and the tab is at ?edit.
+    // The browser's copy of the tab's page is the viewer's then (shared/browser/offline.ts), and the tab is at ?edit.
     await page.locator(".erga-edit-button").hover();
     await until(() => page.evaluate(() => document.body.classList.contains("erga-editor-ready")), 10_000, "the editor, out of sight");
     const kept = (edit: string) =>

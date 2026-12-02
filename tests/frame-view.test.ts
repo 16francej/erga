@@ -1,4 +1,4 @@
-// The frame keeps an EditorState with our own lean history (libs/text/ui/history.ts) and never loads
+// The frame keeps an EditorState with our own lean history (page-runtime/room/history.ts) and never loads
 // @codemirror/commands, @codemirror/view, or @lezer/common. This verifies the frame and page-tools bundles build
 // cleanly with zero plugins and zero view/parser/commands dependencies, and that history edits, remote edits, JSON
 // serialization roundtrips, and undo/redo all work as expected.
@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { EditorState, Transaction } from "@codemirror/state";
-import { history, historyField, isolateHistory, redo, undo } from "../libs/text/ui/history.ts";
+import { history, historyField, isolateHistory, redo, undo } from "../page-runtime/room/history.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 
@@ -16,7 +16,7 @@ test("the page's bundles (the editor, the page tools) build with zero plugins an
   const outdir = mkdtempSync(join(tmpdir(), "erga-frame-"));
   try {
     const built = await Bun.build({
-      entrypoints: [join(ROOT, "libs/text/ui/frame.ts"), join(ROOT, "client/page-tools/tools.ts")],
+      entrypoints: [join(ROOT, "page-runtime/room/frame.ts"), join(ROOT, "page-runtime/tools/tools.ts")],
       outdir,
       splitting: true,
       target: "browser",
@@ -33,7 +33,7 @@ test("the page's bundles (the editor, the page tools) build with zero plugins an
     expect(all.filter((p) => p.includes("@codemirror/commands") || p.includes("@codemirror/view") || p.includes("@lezer/common"))).toEqual(
       []
     );
-    expect(all.some((p) => p.endsWith("libs/text/ui/history.ts"))).toBe(true);
+    expect(all.some((p) => p.endsWith("page-runtime/room/history.ts"))).toBe(true);
   } finally {
     rmSync(outdir, { recursive: true, force: true });
   }

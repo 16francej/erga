@@ -1,10 +1,10 @@
-// Hardening tests for opening-tag attribute scanning (libs/text/api/source.ts),
-// page-edit API timeouts (libs/text/ui/page-edits.ts), and ergaEditor.cleanClone (client/inline/page-editing-api.ts).
+// Hardening tests for opening-tag attribute scanning (contracts/page/source.ts),
+// page-edit API timeouts (page-runtime/room/page-edits.ts), and ergaEditor.cleanClone (page-runtime/inline/page-editing-api.ts).
 
 import { describe, expect, test } from "bun:test";
-import { attrOf, setAttr } from "../libs/text/api/source";
-import { runPageEdit } from "../libs/text/ui/page-edits";
-import pageEditingApi from "../client/inline/page-editing-api";
+import { attrOf, setAttr } from "../contracts/page/source";
+import { runPageEdit } from "../page-runtime/room/page-edits";
+import pageEditingApi from "../page-runtime/inline/page-editing-api";
 
 describe("opening-tag attribute scanning", () => {
   test("never matches an attribute name inside another attribute's quoted value", () => {

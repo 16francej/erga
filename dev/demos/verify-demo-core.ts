@@ -177,7 +177,7 @@ export async function loadCodebaseIndex(): Promise<CodebaseIndex> {
 
     // Exported *Step() state machines across repo
     const machines = new Set<string>();
-    for (const dir of ["agents", "bridge", "client", "document", "server", "shared"]) {
+    for (const dir of ["agents", "bridge", "client", "contracts", "document", "page-runtime", "server", "shared"]) {
       const base = join(ROOT, dir);
       if (!existsSync(base)) continue;
       for (const rel of readdirSync(base, { recursive: true }) as string[]) {

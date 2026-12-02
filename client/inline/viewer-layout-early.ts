@@ -6,7 +6,7 @@
 
 import { layoutVars, load, NARROW, sideOf, windowView } from "../agent/layout";
 import { pageDoc, panelOpen } from "../common/agent-panel";
-import { clampZoom } from "../common/zoom";
+import { clampZoom } from "../../shared/browser/zoom";
 
 export default function viewerLayoutEarly(): void {
   try {
@@ -33,7 +33,7 @@ export default function viewerLayoutEarly(): void {
       if (z != 1) {
         const narrow = (document.documentElement.clientWidth || innerWidth) < NARROW;
         document.documentElement.style.setProperty("--erga-zoom", String(z));
-        // (Editing on wide screens keeps its 100% width; narrow phones reflow to fill screen width: client/common/zoom.ts.)
+        // (Editing on wide screens keeps its 100% width; narrow phones reflow to fill screen width: shared/browser/zoom.ts.)
         const keepWidth = document.body.classList.contains("erga-editing") && !narrow;
         document.documentElement.style.setProperty("--erga-lay-w", keepWidth ? "1" : String(z));
         if (keepWidth) document.documentElement.style.setProperty("--erga-x", `${((1 - z) / 2) * 100}%`);

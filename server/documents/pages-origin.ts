@@ -162,7 +162,7 @@ function appOrigin(url: URL, platform: Platform): string | null {
 /**
  * Where a tab goes that opened an address of a pages origin (the browser's "Open Link in New Tab" on a link that a
  * page wrote root-relative, a page's window.open, a copied address): the same path and query on the app's host, where
- * it is an Erga address (client/common/link-target.ts reads a click on it so). A page under a pass
+ * it is an Erga address (shared/browser/link-target.ts reads a click on it so). A page under a pass
  * (/t/<token>/about.html) goes to its document's address there (/<owner>/<id>/about.html, which goes on to the
  * canonical one), without the viewer's own marks in its query (?erga-edit): the pass is checked no more, and the app
  * says who may see the document. Null: the request stays here. Not a tab's own GET (Sec-Fetch-Dest: a frame's page,
@@ -221,7 +221,7 @@ async function pageFile(request: Request, url: URL, doc: { owner: string; id: st
   const [, token, ver, rest] = /^\/t\/([^/]+)(?:\/@([^/]+))?(\/.*)$/.exec(url.pathname) ?? [];
   if (!token || (request.method != "GET" && request.method != "HEAD")) return notFound();
   // A frame's document (Sec-Fetch-Dest says so: a page's own fetch of an HTML file gets the file as it is), or the page's
-  // editor asking for its page as the frame got it (libs/text/ui/offline-page.ts: for the browser's copy).
+  // editor asking for its page as the frame got it (page-runtime/room/offline-page.ts: for the browser's copy).
   const page =
     request.method == "GET" &&
     (/^(iframe|frame|document)$/.test(request.headers.get("sec-fetch-dest") ?? "") || request.headers.get(PAGE_HEADER) == "1");

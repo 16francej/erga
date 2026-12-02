@@ -1,10 +1,10 @@
-// Edits that are not on the server yet (libs/text/ui/unsaved.ts), and the save mark that says so
-// (client/common/save-mark.ts): their states, apart from timers and the page.
+// Edits that are not on the server yet (shared/browser/unsaved.ts), and the save mark that says so
+// (shared/browser/save-mark.ts): their states, apart from timers and the page.
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { FADE_MS, failures, HOLD_MS, initial, markOf, REST_MS, step, type Event, type State } from "../client/common/save-mark.ts";
-import { unsavedStart, unsavedStep, type Unsaved, type UnsavedEffect, type UnsavedEvent } from "../libs/text/ui/unsaved.ts";
+import { FADE_MS, failures, HOLD_MS, initial, markOf, REST_MS, step, type Event, type State } from "../shared/browser/save-mark.ts";
+import { unsavedStart, unsavedStep, type Unsaved, type UnsavedEffect, type UnsavedEvent } from "../shared/browser/unsaved.ts";
 
 const EDIT: UnsavedEvent = { t: "edit" },
   SAVED: UnsavedEvent = { t: "saved" };

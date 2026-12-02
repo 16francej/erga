@@ -6,7 +6,7 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
-import { evaluateIn } from "../client/page-tools/evaluate";
+import { evaluateIn } from "../page-runtime/tools/evaluate";
 import { describeView } from "../document/api/page-operations";
 import { renderTimes } from "../shared/view-page";
 import { setup } from "./helpers/files-fixture";
@@ -71,7 +71,7 @@ describe("renderTimes", () => {
   });
 });
 
-describe("eval_in_page's expression (client/page-tools/evaluate.ts), in bun's own globals as the page's window", () => {
+describe("eval_in_page's expression (page-runtime/tools/evaluate.ts), in bun's own globals as the page's window", () => {
   /** Runs `expression` as the render does, with what the function reads of a window: its classes, its timer, a document with no #nope. */
   async function evaluate(expression: string) {
     const g = globalThis as Record<string, unknown>;

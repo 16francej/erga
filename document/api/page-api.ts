@@ -8,7 +8,7 @@
 // answers operations, which become one change to the source (changesOf). This serves an agent's call_edit
 // (document/api/operations.ts). The page's own controls (ergaEditor.call) run
 // the same module in the page instead, where its code runs anyway, so their change shows at once
-// (libs/text/ui/page-edits.ts).
+// (page-runtime/room/page-edits.ts).
 
 import { changesOf, type Change } from "../../contracts/page/ops";
 

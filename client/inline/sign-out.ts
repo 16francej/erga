@@ -1,6 +1,6 @@
 // The sign-out page (server/identity/sign-in.ts, signOut): the sign-in's cookies on this site are gone already. Before
 // it goes on, it deletes every offline copy of the editor's in this browser: this origin's, and each pages origin's
-// that the editor used (client/common/offline.ts), in a frame of that origin's /erga-clear (they wait at most a few
+// that the editor used (shared/browser/offline.ts), in a frame of that origin's /erga-clear (they wait at most a few
 // seconds). Then, where the documents are on another site, it loads the gate's sign-out there in a hidden frame
 // (`gate`: gate/core.ts, the accept host), which ends that site's cookie in this site's partition: after the frames
 // above, which need it. Last it goes on to `to`: behind Cloudflare Access that is Access's own sign-out, which ends the
@@ -9,7 +9,7 @@
 // and the quick search's record of the person's documents (client/common/quick-search.ts).
 
 import { forgetDrafts, savePanel } from "../common/agent-panel";
-import { clearOffline } from "../common/offline";
+import { clearOffline } from "../../shared/browser/offline";
 import { KEPT } from "../common/quick-search";
 import { CLEAR_PATH, ORIGINS_KEY } from "../../shared/offline";
 

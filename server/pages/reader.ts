@@ -1,7 +1,7 @@
 // A document's page, as everyone sees it: one frame on the viewer (pages/viewer.ts), which holds the page on the
 // document's own pages origin (documents/pages-origin.ts), served with the source marks the editor needs
 // (shared/page-html.ts). It loads once: reading it, and editing it. Going into the editor loads room sync into the
-// page itself (libs/text/ui/frame.ts, pinned by its integrity), and with it, where the page takes typing, the text
+// page itself (page-runtime/room/frame.ts, pinned by its integrity), and with it, where the page takes typing, the text
 // editor (libs/text/ui/text.ts); going back out stops them, and the page stays as it is, its scripts and media carrying on.
 //
 // This script goes into the page first (before the page's own), and tells the viewer by postMessage what it needs:
@@ -18,11 +18,11 @@ import { asset, frameScripts } from "./assets.ts";
 import { inlineCall } from "./inline.ts";
 import { jsonInScript } from "../../shared/html.ts";
 
-/** The page's problems, from before its first script (client/inline/page-problems.ts). */
+/** The page's problems, from before its first script (page-runtime/inline/page-problems.ts). */
 const PROBLEM_WATCH = inlineCall("page-problems");
-/** The text guard, while the editor is on the page (client/inline/page-text-guard.ts). */
+/** The text guard, while the editor is on the page (page-runtime/inline/page-text-guard.ts). */
 const TEXT_GUARD = inlineCall("page-text-guard");
-/** ergaEditor, for the page's own script (client/inline/page-editing-api.ts). */
+/** ergaEditor, for the page's own script (page-runtime/inline/page-editing-api.ts). */
 const EDITING_API = inlineCall("page-editing-api");
 
 /**
@@ -50,10 +50,10 @@ export const PAGE_ALLOW = "autoplay 'none'; fullscreen 'none'";
  */
 export const EDITOR_ALLOW = "autoplay; fullscreen 'none'";
 
-/** The script, as text (client/inline/reader.ts). */
+/** The script, as text (page-runtime/reader/reader.ts). */
 export const readerScript = (config: ReaderConfig) => inlineCall("reader", config);
 
-/** The live log's watch, from the page's first moment (client/inline/page-live-watch.ts). */
+/** The live log's watch, from the page's first moment (page-runtime/inline/page-live-watch.ts). */
 const LIVE_WATCH = inlineCall("page-live-watch");
 
 /**
@@ -68,11 +68,11 @@ const bootScript = (calls: string[]) => calls.map((call) => `try{${call}}catch(e
  * inline script (bootScript); for whoever may edit, before it, the editor's half's integrity (an import map: the
  * browser checks each of its modules against it, and it must come before any module loads). No typeface: a page
  * links the ones it uses (/erga/erga.css), and the editor brings its controls' own when it starts
- * (libs/text/ui/frame.ts).
+ * (page-runtime/room/frame.ts).
  */
 export function readerPage(html: string, o: { shell: string; prefix: string; src: string; editor: boolean; worker: boolean }): string {
   // Room sync loads with the pencil, and the text editor with it unless the page has an editor of its own: the page's
-  // script says so as it runs (ergaEditor.register), which only the page knows (client/inline/reader.ts, load).
+  // script says so as it runs (ergaEditor.register), which only the page knows (page-runtime/reader/reader.ts, load).
   const editor = o.editor ? frameScripts() : undefined;
   const reader = readerScript({ shell: o.shell, prefix: o.prefix, src: o.src, worker: o.worker, ...(editor ? { editor } : {}) });
   const head =

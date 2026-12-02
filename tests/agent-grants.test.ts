@@ -253,7 +253,7 @@ test("only the pages for people call the code that makes a grant", async () => {
     "server/identity/authorize.ts": "MCP's approval page: a person's own request only (makerOf)",
   };
   const found = new Set<string>();
-  for (const dir of ["server", "agents", "cloudflare", "document", "contracts", "shared", "client", "libs", "gate"])
+  for (const dir of ["server", "agents", "cloudflare", "document", "contracts", "shared", "client", "page-runtime", "libs", "gate"])
     for await (const file of new Bun.Glob("**/*.ts").scan(dir)) {
       const path = `${dir}/${file}`;
       if (path == "server/identity/grants.ts") continue;

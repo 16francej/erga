@@ -12,7 +12,7 @@
 // editor's files this page uses that its elements don't name (client/live/live.ts compares them with the server's).
 
 import { decodeFromPage } from "../../contracts/page/messages";
-import { isMac } from "../common/app-keys";
+import { isMac } from "../../shared/browser/app-keys";
 import { type EditEvent, type Effect, looks, next, start } from "../common/edit-phase";
 import { asUser } from "../common/tools";
 
@@ -35,7 +35,7 @@ export function mountEditBoot(scripts: string[], built: Record<string, string>):
   const load = () => {
     window.ergaBuilt = built;
     ergaConnect();
-    // (The page loads its half of the editor meanwhile: client/inline/reader.ts.)
+    // (The page loads its half of the editor meanwhile: page-runtime/reader/reader.ts.)
     ergaFrames.send({ type: "erga-warm" });
     for (const href of scripts.slice(1))
       document.head.append(Object.assign(document.createElement("link"), { rel: "modulepreload", href }));
@@ -122,7 +122,7 @@ export function mountEditBoot(scripts: string[], built: Record<string, string>):
     else edit(on);
   });
   // ⌘⇧E (Ctrl+Shift+E off a Mac) opens and closes the editor, as a click on the pencil does: pressed here, or in the page
-  // (its first script says so: client/inline/reader.ts).
+  // (its first script says so: page-runtime/reader/reader.ts).
   const pencil = () => {
     const on = looks(state.state).editing && !looks(state.state).closing;
     document.querySelector<HTMLElement>(on ? "#btn-edit" : ".erga-edit-button")?.click();

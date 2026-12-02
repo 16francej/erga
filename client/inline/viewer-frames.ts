@@ -40,7 +40,7 @@ export default function viewerFrames(pages: string): void {
       act({ type: "reload", deep }, window.ergaFrames.src() + query + (query ? "&" : "?") + "erga-keep=" + key + location.hash);
     },
   };
-  // The page loads again with its view kept (erga-keep: client/inline/reader.ts), as frame-swap.ts says.
+  // The page loads again with its view kept (erga-keep: page-runtime/reader/reader.ts), as frame-swap.ts says.
   let swap = initial,
     // The page's frame has entries of its own in the tab's history, as the page says when it is up.
     deep = false,
@@ -115,12 +115,12 @@ export default function viewerFrames(pages: string): void {
     if (!window.ergaFrames.from(e)) return;
     if (e.data?.type == "erga-hello") {
       deep = e.data.deep === true;
-      // The frame has the focus, and a page came in it: the page takes it (client/inline/reader.ts). The frame took the
+      // The frame has the focus, and a page came in it: the page takes it (page-runtime/reader/reader.ts). The frame took the
       // focus before the page came, and the page has a process of its own, which was not told: its document has no
       // focus, and the page's editor shows no caret. (focus() on the frame does nothing: the frame has the focus.)
       if (document.activeElement == frame()) window.ergaFrames.send({ type: "erga-focus" });
       // The new page is up: the keys are its own from now on, and the old page hands over what it holds (its editor's
-      // keys typed meanwhile: libs/text/ui/frame.ts).
+      // keys typed meanwhile: page-runtime/room/frame.ts).
       if (!old) return;
       old.contentWindow?.postMessage({ type: "erga-leave" }, pages);
       if (document.activeElement == old) frame()!.focus();

@@ -1,5 +1,5 @@
 // window.ergaLLM, the Document LLM API: a model that a document's script calls as its signed-in visitor (agents/page-llm.ts has the route and the
-// limits). The page in the viewer's frame asks the viewer by postMessage (client/inline/reader.ts), which calls the
+// limits). The page in the viewer's frame asks the viewer by postMessage (page-runtime/reader/reader.ts), which calls the
 // route with the visitor's session (client/viewer/viewer.ts); a published site's page, on its domain itself, calls it itself
 // (client/inline/site-llm.ts). Both answer through `llmFetch`, which shows the sign-in dialog there
 // (client/common/sign-in-dialog.ts) when someone signed out asks: the page needs no code of its own for it.
@@ -8,46 +8,10 @@
 //   ergaLLM.ask({ system, messages, max_tokens })  { text }; else an Error with .code: "sign_in" | "off" | "limit" | "error"
 //   ergaLLM.signIn()                               Erga's sign-in dialog, and back to the same page
 
-export type LlmOp = { op: "status" } | { op: "ask"; system?: unknown; messages?: unknown; max_tokens?: unknown } | { op: "sign-in" };
-export type LlmCode = "sign_in" | "off" | "limit" | "error";
-export type LlmAnswer = { ok: true; result: unknown } | { ok: false; error: string; code: LlmCode };
-export interface LlmStatus {
-  on: boolean;
-  model: string | null;
-  signedIn: boolean;
-}
-export interface ErgaLLM {
-  status(): Promise<LlmStatus>;
-  ask(o: { system?: string; messages: { role: "user" | "assistant"; content: string }[]; max_tokens?: number }): Promise<{ text: string }>;
-  signIn(): void;
-}
-
-declare global {
-  interface Window {
-    ergaLLM?: ErgaLLM;
-  }
-}
-
+import type { LlmAnswer, LlmCode, LlmOp, LlmStatus } from "../../contracts/page/llm";
 import type { SignInChoice } from "../../shared/sign-in";
 import { showSignIn } from "./sign-in-dialog";
 import { asUser } from "./tools";
-
-const CODES: LlmCode[] = ["sign_in", "off", "limit", "error"];
-
-/** The page's ergaLLM, over `send` (which answers each op). */
-export function makeErgaLLM(send: (op: LlmOp) => Promise<LlmAnswer>): ErgaLLM {
-  const run = async (op: LlmOp) => {
-    const a = await send(op);
-    if (a.ok) return a.result;
-    throw Object.assign(new Error(a.error), { code: CODES.includes(a.code) ? a.code : "error" });
-  };
-  const api: ErgaLLM = {
-    status: () => run({ op: "status" }) as Promise<LlmStatus>,
-    ask: (o) => run({ op: "ask", system: o?.system, messages: o?.messages, max_tokens: o?.max_tokens }) as Promise<{ text: string }>,
-    signIn: () => void send({ op: "sign-in" }),
-  };
-  return Object.freeze(api);
-}
 
 const failed = (error: string, code: LlmCode = "error"): LlmAnswer => ({ ok: false, error, code });
 

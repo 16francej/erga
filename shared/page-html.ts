@@ -1,11 +1,11 @@
 // A document's page as its pages origin serves it (server/documents/pages-origin.ts), to readers and editors alike:
 // its own HTML as written, with first in its <head> the viewer's script (server/pages/reader.ts), and, for whoever may
 // edit, the scripts below. The page loads once: going into the editor loads the editor's half into it
-// (libs/text/ui/frame.ts), which checks the page was made from the text it has (sourceDigest) and ties the page to
-// a parse of that text (libs/text/ui/mirror.ts). Pure: the server makes the page with it, and the editor reads it
+// (page-runtime/room/frame.ts), which checks the page was made from the text it has (sourceDigest) and ties the page to
+// a parse of that text (page-runtime/room/mirror.ts). Pure: the server makes the page with it, and the editor reads it
 // back.
 //
-// Each script here goes in as a <script data-erga>: the editor's additions, which the editor's patch (libs/text/ui/mirror.ts) leaves be.
+// Each script here goes in as a <script data-erga>: the editor's additions, which the editor's patch (page-runtime/room/mirror.ts) leaves be.
 
 import { LIBRARIES, SHARED_PREFIX } from "./assets";
 
@@ -65,7 +65,7 @@ export function insertHead(html: string, inject: string): string {
   return doctype ? doctype[0] + inject + html.slice(doctype[0].length) : inject + html;
 }
 
-/** The mark the editor puts on each text block's element while it edits (libs/text/ui/core.ts). */
+/** The mark the editor puts on each text block's element while it edits (page-runtime/room/core.ts). */
 export const TEXT_ATTR = "data-erga-text";
 /** Where a press is the editor's: in a text block that takes edits, not in a widget or a form field. */
 export const GUARD_TEXT = `[${TEXT_ATTR}]`;
@@ -117,7 +117,7 @@ export function headIn(served: string): string | null {
 /**
  * The page the pages origin makes from `text`, given Erga's `head` of a page it made from any text of the same document
  * (headIn): the same head, with the new text's digest (the page's editor puts it in the browser's copy, for a reload
- * offline: libs/text/ui/offline-page.ts). Null if the head names no text.
+ * offline: page-runtime/room/offline-page.ts). Null if the head names no text.
  */
 export function pageAgain(head: string, text: string): string | null {
   let replaced = false;

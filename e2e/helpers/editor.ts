@@ -7,12 +7,12 @@
 // in the page itself (frame.ts: its window has `ergaFrame`). Expressions for the
 // page are strings evaluated in the page's frame.
 //
-// Trap: only the page's editor holds a Yjs replica of the room (libs/text/ui/frame.ts); the shell holds a lightweight
+// Trap: only the page's editor holds a Yjs replica of the room (page-runtime/room/frame.ts); the shell holds a lightweight
 // JSON-only socket (client/shell/shell-room.ts). `ed.source()` reads the frame's replica directly; `ed.selection()`
 // reads the frame's selection. The editor starts a round trip after the pencil: a test waits for `window.ergaFrame.page` before
 // it clicks. The editor's own controls are in a shadow root on the page: a test reaches them with `ed.controls`, never
 // in the shell's document. An agent's edit is in the page's text at once (its typing is only an effect,
-// libs/text/ui/marks.ts): a test that reads the page's text sees all of it.
+// page-runtime/room/marks.ts): a test that reads the page's text sees all of it.
 
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -84,7 +84,7 @@ export async function openEditor(tab: Tab, server: Server, fixture: string, opts
   await page.addInitScript((timescale) => {
     if (window.top != window) return;
     (window as any).__ergaTimescale = timescale;
-    // The page editor checks after each change that the page shows its HTML (libs/text/ui/check.ts).
+    // The page editor checks after each change that the page shows its HTML (page-runtime/room/check.ts).
     (window as any).__ergaCheck = true;
   }, timescale);
   if (!opts.agent) await agentClosed(page);
@@ -180,7 +180,7 @@ export function editor(page: Page, doc: { address: string; dir: string; file: st
     /**
      * After a (re)load: the shell is up, the editor on the page (its text blocks editable), the agent's status in. Not
      * the old page that is about to load again (ergaFrame.reloading): it stays editable until the new one comes. And
-     * the page is in sight: one that loads again is out of sight until it has its view (client/inline/reader.ts).
+     * the page is in sight: one that loads again is out of sight until it has its view (page-runtime/reader/reader.ts).
      */
     loaded: () =>
       until(
@@ -246,7 +246,7 @@ export function editor(page: Page, doc: { address: string; dir: string; file: st
      */
     controls: <T = any>(expr: string) =>
       ed.frame<T | null>(`(() => { const C = ${F}.querySelector("erga-controls")?.shadowRoot; return C ? (${expr}) : null; })()`),
-    /** In the comments' own cards on the page (libs/text/ui/comments.ts): `expr` with C, their shadow root; null before they're drawn. */
+    /** In the comments' own cards on the page (page-runtime/room/comments.ts): `expr` with C, their shadow root; null before they're drawn. */
     comments: <T = any>(expr: string) =>
       ed.frame<T | null>(`(() => { const C = ${F}.querySelector("erga-comments")?.shadowRoot; return C ? (${expr}) : null; })()`),
     /** Clicks the middle of an element in the shadow root of the editor's controls or comments on the page, once it shows, with the mouse. */

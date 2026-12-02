@@ -5,10 +5,9 @@
 // and makes the block (slashBlock); this draws the menu, in a shadow root of its own on the page, in the controls' look.
 // Each item shows its Markdown at the right, for the next time.
 
-import { KEPT, LOOK } from "./look";
-import { TOP_ROOM } from "../../../client/common/top-room";
-
-export type SlashKind = "heading" | "list" | "todo" | "quote" | "code" | "table" | "image" | "divider";
+import type { Slash, SlashKind } from "../../../contracts/page/editor";
+import { KEPT, LOOK } from "../../../shared/browser/look";
+import { TOP_ROOM } from "../../../shared/browser/top-room";
 
 export const SLASH_ITEMS: readonly { kind: SlashKind; label: string; hint: string }[] = [
   { kind: "heading", label: "Heading", hint: "##" },
@@ -42,7 +41,7 @@ li span { color: var(--soft); font: 11px/1.6 ui-monospace, SFMono-Regular, Menlo
 `;
 
 /** The menu on the page in `win`. `choose`: the item chosen. `zoom`: the level the viewer draws the page at. */
-export function mountSlash(win: Window, o: { zoom: () => number; choose: (kind: SlashKind) => void }) {
+export function mountSlash(win: Window, o: { zoom: () => number; choose: (kind: SlashKind) => void }): Slash {
   const doc = win.document;
   const host = doc.createElement("erga-slash");
   const root = host.attachShadow({ mode: "open" });
@@ -136,8 +135,6 @@ export function mountSlash(win: Window, o: { zoom: () => number; choose: (kind: 
     },
   };
 }
-
-export type Slash = ReturnType<typeof mountSlash>;
 
 /** Asks the person for image files (the browser's own picker): the files chosen, or none. */
 export function pickImages(doc: Document): Promise<File[]> {

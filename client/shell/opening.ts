@@ -5,7 +5,7 @@
 // status for it).
 
 import type { Hello } from "../../document/api/api";
-import { ms } from "../../libs/text/ui/timescale";
+import { ms } from "../../shared/browser/timescale";
 import { $ } from "./shell";
 
 /** How long the hello may take before the welcome says the document is still opening, and before it offers a reload. */

@@ -2,17 +2,14 @@
 
 import * as M from "../../../shared/manuscript";
 import { escapeAttr, escapeHtmlText } from "../../../shared/html";
-import * as C from "../api/clipboard";
-import * as R from "./clipboard-read";
-import { placeOf, publicHref, type Place } from "../../../client/common/link-target";
-import { exitAnchorEnd, HEADING, standaloneUrl } from "../api/source";
-import { editableAt } from "../api/rules";
-import { LOADING_AGAIN } from "./drop";
+import * as C from "../../../contracts/page/clipboard";
+import type { Place } from "../../../contracts/page/reader";
+import { exitAnchorEnd, HEADING, standaloneUrl } from "../../../contracts/page/source";
+import * as R from "../../../shared/browser/clipboard-read";
+import { placeOf, publicHref } from "../../../shared/browser/link-target";
 import { pageUrl } from "../../../document/model/pages";
-import { elOf, src, type EditorCore } from "./core";
-import { verify } from "./render";
-import { currentSelection } from "./change";
-import { insertText, pasteBlocks, replaceRange } from "./edit";
+import { editableAt } from "../api/rules";
+import { insertText, pasteBlocks, replaceRange, type TextState } from "./edit";
 import { setLink } from "./format";
 
 /**
@@ -20,7 +17,8 @@ import { setLink } from "./format";
  * some, else plain text, where a blank line starts a paragraph and a line break is a line break. Into a code block,
  * plain text as it is.
  */
-export function paste(ed: EditorCore, e: ClipboardEvent): void {
+export function paste(ts: TextState, e: ClipboardEvent): void {
+  const h = ts.host;
   e.preventDefault();
   const data = e.clipboardData;
   const text = (data?.getData("text/plain") ?? "").replace(/\r\n?/g, "\n");
@@ -28,28 +26,28 @@ export function paste(ed: EditorCore, e: ClipboardEvent): void {
   // Files (a screenshot, a file copied in the Finder): into the document's files, at the caret. Not when the clipboard
   // has HTML too: an app that copies formatted text may add a picture of it.
   const files = [...(data?.files ?? [])];
-  if (files.length && !html) return pasteFiles(ed, files);
-  const sel = currentSelection(ed);
-  const u = sel ? M.unitAt(ed.units, sel.from) : null;
+  if (files.length && !html) return pasteFiles(ts, files);
+  const sel = h.currentSelection();
+  const u = sel ? M.unitAt(h.units, sel.from) : null;
   if (u?.tag == "pre") {
-    if (text) insertText(ed, text, null, "input.paste");
+    if (text) insertText(ts, text, null, "input.paste");
     return;
   }
   // A URL pasted over selected text links the text (as the style bar's link does); where it can't, the URL replaces it.
   const bare = standaloneUrl(text);
-  if (sel && !sel.empty && u && bare && setLink(ed, { url: bare.href }) == null) return;
+  if (sel && !sel.empty && u && bare && setLink(ts, { url: bare.href }) == null) return;
   // An address alone, pasted at the caret, is a link (not in a link or in code).
   if (
     sel?.empty &&
     u &&
     bare &&
-    !M.inlineStackAt(src(ed), u, exitAnchorEnd(src(ed), u, sel.from)).some((t) => t.tag == "a" || t.tag == "code")
+    !M.inlineStackAt(h.src(), u, exitAnchorEnd(h.src(), u, sel.from)).some((t) => t.tag == "a" || t.tag == "code")
   )
-    return pasteBlocks(ed, [
+    return pasteBlocks(ts, [
       { tag: "p", html: `<a href="${escapeAttr(bare.href)}">${escapeHtmlText(bare.url)}</a>`, text: bare.url, md: bare.url },
     ]);
   // A link to a place in this page, copied from it (as its public address), is #id again.
-  const place = pagePlace(ed),
+  const place = pagePlace(ts),
     self = place?.address ? pageUrl(place.address, place.page) + "#" : null;
   const link = (a: Element) => {
     const href = a.getAttribute("href")?.trim() ?? "";
@@ -61,64 +59,66 @@ export function paste(ed: EditorCore, e: ClipboardEvent): void {
   const one = blocks.length == 1 && blocks[0].tag == "p" ? blocks[0] : null;
   // Text alone, in one paragraph: as typed (it can extend a link at the caret).
   if (one && !one.html.includes("<")) {
-    insertText(ed, one.text, null, "input.paste");
+    insertText(ts, one.text, null, "input.paste");
     return;
   }
-  pasteBlocks(ed, blocks);
+  pasteBlocks(ts, blocks);
 }
 
 /** Pasted files: to the caller, which adds them to the document's files (onDropFiles), then puts them at the caret. */
-function pasteFiles(ed: EditorCore, files: File[]): void {
-  const at = currentSelection(ed).from,
-    u = M.unitAt(ed.units, at);
-  if (ed.rendering) return ed.config.onDropRefused?.(LOADING_AGAIN);
+function pasteFiles(ts: TextState, files: File[]): void {
+  const h = ts.host;
+  const at = h.currentSelection().from,
+    u = M.unitAt(h.units, at);
+  if (h.rendering) return h.config.onDropRefused?.(h.loadingAgain);
   // (No caret in text that can take them: they go to the document's files, and an alert says so.)
-  ed.config.onDropFiles?.(files, u && verify(ed, u) && editableAt(u, at) ? { at } : { point: null });
+  h.config.onDropFiles?.(files, u && h.verify(u) && editableAt(u, at) ? { at } : { point: null });
 }
 
-export function cut(ed: EditorCore, e: ClipboardEvent): void {
+export function cut(ts: TextState, e: ClipboardEvent): void {
   e.preventDefault();
-  const sel = currentSelection(ed);
+  const sel = ts.host.currentSelection();
   if (!sel || sel.empty) return;
-  copy(ed, e);
-  replaceRange(ed, sel.from, sel.to, "", "delete.cut");
+  copy(ts, e);
+  replaceRange(ts, sel.from, sel.to, "", "delete.cut");
 }
 
 /** Copy: the selected manuscript text (see clipboard), never the widgets around it. */
-export function copy(ed: EditorCore, e: ClipboardEvent): void {
-  const data = clipboard(ed);
+export function copy(ts: TextState, e: ClipboardEvent): void {
+  const data = clipboard(ts);
   if (!data || !e.clipboardData) return;
   e.preventDefault();
   e.clipboardData.setData("text/plain", data.text);
   e.clipboardData.setData("text/html", data.html);
 }
 
-/** Where this page is, for the links and pictures in a copy (client/common/link-target.ts, Place). */
-function pagePlace(ed: EditorCore): Place | null {
-  const win = ed.doc?.defaultView;
+/** Where this page is, for the links and pictures in a copy (shared/browser/link-target.ts, Place). */
+function pagePlace(ts: TextState): Place | null {
+  const win = ts.host.doc?.defaultView;
   return win ? placeOf(win, win.__ergaReader?.config) : null;
 }
 
 /**
  * What a copy puts on the clipboard: the text of the units in the selection, without the widgets and other page parts
- * between them, nor anything in a unit that isn't editable text, with the allow-list of api/clipboard.ts: paragraphs,
- * headings, lists, quotes, code, bold, italic, links and pictures, with no classes or styles, so a paste elsewhere
- * takes the text, not this page's fonts and colours.
+ * between them, nor anything in a unit that isn't editable text, with the allow-list of contracts/page/clipboard.ts:
+ * paragraphs, headings, lists, quotes, code, bold, italic, links and pictures, with no classes or styles, so a paste
+ * elsewhere takes the text, not this page's fonts and colours.
  */
-function clipboard(ed: EditorCore): { text: string; html: string } | null {
-  const doc = ed.doc,
+function clipboard(ts: TextState): { text: string; html: string } | null {
+  const h = ts.host;
+  const doc = h.doc,
     sel = doc?.getSelection?.();
   if (!doc || !sel || sel.isCollapsed || !sel.rangeCount) return null;
   const range = sel.getRangeAt(0);
   const lines: C.Line[] = [];
   const taken: Element[] = [];
-  const place = pagePlace(ed),
+  const place = pagePlace(ts),
     link = (a: Element) => publicHref(a, place);
   // Widgets and text the page doesn't let you edit, and the editor's own marks.
   const skip = (el: Element) =>
     el.getAttribute("contenteditable") == "false" || el.localName.startsWith("erga-") || el.hasAttribute("data-erga");
-  for (const u of ed.units) {
-    const el = elOf(ed, u);
+  for (const u of h.units) {
+    const el = h.elOf(u);
     if (!el?.isConnected || !range.intersectsNode(el) || taken.some((t) => t.contains(el))) continue;
     // A list item's text beside its nested list (manuscript.ts, headOf) ends where the list starts; the list's items
     // are units of their own.

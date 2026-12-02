@@ -5,12 +5,12 @@
 // from the copy first: they never change. A tab's page that has no copy at its address gets the copy of the same page
 // from before the pencil (or after it: shared/offline.ts, pencilAddress); with none, the request fails as the network did.
 //
-// The pages that register it (client/common/offline.ts) ask it to keep what they loaded before it was theirs, and the
-// page's editor puts the page made from its own text in the copy (libs/text/ui/offline-page.ts): an edit made offline
+// The pages that register it (shared/browser/offline.ts) ask it to keep what they loaded before it was theirs, and the
+// page's editor puts the page made from its own text in the copy (page-runtime/room/offline-page.ts): an edit made offline
 // is in the page that a reload offline opens.
 //
 // After sign-out it keeps nothing, and answers from the network alone: it reads the "signed out" mark before each
-// write, so a restart of the worker doesn't forget it (client/common/offline.ts, keepWrite).
+// write, so a restart of the worker doesn't forget it (shared/browser/offline.ts, keepWrite).
 //
 // Trap: the worker answers the frame's page on the pages origin. Its own fetch doesn't say it's for a frame (Sec-
 // Fetch-Dest), and the pages origin would answer with the file as it is, with no reader script and no editor: the
@@ -23,7 +23,7 @@
 // tab with the worker there.
 
 import { KEPT_AT, keptAddress, OFFLINE_CACHE, PAGE_HEADER, pencilAddress } from "../../shared/offline";
-import { keepWrite } from "../common/offline";
+import { keepWrite } from "../../shared/browser/offline";
 
 /** What this script uses of the worker's scope. */
 interface Scope {

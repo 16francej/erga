@@ -1,8 +1,8 @@
 // Where the viewer seats a page's frame, and what its bars and the agent's panel cover of a frame over the whole window
-// (client/common/top-room.ts).
+// (shared/browser/top-room.ts).
 
 import { expect, test } from "bun:test";
-import { BOTTOM_ROOM, insetOf, seatOf } from "../client/common/top-room";
+import { BOTTOM_ROOM, insetOf, seatOf } from "../shared/browser/top-room";
 
 test("bottom editing room reserves roughly a couple hundred pixels", () => {
   expect(BOTTOM_ROOM).toBeGreaterThanOrEqual(180);

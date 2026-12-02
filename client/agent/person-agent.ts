@@ -50,7 +50,7 @@ import {
   type ConnectionState,
   type PanelPhase,
 } from "../common/agent-panel";
-import { watchViewport } from "../common/viewport";
+import { watchViewport } from "../../shared/browser/viewport";
 import { mountLayout } from "./layout";
 import { mountPicker, type PickerOption } from "./agent-picker";
 import { mountTurn, type TurnFacts } from "./turn-summary";

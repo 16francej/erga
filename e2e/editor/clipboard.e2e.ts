@@ -1,6 +1,6 @@
 // The clipboard: a paste from another app keeps the basic formatting and drops the styles and scripts; a copy or a cut
 // writes clean HTML, and Markdown as its plain text, with links and pictures that work outside Erga
-// (libs/text/api/clipboard.ts). Two pages: the document in the editor, and the document as a reader has it.
+// (contracts/page/clipboard.ts). Two pages: the document in the editor, and the document as a reader has it.
 import type { Frame } from "playwright-core";
 import { expect, journey, type Page, servers, test, until } from "../helpers/fixtures";
 import { F, openEditor, type Editor } from "../helpers/editor";

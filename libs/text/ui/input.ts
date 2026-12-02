@@ -3,8 +3,9 @@
 
 import * as M from "../../../shared/manuscript";
 import { escapeAttr, escapeHtmlText } from "../../../shared/html";
-import { listenAsEditor } from "./text-guard";
-import type { HeldInput } from "./types";
+import { TEXT_ATTR } from "../../../shared/page-html";
+import { followMod, isMac } from "../../../shared/browser/app-keys";
+import type { HeldInput, ImageSpot, TextHalf } from "../../../contracts/page/editor";
 import {
   contentIn,
   encodeInsert,
@@ -14,43 +15,15 @@ import {
   norm,
   placeholderBr,
   setChecked,
-  stepTypedSpan,
   textIn,
-} from "../api/source";
+} from "../../../contracts/page/source";
 import * as MD from "../api/markdown";
-import { hasFiles, type ImageSpot } from "./drop";
-import {
-  coordsAtPos,
-  domAtPos,
-  editable,
-  elOf,
-  focus,
-  inText,
-  notify,
-  pageOwnBox,
-  pointIn,
-  posFromDOM,
-  posNear,
-  readSelection,
-  runNodes,
-  sameSpot,
-  src,
-  syncDOMSelection,
-  textNodes,
-  unitOf,
-  type EditorCore,
-  type TextHalf,
-} from "./core";
-import { redraw, showChecks, verify } from "./render";
-import { currentSelection, dispatch, redo, undo } from "./change";
-import { deleteChar, enter, indentItem, insertText, page, replaceRange, selectAll, take } from "./edit";
+import { clickBelow, documentEnd, leaveCode } from "../api/blocks";
+import { blockRange, editableAt, placeholderDrops } from "../api/rules";
+import { deleteChar, enter, indentItem, insertText, page, replaceRange, selectAll, take, type TextState } from "./edit";
 import { clearStyles, styleKey } from "./format";
 import { tableRow } from "./markdown";
 import { copy, cut, paste } from "./clipboard";
-import { followMod, isMac } from "../../../client/common/app-keys";
-import { TEXT_ATTR } from "../../../shared/page-html";
-import { clickBelow, documentEnd, leaveCode } from "../api/blocks";
-import { blockRange, editableAt, placeholderDrops } from "../api/rules";
 
 /** The selection moves a held arrow, Home or End key makes, if the editor doesn't take the key itself. */
 const MOVES: Record<string, [string, string]> = {
@@ -68,84 +41,85 @@ const CHECKBOX = /<input\b[^>]*\btype\s*=\s*["']?checkbox\b[^>]*>/gi;
 /** The Mac's Control keys that move the caret as the arrows do (Control-N a line down, ...): at a unit's edge, into the next. */
 const EMACS: Record<string, string> = { n: "ArrowDown", p: "ArrowUp", f: "ArrowRight", b: "ArrowLeft" };
 
-export function bind(ed: EditorCore): void {
-  const doc = ed.doc!;
-  const win = ed.win!;
+export function bind(ts: TextState): void {
+  const h = ts.host;
+  const doc = h.doc!;
+  const win = h.win!;
   const on = <K extends keyof DocumentEventMap>(type: K, f: (e: DocumentEventMap[K]) => void, opts?: AddEventListenerOptions) => {
-    ed.cleanup.push(listenAsEditor(doc, type, f as EventListener, opts));
+    h.onCleanup(h.listenAsEditor(doc, type, f as EventListener, opts));
   };
   // Read-only (readOnly: someone edits the source), nothing changes the text: no key, no input, no paste, cut or drop.
   on("beforeinput", (e) => {
-    if (ed.readOnly) return e.preventDefault();
-    if (!holdKey(ed, e, { input: e.inputType, data: e.data })) beforeinput(ed, e as InputEvent);
+    if (h.readOnly) return e.preventDefault();
+    if (!holdKey(ts, e, { input: e.inputType, data: e.data })) beforeinput(ts, e as InputEvent);
   });
   on("keydown", (e) => {
-    if (ed.readOnly) return;
-    if (!holdKey(ed, e, { key: e.key, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey, meta: e.metaKey })) keydown(ed, e);
+    if (h.readOnly) return;
+    if (!holdKey(ts, e, { key: e.key, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey, meta: e.metaKey })) keydown(ts, e);
   });
   on("compositionstart", (e) => {
-    if (!ours(ed, e)) return;
+    if (!ours(ts, e)) return;
     // A selection across blocks that the composed text replaces goes first, by the editor: the browser would
     // delete it itself, and join the blocks in the page alone.
-    const sel = currentSelection(ed);
-    if (M.unitAt(ed.units, sel.from) != M.unitAt(ed.units, sel.to)) replaceRange(ed, sel.from, sel.to, "", "delete");
-    ed.composing = true;
+    const sel = h.currentSelection();
+    if (M.unitAt(h.units, sel.from) != M.unitAt(h.units, sel.to)) replaceRange(ts, sel.from, sel.to, "", "delete");
+    h.composing = true;
   });
   // The composed letters are in the page before they are in the source: a block that was empty shows them, and no
   // longer what the page says of an empty block (its grey hint: render.ts, erga-composing).
   on("compositionupdate", (e) => {
     // (The block by the page's own selection: the editor's stays where it was until the composition's end.)
-    const node = ours(ed, e) ? ed.doc?.getSelection()?.anchorNode : null;
-    const u = node ? unitOf(ed, node) : null;
-    if (u) elOf(ed, u)?.classList.toggle("erga-composing", !!(e as CompositionEvent).data);
+    const node = ours(ts, e) ? h.doc?.getSelection()?.anchorNode : null;
+    const u = node ? h.unitOf(node) : null;
+    if (u) h.elOf(u)?.classList.toggle("erga-composing", !!(e as CompositionEvent).data);
   });
   on("compositionend", (e) => {
-    if (ours(ed, e)) compositionend(ed, (e as CompositionEvent).data);
+    if (ours(ts, e)) compositionend(ts, (e as CompositionEvent).data);
   });
-  on("selectionchange", () => selectionchange(ed));
+  on("selectionchange", () => selectionchange(ts));
   // The page's window has the focus again (the shell closed a card): the text that had it takes it at once, before
   // the shell's word comes, or a key meanwhile would find a <body> the browser does not edit in.
   const back = () => {
-    if (!ed.leftText && inText(ed)) focus(ed);
+    if (!h.leftText && h.inText()) h.focus();
   };
   win.addEventListener("focus", back);
-  ed.cleanup.push(() => win.removeEventListener("focus", back));
+  h.onCleanup(() => win.removeEventListener("focus", back));
   let focused = false;
   on("focusin", (e) => {
-    if (e.target != ed.host) return;
+    if (e.target != h.host) return;
     focused = true;
-    ed.leftText = false;
+    h.leftText = false;
   });
   // The text lost the focus to something else in the page (a script's blur(), a button): the <body> is not editable
   // until a click on text, so the page's own keys work there. Not when the window lost it (a card in the shell).
   on("focusout", (e) => {
-    if (e.target != ed.host) return;
+    if (e.target != h.host) return;
     focused = false;
     setTimeout(() => {
-      if (!focused && ed.doc?.hasFocus()) editable(ed, false);
+      if (!focused && h.doc?.hasFocus()) h.editable(false);
     });
   });
   on("paste", (e) => {
-    if (ours(ed, e) && !ed.readOnly) paste(ed, e);
+    if (ours(ts, e) && !h.readOnly) paste(ts, e);
   });
   on("cut", (e) => {
-    if (ours(ed, e) && !ed.readOnly) cut(ed, e);
+    if (ours(ts, e) && !h.readOnly) cut(ts, e);
   });
   on("copy", (e) => {
-    if (ours(ed, e)) copy(ed, e);
+    if (ours(ts, e)) copy(ts, e);
   });
   on("dragstart", (e) => {
-    if (ours(ed, e)) e.preventDefault();
+    if (ours(ts, e)) e.preventDefault();
   });
   // (Files dragged from the computer: drop.ts, bindDrops. Nothing else is dropped into the text.)
   on("drop", (e) => {
-    if (!hasFiles(e) && ours(ed, e)) e.preventDefault();
+    if (!h.hasFiles(e) && ours(ts, e)) e.preventDefault();
   });
-  on("mousedown", (e) => mousedown(ed, e));
+  on("mousedown", (e) => mousedown(ts, e));
   on("dblclick", (e) => {
-    if (ours(ed, e)) lastWord(ed, e as MouseEvent);
+    if (ours(ts, e)) lastWord(ts, e as MouseEvent);
   });
-  on("click", (e) => tick(ed, e));
+  on("click", (e) => tick(ts, e));
   // Holding ⌘ (Mac) or Ctrl (other) shows links in editable text as clickable pointers (terminal convention).
   const setMod = (on: boolean) => doc.documentElement.toggleAttribute("data-erga-mod", on);
   on("keydown", (e) => setMod(followMod(e)), { capture: true });
@@ -154,25 +128,26 @@ export function bind(ed: EditorCore): void {
   const clearMod = () => setMod(false);
   win.addEventListener("blur", clearMod);
   doc.addEventListener("visibilitychange", clearMod);
-  ed.cleanup.push(() => {
+  h.onCleanup(() => {
     win.removeEventListener("blur", clearMod);
     doc.removeEventListener("visibilitychange", clearMod);
     clearMod();
   });
   // A caret the browser put outside the text goes into it before the next paint (see snapCaret).
-  on("mouseup", () => win.requestAnimationFrame(() => snapCaret(ed, true)));
-  on("keydown", () => win.requestAnimationFrame(() => snapCaret(ed, false)));
+  on("mouseup", () => win.requestAnimationFrame(() => snapCaret(ts, true)));
+  on("keydown", () => win.requestAnimationFrame(() => snapCaret(ts, false)));
 }
 
 /** Where files dragged over the page would go in: a source position in editable text, and the DOM's caret there. */
-function dropAt(ed: EditorCore, e: DragEvent): { pos: number; range: Range } | null {
-  const range = ed.doc?.caretRangeFromPoint?.(e.clientX, e.clientY);
+function dropAt(ts: TextState, e: DragEvent): { pos: number; range: Range } | null {
+  const h = ts.host;
+  const range = h.doc?.caretRangeFromPoint?.(e.clientX, e.clientY);
   if (!range) return null;
   const node = range.startContainer,
     el = node.nodeType == 1 ? (node as Element) : node.parentElement;
   if (!el || el.closest('[contenteditable="false"], input, textarea, select')) return null;
-  const u = unitOf(ed, node);
-  const pos = u && verify(ed, u) ? posFromDOM(ed, node, range.startOffset) : null;
+  const u = h.unitOf(node);
+  const pos = u && h.verify(u) ? h.posFromDOM(node, range.startOffset) : null;
   return pos != null && editableAt(u!, pos) ? { pos, range } : null;
 }
 
@@ -180,10 +155,11 @@ function dropAt(ed: EditorCore, e: DragEvent): { pos: number; range: Range } | n
  * Where images dragged over the text go: before or after the paragraph or heading under the pointer (its upper half:
  * before), never inside its text. Null on any other block: they go in at the pointer, as other files do.
  */
-function imageDropAt(ed: EditorCore, e: DragEvent): { pos: number; spot: ImageSpot } | null {
-  const at = dropAt(ed, e),
-    u = at && M.unitAt(ed.units, at.pos),
-    el = u && elOf(ed, u);
+function imageDropAt(ts: TextState, e: DragEvent): { pos: number; spot: ImageSpot } | null {
+  const h = ts.host;
+  const at = dropAt(ts, e),
+    u = at && M.unitAt(h.units, at.pos),
+    el = u && h.elOf(u);
   if (!u || !el || !/^(p|h[1-6])$/.test(u.tag)) return null;
   const r = el.getBoundingClientRect(),
     side = e.clientY < r.top + r.height / 2 ? "before" : "after";
@@ -191,10 +167,10 @@ function imageDropAt(ed: EditorCore, e: DragEvent): { pos: number; spot: ImageSp
 }
 
 /** Where files dragged to the pointer go into the text (drop.ts asks: TextHalf.dropAt): images between two blocks, others in the line. */
-export function textDrop(ed: EditorCore, e: DragEvent, images: boolean): ReturnType<TextHalf["dropAt"]> {
-  const spot = images ? imageDropAt(ed, e) : null;
+export function textDrop(ts: TextState, e: DragEvent, images: boolean): ReturnType<TextHalf["dropAt"]> {
+  const spot = images ? imageDropAt(ts, e) : null;
   if (spot) return { pos: spot.pos, sign: { spot: spot.spot } };
-  const at = dropAt(ed, e);
+  const at = dropAt(ts, e);
   return at && { pos: at.pos, sign: { range: at.range } };
 }
 
@@ -206,13 +182,14 @@ export function textDrop(ed: EditorCore, e: DragEvent, images: boolean): ReturnT
  * where it is. False if the text there can't take them (it changed meanwhile).
  */
 export function insertFiles(
-  ed: EditorCore,
+  ts: TextState,
   at: number,
   items: { href: string; name: string; image: boolean; width?: number; height?: number }[]
 ): boolean {
-  const u = M.unitAt(ed.units, at);
-  if (!items.length || !u || !verify(ed, u) || !editableAt(u, at)) return false;
-  const htmlSrc = src(ed);
+  const h = ts.host;
+  const u = M.unitAt(h.units, at);
+  if (!items.length || !u || !h.verify(u) || !editableAt(u, at)) return false;
+  const htmlSrc = h.src();
   const size = (i: { width?: number; height?: number }) => (i.width && i.height ? ` width="${i.width}" height="${i.height}"` : "");
   const html = items.map((i) =>
     i.image
@@ -224,8 +201,8 @@ export function insertFiles(
   if (items.some((i) => i.image) && /^(p|h[1-6])$/.test(u.tag) && before != after) {
     // Each image centred, in a paragraph of its own.
     const sep = "\n" + M.lineIndent(htmlSrc, u.openFrom),
-      blocks = html.map((h) => (h.startsWith("<img ") ? `<p style="text-align: center">${h}</p>` : `<p>${h}</p>`)).join(sep);
-    dispatch(ed, {
+      blocks = html.map((img) => (img.startsWith("<img ") ? `<p style="text-align: center">${img}</p>` : `<p>${img}</p>`)).join(sep);
+    h.dispatch({
       changes: before ? { from: u.to, insert: sep + blocks } : { from: u.from, insert: blocks + sep },
       userEvent: "input.drop",
     });
@@ -235,7 +212,7 @@ export function insertFiles(
   const stack = M.inlineStackAt(htmlSrc, u, at),
     split = items.some((i) => !i.image) && stack.some((t) => t.tag == "a");
   const insert = split ? M.closeTags(stack) + html.join("") + M.openTags(stack) : html.join("");
-  dispatch(ed, { changes: [{ from: at, to: at, insert }, ...placeholderDrops(htmlSrc, [u], at, at, true)], userEvent: "input.drop" });
+  h.dispatch({ changes: [{ from: at, to: at, insert }, ...placeholderDrops(htmlSrc, [u], at, at, true)], userEvent: "input.drop" });
   return true;
 }
 
@@ -243,21 +220,22 @@ export function insertFiles(
  * Whether an event comes from manuscript rather than from a widget, input or plain page. Keys, input and the clipboard
  * go to the editing host itself: there, the selection says whether they are the text's.
  */
-function ours(ed: EditorCore, e: Event): boolean {
+function ours(ts: TextState, e: Event): boolean {
+  const h = ts.host;
   const t = e.target as Node | null;
   if (!t) return false;
   const el = t.nodeType == 1 ? (t as Element) : t.parentElement;
-  if (!el || inIsland(el)) return false;
+  if (!el || inIsland(ts, el)) return false;
   if (el.closest(`[${TEXT_ATTR}]`)) return true;
-  if (el != ed.host || /^(mouse|pointer|click|drag|drop)/.test(e.type)) return false;
-  const at = ed.doc?.getSelection?.()?.focusNode;
+  if (el != h.host || /^(mouse|pointer|click|drag|drop)/.test(e.type)) return false;
+  const at = h.doc?.getSelection?.()?.focusNode;
   const fe = at && (at.nodeType == 1 ? (at as Element) : at.parentElement);
-  return !!fe && ed.host.contains(fe) && !inIsland(fe);
+  return !!fe && h.host.contains(fe) && !inIsland(ts, fe);
 }
 
 /** Whether an element is in an island of the editing host, or is a control of its own, or a box the page edits itself. */
-function inIsland(el: Element): boolean {
-  return !!el.closest('[contenteditable="false"], input, textarea, select') || pageOwnBox(el);
+function inIsland(ts: TextState, el: Element): boolean {
+  return !!el.closest('[contenteditable="false"], input, textarea, select') || ts.host.pageOwnBox(el);
 }
 
 /**
@@ -265,21 +243,22 @@ function inIsland(el: Element): boolean {
  * last block in Firefox) goes into the nearest text block, the way it moved: none that way, the other way. A click in
  * an island (`click`) leaves it there: the click was the island's (a widget's).
  */
-function snapCaret(ed: EditorCore, click: boolean): void {
-  const sel = ed.doc?.getSelection?.();
-  if (!sel?.focusNode || !sel.isCollapsed || !inText(ed) || ed.composing || ed.rendering) return;
-  if (posFromDOM(ed, sel.focusNode, sel.focusOffset) != null) return;
+function snapCaret(ts: TextState, click: boolean): void {
+  const h = ts.host;
+  const sel = h.doc?.getSelection?.();
+  if (!sel?.focusNode || !sel.isCollapsed || !h.inText() || h.composing || h.rendering) return;
+  if (h.posFromDOM(sel.focusNode, sel.focusOffset) != null) return;
   const at = sel.focusNode.nodeType == 1 ? (sel.focusNode as Element) : sel.focusNode.parentElement;
-  if (click && at && inIsland(at)) return;
+  if (click && at && inIsland(ts, at)) return;
   // Forward, unless the caret that was is after this one. (It has no place on the page when the page's script took
   // its block out: then forward.)
-  const was = domAtPos(ed, ed.state.selection.main.head);
-  const r = ed.doc!.createRange();
+  const was = h.domAtPos(h.state.selection.main.head);
+  const r = h.doc!.createRange();
   r.setStart(sel.focusNode, sel.focusOffset);
-  const forward = ((was && pointIn(r, was.node, was.offset)) ?? 0) <= 0;
-  const pos = posNear(ed, sel.focusNode, sel.focusOffset, forward) ?? posNear(ed, sel.focusNode, sel.focusOffset, !forward);
+  const forward = ((was && h.pointIn(r, was.node, was.offset)) ?? 0) <= 0;
+  const pos = h.posNear(sel.focusNode, sel.focusOffset, forward) ?? h.posNear(sel.focusNode, sel.focusOffset, !forward);
   if (pos == null) return;
-  dispatch(ed, { selection: { anchor: pos }, userEvent: "select" });
+  h.dispatch({ selection: { anchor: pos }, userEvent: "select" });
 }
 
 /**
@@ -287,17 +266,18 @@ function snapCaret(ed: EditorCore, click: boolean): void {
  * after the block (from its end to the start of the next), which shows nothing, or, after the page's last block,
  * nothing at all. The block's last word is selected, as in a word processor.
  */
-function lastWord(ed: EditorCore, e: MouseEvent): void {
-  const dom = ed.doc?.getSelection();
-  const sel = dom ? readSelection(ed)?.main : null;
-  const u = sel && M.unitAt(ed.units, sel.from);
+function lastWord(ts: TextState, e: MouseEvent): void {
+  const h = ts.host;
+  const dom = h.doc?.getSelection();
+  const sel = dom ? h.readSelection()?.main : null;
+  const u = sel && M.unitAt(h.units, sel.from);
   if (!dom || !sel || !u || sel.from != M.textEnd(u) || sel.from == M.textStart(u)) return;
   if (sel.empty) {
     // (Beside the block's own lines: a click in the space under it is not on a word.)
-    const box = elOf(ed, u)?.getBoundingClientRect();
+    const box = h.elOf(u)?.getBoundingClientRect();
     if (!box || e.clientY < box.top || e.clientY > box.bottom) return;
-  } else if (M.unitAt(ed.units, sel.to) == u || textIn(ed.units, sel.from, sel.to)) return;
-  const end = domAtPos(ed, sel.from, -1);
+  } else if (M.unitAt(h.units, sel.to) == u || textIn(h.units, sel.from, sel.to)) return;
+  const end = h.domAtPos(sel.from, -1);
   if (!end) return;
   dom.collapse(end.node, end.offset);
   dom.modify("extend", "backward", "word");
@@ -305,43 +285,44 @@ function lastWord(ed: EditorCore, e: MouseEvent): void {
   if (r && !r.collapsed) dom.setBaseAndExtent(r.startContainer, r.startOffset, r.endContainer, r.endOffset);
 }
 
-function mousedown(ed: EditorCore, e: MouseEvent): void {
+function mousedown(ts: TextState, e: MouseEvent): void {
+  const h = ts.host;
   // Inside manuscript the browser doesn't follow links; a ⌘-click (Mac) or Ctrl-click (other) opens one in a new tab
-  // (client/inline/reader.ts, on the click), leaving the caret and any selection where they were.
-  if (e.button == 0 && followMod(e) && ours(ed, e) && (e.target as Element).closest?.("a[href]")) {
+  // (page-runtime/reader/reader.ts, on the click), leaving the caret and any selection where they were.
+  if (e.button == 0 && followMod(e) && ours(ts, e) && (e.target as Element).closest?.("a[href]")) {
     e.preventDefault();
     return;
   }
   // A to-do item's checkbox takes the click (tick), never the focus: the caret stays where it is, and so do the keys.
-  if (e.button == 0 && (e.target as Element).matches?.('input[type="checkbox" i]') && unitOf(ed, e.target as Node)) {
+  if (e.button == 0 && (e.target as Element).matches?.('input[type="checkbox" i]') && h.unitOf(e.target as Node)) {
     e.preventDefault();
     return;
   }
   // A click on the text after Escape (leaveText), or after the text lost the focus: the page's text is editable again,
   // before the browser puts the caret.
-  if ((ed.leftText || !ed.host?.hasAttribute("contenteditable")) && e.button == 0 && ours(ed, e)) {
-    ed.leftText = false;
-    editable(ed, true);
+  if ((h.leftText || !h.host?.hasAttribute("contenteditable")) && e.button == 0 && ours(ts, e)) {
+    h.leftText = false;
+    h.editable(true);
   }
   if (e.button == 0) {
     // A press in the selection would drag its text, which the editor doesn't do (dragstart): it starts a new one.
-    const sel = ed.doc!.getSelection();
-    if (!e.shiftKey && sel && !sel.isCollapsed && ours(ed, e)) sel.removeAllRanges();
+    const sel = h.doc!.getSelection();
+    if (!e.shiftKey && sel && !sel.isCollapsed && ours(ts, e)) sel.removeAllRanges();
     // A click in the empty space below the document's last element places the caret in a trailing empty paragraph or
     // creates one; a click beside text puts the caret in the nearest unit so typed keys aren't lost.
-    if (!e.shiftKey && e.detail <= 1 && !ours(ed, e)) {
-      const below = !ed.readOnly ? belowEnd(ed, e) : null;
+    if (!e.shiftKey && e.detail <= 1 && !ours(ts, e)) {
+      const below = !h.readOnly ? belowEnd(ts, e) : null;
       if (below) {
         e.preventDefault();
-        ed.leftText = false;
-        take(ed, below);
+        h.leftText = false;
+        take(ts, below);
         return;
       }
-      const beside = caretBeside(ed, e);
+      const beside = caretBeside(ts, e);
       if (beside != null) {
         e.preventDefault();
-        ed.leftText = false;
-        dispatch(ed, { selection: { anchor: beside }, userEvent: "select" });
+        h.leftText = false;
+        h.dispatch({ selection: { anchor: beside }, userEvent: "select" });
         return;
       }
     }
@@ -359,14 +340,15 @@ function isFlowBox(c: CSSStyleDeclaration): boolean {
 }
 
 /** Whether `t` is empty space in the page's text flow (not a control, widget, no-edit region or custom cursor). */
-function emptyFlowSpace(ed: EditorCore, t: Element): boolean {
+function emptyFlowSpace(ts: TextState, t: Element): boolean {
+  const h = ts.host;
   if (!t?.querySelectorAll || t.localName.startsWith("erga-")) return false;
   if (t.closest(`a[href], button, input, textarea, select, label, [data-erga], [${M.NO_EDIT_ATTR}]`)) return false;
   const own = t.closest("[contenteditable]");
-  if (own && own != ed.host) return false;
-  const c = ed.doc!.defaultView!.getComputedStyle(t);
+  if (own && own != h.host) return false;
+  const c = h.doc!.defaultView!.getComputedStyle(t);
   if (!["auto", "default", "text"].includes(c.cursor)) return false;
-  const root = t == ed.doc!.documentElement || t == ed.doc!.body;
+  const root = t == h.doc!.documentElement || t == h.doc!.body;
   return root || isFlowBox(c);
 }
 
@@ -375,19 +357,20 @@ function emptyFlowSpace(ed: EditorCore, t: Element): boolean {
  * (blocks.ts, clickBelow). Null for clicks beside/above content, in non-scrolling full-window pages (slides, canvas),
  * or outside plain flow space.
  */
-function belowEnd(ed: EditorCore, e: MouseEvent): ReturnType<typeof clickBelow> | null {
-  const doc = ed.doc,
-    win = ed.win;
-  if (!doc || !win || !ed.tree || !ed.mirror || ed.rendering) return null;
+function belowEnd(ts: TextState, e: MouseEvent): ReturnType<typeof clickBelow> | null {
+  const h = ts.host;
+  const doc = h.doc,
+    win = h.win;
+  if (!doc || !win || !h.tree || !h.bound || h.rendering) return null;
   const t = e.target as Element;
-  if (!emptyFlowSpace(ed, t)) return null;
+  if (!emptyFlowSpace(ts, t)) return null;
   // Full-window non-scrolling pages (canvas, slides, pan boards) have no document bottom to append a paragraph to.
   if (typeof (win as Window & { ergaInset?: unknown }).ergaInset == "function") return null;
   const rootY = win.getComputedStyle(doc.documentElement).overflowY;
   const bodyY = rootY == "visible" && doc.body ? win.getComputedStyle(doc.body).overflowY : rootY;
   if (bodyY == "hidden" || bodyY == "clip") return null;
   const canEnter = (node: M.ElementNode): boolean => {
-    const dom = ed.mirror?.nodeOf(node) as Element | undefined;
+    const dom = h.nodeOf(node);
     if (!dom) return false;
     const r = dom.getBoundingClientRect();
     if (!r.width && !r.height) return false;
@@ -397,11 +380,11 @@ function belowEnd(ed: EditorCore, e: MouseEvent): ReturnType<typeof clickBelow> 
     if (cs.display.includes("flex") && !cs.flexDirection.startsWith("column")) return false;
     return true;
   };
-  const html = src(ed);
-  const { last } = documentEnd(html, ed.tree, ed.units, canEnter);
+  const html = h.src();
+  const { last } = documentEnd(html, h.tree, h.units, canEnter);
   const root = t == doc.documentElement || t == doc.body;
   if (last) {
-    const lastDom = ed.mirror.nodeOf(last) as Element | undefined;
+    const lastDom = h.nodeOf(last);
     if (!lastDom) return null;
     const r = lastDom.getBoundingClientRect();
     if ((!r.width && !r.height) || e.clientY <= r.bottom) return null;
@@ -413,7 +396,7 @@ function belowEnd(ed: EditorCore, e: MouseEvent): ReturnType<typeof clickBelow> 
   } else if (!root) {
     return null;
   }
-  const step = clickBelow(html, ed.tree, ed.units, { editable: (u) => verify(ed, u), canEnter });
+  const step = clickBelow(html, h.tree, h.units, { editable: (u) => h.verify(u), canEnter });
   // A click on an unfocused page (dismissing a popover or switching windows) focuses the page without mutating it.
   return step.changes.length && !doc.hasFocus() ? null : step;
 }
@@ -423,9 +406,10 @@ function belowEnd(ed: EditorCore, e: MouseEvent): ReturnType<typeof clickBelow> 
  * the start or end of the line beside the click, or of the unit if the click is above or below it. Null for a click
  * on anything else (a button, a link, the page's own editable box), or with no unit to take it.
  */
-function caretBeside(ed: EditorCore, e: MouseEvent): number | null {
+function caretBeside(ts: TextState, e: MouseEvent): number | null {
+  const h = ts.host;
   const t = e.target as Element;
-  if (!emptyFlowSpace(ed, t)) return null;
+  if (!emptyFlowSpace(ts, t)) return null;
   let best: { el: Element; r: DOMRect } | null = null,
     bd = Infinity;
   for (const el of t.querySelectorAll(`[${TEXT_ATTR}]`)) {
@@ -437,14 +421,14 @@ function caretBeside(ed: EditorCore, e: MouseEvent): number | null {
     const d = off(e.clientY, r.top, r.bottom) * 1e4 + off(e.clientX, r.left, r.right);
     if (d <= bd) [best, bd] = [{ el, r }, d];
   }
-  const u = best && unitOf(ed, best.el);
-  if (!best || !u || !verify(ed, u)) return null;
+  const u = best && h.unitOf(best.el);
+  if (!best || !u || !h.verify(u)) return null;
   const { r } = best;
   if (e.clientY < r.top) return M.textStart(u);
   if (e.clientY > r.bottom) return M.textEnd(u);
   const x = Math.min(Math.max(e.clientX, r.left + 1), r.right - 1);
-  const hit = ed.doc!.caretRangeFromPoint?.(x, e.clientY);
-  const pos = hit && best.el.contains(hit.startContainer) ? posFromDOM(ed, hit.startContainer, hit.startOffset) : null;
+  const hit = h.doc!.caretRangeFromPoint?.(x, e.clientY);
+  const pos = hit && best.el.contains(hit.startContainer) ? h.posFromDOM(hit.startContainer, hit.startOffset) : null;
   return pos ?? (e.clientX < r.left ? M.textStart(u) : M.textEnd(u));
 }
 
@@ -452,74 +436,76 @@ function caretBeside(ed: EditorCore, e: MouseEvent): number | null {
  * A click on a checkbox in the text (a to-do item's) ticks it in the file: its `checked` attribute, an edit like any
  * other, which undo takes back.
  */
-function tick(ed: EditorCore, e: MouseEvent): void {
+function tick(ts: TextState, e: MouseEvent): void {
+  const h = ts.host;
   const box = e.target as HTMLInputElement;
   if (!box.matches?.('input[type="checkbox" i]')) return;
-  const u = unitOf(ed, box),
-    el = u && elOf(ed, u);
-  if (!u || !el || !verify(ed, u)) return;
-  const html = src(ed);
+  const u = h.unitOf(box),
+    el = u && h.elOf(u);
+  if (!u || !el || !h.verify(u)) return;
+  const html = h.src();
   const k = [...el.querySelectorAll('input[type="checkbox" i]')].indexOf(box);
   const tag = [...html.slice(u.contentFrom, u.contentTo).matchAll(CHECKBOX)][k];
   if (!tag) return;
   const from = u.contentFrom + tag.index!;
   // The file decides: the click is cancelled, and the checkbox shows the file once the browser has put it back.
   e.preventDefault();
-  dispatch(ed, {
+  h.dispatch({
     changes: { from, to: from + tag[0].length, insert: setChecked(tag[0], !/\schecked\b/i.test(tag[0])) },
     userEvent: "input.check",
   });
-  setTimeout(() => showChecks(ed));
+  setTimeout(() => h.showChecks());
 }
 
-function selectionchange(ed: EditorCore): void {
-  if (ed.writingSelection || ed.composing || !ed.doc) return;
-  const sel = readSelection(ed);
+function selectionchange(ts: TextState): void {
+  const h = ts.host;
+  if (h.writingSelection || h.composing || !h.doc) return;
+  const sel = h.readSelection();
   if (!sel) return;
-  const main = ed.state.selection.main;
+  const main = h.state.selection.main;
   // Already the model's (currentSelection reads the DOM's first, for the shell's snapshot say), but maybe not told yet.
   if (sel.main.anchor == main.anchor && sel.main.head == main.head) {
-    if (!ed.told?.eq(main)) notify(ed, { docChanged: false, selectionSet: true, rendered: false, changes: null, remote: false });
+    if (!h.told?.eq(main)) h.notify({ docChanged: false, selectionSet: true, rendered: false, changes: null, remote: false });
     return;
   }
-  if (sameSpot(ed, sel.main, main)) return;
-  ed.state = ed.state.update({ selection: sel, userEvent: "select" }).state;
-  ed.typedSpan = stepTypedSpan(ed.typedSpan, { kind: "select", empty: sel.main.empty, head: sel.main.head });
-  notify(ed, { docChanged: false, selectionSet: true, rendered: false, changes: null, remote: false });
+  if (h.sameSpot(sel.main, main)) return;
+  h.setSelection(sel);
+  h.notify({ docChanged: false, selectionSet: true, rendered: false, changes: null, remote: false });
 }
 
 /** Returns whether the editor took the key (the browser does nothing with it then). */
-function keydown(ed: EditorCore, e: KeyboardEvent): boolean {
-  if (ed.composing || e.isComposing) return false;
+function keydown(ts: TextState, e: KeyboardEvent): boolean {
+  const h = ts.host;
+  if (h.composing || e.isComposing) return false;
   // App shortcuts work anywhere in the page; editing keys only in manuscript.
-  if (ed.config.onKey?.(e)) {
+  if (h.config.onKey?.(e)) {
     e.preventDefault();
     e.stopPropagation();
     return true;
   }
-  if (!inText(ed) || !ours(ed, e)) return false;
+  if (!h.inText() || !ours(ts, e)) return false;
   const mod = isMac ? e.metaKey : e.ctrlKey;
   const key = e.key.toLowerCase();
   let handled = false;
-  if (key == "enter" && !mod && !e.altKey) handled = enter(ed, e.shiftKey);
-  else if (isMac && (key == "home" || key == "end") && !e.altKey && !e.ctrlKey) handled = lineEnd(ed, key == "end", e.shiftKey, e.metaKey);
-  else if (key.startsWith("arrow")) handled = arrow(ed, e);
+  if (key == "enter" && !mod && !e.altKey) handled = enter(ts, e.shiftKey);
+  else if (isMac && (key == "home" || key == "end") && !e.altKey && !e.ctrlKey) handled = lineEnd(ts, key == "end", e.shiftKey, e.metaKey);
+  else if (key.startsWith("arrow")) handled = arrow(ts, e);
   else if (isMac && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && EMACS[key])
-    handled = arrow(ed, { key: EMACS[key] } as KeyboardEvent);
+    handled = arrow(ts, { key: EMACS[key] } as KeyboardEvent);
   else if (key == "tab" && !mod && !e.altKey)
-    handled = (!e.shiftKey && tableRow(ed)) || cellStep(ed, e.shiftKey) || indentItem(ed, e.shiftKey);
-  else if (mod && !e.altKey && key == "z") handled = e.shiftKey ? redo(ed) : undo(ed);
-  else if (mod && !e.altKey && !e.shiftKey && key == "y" && !isMac) handled = redo(ed);
-  else if (mod && !e.altKey && !e.shiftKey && key == "b") handled = styleKey(ed, "strong");
-  else if (mod && !e.altKey && !e.shiftKey && key == "i") handled = styleKey(ed, "em");
-  else if (mod && !e.altKey && !e.shiftKey && key == "e") handled = styleKey(ed, "code");
-  else if (mod && !e.altKey && !e.shiftKey && key == "u") handled = styleKey(ed, "u");
-  else if (mod && !e.altKey && e.shiftKey && key == "x") handled = styleKey(ed, "s");
+    handled = (!e.shiftKey && tableRow(ts)) || cellStep(ts, e.shiftKey) || indentItem(ts, e.shiftKey);
+  else if (mod && !e.altKey && key == "z") handled = e.shiftKey ? h.redo() : h.undo();
+  else if (mod && !e.altKey && !e.shiftKey && key == "y" && !isMac) handled = h.redo();
+  else if (mod && !e.altKey && !e.shiftKey && key == "b") handled = styleKey(ts, "strong");
+  else if (mod && !e.altKey && !e.shiftKey && key == "i") handled = styleKey(ts, "em");
+  else if (mod && !e.altKey && !e.shiftKey && key == "e") handled = styleKey(ts, "code");
+  else if (mod && !e.altKey && !e.shiftKey && key == "u") handled = styleKey(ts, "u");
+  else if (mod && !e.altKey && e.shiftKey && key == "x") handled = styleKey(ts, "s");
   else if (mod && !e.altKey && !e.shiftKey && key == "\\") {
-    const why = clearStyles(ed);
-    if (why) ed.config.onNotice?.(why);
+    const why = clearStyles(ts);
+    if (why) h.config.onNotice?.(why);
     handled = true;
-  } else if (mod && !e.altKey && !e.shiftKey && key == "a") handled = selectAll(ed);
+  } else if (mod && !e.altKey && !e.shiftKey && key == "a") handled = selectAll(ts);
   if (handled) {
     e.preventDefault();
     e.stopPropagation();
@@ -531,58 +517,61 @@ function keydown(ed: EditorCore, e: KeyboardEvent): boolean {
  * Holds a key or input on the page while earlier ones wait for the caller (see handOver), or while the page is about
  * to load again (render: the page that comes applies them, takeHeld); returns whether it did.
  */
-function holdKey(ed: EditorCore, e: KeyboardEvent | InputEvent, h: HeldInput): boolean {
-  if (!(ed.holding || (ed.rendering && ed.doc)) || e.isComposing || !ours(ed, e)) return false;
+function holdKey(ts: TextState, e: KeyboardEvent | InputEvent, held: HeldInput): boolean {
+  const h = ts.host;
+  if (!(ts.holding || (h.rendering && h.doc)) || e.isComposing || !ours(ts, e)) return false;
   e.preventDefault();
   e.stopPropagation();
-  ed.held.push(h);
+  ts.held.push(held);
   return true;
 }
 
 /** Takes input on the page again, once it's rendered and not handed over: what was held meanwhile goes in first, in order. */
-export function release(ed: EditorCore): void {
-  if (!ed.doc) return;
+export function release(ts: TextState): void {
+  const h = ts.host;
+  if (!h.doc) return;
   // A held key can render the page afresh itself (an indent): the keys after it wait for that render too.
-  while (ed.held.length && !ed.holding && !ed.rendering) replay(ed, ed.held.shift()!);
+  while (ts.held.length && !ts.holding && !h.rendering) replay(ts, ts.held.shift()!);
 }
 
 /** The keys held across the page's reload (the config's `held`) go in now: the caller says when the page is ready for them. */
-export function handOver(ed: EditorCore): void {
-  ed.holding = false;
-  release(ed);
+export function handOver(ts: TextState): void {
+  ts.holding = false;
+  release(ts);
 }
 
 /** The keys held while the page was about to load again (holdKey), for the page that comes; none are left here. */
-export function takeHeld(ed: EditorCore): HeldInput[] {
-  return ed.held.splice(0);
+export function takeHeld(ts: TextState): HeldInput[] {
+  return ts.held.splice(0);
 }
 
 /** Applies a held key or input as if it came now, in the unit with the caret: the editor's own keys, else what the browser does with it. */
-function replay(ed: EditorCore, h: HeldInput): void {
-  const base = () => ({ target: ed.host ?? ed.doc!.body, isComposing: false, preventDefault() {}, stopPropagation() {} });
+function replay(ts: TextState, held: HeldInput): void {
+  const h = ts.host;
+  const base = () => ({ target: h.host ?? h.doc!.body, isComposing: false, preventDefault() {}, stopPropagation() {} });
   const input = (inputType: string, data: string | null) =>
-    beforeinput(ed, { ...base(), inputType, data, dataTransfer: null, getTargetRanges: () => [] } as unknown as InputEvent);
-  if ("input" in h) {
-    input(h.input, h.data);
+    beforeinput(ts, { ...base(), inputType, data, dataTransfer: null, getTargetRanges: () => [] } as unknown as InputEvent);
+  if ("input" in held) {
+    input(held.input, held.data);
     return;
   }
   if (
-    keydown(ed, {
+    keydown(ts, {
       ...base(),
-      key: h.key,
-      shiftKey: h.shift,
-      altKey: h.alt,
-      ctrlKey: h.ctrl,
-      metaKey: h.meta,
+      key: held.key,
+      shiftKey: held.shift,
+      altKey: held.alt,
+      ctrlKey: held.ctrl,
+      metaKey: held.meta,
     } as unknown as KeyboardEvent)
   )
     return;
-  if (h.ctrl || h.meta) return;
-  if (h.key == "Backspace") input(h.alt ? "deleteWordBackward" : "deleteContentBackward", null);
-  else if (h.key == "Delete") input(h.alt ? "deleteWordForward" : "deleteContentForward", null);
-  else if (h.key == "Enter") input(h.shift ? "insertLineBreak" : "insertParagraph", null);
-  else if ([...h.key].length == 1) input("insertText", h.key);
-  else if (MOVES[h.key]) ed.doc!.getSelection()?.modify(h.shift ? "extend" : "move", MOVES[h.key][0], MOVES[h.key][1]);
+  if (held.ctrl || held.meta) return;
+  if (held.key == "Backspace") input(held.alt ? "deleteWordBackward" : "deleteContentBackward", null);
+  else if (held.key == "Delete") input(held.alt ? "deleteWordForward" : "deleteContentForward", null);
+  else if (held.key == "Enter") input(held.shift ? "insertLineBreak" : "insertParagraph", null);
+  else if ([...held.key].length == 1) input("insertText", held.key);
+  else if (MOVES[held.key]) h.doc!.getSelection()?.modify(held.shift ? "extend" : "move", MOVES[held.key][0], MOVES[held.key][1]);
 }
 
 /**
@@ -591,7 +580,8 @@ function replay(ed: EditorCore, h: HeldInput): void {
  * paragraph after it (blocks.ts, leaveCode); and Option+ArrowRight or Left (Control elsewhere) at a block's edge,
  * which goes on to the next block's word, as a Mac does (Chromium stops at the block's edge).
  */
-function arrow(ed: EditorCore, e: KeyboardEvent): boolean {
+function arrow(ts: TextState, e: KeyboardEvent): boolean {
+  const h = ts.host;
   const forward = e.key == "ArrowRight" || e.key == "ArrowDown";
   const word =
     (e.key == "ArrowRight" || e.key == "ArrowLeft") &&
@@ -599,22 +589,22 @@ function arrow(ed: EditorCore, e: KeyboardEvent): boolean {
     !e.metaKey &&
     (isMac ? e.altKey && !e.ctrlKey : e.ctrlKey && !e.altKey);
   if (!word && (e.key != "ArrowDown" || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey)) return false;
-  const sel = currentSelection(ed);
-  const u = sel.empty ? M.unitAt(ed.units, sel.head) : null;
+  const sel = h.currentSelection();
+  const u = sel.empty ? M.unitAt(h.units, sel.head) : null;
   if (!u) return false;
   if (word) {
-    const next = (forward ? sel.head >= M.textEnd(u) : sel.head <= M.textStart(u)) && ed.units[u.id + (forward ? 1 : -1)];
+    const next = (forward ? sel.head >= M.textEnd(u) : sel.head <= M.textStart(u)) && h.units[u.id + (forward ? 1 : -1)];
     if (!next) return false;
-    dispatch(ed, { selection: { anchor: forward ? M.textStart(next) : M.textEnd(next) }, userEvent: "select", scrollIntoView: true });
-    const dom = ed.doc!.getSelection();
+    h.dispatch({ selection: { anchor: forward ? M.textStart(next) : M.textEnd(next) }, userEvent: "select", scrollIntoView: true });
+    const dom = h.doc!.getSelection();
     dom?.modify("move", forward ? "forward" : "backward", "word");
-    const pos = dom?.focusNode ? posFromDOM(ed, dom.focusNode, dom.focusOffset) : null;
-    if (pos != null) dispatch(ed, { selection: { anchor: pos }, userEvent: "select" });
+    const pos = dom?.focusNode ? h.posFromDOM(dom.focusNode, dom.focusOffset) : null;
+    if (pos != null) h.dispatch({ selection: { anchor: pos }, userEvent: "select" });
     return true;
   }
-  const out = leaveCode(src(ed), ed.units, u);
-  if (!out || !verify(ed, u) || !lineEdge(ed, sel.head, true)?.onEdge) return false;
-  take(ed, { ...out, undo: "own" });
+  const out = leaveCode(h.src(), h.units, u);
+  if (!out || !h.verify(u) || !lineEdge(ts, sel.head, true)?.onEdge) return false;
+  take(ts, { ...out, undo: "own" });
   return true;
 }
 
@@ -623,15 +613,16 @@ function arrow(ed: EditorCore, e: KeyboardEvent): boolean {
  * a word processor. (Tab in the last cell makes a row: markdown.ts, tableRow.) False out of a table, and at its first
  * cell with Shift.
  */
-export function cellStep(ed: EditorCore, back: boolean): boolean {
-  const sel = currentSelection(ed);
-  const u = M.unitAt(ed.units, sel.head);
+export function cellStep(ts: TextState, back: boolean): boolean {
+  const h = ts.host;
+  const sel = h.currentSelection();
+  const u = M.unitAt(h.units, sel.head);
   if (!u || !/^t[dh]$/.test(u.tag)) return false;
-  const to = ed.units[u.id + (back ? -1 : 1)];
-  const between = to && (back ? src(ed).slice(to.to, u.from) : src(ed).slice(u.to, to.from));
+  const to = h.units[u.id + (back ? -1 : 1)];
+  const between = to && (back ? h.src().slice(to.to, u.from) : h.src().slice(u.to, to.from));
   // (Shift+Tab in the first cell does nothing, and nothing else takes the key.)
   if (!to || !/^t[dh]$/.test(to.tag) || /<\/?table\b/i.test(between ?? "")) return back;
-  dispatch(ed, { selection: { anchor: M.textEnd(to) }, userEvent: "select", scrollIntoView: true });
+  h.dispatch({ selection: { anchor: M.textEnd(to) }, userEvent: "select", scrollIntoView: true });
   return true;
 }
 
@@ -640,78 +631,80 @@ export function cellStep(ed: EditorCore, back: boolean): boolean {
  * a PC's, and whoever presses them means the line's start and end, as in a word processor (with ⌘: the text's). With
  * Shift, the selection goes there.
  */
-function lineEnd(ed: EditorCore, forward: boolean, extend: boolean, whole: boolean): boolean {
-  const dom = ed.doc!.getSelection();
+function lineEnd(ts: TextState, forward: boolean, extend: boolean, whole: boolean): boolean {
+  const dom = ts.host.doc!.getSelection();
   if (!dom?.focusNode) return false;
   dom.modify(extend ? "extend" : "move", forward ? "forward" : "backward", whole ? "documentboundary" : "lineboundary");
   return true;
 }
 
 /** The caret's box at `pos`, its unit's element, and whether the caret is on the unit's first line (`down`: its last). */
-function lineEdge(ed: EditorCore, pos: number, down: boolean): { caret: DOMRect; el: Element; onEdge: boolean } | null {
-  const u = M.unitAt(ed.units, pos);
-  const caret = coordsAtPos(ed, pos),
-    el = u && elOf(ed, u);
+function lineEdge(ts: TextState, pos: number, down: boolean): { caret: DOMRect; el: Element; onEdge: boolean } | null {
+  const h = ts.host;
+  const u = M.unitAt(h.units, pos);
+  const caret = h.coordsAtPos(pos),
+    el = u && h.elOf(u);
   if (!caret || !el) return null;
   const r = el.getBoundingClientRect(),
-    cs = ed.doc!.defaultView!.getComputedStyle(el);
-  const h = caret.height || 16;
+    cs = h.doc!.defaultView!.getComputedStyle(el);
+  const hPx = caret.height || 16;
   const onEdge = down
-    ? caret.bottom + h * 0.6 >= r.bottom - parseFloat(cs.paddingBottom)
-    : caret.top - h * 0.6 <= r.top + parseFloat(cs.paddingTop);
+    ? caret.bottom + hPx * 0.6 >= r.bottom - parseFloat(cs.paddingBottom)
+    : caret.top - hPx * 0.6 <= r.top + parseFloat(cs.paddingTop);
   return { caret, el, onEdge };
 }
 
-function beforeinput(ed: EditorCore, e: InputEvent): void {
-  if (!ours(ed, e)) return;
+function beforeinput(ts: TextState, e: InputEvent): void {
+  const h = ts.host;
+  if (!ours(ts, e)) return;
   const type = e.inputType;
-  if (type == "insertCompositionText" || (ed.composing && e.isComposing)) return;
-  if (ed.rendering) {
+  if (type == "insertCompositionText" || (h.composing && e.isComposing)) return;
+  if (h.rendering) {
     e.preventDefault();
     return;
   }
   // Never fall back to the model's caret when the browser's can't be mapped: that caret is somewhere else, maybe the
   // top of the page, and the edit would land there.
-  if (!type.startsWith("history") && !readSelection(ed)) {
+  if (!type.startsWith("history") && !h.readSelection()) {
     e.preventDefault();
     // In a locked unit the key is dropped: its text can't be edited on the page.
-    const u = unitOf(ed, e.target as Node);
-    if (!u || verify(ed, u))
-      ed.config.onNotice?.("Can't tell where the caret is in the file, so that wasn't typed. Click into the text again.");
+    const u = h.unitOf(e.target as Node);
+    if (!u || h.verify(u))
+      h.config.onNotice?.("Can't tell where the caret is in the file, so that wasn't typed. Click into the text again.");
     return;
   }
   switch (type) {
     case "historyUndo":
       e.preventDefault();
-      undo(ed);
+      h.undo();
       return;
     case "historyRedo":
       e.preventDefault();
-      redo(ed);
+      h.redo();
       return;
     case "insertText":
     case "insertReplacementText":
     case "insertFromYank": {
       e.preventDefault();
-      const text = (type == "insertFromYank" ? ed.killed : e.data) ?? e.dataTransfer?.getData("text/plain") ?? "";
-      insertText(ed, text, targetRange(ed, e));
+      const text = (type == "insertFromYank" ? ts.killed : e.data) ?? e.dataTransfer?.getData("text/plain") ?? "";
+      insertText(ts, text, targetRange(ts, e));
       return;
     }
     case "insertParagraph":
       e.preventDefault();
-      enter(ed, false);
+      enter(ts, false);
       return;
     case "insertLineBreak":
       e.preventDefault();
-      enter(ed, true);
+      enter(ts, true);
       return;
     case "deleteContentBackward":
       e.preventDefault();
-      deleteChar(ed, false);
+      deleteChar(ts, false);
       return;
     case "deleteContentForward":
       e.preventDefault();
-      deleteChar(ed, true);
+      deleteChar(ts, true);
       return;
     case "deleteWordBackward":
     case "deleteWordForward":
@@ -723,17 +716,17 @@ function beforeinput(ed: EditorCore, e: InputEvent): void {
     case "deleteContent":
     case "deleteByCut": {
       e.preventDefault();
-      const sel = currentSelection(ed);
+      const sel = h.currentSelection();
       // A delete from a caret (a word, the rest of the line: Ctrl+K) stays in the caret's block (rules.ts, blockRange).
-      const t = targetRange(ed, e);
-      const r = t && sel.empty ? blockRange(ed.units, t.from, t.to, sel.head) : t;
+      const t = targetRange(ts, e);
+      const r = t && sel.empty ? blockRange(h.units, t.from, t.to, sel.head) : t;
       if (r && r.from < r.to && type == "deleteHardLineForward") {
-        const tpl = ed.doc!.createElement("template");
-        tpl.innerHTML = src(ed).slice(r.from, r.to);
-        ed.killed = tpl.content.textContent ?? "";
+        const tpl = h.doc!.createElement("template");
+        tpl.innerHTML = h.src().slice(r.from, r.to);
+        ts.killed = tpl.content.textContent ?? "";
       }
-      if (r && r.from < r.to) replaceRange(ed, r.from, r.to, "", /Forward/.test(type) ? "delete.forward" : "delete.backward");
-      else deleteChar(ed, /Forward/.test(type));
+      if (r && r.from < r.to) replaceRange(ts, r.from, r.to, "", /Forward/.test(type) ? "delete.forward" : "delete.backward");
+      else deleteChar(ts, /Forward/.test(type));
       return;
     }
     default:
@@ -742,21 +735,23 @@ function beforeinput(ed: EditorCore, e: InputEvent): void {
 }
 
 /** The browser's target range for an input event, mapped to source, clamped to one run. */
-function targetRange(ed: EditorCore, e: InputEvent): { from: number; to: number } | null {
+function targetRange(ts: TextState, e: InputEvent): { from: number; to: number } | null {
+  const h = ts.host;
   const ranges = e.getTargetRanges ? e.getTargetRanges() : [];
   if (!ranges.length) return null;
   const r = ranges[0];
-  const from = posFromDOM(ed, r.startContainer, r.startOffset);
-  const to = posFromDOM(ed, r.endContainer, r.endOffset);
+  const from = h.posFromDOM(r.startContainer, r.startOffset);
+  const to = h.posFromDOM(r.endContainer, r.endOffset);
   if (from == null || to == null) return null;
   return { from: Math.min(from, to), to: Math.max(from, to) };
 }
 
-function compositionend(ed: EditorCore, word: string): void {
-  ed.composing = false;
-  const node = ed.doc?.getSelection?.()?.anchorNode;
-  const u = node ? unitOf(ed, node) : null;
-  for (const el of ed.doc?.querySelectorAll(".erga-composing") ?? []) {
+function compositionend(ts: TextState, word: string): void {
+  const h = ts.host;
+  h.composing = false;
+  const node = h.doc?.getSelection?.()?.anchorNode;
+  const u = node ? h.unitOf(node) : null;
+  for (const el of h.doc?.querySelectorAll(".erga-composing") ?? []) {
     el.classList.remove("erga-composing");
     if (!el.classList.length) el.removeAttribute("class");
   }
@@ -764,49 +759,50 @@ function compositionend(ed: EditorCore, word: string): void {
   // A style that waits for the next letters (⌘B at a caret; Bold in a phone's row of tools, whose keyboard composes
   // each word) takes the composed word as it takes typed letters: the block is drawn as the text has it, without the
   // word, and the editor types the word there. Only where the word is all that the composition changed.
-  const s = ed.stored,
-    el = elOf(ed, u);
-  const shown = el ? textNodes(ed, el).reduce((n, t) => n + t.nodeValue!.length, 0) : -1;
+  const s = ts.stored,
+    el = h.elOf(u);
+  const shown = el ? h.textNodes(el).reduce((n, t) => n + t.nodeValue!.length, 0) : -1;
   const had = u.runs.reduce((n, r) => n + r.text.length, 0);
-  if (word && el && s && s.at == ed.state.selection.main.head && s.doc == ed.state.doc && shown == had + word.length) {
-    redraw(ed, u, el);
-    syncDOMSelection(ed, true);
-    insertText(ed, word, null);
+  if (word && el && s && s.at == h.state.selection.main.head && s.doc == h.state.doc && shown == had + word.length) {
+    h.redraw(u, el);
+    h.syncDOMSelection(true);
+    insertText(ts, word, null);
     return;
   }
-  readBack(ed, u, "input.type.compose");
+  readBack(ts, u, "input.type.compose");
 }
 
 /** Folds what the browser changed in a unit's text into the model. */
-function readBack(ed: EditorCore, u: M.Unit, userEvent: string): void {
-  const el = elOf(ed, u);
+function readBack(ts: TextState, u: M.Unit, userEvent: string): void {
+  const h = ts.host;
+  const el = h.elOf(u);
   if (!el) return;
-  const all = textNodes(ed, el);
+  const all = h.textNodes(el);
   if (!u.runs.length && all.length) {
     // An empty block: what the browser put there is all new, and takes the place of a placeholder <br>.
     const text = norm(all.map((n) => n.nodeValue!).join(""));
     if (!text) return;
-    const htmlSrc = src(ed),
+    const htmlSrc = h.src(),
       br = placeholderBr(htmlSrc, u);
-    const head = ed.state.selection.main.head;
+    const head = h.state.selection.main.head;
     const at = br ? br.from : head >= u.contentFrom && head <= u.contentTo ? head : u.contentFrom;
     const insert = escapeHtmlText(text);
-    dispatch(ed, { changes: { from: at, to: br ? br.to : at, insert }, selection: { anchor: at + insert.length }, userEvent });
+    h.dispatch({ changes: { from: at, to: br ? br.to : at, insert }, selection: { anchor: at + insert.length }, userEvent });
     if (/[ \u00a0]$/.test(text)) {
-      const link = MD.linkRule(page(ed), ed.state.selection.main.head, ed.typedSpan);
-      if (link) take(ed, link);
+      const link = MD.linkRule(page(ts), h.state.selection.main.head, h.typedSpan);
+      if (link) take(ts, link);
     }
     // Mirror preserves unowned text nodes: redraw so the browser's IME text node does not stay beside the bound run.
-    const now = ed.unitByEl.get(el);
-    if (now && ed.units[now.id] == now) {
-      redraw(ed, now, el);
-      syncDOMSelection(ed, true);
+    const now = h.unitForEl(el);
+    if (now && h.units[now.id] == now) {
+      h.redraw(now, el);
+      h.syncDOMSelection(true);
     }
     return;
   }
   // The browser writes the text into the runs' own nodes, or into a node it makes: the block's text is read whole, and
   // in the second case the block is drawn again from its HTML after the edit, without the browser's node.
-  const live = runNodes(ed, u);
+  const live = h.runNodes(u);
   const bound = new Set(live);
   const own = live.some((n) => !n || !el.contains(n)) || all.some((n) => !bound.has(n));
   const before = u.runs.map((r) => r.text).join("");
@@ -823,7 +819,7 @@ function readBack(ed: EditorCore, u: M.Unit, userEvent: string): void {
     while (i > 0 && starts[i] > k) i--;
     return i < 0 ? u.contentFrom : M.runPos(u.runs[i], k - starts[i]);
   };
-  const hint = ed.state.selection.main.from;
+  const hint = h.state.selection.main.from;
   let hintK = 0;
   for (let i = 0; i < u.runs.length; i++)
     if (u.runs[i].from <= hint && hint <= u.runs[i].to) hintK = starts[i] + M.runOffset(u.runs[i], hint);
@@ -834,23 +830,23 @@ function readBack(ed: EditorCore, u: M.Unit, userEvent: string): void {
       to = toPos(diff.toA);
     const rawInsert = after.slice(diff.from, diff.toB);
     if (from == to && rawInsert) {
-      const out = exitAnchorEnd(src(ed), u, from);
+      const out = exitAnchorEnd(h.src(), u, from);
       if (out != from) {
         from = to = out;
         moved = true;
       }
     }
-    const encoded = encodeInsert(src(ed), u, from, to, rawInsert);
+    const encoded = encodeInsert(h.src(), u, from, to, rawInsert);
     const { changes, leftShift } = mergeSpaceChanges({ from, to, insert: encoded.insert }, encoded.leftRevert, encoded.rightRevert);
-    dispatch(ed, { changes, selection: { anchor: from + leftShift + encoded.insert.length }, userEvent });
+    h.dispatch({ changes, selection: { anchor: from + leftShift + encoded.insert.length }, userEvent });
     if (/[ \u00a0]$/.test(rawInsert)) {
-      const link = MD.linkRule(page(ed), ed.state.selection.main.head, ed.typedSpan);
-      if (link) take(ed, link);
+      const link = MD.linkRule(page(ts), h.state.selection.main.head, h.typedSpan);
+      if (link) take(ts, link);
     }
   }
-  const now = (own || moved) && ed.unitByEl.get(el);
-  if (now && ed.units[now.id] == now) {
-    redraw(ed, now, el);
-    syncDOMSelection(ed, true);
-  } else if (!diff) syncDOMSelection(ed, true);
+  const now = (own || moved) && h.unitForEl(el);
+  if (now && h.units[now.id] == now) {
+    h.redraw(now, el);
+    h.syncDOMSelection(true);
+  } else if (!diff) h.syncDOMSelection(true);
 }

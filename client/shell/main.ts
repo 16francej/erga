@@ -1,5 +1,5 @@
 // The page editor's shell: the controls around the document's page while editing, and its one word to the editor in
-// the page (edit, with the edit key, or view: page-frame.ts). The editor is the page's own (libs/text/ui/frame.ts): it
+// the page (edit, with the edit key, or view: page-frame.ts). The editor is the page's own (page-runtime/room/frame.ts): it
 // joins the document's Yjs room itself. The shell holds a lightweight JSON-only socket (?events=1&shell=1) for what it
 // shows: who's here (presence), the pages and the name, and your agent's events (your agent runs in its own object; its
 // conversation is yours alone, and its edits arrive through the room like anyone's).
@@ -7,11 +7,11 @@
 // This file loads the document and wires the shell's parts (client/shell/), which share one object (shell.ts).
 
 import { ShellRoom, type EarlySocket, type SocketEvent } from "./shell-room";
-import { watchUnsaved } from "../../libs/text/ui/unsaved";
+import { watchUnsaved } from "../../shared/browser/unsaved";
 import { mountPageFrame } from "./page-frame";
 import { pageForNav } from "./reload-state";
 import { mountCommentBox } from "../common/comment-box";
-import { isMac, type Keys } from "../common/app-keys";
+import { isMac, type Keys } from "../../shared/browser/app-keys";
 import { describeProblem } from "./problems";
 import { colorFor, type Author } from "../../shared/author";
 import type { Attachment } from "../../shared/attach";
@@ -31,13 +31,13 @@ import { mountChrome } from "./chrome";
 import { mountSharing } from "./sharing";
 import { mountToast } from "./toast";
 import { mountAlerts } from "./alerts";
-import { mountSaveMark, type At } from "../common/save-mark";
+import { mountSaveMark, type At } from "../../shared/browser/save-mark";
 import { mountUploads } from "./uploads";
-import { ms } from "../../libs/text/ui/timescale";
+import { ms } from "../../shared/browser/timescale";
 import { mountPageRequests } from "./page-requests";
 import { awaitHello } from "./opening";
 import { feedbackContext, keyPressed, messageContext } from "./agent-context";
-import { keepOffline, rememberOrigin } from "../common/offline";
+import { keepOffline, rememberOrigin } from "../../shared/browser/offline";
 
 declare global {
   interface Window {
@@ -69,7 +69,7 @@ interface ShellKept { width: number; height: number; html: string[]; body: strin
 const SHELL_HTML = ["page-dark", "page-light", "page-white"],
   SHELL_BODY = ["agent-open", "agent-right", "layout-narrow"];
 const SHELL_PARTS = ["nav-documents", "people", "btn-documents", "btn-edit", "me"];
-/** What the save mark's card says of edits that the server does not have (libs/text/ui/unsaved.ts). */
+/** What the save mark's card says of edits that the server does not have (shared/browser/unsaved.ts). */
 const NOT_SAVED = {
   title: "Edits not saved yet",
   detail:
@@ -147,7 +147,7 @@ const TITLE_NOT_SAVED = {
   shell.treeEntries = first.tree.entries;
   shell.latestContext = null;
   performance.mark("erga:hello");
-  // This page, its files, and the cached hello, kept in this browser for a reload with no connection (client/common/offline.ts).
+  // This page, its files, and the cached hello, kept in this browser for a reload with no connection (shared/browser/offline.ts).
   void keepOffline(location.href);
   socket.persist();
 
@@ -271,7 +271,7 @@ const TITLE_NOT_SAVED = {
   shell.sharing = mountSharing(shell);
   shell.toast = mountToast();
   shell.alerts = mountAlerts(shell);
-  // The save mark: each copy says how far its edits are (libs/text/ui/unsaved.ts), under a key of its own.
+  // The save mark: each copy says how far its edits are (shared/browser/unsaved.ts), under a key of its own.
   // The mark is the gray check only when the server has them all.
   shell.save = mountSaveMark($("save-state"));
   const edits =

@@ -18,9 +18,8 @@
 // under the comments' cards and the editor's controls (one z-index below them): a card hides the text under it, and
 // the caret there too.
 
-import { watchMoves } from "./moves";
-import { isMac } from "../../../client/common/app-keys";
-import { listenAsEditor } from "./text-guard";
+import type { CaretHooks } from "../../../contracts/page/editor";
+import { isMac } from "../../../shared/browser/app-keys";
 
 /** The caret's width on the screen: this fraction of the text's size there, from MIN_WIDTH to MAX_WIDTH screen px. */
 const WIDTH_EM = 0.085;
@@ -41,13 +40,13 @@ erga-caret.on.again { animation-name: erga-caret-b; }
  * Draws the caret in the page (its window: the editor runs in it), at the editor's zoom (`zoom`, how much larger the
  * viewer draws the page). Returns what stops it: the page's own caret again, and nothing of this one left.
  */
-export function drawCaret(win: Window & typeof globalThis, zoom: () => number): () => void {
-  return attach(win.document, win, zoom);
+export function drawCaret(win: Window & typeof globalThis, zoom: () => number, hooks: CaretHooks): () => void {
+  return attach(win.document, win, zoom, hooks);
 }
 
 interface Spot { x: number; y: number; width: number; height: number; color: string }
 
-function attach(doc: Document, win: Window & typeof globalThis, zoomOf: () => number): () => void {
+function attach(doc: Document, win: Window & typeof globalThis, zoomOf: () => number, hooks: CaretHooks): () => void {
   const html = doc.documentElement;
   const style = doc.createElement("style");
   style.setAttribute("data-erga-caret", "");
@@ -222,7 +221,7 @@ function attach(doc: Document, win: Window & typeof globalThis, zoomOf: () => nu
   const off: (() => void)[] = [];
   const on = (target: Document | Window, type: string, restart = false) => {
     const opts = { capture: true, passive: true }, f = () => queue(restart);
-    if (target == doc) off.push(listenAsEditor(doc, type, f, opts));
+    if (target == doc) off.push(hooks.listenAsEditor(doc, type, f, opts));
     else { target.addEventListener(type, f, opts); off.push(() => target.removeEventListener(type, f, opts)); }
   };
   on(doc, "selectionchange");
@@ -237,8 +236,8 @@ function attach(doc: Document, win: Window & typeof globalThis, zoomOf: () => nu
     clickY = (e as MouseEvent).clientY;
   };
   off.push(
-    listenAsEditor(doc, "keydown", keyed, { capture: true, passive: true }),
-    listenAsEditor(doc, "mousedown", clicked, { capture: true, passive: true })
+    hooks.listenAsEditor(doc, "keydown", keyed, { capture: true, passive: true }),
+    hooks.listenAsEditor(doc, "mousedown", clicked, { capture: true, passive: true })
   );
   for (const type of ["keydown", "input", "compositionstart", "compositionupdate", "compositionend", "mousedown"]) on(doc, type, true);
   for (const type of ["mouseup", "focusin", "focusout"]) on(doc, type);
@@ -256,7 +255,7 @@ function attach(doc: Document, win: Window & typeof globalThis, zoomOf: () => nu
   const changed = new win.MutationObserver(() => queue());
   changed.observe(doc, { childList: true, characterData: true, subtree: true });
   // A scroll, here or in an element, and a page that moves its text itself: a board panned by a drag, a transition.
-  off.push(watchMoves(doc, win, () => queue()));
+  off.push(hooks.watchMoves(doc, win, () => queue()));
   queue();
   return () => {
     stopped = true;

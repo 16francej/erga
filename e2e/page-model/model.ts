@@ -6,7 +6,7 @@ import type { Frame, Page } from "playwright-core";
 import { expect, until, type Server } from "../helpers/fixtures";
 import { newToken } from "../helpers/new-token";
 import { runTool } from "../helpers/tools";
-import type {} from "../../client/common/page-llm";
+import type {} from "../../contracts/page/llm";
 
 export type Result = { text?: string; code?: string; message?: string };
 

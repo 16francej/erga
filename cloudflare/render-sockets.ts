@@ -1,5 +1,5 @@
 // A page's WebSockets to Erga's own addresses, in the server's browser. A WebSocket can't be paused as a request can
-// (cloudflare/render.ts), so the page gets a socket of ours (client/inline/page-in-process.ts, put into each page before
+// (cloudflare/render.ts), so the page gets a socket of ours (page-runtime/inline/page-in-process.ts, put into each page before
 // its own scripts): what the page does with it comes here through a binding of the browser's, the app answers the
 // socket's request in process as it answers any other, and what the socket says goes back into the page. So no socket
 // of Erga's goes to the network either. A worker gets none of this: its socket to Erga goes to the network, as nobody.

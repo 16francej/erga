@@ -4,7 +4,7 @@
 // move one, replace one, set or remove an attribute, and where the person's caret goes after it. Or { refused: why }.
 // This turns them into one change to the
 // source, or refuses them whole, saying why (planPageOps). The server runs it on the sandbox's answer (an agent's
-// call_edit), and the page's editor on the module's answer in the page (ergaEditor.call: libs/text/ui/page-edits.ts).
+// call_edit), and the page's editor on the module's answer in the page (ergaEditor.call: page-runtime/room/page-edits.ts).
 // What it checks, so a page can't break itself:
 //
 // - every selector names one element of the source, closed by its own end tag (or a void element), and not the page's

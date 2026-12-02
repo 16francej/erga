@@ -239,7 +239,7 @@ async function one(name: string, run: Run, report: Report, browser: Browser): Pr
     await ed.type(`\n${words}`);
     const shown = !!(await wait(async () => (await ed.visible()).includes(words), 5000));
     const saved = !!(await wait(async () => (await pageOf(run, ada, d.address)).includes(words), 15_000));
-    // Same site: the page registers Erga's worker itself, some time after it loads (client/common/offline.ts): here, now.
+    // Same site: the page registers Erga's worker itself, some time after it loads (shared/browser/offline.ts): here, now.
     // Behind the gate on another site the page asks for none (pages-origin.ts, workerFor): what it has registered.
     const worker = await ed.frame<string>(
       handOff

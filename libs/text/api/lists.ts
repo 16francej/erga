@@ -14,7 +14,7 @@
 
 import * as M from "../../../shared/manuscript";
 import { ChangeSet, EditorSelection, type SelectionRange } from "@codemirror/state";
-import { attrOf, CONTENT_TAG, emptyIn, setAttr, textIn, TODO_BOX, TODO_ITEM, todoBox } from "./source";
+import { attrOf, CONTENT_TAG, emptyIn, setAttr, textIn, TODO_BOX, TODO_ITEM, todoBox } from "../../../contracts/page/source";
 
 export type Change = { from: number; to?: number; insert?: string };
 /** A list edit: its changes, on the source before it, and the selection after them. */

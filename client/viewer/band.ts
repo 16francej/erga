@@ -2,7 +2,7 @@
 // (server/pages/reader.ts); the page shows once that's painted, so a first visit's page shows only under its own colour.
 
 import { decodeFromPage, type PageCanvas as Canvas } from "../../contracts/page/messages";
-import { insetOf, seatOf } from "../common/top-room";
+import { insetOf, seatOf } from "../../shared/browser/top-room";
 type Look = {
   backgroundColor: string;
   backgroundImage: string;
@@ -114,10 +114,10 @@ export function mountBand(): void {
     const kept = JSON.parse(localStorage.getItem(KEY) || "null");
     if (kept) paintCanvas(kept, []);
   } catch {}
-  // The room a scrolling page keeps at its top for the bars (client/common/top-room.ts): the band's height on
+  // The room a scrolling page keeps at its top for the bars (shared/browser/top-room.ts): the band's height on
   // the screen (the page takes it at its own level, the editor's zoom), told to the page as it starts and when it changes (in full screen too: the page
   // doesn't move as it goes in and out). With it, what the bars and the agent's panel cover of a frame over the whole
-  // window (insetOf), for a page that keeps clear of them itself. The page says its seat (client/common/top-room.ts), and
+  // window (insetOf), for a page that keeps clear of them itself. The page says its seat (shared/browser/top-room.ts), and
   // its frame is below the band (erga-fills) or over the whole window (erga-whole: viewer-band.css), here and next time.
   const root = document.documentElement,
     probe = document.createElement("div");
@@ -136,7 +136,7 @@ export function mountBand(): void {
     roomSaid = said;
     ergaFrames.send(room);
   }
-  // (Now too: a page that was up before this module heard its hello waits for the room, client/inline/reader.ts.)
+  // (Now too: a page that was up before this module heard its hello waits for the room, page-runtime/reader/reader.ts.)
   tellRoom(true);
   new MutationObserver(() => tellRoom()).observe(root, { attributes: true, attributeFilter: ["style", "class"] });
   addEventListener("resize", () => tellRoom());

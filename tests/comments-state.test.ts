@@ -1,8 +1,17 @@
-// The comments' one state on the page (libs/text/ui/comments-state.ts): a new comment, a reply, an @erga, resolve with
+// The comments' one state on the page (page-runtime/room/comments-state.ts): a new comment, a reply, an @erga, resolve with
 // Undo, and the server's list, apart from the page and the server.
 
 import { expect, test } from "bun:test";
-import { agentOf, boxOf, initial, step, type CommentEvent, type Effect, type State, type Thread } from "../libs/text/ui/comments-state.ts";
+import {
+  agentOf,
+  boxOf,
+  initial,
+  step,
+  type CommentEvent,
+  type Effect,
+  type State,
+  type Thread,
+} from "../page-runtime/room/comments-state.ts";
 
 const ANCHOR = { start: "AQ==", end: "Ag==", quote: "Lisbon in May" };
 const thread = (id: string, ...texts: string[]): Thread => ({

@@ -1,4 +1,4 @@
-// The agent's asks to Erga's page tools in the page (client/page-tools/tools.ts, which the page's first script loads):
+// The agent's asks to Erga's page tools in the page (page-runtime/tools/tools.ts, which the page's first script loads):
 // the live page's tools. What the page sends back goes to the agent as data: the page itself could have sent it.
 
 import { decodeFromPage } from "../../contracts/page/messages";

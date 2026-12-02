@@ -1,9 +1,9 @@
 // The document's page, in the viewer's one frame on its own origin: the viewer's one word to the editor in it (edit or
-// standby, with the edit key, or view: contracts/page/mode.ts), and what the page's first script (client/inline/reader.ts, Erga's)
+// standby, with the edit key, or view: contracts/page/mode.ts), and what the page's first script (page-runtime/reader/reader.ts, Erga's)
 // tells the viewer while editing: the viewer's shortcuts pressed in the page, a press on it, a link to another of the document's pages, the page's
 // problems. The editor itself asks for one thing: the page loaded again (erga-reload), which the viewer does with the
-// page's view kept (viewer-frames.ts). It says how far its edits are saved (erga-save: client/common/save-mark.ts). And it
-// raises its alerts (client/common/alerts.ts), and hears their buttons; it
+// page's view kept (viewer-frames.ts). It says how far its edits are saved (erga-save: shared/browser/save-mark.ts). And it
+// raises its alerts (shared/browser/alerts.ts), and hears their buttons; it
 // hands over the files a person dropped on the page (erga-upload), and hears each one's state (erga-uploads).
 // Everything that comes from the page is checked: the page itself could have sent it.
 //
@@ -16,12 +16,12 @@ import type { EditMode } from "../../contracts/page/mode";
 import { decodeFromPage, type PageContext, type ToPage } from "../../contracts/page/messages";
 import type { Word } from "./editor-state";
 import { initial as initialReload, step as stepReload } from "./reload-state";
-import { followMod, type Keys } from "../common/app-keys";
+import { followMod, type Keys } from "../../shared/browser/app-keys";
 import type { Pressed } from "../../shared/feedback-context";
 import type { RawProblem } from "./problems";
-import { readMessage, type AlertAct, type Event as AlertEvent } from "../common/alerts";
-import type { At } from "../common/save-mark";
-import type { PageFile } from "../common/uploads";
+import { readMessage, type AlertAct, type Event as AlertEvent } from "../../shared/browser/alerts";
+import type { At } from "../../shared/browser/save-mark";
+import type { PageFile } from "../../shared/browser/uploads";
 import type { Pending } from "../../contracts/room/socket";
 import type { NewFile } from "./uploads";
 
@@ -62,7 +62,7 @@ export interface PageFrameConfig {
   onReloadLoop: (reason: string) => void;
   /** A problem the page reported (`base`: the page's folder on its origin, for the names of its files). */
   onProblem: (problem: RawProblem, base: string) => void;
-  /** The editor in the page says how far its edits are: on the server, on their way, or not saved (libs/text/ui/unsaved.ts). */
+  /** The editor in the page says how far its edits are: on the server, on their way, or not saved (shared/browser/unsaved.ts). */
   onSave: (at: At) => void;
   /** The editor in the page raised an alert, changed it or ended it. */
   onAlert: (event: Extract<AlertEvent, { t: "raise" | "row" | "end" }>) => void;
@@ -85,7 +85,7 @@ export function mountPageFrame(c: PageFrameConfig) {
   let notes = 0;
   /** How much of the window's bottom corners the agent's button takes, left and right, in px. */
   let corners: [number, number] = [0, 0];
-  /** This browser is signed out: each page that comes is told (its editor's socket tries no more: libs/text/ui/frame.ts). */
+  /** This browser is signed out: each page that comes is told (its editor's socket tries no more: page-runtime/room/frame.ts). */
   let out = false;
   /** Guard against an editor frame asking for erga-reload in a loop (reload-state.ts). */
   let reloads = initialReload;
@@ -173,7 +173,7 @@ export function mountPageFrame(c: PageFrameConfig) {
     }
     if (!active()) return;
     switch (m.type) {
-      // The page's editor asks for the page made again from its files (libs/text/ui/frame.ts, reloadNow): with its view kept,
+      // The page's editor asks for the page made again from its files (page-runtime/room/frame.ts, reloadNow): with its view kept,
       // bounded by reload-state.ts so no mismatch can reload the frame forever.
       case "erga-reload": {
         const next = stepReload(reloads, { type: "reload", now: Date.now() });
@@ -236,7 +236,7 @@ export function mountPageFrame(c: PageFrameConfig) {
   return {
     /**
      * Tells the page what it was told last, as it changed. Edit: the page in the frame loads the editor
-     * (client/inline/reader.ts), which opens its own socket; again, a new key for its next socket (it's checked as a socket
+     * (page-runtime/reader/reader.ts), which opens its own socket; again, a new key for its next socket (it's checked as a socket
      * opens). Standby: the editor in the page stops (the page stays as it is, and the editor keeps its state and its
      * socket), or loads and joins the room ahead. View: it leaves the room too.
      */

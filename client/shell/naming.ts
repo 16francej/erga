@@ -4,7 +4,7 @@ import { treeFiles } from "./tree-files";
 import type { Hello } from "../../document/api/api";
 import type { DocName } from "../../document/model/names";
 import { pageUrl, slugify } from "../../document/model/pages";
-import { keepWrite } from "../common/offline";
+import { keepWrite } from "../../shared/browser/offline";
 import { live } from "../live/client";
 import { runTool } from "../common/tools";
 import type { mountTree, TreeHandle } from "../pages/pages-tree";
@@ -23,7 +23,7 @@ export function mountNaming(shell: Shell) {
   // the host at /d/<id> (BASE), which a rename never changes.
   //
   // A title submitted here shows at once, is kept in localStorage until rename_document succeeds (surviving offline
-  // reloads, cleared on sign-out in client/common/offline.ts), and flushes as soon as the socket is up.
+  // reloads, cleared on sign-out in shared/browser/offline.ts), and flushes as soon as the socket is up.
   const titleBtn = $("doc-title"), naming = $("naming");
   // The pages card (below: togglePages) and its tree, once opened.
   const pagesCard = $("pages");

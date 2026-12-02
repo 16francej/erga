@@ -25,10 +25,7 @@ import { ChangeSet, Text } from "@codemirror/state";
 import type { Page } from "./rules";
 import { retag } from "./blocks";
 import { elements, isList, type Change } from "./lists";
-import { attrOf, HEADING, setAttr, TODO_BOX, TODO_ITEM, todoBox, unitsIn } from "./source";
-
-export const BLOCK_TYPES = ["p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "todo", "quote", "code"] as const;
-export type BlockType = (typeof BLOCK_TYPES)[number];
+import { attrOf, HEADING, setAttr, TODO_BOX, TODO_ITEM, todoBox, unitsIn, type BlockType } from "../../../contracts/page/source";
 
 const closed = (src: string, e: M.ElementNode) => !e.selfClosing && src.startsWith("</", e.closeFrom);
 /** The indent of the line that starts at `pos` (after its spaces); null if the line has text before `pos`. */

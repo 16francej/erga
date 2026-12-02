@@ -1,7 +1,7 @@
 // The toast: a short confirmation ("Saved", "Zoom 125%") that fades on its own. It is not an alert
-// (client/common/alerts.ts): it has a place of its own, over the alerts' card, and never takes an alert's place.
+// (shared/browser/alerts.ts): it has a place of its own, over the alerts' card, and never takes an alert's place.
 
-import { ms } from "../../libs/text/ui/timescale";
+import { ms } from "../../shared/browser/timescale";
 import { $ } from "./shell";
 
 export function mountToast() {

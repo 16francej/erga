@@ -3,22 +3,12 @@
 // where the page draws them. The arrow keys step too, except in text. A press on the bar keeps the focus on the page. A page with window.ergaSteps imports erga/steps (library.ts). It draws in a shadow root of
 // its own on the page's <html> (an erga- element: the editor's walks and the steps' pictures pass it by), in Erga's
 // viewer (window.__ergaReader) and in a page served as it is alike. It shows the step the agent asks for
-// (window.ergaStepTo); the agent's pictures leave the bar out (client/page-tools/capture.ts). Full screen is the
+// (window.ergaStepTo); the agent's pictures leave the bar out (page-runtime/tools/capture.ts). Full screen is the
 // viewer's (client/viewer/full.ts): it says when it's on, and the bar's way out asks it to leave. A page served as it
 // is has no viewer: there the bar has a button for the browser's own full screen.
 
 import type {} from "../../../contracts/page/reader";
-import type { StepShown } from "../../../shared/view-page";
 import { goToStep, labelOf, slidesOf, STEP_MAX, stepNumber, type Steps, whole } from "../../../contracts/page/steps";
-
-declare global {
-  interface Window {
-    /** The page's steps (Steps, the contract), which the page defines. */
-    ergaSteps?: unknown;
-    /** The steps library's answer to the agent's render (client/page-tools/capture.ts): the step a spec names, shown. */
-    ergaStepTo?: (spec: string) => StepShown | string;
-  }
-}
 
 /** What the bar shows: the page's steps, read. */
 type Shown = { count: number; current: number; labels: string[]; images: boolean; slides: number[] | null };
@@ -33,7 +23,7 @@ const STYLE = `
 .dark :is(.bar, .panel) { --bg: rgba(31, 31, 35, .95); --fg: #e4e4e9; --soft: #8f8f99; --hover: rgba(161, 161, 169, .2);
   box-shadow: 0 0 0 1px rgba(255, 255, 255, .08), 0 4px 18px rgba(0, 0, 0, .4); }
 [hidden] { display: none !important; }
-/* (In the part of the window that Erga's bars and its agent's panel leave clear, on a page that has the whole window: client/common/top-room.ts.) */
+/* (In the part of the window that Erga's bars and its agent's panel leave clear, on a page that has the whole window: shared/browser/top-room.ts.) */
 .bar { left: calc(50% + (var(--erga-inset-left, 0px) - var(--erga-inset-right, 0px)) / 2); bottom: 14px; display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 10px; transform: translateX(-50%); }
 .bar button { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 7px; background: transparent; color: inherit; cursor: pointer; }
 .bar button:hover:not(:disabled) { background: var(--hover); }

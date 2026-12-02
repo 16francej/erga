@@ -1,17 +1,17 @@
-// Focused unit tests for lean history (libs/text/ui/history.ts), watchMoves teardown (libs/text/ui/moves.ts),
-// Mirror text-node ownership and planning (libs/text/ui/mirror.ts), and PageEditor reconcileEach + make() atomicity.
+// Focused unit tests for lean history (page-runtime/room/history.ts), watchMoves teardown (page-runtime/room/moves.ts),
+// Mirror text-node ownership and planning (page-runtime/room/mirror.ts), and PageEditor reconcileEach + make() atomicity.
 
 import { describe, expect, test } from "bun:test";
 import { ChangeSet, EditorSelection, EditorState, Text, Transaction } from "@codemirror/state";
 import * as M from "../shared/manuscript";
-import { history, historyField, isolateHistory, redo, undo } from "../libs/text/ui/history";
-import { watchMoves } from "../libs/text/ui/moves";
-import { Mirror, wholeTags } from "../libs/text/ui/mirror";
-import { PageEditor } from "../libs/text/ui/editor";
-import { Page } from "../libs/text/ui/page";
-import { carrySrc, elOf, markUnit, src as coreSrc } from "../libs/text/ui/core";
-import { applyChanges } from "../libs/text/ui/render";
-import type { PageUpdate } from "../libs/text/ui/types";
+import { history, historyField, isolateHistory, redo, undo } from "../page-runtime/room/history";
+import { watchMoves } from "../page-runtime/room/moves";
+import { Mirror, wholeTags } from "../page-runtime/room/mirror";
+import { createTextEditor } from "../libs/text/ui/editor";
+import { Page } from "../page-runtime/room/page";
+import { carrySrc, elOf, markUnit, src as coreSrc } from "../page-runtime/room/core";
+import { applyChanges } from "../page-runtime/room/render";
+import type { PageUpdate } from "../contracts/page/editor";
 
 // ------------------------------------------------------------------ 1. history.ts
 
@@ -688,21 +688,24 @@ describe("a change from elsewhere that puts a block in before another of its kin
 });
 
 describe("PageEditor reconcileEach & make()", () => {
-  function mountFake(html: string, fakeDoc: FakeDocument, Editor: typeof Page = PageEditor) {
+  function mountFake(html: string, fakeDoc: FakeDocument, withText = true) {
     const updates: PageUpdate[] = [];
     let reloads = 0;
     const state = EditorState.create({ doc: html, selection: EditorSelection.cursor(html.indexOf("<p>") + 3), extensions: [history()] });
-    const ed = new Editor({
-      win: { document: fakeDoc, scrollY: 0, innerHeight: 800, focus() {}, scrollBy() {}, dispatchEvent() {} } as unknown as Window,
-      source: "",
-      state,
-      base: "/",
-      headless: true,
-      onUpdate: (u) => updates.push(u),
-      onReload: () => {
-        reloads++;
+    const ed = new Page(
+      {
+        win: { document: fakeDoc, scrollY: 0, innerHeight: 800, focus() {}, scrollBy() {}, dispatchEvent() {} } as unknown as Window,
+        source: "",
+        state,
+        base: "/",
+        headless: true,
+        onUpdate: (u) => updates.push(u),
+        onReload: () => {
+          reloads++;
+        },
       },
-    });
+      withText ? createTextEditor : undefined
+    );
     const core = ed.core;
     core.doc = fakeDoc as unknown as Document;
     core.mirror = Mirror.bind(core.doc, core.tree!, html);
@@ -811,7 +814,7 @@ describe("PageEditor reconcileEach & make()", () => {
   test("a page with an editor of its own (the page alone, no text editor) has no text blocks: its own edit changes the source and the page in place, in one undo step", () => {
     const src = '<html><body><div class="canvas"><p id="a">One</p></div></body></html>';
     const doc = new FakeDocument(src);
-    const { ed, updates } = mountFake(src, doc, Page);
+    const { ed, updates } = mountFake(src, doc, false);
     // Nothing in it is the text editor's: no text block, no selection in its text.
     expect(ed.core.text).toBeNull();
     expect(ed.core.units).toEqual([]);

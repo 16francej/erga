@@ -97,18 +97,18 @@ export default defineDemo({
           "libs/text/ui/editor.ts",
           "libs/text/ui/edit.ts",
           "libs/text/ui/input.ts",
-          "libs/text/api/source.ts",
+          "contracts/page/source.ts",
           "shared/manuscript.ts",
         ],
-        exports: [{ file: "libs/text/ui/editor.ts", symbol: "PageEditor" }],
+        exports: [{ file: "libs/text/ui/editor.ts", symbol: "createTextEditor" }],
       },
     },
     sframe: {
       title: "The document's page · its room sync",
       zone: "page",
       bindsTo: {
-        files: ["libs/text/ui/frame.ts", "libs/text/ui/collab.ts", "contracts/page/mode.ts", "server/documents/edit-key.ts"],
-        exports: [{ file: "libs/text/ui/collab.ts", symbol: "Collab" }],
+        files: ["page-runtime/room/frame.ts", "page-runtime/room/collab.ts", "contracts/page/mode.ts", "server/documents/edit-key.ts"],
+        exports: [{ file: "page-runtime/room/collab.ts", symbol: "Collab" }],
       },
     },
     edge: {

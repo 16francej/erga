@@ -1,9 +1,9 @@
-// The uploads' state machine (client/common/uploads.ts): each state and event, with no request and no page. And what
+// The uploads' state machine (shared/browser/uploads.ts): each state and event, with no request and no page. And what
 // it says the alerts and the page show; and where a file's element is in a page's HTML.
 
 import { expect, test } from "bun:test";
-import { placeIn } from "../client/common/dropped";
-import * as U from "../client/common/uploads";
+import { placeIn } from "../shared/browser/dropped";
+import * as U from "../shared/browser/uploads";
 
 const MB = 1_000_000;
 const file = (id: string, size = 120_000) => ({ id, name: id.slice(id.lastIndexOf("/") + 1), size });

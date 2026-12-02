@@ -1,5 +1,5 @@
 // The quick search: ⌘K (Ctrl+K off a Mac) on every page of the site for someone signed in, the editor's too, and from inside a
-// document's frame (it says so: client/inline/reader.ts, the page's first script). A pane to find a page of the project you're
+// document's frame (it says so: page-runtime/reader/reader.ts, the page's first script). A pane to find a page of the project you're
 // in (ls), a document you may open (list_documents: a scratch document isn't on it) or a page of Erga itself you may use
 // (whoami's pages: the admin sections only for an admin), by typing part of its name; ↑ ↓ choose, Enter opens (⌘Enter in
 // a new tab), Esc closes. One pane per page: the first script to install it owns window.ergaQuickSearch, and the editor's
@@ -11,7 +11,7 @@
 import { decodeFromPage } from "../../contracts/page/messages";
 import { readable } from "../../document/model/pages";
 import { esc } from "../../shared/html";
-import { isMac } from "./app-keys";
+import { isMac } from "../../shared/browser/app-keys";
 import { asUser, runTool, WHOLE_LIST } from "./tools";
 
 interface Found {

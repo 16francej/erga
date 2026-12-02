@@ -1,6 +1,6 @@
 // view_page and eval_in_page: what an agent asks of a render of the page (ViewRequest), what the render answers
 // (ViewResult), the render's tools inside the page (PageRender) and the limits of both. Shared by the agent's tools
-// (document/api/page-operations.ts), the server's browser (cloudflare/render.ts) and the page (client/page-tools/).
+// (document/api/page-operations.ts), the server's browser (cloudflare/render.ts) and the page (page-runtime/tools/).
 
 import type { TextEdit } from "./text-edits";
 
@@ -126,7 +126,7 @@ export interface StepShown {
 export type Clip = { x: number; y: number; width: number; height: number };
 
 /**
- * The render's tools in the page (window.__ergaRender: client/page-tools/capture.ts), which the server's browser calls
+ * The render's tools in the page (window.__ergaRender: page-runtime/tools/capture.ts), which the server's browser calls
  * one at a time, between its own pictures (cloudflare/render.ts).
  */
 export interface PageRender {

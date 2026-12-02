@@ -6,8 +6,8 @@ import { ChangeSet, Text } from "@codemirror/state";
 import * as M from "../shared/manuscript";
 import type { Page, Step } from "../libs/text/api/rules";
 import { blockRule, enterRule, inputRule, linkRule, slashTable, slashText, tableRow } from "../libs/text/api/markdown";
-import { toggleStoredStyle, typeAtLinkEdge, typeWithStored, type StoredStyles } from "../libs/text/api/format";
-import { detectUrls, standaloneUrl, stepTypedSpan, type TypedSpan } from "../libs/text/api/source";
+import { toggleStoredStyle, typeAtLinkEdge, typeWithStored } from "../libs/text/api/format";
+import { detectUrls, standaloneUrl, stepTypedSpan, type StoredStyles, type TypedSpan } from "../contracts/page/source";
 import { parse, show } from "./helpers/page-keys";
 
 const pageOf = (src: string, editable?: (u: M.Unit) => boolean): Page => {

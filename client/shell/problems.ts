@@ -1,5 +1,5 @@
 // Problems with the page that the page itself reports (a script error, a file that didn't load: the page's problem
-// watch, client/inline/page-problems.ts, tells the viewer each), in words: each is an alert (client/common/alerts.ts).
+// watch, page-runtime/inline/page-problems.ts, tells the viewer each), in words: each is an alert (shared/browser/alerts.ts).
 
 /** Something wrong with the document that the user can see, and how the agent could fix it. */
 export interface PageProblem {

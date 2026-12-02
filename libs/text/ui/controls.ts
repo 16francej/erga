@@ -14,47 +14,16 @@
 //
 // A mouse that rests on a link in the text gets the link's tooltip: its address, and the click that follows it.
 
-import type { InlineStyle } from "../api/source";
-import type { BlockType } from "../api/block-type";
+import type { BlockType, InlineStyle } from "../../../contracts/page/source";
 import { safeLink, UNSAFE_LINK } from "../api/format";
-import type { LinkEdit, LinkInfo } from "./types";
-import { linkTarget, type Place } from "../../../client/common/link-target";
-import { isMac } from "../../../client/common/app-keys";
-import { TOP_ROOM } from "../../../client/common/top-room";
-import { viewportVars } from "../../../client/common/viewport";
-import { ms } from "./timescale";
-import { APPEAR, CARD, KEPT, LOOK, NOTE } from "./look";
-
-/** What the controls ask of the editor on the page. */
-export interface ControlsPage {
-  selectionRect(): { left: number; top: number; width: number; bottom: number } | null;
-  linkAt(): LinkInfo | null;
-  styleBlocker(): string | null;
-  hasStyle(style: InlineStyle): boolean;
-  blockType(): BlockType | "mixed" | null;
-  setBlockType(to: BlockType): string | null;
-  selectedText(): string;
-  toggleStyle(style: InlineStyle): string | null;
-  clearStyles(): string | null;
-  setLink(edit: LinkEdit): string | null;
-  readonly state: { selection: { main: { anchor: number; head: number } } };
-  focus(): void;
-  /** For the dock: the keys the text has, the caret's place, and what its buttons do. */
-  readonly hasFocus: boolean;
-  /** A keyboard composes a word (an IME): its letters are on the page, not yet in the text. */
-  readonly composing: boolean;
-  coordsAtPos(pos: number): { top: number; bottom: number } | null;
-  textRanges(from: number, to: number): Range[];
-  styleKey(style: InlineStyle): void;
-  styleOn(style: InlineStyle): boolean;
-  indentItem(out: boolean): boolean;
-  undo(): boolean;
-  redo(): boolean;
-  hasHistory(redo?: boolean): boolean;
-  styleStop(): string | null;
-  canIndent(out: boolean): boolean;
-  leaveText(): void;
-}
+import type { Controls, ControlsPage } from "../../../contracts/page/editor";
+import type { Place } from "../../../contracts/page/reader";
+import { linkTarget } from "../../../shared/browser/link-target";
+import { isMac } from "../../../shared/browser/app-keys";
+import { TOP_ROOM } from "../../../shared/browser/top-room";
+import { viewportVars } from "../../../shared/browser/viewport";
+import { ms } from "../../../shared/browser/timescale";
+import { APPEAR, CARD, KEPT, LOOK, NOTE } from "../../../shared/browser/look";
 
 /** The controls' look. */
 const STYLE = `
@@ -278,14 +247,14 @@ const shortAddress = (url: string, max = 44) =>
   url.length <= max ? url : `${url.slice(0, Math.ceil(max * 0.4))}…${url.slice(url.length - Math.floor(max * 0.6) + 1)}`;
 
 /**
- * The controls, on the page in `win`: `place` says where links on it go (client/common/link-target.ts), `zoom` the
+ * The controls, on the page in `win`: `place` says where links on it go (shared/browser/link-target.ts), `zoom` the
  * shell's zoom, `comment` starts a comment on the selection (comments.ts).
  */
 export function mountControls(
   win: Window,
   page: ControlsPage,
   o: { place: () => Place | null; zoom: () => number; comment: () => void; writing: () => boolean }
-) {
+): Controls {
   const doc = win.document;
   const host = doc.createElement("erga-controls");
   const root = host.attachShadow({ mode: "open" });
@@ -590,7 +559,7 @@ export function mountControls(
     if (!url || /^[a-z][a-z0-9+.-]*:/i.test(url) || /^[#/?.]/.test(url)) return url;
     return /^[\w-]+(\.[\w-]+)+(:\d+)?([/?#].*)?$/.test(url) ? "https://" + url : url;
   }
-  /** Where the open button takes a link's address, read as the page reads it (client/common/link-target.ts). A mail address as it is. */
+  /** Where the open button takes a link's address, read as the page reads it (shared/browser/link-target.ts). A mail address as it is. */
   function openable(href: string): string | null {
     if (!safeLink(href)) return null;
     if (/^(mailto|tel):/i.test(href)) return href;
@@ -917,5 +886,3 @@ export function mountControls(
     },
   };
 }
-
-export type Controls = ReturnType<typeof mountControls>;

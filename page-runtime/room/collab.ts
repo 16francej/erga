@@ -1,0 +1,827 @@
+// A replica of the document room's shared Yjs doc, synced with the host over one WebSocket (/api/room?events=1:
+// Yjs's sync and awareness messages (contracts/room/yjs.ts) as binary frames, the person's events as text frames of JSON:
+// document/room/participants.ts), and the binding between it and an editor's CodeMirror state. The page's editor (frame.ts) has
+// one, on its socket from the pages origin with an edit key; the viewer (client/shell/main.ts) has one for the source
+// view, the people in the document and the agent's events.
+//
+// The viewer starts before its script has loaded (server/pages/viewer.ts, ergaConnect, as the page parses): one
+// request for the document's details (its hello) and the room's whole state, on the connection the page came on
+// (GET /api/start: contracts/room/socket.ts), and the socket at the same time. A Collab takes both over (`start`,
+// `early`: the socket with whatever came on it before then). Without a start, the socket's own sync brings the state.
+// Once the state is in and the socket open, the replica asks for what changed since (sync step 1), as one that
+// reconnects does; that one also names the history it holds (its epoch), and a socket on another history than the
+// start's is refused.
+//
+// Local edits are CodeMirror transactions; each becomes one Yjs transaction
+// on the document's Y.Text. Edits from anyone else arrive as Y.Text events,
+// are turned back into CodeMirror changes and applied through the same path
+// agent edits always took (`PageEditor.applyExternal`), so the page patches
+// in place and marks the change, now in its author's colour. Presence rides
+// on awareness: who is here, where their caret is (as Yjs relative
+// positions, so it stays put while the text around it changes), when each
+// tab was last used, and whether an agent is busy.
+
+import * as Y from "yjs";
+import {
+  Encoder,
+  Decoder,
+  Awareness,
+  writeSyncStep1,
+  writeUpdate,
+  readSyncMessage,
+  SYNC_STEP2,
+  MSG_AWARENESS,
+  MSG_QUERY_AWARENESS,
+  MSG_STORED,
+  MSG_SYNC,
+  readVector,
+  applyAwarenessUpdate,
+  removeAwarenessStates,
+  encodeAwarenessUpdate,
+} from "../../contracts/room/yjs.ts";
+import type { ChangeSet } from "@codemirror/state";
+import type { Hello } from "../../document/api/api";
+import {
+  applyChanges,
+  assets,
+  authorOf,
+  deltaToChanges,
+  files,
+  hasSeen,
+  introduce,
+  roomInfo,
+  stamp,
+  stateVector,
+} from "../../document/model/content";
+import type { Author } from "../../shared/author";
+import { changesBetween, rebaseOnce } from "../../document/model/merge";
+import { decodeStart, PING, PONG } from "../../contracts/room/socket";
+import { base64, fromBase64 } from "../../shared/bytes";
+import { sleep } from "../../shared/time";
+import { claimKept, keepReplica, readKept, type Keeper, type Kept } from "./kept";
+import { afterPause } from "./pause";
+import { SIGNED_OUT, socketStep, type PhaseEffect, type PhaseEvent, type SocketPhase } from "../../shared/socket-phase";
+import { holdsState, replicaStep, STARTING, type Replica, type ReplicaEvent } from "./replica-state";
+
+/** What the page shows of the socket. */
+export type RoomStatus = "up" | "down" | "gone";
+
+/**
+ * The room's socket (shared/socket-phase.ts). 4404: the document was deleted. 4403: no longer theirs to open (the page
+ * loads again). 4409: a stale history (the page loads again). A socket that never got in is refused on its third
+ * failure: no such document, or not theirs. (4408, a role changed: it joins again, as they may now.)
+ */
+const roomStep = socketStep({ final: { 4404: "gone", 4403: "reload", 4409: "stale" }, refuseAfter: 2 });
+/** The wait before try `tries` (from 0): 0.1 s, doubling to 2.5 s. */
+const waitFor = (tries: number) => Math.min(2500, 100 * 2 ** tries);
+const statusOf = (p: SocketPhase): RoomStatus => (p.at == "open" ? "up" : p.at == "ended" && p.why == "gone" ? "gone" : "down");
+import type { Peer } from "../../contracts/page/editor";
+import { agentLabel } from "../../shared/attribution";
+
+/** Someone in the room, from awareness. */
+export interface Presence {
+  client: number;
+  user: Author;
+  busy?: boolean;
+  activity?: string | null;
+  cursor?: { path: string; anchor: unknown; head: unknown | null } | null;
+  /**
+   * When this tab was last focused or used (ms). A person with several tabs
+   * open is shown by the one they used last, so only its caret is drawn.
+   */
+  active?: number;
+}
+
+/** A message on the socket that isn't the room's: the document's details (hello), or one of its person's events. */
+export type SocketEvent = Hello | { type: string; [k: string]: unknown };
+
+export interface CollabOptions {
+  /** A text message from the host: its hello (the first, and each time the document opens for this tab again), or an event. */
+  onEvent: (msg: SocketEvent) => void;
+  /** Someone else changed the document. */
+  onRemote: (changes: ChangeSet, author: Author | null) => void;
+  /** Another file in the folder changed (a stylesheet, a script, an image). */
+  onFiles: (paths: string[]) => void;
+  /** Who's here, or what they're doing, changed. */
+  onPresence: () => void;
+  /** The socket is up, down (it comes back by itself), or gone (the document was deleted: it never comes back). */
+  onStatus: (status: RoomStatus) => void;
+  /**
+   * The room refused this tab: it holds a history from before the host lost its state, and merging it would double the
+   * document. Load the page again: with `keep`, this tab's edits go in as edits of the files' text (adopt).
+   */
+  onStale: () => void;
+  /** The socket's address, with its query (`q`: the replica's own, as its epoch). */
+  url: (q: URLSearchParams) => string;
+  /** The hello and the room's whole state, asked for already (GET /api/start), if they were. */
+  start?: Promise<ArrayBuffer | null>;
+  /** The socket the page opened as it parsed, if it did (it's taken over, with what came on it before). */
+  early?: EarlySocket;
+  /**
+   * The name this replica is kept under in this browser (kept.ts): it opens from there when the room can't be reached,
+   * and what it held that the room hadn't (a tab closed offline) goes to the room once it can.
+   */
+  keep?: string;
+}
+
+/** The message types, as the room sends them (document/room/room.ts). */
+/** How often an idle socket is checked (a PING, document/room/participants.ts), and how long its answer may take before it's given up for dead. */
+const PING_EVERY = 15_000, PONG_WITHIN = 8_000;
+
+/** The socket the page opened as it parsed (server/pages/viewer.ts, ergaConnect), with what came on it before this script did. */
+export type EarlySocket = WebSocket & { early?: (string | ArrayBuffer)[] };
+
+export class Collab {
+  readonly doc = new Y.Doc();
+  readonly awareness = new Awareness(this.doc);
+  private text: Y.Text | null = null;
+  /** The origin of this tab's own transactions, which the observer skips. */
+  private readonly local = { tab: true };
+  private me: Author | null = null;
+  private path = "";
+  private ws: WebSocket | null = null;
+  /** The socket's phase (shared/socket-phase.ts), and the timer of its backoff: cleared each time the phase leaves backoff. */
+  private phase: SocketPhase = { at: "connecting", tries: 0 };
+  private timer = 0;
+  /** The listeners on the window, until this leaves the room. */
+  private readonly listening = new AbortController();
+  /** The history this tab holds (once it's synced), which it names on every reconnect. */
+  private epoch = "";
+  /** Where its first state comes from: the start's answer, the socket's sync, or what this browser kept (replica-state.ts). */
+  private replica: Replica = STARTING;
+  /** The history its first state was of. */
+  private startEpoch: string | null = null;
+  private pinger = 0;
+  private answered = true;
+  private gotHello!: (h: Hello) => void;
+  private noHello!: (e: Error) => void;
+  private greeted = false;
+  /** The host's first hello (the start's); refused if neither the start nor the socket gets one (no such document, or not theirs to open). */
+  readonly hello = new Promise<Hello>((resolve, reject) => { this.gotHello = resolve; this.noHello = reject; });
+  private gotSynced!: () => void;
+  private synced = new Promise<void>((r) => (this.gotSynced = r));
+  /** Set once the first sync is done; until then everything arriving is the initial state. */
+  private live = false;
+  /** The replica this browser kept (read as this starts), and what stops keeping it. */
+  private kept: Kept | null = null;
+  private keeping: Keeper | null = null;
+  /** Writes the base's texts beside the replica, once the room's writes pause (pause.ts). */
+  private baseLater: ReturnType<typeof afterPause> | null = null;
+  /**
+   * With `keep`: the room's state as its files hold it, the base of this tab's edits if the room loses its history
+   * (adopt): the new history starts from the files. The room says what the files hold (its message "stored": each
+   * client's clock, `stored`). An update, this tab's or one from the room, waits in `unstored`, with the clocks that it
+   * ends at, until the files hold all of it. So the base is never ahead of the files: the room has an edit before it
+   * stores it, and may never store it.
+   */
+  private readonly base: Y.Doc | null;
+  private readonly stored = new Map<number, number>();
+  private unstored: { update: Uint8Array; to: Map<number, number> }[] = [];
+  /** The host's last hello, kept with the replica. */
+  private lastHello: Hello | null = null;
+
+  constructor(private opts: CollabOptions) {
+    this.base = opts.keep ? new Y.Doc() : null;
+    if (this.base) this.baseLater = afterPause(() => this.keepBase());
+    this.hello.catch(() => {});
+    this.awareness.on("change", ({ added, updated, removed }: { added: number[]; updated: number[]; removed: number[] }) => {
+      // This tab's own cursor moving is no news to it.
+      if ([...added, ...updated, ...removed].some((c) => c != this.doc.clientID)) opts.onPresence();
+    });
+    // What changes here goes to the room: this tab's edits and its presence (not what came from the room).
+    this.doc.on("update", (update: Uint8Array, origin: unknown) => {
+      if (this.base) {
+        this.unstored.push({ update, to: Y.parseUpdateMeta(update).to });
+        // (What the room sends may be in its files already. An edit of this tab's is not.)
+        if (origin === this) this.nowStored();
+      }
+      if (origin === this) return;
+      const e = new Encoder();
+      e.writeUint(MSG_SYNC);
+      writeUpdate(e, update);
+      this.send(e.toBytes());
+    });
+    this.awareness.on("update", ({ added, updated, removed }: { added: number[]; updated: number[]; removed: number[] }, origin: unknown) => {
+      if (origin !== this) this.sendAwareness([...added, ...updated, ...removed]);
+    });
+    const signal = this.listening.signal;
+    addEventListener("pagehide", () => removeAwarenessStates(this.awareness, [this.doc.clientID], "window unload"), { signal });
+    // The browser lost its network: the socket is dead, though it can't say so yet.
+    addEventListener(
+      "offline",
+      () => {
+        if (this.connected) this.drop();
+      },
+      { signal }
+    );
+    files(this.doc).observeDeep((events) => this.filesChanged(events));
+    assets(this.doc).observe((e) => { if (this.live) opts.onFiles([...e.keysChanged]); });
+    // The page's socket, if it opened one (and it's not closed); else one of its own.
+    this.connect(opts.early);
+    void this.start(opts.start ?? Promise.resolve(null));
+  }
+
+  /** The start's answer: the hello, and the room's state, which this tab holds from now on. */
+  private async start(answer: Promise<ArrayBuffer | null>): Promise<void> {
+    const [bytes, kept] = await Promise.all([answer, this.opts.keep ? readKept(this.opts.keep) : null]);
+    this.kept = kept;
+    let got: { hello: Hello; state: Uint8Array } | null = null;
+    try { if (bytes) got = decodeStart<Hello>(new Uint8Array(bytes)); } catch (e) { console.warn("the editor's start didn't decode", e); }
+    if (got) {
+      Y.applyUpdate(this.doc, got.state, this);
+      this.startEpoch = got.hello.epoch;
+    }
+    const at = this.phase.at;
+    await this.replicaGo({ type: "started", got: !!got, kept: !!kept, connecting: at == "connecting" || at == "backoff" }, got?.hello);
+  }
+
+  /** An event of the replica's first state: its new state, and what that asks for, in order (replica-state.ts). */
+  private async replicaGo(e: ReplicaEvent, hello?: Hello): Promise<void> {
+    const { state, effects } = replicaStep(this.replica, e);
+    this.replica = state;
+    for (const f of effects) {
+      if (f == "merge") await this.mergeKept(hello?.epoch ?? roomInfo(this.doc).get("epoch"));
+      else if (f == "greet") this.greet(hello!);
+      else if (f == "openKept") this.openKept();
+      else if (f == "ready") this.gotSynced();
+      else this.askForChanges();
+    }
+  }
+
+  /** The document's hello: the start's, the socket's, or the one this browser kept. */
+  private greet(hello: Hello): void {
+    this.greeted = true;
+    this.lastHello = hello;
+    this.gotHello(hello);
+  }
+
+  /**
+   * What this browser kept of the replica, into it, once the room's state is in: as it is, if it's of the same history
+   * (`epoch`); else its files' text, as edits (adopt).
+   */
+  private async mergeKept(epoch: string | undefined): Promise<void> {
+    const k = this.kept!;
+    if (k.epoch == epoch) Y.applyUpdate(this.doc, k.update, "kept");
+    else await this.adopt(k);
+  }
+
+  /**
+   * A replica of a history the room lost (it started anew from its files: a new epoch), which can't merge into it: its
+   * edits go in as edits of the files' text instead, made against the text that the room last said its files hold
+   * (`base`). That text may be behind the files: the room stored an edit, and lost its history before this tab heard so
+   * (it was off the network). So what the files' text has already goes in no second time (document/model/merge.ts,
+   * rebaseOnce). One tab takes it (claimKept), so they go in once.
+   */
+  private async adopt(k: Kept): Promise<void> {
+    if (!k.base || !this.opts.keep || !(await claimKept(this.opts.keep, k.epoch))) return;
+    const was = new Y.Doc();
+    Y.applyUpdate(was, k.update);
+    this.doc.transact(() => {
+      for (const [path, text] of files(was)) {
+        const base = k.base![path],
+          ours = text.toString(),
+          t = files(this.doc).get(path);
+        if (base == null || ours == base || !t) continue;
+        applyChanges(t, rebaseOnce(base, t.toString(), ours));
+      }
+    }, "kept");
+    was.destroy();
+  }
+
+  /** Each file's text as the room's files hold it: what this browser keeps beside the replica (`base`). */
+  private baseTexts(): Record<string, string> {
+    return Object.fromEntries([...files(this.base!)].map(([p, t]) => [p, t.toString()]));
+  }
+
+  /** The base's texts go beside the kept replica, once it has any: before that, what was kept there stays. */
+  private keepBase(): void {
+    if (this.keeping && files(this.base!).size) this.keeping.base(this.baseTexts());
+  }
+
+  /** The files hold more, or the room sent an update: each update that the files hold whole goes into the base. */
+  private nowStored(): void {
+    const waits: typeof this.unstored = [];
+    for (const u of this.unstored) {
+      if ([...u.to].some(([client, clock]) => clock > (this.stored.get(client) ?? 0))) waits.push(u);
+      else Y.applyUpdate(this.base!, u.update);
+    }
+    if (waits.length == this.unstored.length) return;
+    this.unstored = waits;
+    this.baseLater!.ask();
+  }
+
+  /**
+   * No room to sync with (the start brought nothing, and the socket failed before it synced): the replica opens from
+   * what this browser kept, and syncs once the socket opens.
+   */
+  private openKept(): void {
+    const k = this.kept!;
+    Y.applyUpdate(this.doc, k.update, "kept");
+    this.startEpoch = k.epoch;
+    const hello = k.extra as Hello | undefined;
+    if (hello?.epoch == k.epoch) this.greet(hello);
+  }
+
+  /** What the room has that this tab doesn't (and, in the answer to the room's own step 1, the other way): once it has a state, on each socket. */
+  private askForChanges(): void {
+    if (!this.connected || this.replica.at == "starting") return;
+    const e = new Encoder();
+    e.writeUint(MSG_SYNC);
+    writeSyncStep1(e, this.doc);
+    this.send(e.toBytes());
+  }
+
+  /** Whether the socket is open now. */
+  get connected(): boolean {
+    return statusOf(this.phase) == "up";
+  }
+
+  /** What the page shows of the socket: up, down, or gone. */
+  get status(): RoomStatus {
+    return statusOf(this.phase);
+  }
+
+  /** The page this replica edits ("" before it joins). */
+  get pagePath(): string {
+    return this.path;
+  }
+
+  /**
+   * Who this replica is and which page it edits (once the hello has said). With `presence` (null: none yet), its
+   * presence goes to the room from now on, with those fields too.
+   */
+  join(me: Author, path: string, presence: Record<string, unknown> | null = {}): void {
+    this.me = me;
+    this.path = path;
+    if (presence) this.present(presence);
+  }
+
+  /**
+   * Its presence goes to the room from now on: who it is, its caret (none yet), and `extra`. Its name tag goes into the
+   * document with it (now, or once it is in the room): a replica that is never present writes nothing there.
+   */
+  present(extra: Record<string, unknown> = {}): void {
+    this.awareness.setLocalState({ user: this.me, cursor: null, active: document.hasFocus() ? Date.now() : 0, ...extra });
+    if (this.live) this.tag();
+  }
+
+  /** Its name tag, into the document, one time. */
+  private tagged = false;
+  private tag(): void {
+    if (this.tagged) return;
+    this.tagged = true;
+    introduce(this.doc, this.me!);
+  }
+
+  /** Its presence leaves the room; the replica stays in it. */
+  absent(): void {
+    this.awareness.setLocalState(null);
+  }
+
+  /** Resolves with the document's text once the first sync with the room is done (after `join`). */
+  async ready(timeoutMs = 8000): Promise<string> {
+    await Promise.race([this.synced, new Promise((_, reject) => setTimeout(() => reject(new Error("the room didn't answer")), timeoutMs))]);
+    if (this.awareness.getLocalState()) this.tag();
+    // From now on this tab holds the room's history: say which, on every reconnect.
+    this.epoch = roomInfo(this.doc).get("epoch") ?? "";
+    this.live = true;
+    this.bind();
+    if (this.opts.keep && this.epoch && !this.keeping) {
+      this.keeping = keepReplica(this.opts.keep, this.doc, this.epoch, this.lastHello ?? undefined);
+      this.keepBase();
+    }
+    if (!this.text) throw new Error(`${this.path} isn't in the room`);
+    return this.text.toString();
+  }
+
+  // ------------------------------------------------------------ the socket
+
+  private url(): string {
+    return this.opts.url(new URLSearchParams(this.epoch ? { epoch: this.epoch } : {}));
+  }
+
+  /** This browser is signed out: the socket that is open stays, and no new one is tried (shared/socket-phase.ts). */
+  private out = false;
+  signedOut(): void {
+    this.out = true;
+    this.go({ type: "out" });
+  }
+
+  /** Leaves the room for good: the socket closes, and this replica's presence goes with it. */
+  close(): void {
+    this.listening.abort();
+    this.baseLater?.now();
+    this.baseLater?.stop();
+    void this.keeping?.stop();
+    this.keeping = null;
+    removeAwarenessStates(this.awareness, [this.doc.clientID], "left");
+    this.go({ type: "stop" });
+  }
+
+  /** An event of the socket's: its new phase, and what that asks for (shared/socket-phase.ts). */
+  private go(e: PhaseEvent): void {
+    const { phase, effects } = roomStep(this.phase, e);
+    this.phase = phase;
+    if (phase.at != "backoff") clearTimeout(this.timer);
+    for (const f of effects) this.effect(f);
+  }
+
+  private effect(f: PhaseEffect): void {
+    switch (f.do) {
+      case "connect":
+        return this.connect();
+      case "up":
+        this.askForChanges();
+        if (this.awareness.getLocalState()) this.sendAwareness([this.doc.clientID]);
+        this.answered = true;
+        clearInterval(this.pinger);
+        this.pinger = window.setInterval(() => this.ping(), PING_EVERY);
+        return this.opts.onStatus("up");
+      case "down":
+        if (f.open) this.opts.onStatus("down");
+        return;
+      case "retry":
+        void this.replicaGo({ type: "failed" });
+        this.timer = window.setTimeout(() => this.go({ type: "timer" }), waitFor(f.tries));
+        return;
+      case "shut": {
+        const ws = this.ws;
+        this.ws = null;
+        clearInterval(this.pinger);
+        if (ws) ws.onclose = ws.onmessage = ws.onopen = null;
+        try {
+          ws?.close();
+        } catch {
+          /* gone */
+        }
+        return;
+      }
+      case "end":
+        if (f.why == "gone") {
+          // (Gone before its hello: there's nothing to open.)
+          this.noHello(new Error("the document was deleted"));
+          return this.opts.onStatus("gone");
+        }
+        // (Never in: no such document, or not theirs to open. One that was in keeps trying.)
+        if (f.why == "refused") return this.noHello(new Error("the host refused the connection"));
+        if (f.open) this.opts.onStatus("down");
+        // (Signed out: the replica keeps what it has, and the page says "Sign in".)
+        if (f.why == SIGNED_OUT) return;
+        // Its person may no longer open it: the page opens again, and says so.
+        return f.why == "reload" ? location.reload() : this.stale();
+    }
+  }
+
+  private connect(early?: EarlySocket): void {
+    const adopted = !!early && early.readyState < WebSocket.CLOSING && !this.epoch;
+    const ws: EarlySocket = adopted ? early! : new WebSocket(this.url());
+    if (early && !adopted) early.close();
+    ws.binaryType = "arraybuffer";
+    this.ws = ws;
+    ws.onmessage = (e) => {
+      if (this.ws == ws) this.receive(e.data);
+    };
+    ws.onopen = () => {
+      if (this.ws == ws) this.go({ type: "opened" });
+    };
+    ws.onclose = (e) => {
+      if (this.ws == ws) this.closed(e.code);
+    };
+    ws.onerror = () => {};
+    // What came before this script did, in order (nothing new can come in between: each message is a task of its own).
+    for (const data of ws.early?.splice(0) ?? []) this.receive(data);
+    if (ws.readyState == WebSocket.OPEN) this.go({ type: "opened" });
+  }
+
+  /** The socket went (or was given up on): presence of everyone else goes with it, and a new one opens a little later. */
+  private closed(code: number): void {
+    this.ws = null;
+    clearInterval(this.pinger);
+    removeAwarenessStates(
+      this.awareness,
+      [...this.awareness.getStates().keys()].filter((c) => c != this.doc.clientID),
+      this
+    );
+    this.go({ type: "closed", code, known: this.greeted || this.live || holdsState(this.replica), out: this.out });
+  }
+
+  /** An idle socket that no longer answers (a laptop woken from sleep, a network that changed) is closed, and opens again. */
+  private ping(): void {
+    const ws = this.ws;
+    if (!ws || !this.connected) return;
+    if (!this.answered) {
+      this.drop();
+      return;
+    }
+    this.answered = false;
+    this.send(PING);
+    setTimeout(() => { if (this.ws == ws && !this.answered) this.ping(); }, PONG_WITHIN);
+  }
+
+  /**
+   * The room refused this replica's history (it lost its own). What this browser keeps of it stays, whole: the page that
+   * loads in its place puts its edits in (adopt).
+   */
+  private stale(): void {
+    const keeping = this.keeping;
+    this.keeping = null;
+    void (keeping?.stop() ?? Promise.resolve()).then(() => this.opts.onStale());
+  }
+
+  /**
+   * The socket is given up for dead at once (its close can't finish without a network: it would stay open meanwhile),
+   * and a new one opens a little later.
+   */
+  private drop(): void {
+    const ws = this.ws;
+    if (!ws) return;
+    ws.onclose = ws.onmessage = ws.onopen = null;
+    try { ws.close(); } catch { /* gone */ }
+    this.closed(1006);
+  }
+
+  private send(m: Uint8Array | string): void {
+    if (this.ws?.readyState == WebSocket.OPEN) this.ws.send(m as string | Uint8Array<ArrayBuffer>);
+  }
+
+  private sendAwareness(clients: number[]): void {
+    const e = new Encoder();
+    e.writeUint(MSG_AWARENESS);
+    e.writeBytes(encodeAwarenessUpdate(this.awareness, clients));
+    this.send(e.toBytes());
+  }
+
+  private receive(data: string | ArrayBuffer): void {
+    this.answered = true;
+    if (typeof data == "string") {
+      if (data == PONG) return;
+      let msg: SocketEvent;
+      try { msg = JSON.parse(data); } catch { return; }
+      if (msg?.type == "hello") {
+        // A socket on another history than the one this tab started from (the room lost its own in between): never merged.
+        const epoch = (msg as Hello).epoch;
+        if (this.startEpoch && epoch && epoch != this.startEpoch) {
+          this.go({ type: "stop" });
+          this.stale();
+          return;
+        }
+        this.greet(msg as Hello);
+      }
+      this.opts.onEvent(msg);
+      return;
+    }
+    const decoder = new Decoder(new Uint8Array(data));
+    switch (decoder.readUint()) {
+      case MSG_SYNC: {
+        const reply = new Encoder();
+        reply.writeUint(MSG_SYNC);
+        const kind = readSyncMessage(decoder, reply, this.doc, this);
+        if (reply.length > 1) this.send(reply.toBytes());
+        if (kind == SYNC_STEP2 && this.phase.at == "open" && !this.phase.ready) {
+          this.go({ type: "ready" });
+          void this.replicaGo({ type: "synced" });
+        }
+        return;
+      }
+      case MSG_AWARENESS:
+        applyAwarenessUpdate(this.awareness, decoder.readBytes(), this);
+        return;
+      case MSG_STORED:
+        if (!this.base) return;
+        for (const [client, clock] of readVector(decoder)) this.stored.set(client, clock);
+        this.nowStored();
+        return;
+      case MSG_QUERY_AWARENESS:
+        this.sendAwareness([this.doc.clientID]);
+        return;
+    }
+  }
+
+  /**
+   * Another of the document's pages, from now on (the editor went to it without a reload): its text, or null if the
+   * room has no such page (then nothing changes). This tab's caret leaves the page it was on.
+   */
+  setPath(path: string): string | null {
+    if (!files(this.doc).get(path)) return null;
+    this.setCursor(null, null);
+    this.path = path;
+    this.bind();
+    return this.text!.toString();
+  }
+
+  private bind(): void {
+    const t = files(this.doc).get(this.path) ?? null;
+    if (t == this.text) return;
+    this.text?.unobserve(this.observer);
+    this.text = t;
+    t?.observe(this.observer);
+  }
+
+  private observer = (event: Y.YTextEvent, tr: Y.Transaction) => {
+    if (tr.origin === this.local) return;
+    let inserted = 0, deleted = 0;
+    for (const op of event.delta) {
+      if (typeof op.insert == "string") inserted += op.insert.length;
+      else if (op.delete != null) deleted += op.delete;
+    }
+    const before = this.text!.length - inserted + deleted;
+    this.opts.onRemote(deltaToChanges(event.delta, before), authorOf(this.doc, tr));
+  };
+
+  private filesChanged(events: Y.YEvent<any>[]): void {
+    if (!this.live) return;
+    const others = new Set<string>();
+    for (const e of events) {
+      if (e.target === files(this.doc)) {
+        for (const k of (e as Y.YMapEvent<Y.Text>).keysChanged) {
+          if (k != this.path) { others.add(k); continue; }
+          // The document itself was replaced (deleted and recreated on disk).
+          const old = this.text?.toString() ?? "";
+          this.bind();
+          if (this.text) this.opts.onRemote(changesBetween(old, this.text.toString()), authorOf(this.doc, e.transaction));
+        }
+      } else if (e.target instanceof Y.Text && e.target !== this.text) {
+        const item = e.target._item;
+        if (item?.parentSub) others.add(item.parentSub);
+      }
+    }
+    if (others.size) this.opts.onFiles([...others]);
+  }
+
+  /** A local edit: one Yjs transaction, attributed to this tab's person. */
+  push(changes: ChangeSet): void {
+    const t = this.text;
+    if (!t || changes.empty) return;
+    // Typing without keys (dictation, a paste from the menu) is using the tab too.
+    this.activate();
+    this.doc.transact(() => {
+      const { inserted, deleted } = applyChanges(t, changes);
+      if (deleted && !inserted) stamp(this.doc, this.me!);
+    }, this.local);
+  }
+
+  /** The room's current text of the document (to check the editor agrees). */
+  current(): string { return this.text?.toString() ?? ""; }
+
+  /** The length of the room's current text (a check that costs nothing, before the whole text is compared). */
+  currentLength(): number { return this.text?.length ?? 0; }
+
+  /** Publishes where this tab's caret is (null when it isn't in the document). */
+  setCursor(anchor: number | null, head: number | null): void {
+    const t = this.text, aw = this.awareness;
+    const prev = aw.getLocalState() ?? {};
+    if (!t || anchor == null) { if (prev.cursor) aw.setLocalStateField("cursor", null); return; }
+    const rel = (i: number) => Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(t, i));
+    const cursor = { path: this.path, anchor: rel(anchor), head: head == null || head == anchor ? null : rel(head) };
+    // A caret is a place in the text (relative to the character after it), so typing doesn't move it: nothing to
+    // send then. (Awareness sends every set, the same or not.)
+    if (prev.cursor && JSON.stringify(prev.cursor) == JSON.stringify(cursor)) return;
+    aw.setLocalStateField("cursor", cursor);
+  }
+
+  /**
+   * This tab was focused or used: make it the one its person is shown by.
+   * Newer than any of their other tabs even if the clocks disagree, and
+   * nothing is sent while it already is.
+   */
+  activate(): void {
+    const aw = this.awareness;
+    if (!this.me) return;
+    const mine = (aw.getLocalState()?.active as number | undefined) ?? 0;
+    let newest = -1;
+    for (const p of this.others()) if (p.user.kind == "person" && p.user.user == this.me?.user) newest = Math.max(newest, p.active ?? 0);
+    if (mine > newest) return;
+    aw.setLocalStateField("active", Math.max(Date.now(), newest + 1));
+  }
+
+  /**
+   * Everyone else as they're shown: one presence per person, from the tab
+   * they used last, and none for your own other tabs. Agents are their own
+   * participants, each shown as it is.
+   */
+  shown(): Presence[] {
+    const out: Presence[] = [], persons = new Map<string, Presence>();
+    for (const p of this.others()) {
+      if (p.user.kind != "person") { out.push(p); continue; }
+      if (p.user.user == this.me?.user) continue;
+      const prev = persons.get(p.user.user);
+      const newer = !prev || (p.active ?? 0) > (prev.active ?? 0) || ((p.active ?? 0) == (prev.active ?? 0) && p.client > prev.client);
+      if (newer) persons.set(p.user.user, p);
+    }
+    return [...persons.values(), ...out];
+  }
+
+  /** Everyone else in the room. */
+  others(): Presence[] {
+    const out: Presence[] = [];
+    for (const [client, s] of this.awareness.getStates()) {
+      if (client != this.doc.clientID && s.user) out.push({ client, ...(s as Omit<Presence, "client">) });
+    }
+    return out;
+  }
+
+  /**
+   * Everyone else's caret here (as `shown`), with their name, to draw. An agent's shows while it works, so its edits
+   * read like a person's typing; once it's idle, a caret left where it last edited would only linger and distract.
+   */
+  peers(): Peer[] {
+    const peers: Peer[] = [];
+    for (const p of this.shown()) {
+      const agent = p.user.kind == "agent";
+      if (agent && !p.busy) continue;
+      const at = this.positions(p);
+      if (at)
+        peers.push({
+          key: p.client,
+          name: p.user.name,
+          color: p.user.color,
+          anchor: at.anchor,
+          head: at.head,
+          agent,
+          ...(agent ? { label: this.agentLabel(p.user, p.activity) } : {}),
+        });
+    }
+    return peers;
+  }
+
+  /** An agent as the page names it: short, and whose it is when more than one person is in the document (agentLabel). */
+  agentLabel(agent: { name: string; via?: string }, activity: string | null | undefined): { label: string; title: string } {
+    const people = new Set(
+      this.others()
+        .filter((o) => o.user.kind == "person")
+        .map((o) => o.user.user)
+    );
+    if (this.me) people.add(this.me.user);
+    return agentLabel(agent, activity, people.size > 1);
+  }
+
+  /** A presence's caret and selection as positions in the document, if it's in it. */
+  positions(p: Presence): { anchor: number; head: number | null } | null {
+    const c = p.cursor;
+    if (!c || c.path != this.path || !this.text) return null;
+    const abs = (j: unknown) => {
+      const pos = Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON(j), this.doc);
+      return pos && pos.type === this.text ? pos.index : null;
+    };
+    const anchor = abs(c.anchor);
+    if (anchor == null) return null;
+    return { anchor, head: c.head ? abs(c.head) : null };
+  }
+
+  /**
+   * Whether this tab's edits are on their way to the room: connected, synced, and nothing left in the socket's buffer
+   * (live.ts waits for it before a reload for a new release). False while offline: they're kept here until it's back.
+   * A socket that is opening is waited for: its first sync takes the edits. (Was a bug: the editor starts from the
+   * start's answer, before its socket is open. A page that asked to load again then (frame.ts, flush) came made from
+   * the room's text without this tab's edits, and asked again, over and over.)
+   */
+  async flushed(): Promise<boolean> {
+    for (let i = 0; i < 60; i++) {
+      const ws = this.ws,
+        p = this.phase;
+      if (p.at != "connecting" && !(p.at == "open" && !p.ready)) {
+        if (p.at != "open" || !ws) return false;
+        if (ws.bufferedAmount == 0) {
+          await sleep(150);
+          return this.connected;
+        }
+      }
+      await sleep(50);
+    }
+    return false;
+  }
+
+  /**
+   * Everything this tab holds of the room, for the page that reloads in its place, with the room's epoch:
+   * merged into the room after the reload, it brings back any edit that hadn't reached it (and changes nothing
+   * otherwise). Null when it's too big to keep in the tab.
+   */
+  held(max = 1_500_000): { epoch: string; update: string } | null {
+    const u = Y.encodeStateAsUpdate(this.doc);
+    if (u.length * 4 / 3 > max) return null;
+    return { epoch: String(roomInfo(this.doc).get("epoch") ?? ""), update: base64(u) };
+  }
+
+  /** Merges what the page before a reload held (held()), if it's of this same room's history. */
+  merge(held: { epoch: string; update: string } | undefined): void {
+    if (!held || typeof held.update != "string" || held.epoch != String(roomInfo(this.doc).get("epoch") ?? "")) return;
+    try {
+      Y.applyUpdate(this.doc, fromBase64(held.update), "held");
+    } catch (e) {
+      console.warn("couldn't merge the edits kept across the reload", e);
+    }
+  }
+
+  /** This tab's state vector, so the host can wait until the room has its edits. */
+  vector(): string { return stateVector(this.doc); }
+
+  /** Waits until this tab has every edit some other participant had (a state vector), or gives up. */
+  waitFor(vector: string, timeoutMs = 3000): Promise<boolean> {
+    if (hasSeen(this.doc, vector)) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const check = () => { if (hasSeen(this.doc, vector)) { this.doc.off("update", check); clearTimeout(timer); resolve(true); } };
+      const timer = setTimeout(() => { this.doc.off("update", check); resolve(false); }, timeoutMs);
+      this.doc.on("update", check);
+    });
+  }
+}

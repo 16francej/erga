@@ -84,8 +84,11 @@ export function ergaDev(opts: DevOptions): Plugin {
     // The Worker's code changed (any environment but the browser's): Vite reloads it, then the tabs reload.
     hotUpdate({ file }) {
       // The editor's own sources reload the tabs once client/build.ts has rebuilt them (watchEditor), not before.
-      const editor = ["client/", "shared/", "contracts/", "document/"].some((p) => file.startsWith(join(ROOT, p)));
-      if (live && !editor && this.environment.name != "client") live.reload(`${file.startsWith(ROOT + sep) ? file.slice(ROOT.length + 1) : file} changed`);
+      const editor = ["client/", "page-runtime/", "libs/", "shared/", "contracts/", "document/"].some((p) =>
+        file.startsWith(join(ROOT, p))
+      );
+      if (live && !editor && this.environment.name != "client")
+        live.reload(`${file.startsWith(ROOT + sep) ? file.slice(ROOT.length + 1) : file} changed`);
     },
     configureServer(server) {
       serve(server, server);
@@ -520,6 +523,8 @@ class Mirror {
 function watchEditor(log: (line: string) => void, built: () => void): () => void {
   const SOURCES = [
     ["client", true],
+    ["page-runtime", true],
+    ["libs", true],
     ["shared", true],
     ["contracts", true],
     ["document", true],

@@ -128,7 +128,7 @@ export class Room {
   /**
    * What the files hold of the history: each client's clock at the last write that left no file behind (none: the
    * files are behind since the room opened). A new epoch starts from the files, so a page takes this, and nothing
-   * that the room only has in memory or in its journal, as the base of its edits (libs/text/ui/collab.ts, adopt).
+   * that the room only has in memory or in its journal, as the base of its edits (page-runtime/room/collab.ts, adopt).
    */
   private filed = new Map<number, number>();
   /** What it must still write of each file (writes.ts). */
@@ -466,7 +466,7 @@ export class Room {
 
   /**
    * The title that someone set for the document. It is in the room, so a tab's own rename comes as its edits do: its
-   * replica keeps it until the room has it (libs/text/ui/collab.ts). "": the title follows the page's first heading.
+   * replica keeps it until the room has it (page-runtime/room/collab.ts). "": the title follows the page's first heading.
    * Undefined: nobody set one here.
    */
   get title(): string | undefined {

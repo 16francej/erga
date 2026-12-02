@@ -2,7 +2,7 @@
 // (view_page renders on the server: cloudflare/render.ts.)
 
 import { ConsoleLog, liveWatch, queryConsole, shownInTab, type ConsoleLevel, type LiveRequest, type LiveResult } from "../../shared/live-page";
-import { ms } from "../../libs/text/ui/timescale";
+import { ms } from "../../shared/browser/timescale";
 import { $, type Shell } from "./shell";
 import { PageTools } from "./page-tools";
 
@@ -15,7 +15,7 @@ liveWatch({ events: false, net: false, types: [] });
 });
 
 /**
- * A problem that the alerts' card shows the person, in the card's words (client/common/alerts.ts, `said`): an error of
+ * A problem that the alerts' card shows the person, in the card's words (shared/browser/alerts.ts, `said`): an error of
  * the "problem card" in the editor's console, so the agent's page_log reads what the person reads.
  */
 export const problemShown = (text: string) => shellConsole.add("error", text, "problem card");

@@ -94,7 +94,7 @@ export interface Log { items: LogItem[]; busy: boolean; undoable: number }
 export const emptyLog = (): Log => ({ items: [], busy: false, undoable: 0 });
 
 /**
- * Why a turn that just ended left no reply, in one short sentence (a comment's thread shows it: libs/text/ui/comments.ts):
+ * Why a turn that just ended left no reply, in one short sentence (a comment's thread shows it: page-runtime/room/comments.ts):
  * it stopped on an error, it waits for the person's answer to a call, or it just ended.
  */
 export function turnEnded(log: Log): string {

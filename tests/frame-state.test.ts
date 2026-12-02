@@ -1,6 +1,6 @@
-// The page editor's one state (libs/text/ui/frame-state.ts): each step, with no page and no room.
+// The page editor's one state (page-runtime/room/frame-state.ts): each step, with no page and no room.
 import { expect, test } from "bun:test";
-import { step, type Editing, type FrameEvent, type State } from "../libs/text/ui/frame-state.ts";
+import { step, type Editing, type FrameEvent, type State } from "../page-runtime/room/frame-state.ts";
 
 const mode = (key = "k1", mode: Editing["mode"] = "edit"): Editing => ({
   type: "erga-mode",

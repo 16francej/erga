@@ -1,4 +1,4 @@
-// The render tools (window.__ergaRender, client/inline/page-render.ts) as the server's browser calls them in a page
+// The render tools (window.__ergaRender, page-runtime/inline/page-render.ts) as the server's browser calls them in a page
 // (cloudflare/render.ts): put into the page before the first call.
 
 import type { PageRender } from "../shared/view-page";

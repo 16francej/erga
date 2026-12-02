@@ -31,7 +31,7 @@ export interface TextRun {
   map: number[] | null;
   /** False inside script/style/svg/button and other app-logic islands. */
   editable: boolean;
-  /** Its text node in the parse: the page editor's binding (libs/text/ui/mirror.ts) ties it to the live one. */
+  /** Its text node in the parse: the page editor's binding (page-runtime/room/mirror.ts) ties it to the live one. */
   node: TextNode;
 }
 

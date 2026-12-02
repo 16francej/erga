@@ -13,7 +13,10 @@ const ATTRS = ['autocomplete="off"', "data-1p-ignore", 'data-lpignore="true"', "
 const NO_TEXT = /\btype="(?:hidden|checkbox|radio|file|date)"/;
 
 function sources(): string[] {
-  const out = Bun.spawnSync(["git", "ls-files", "client", "server", "libs"], { cwd: ROOT }).stdout.toString().trim().split("\n");
+  const out = Bun.spawnSync(["git", "ls-files", "client", "page-runtime", "server", "libs"], { cwd: ROOT })
+    .stdout.toString()
+    .trim()
+    .split("\n");
   return out.filter((f) => /\.(ts|html)$/.test(f));
 }
 

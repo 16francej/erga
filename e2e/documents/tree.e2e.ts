@@ -98,7 +98,7 @@ journey("a project's tree in the editor", () => {
     expect(await js(page, `document.getElementById("doc-title").getAttribute("aria-expanded")`)).toBe("true");
   });
 
-  // The editor in the page takes the focus only as it starts (libs/text/ui/frame.ts): once it took it later, from the card.
+  // The editor in the page takes the focus only as it starts (page-runtime/room/frame.ts): once it took it later, from the card.
   test("the tree, opened right after the shell gives the page the focus, keeps the focus, on the page you're on", async () => {
     await treeUp(page);
     // A click on the page closes the card, and the page has the focus: the editor as a person sees it ready.

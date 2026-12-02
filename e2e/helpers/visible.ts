@@ -2,7 +2,7 @@
 // the computed styles, not the source). One line for each line the page shows; a list item has its marker as the page
 // draws it ("•", "◦", "▪", "3.", "☐", "☑"), and one indent step (4 spaces) for each distinct left edge of the list
 // items on the page; a heading starts with "#"s for its level. "|" marks the caret, "[" and "]" a selection, "{" and "}"
-// a comment's highlight (libs/text/ui/comments.ts: CSS highlights, drawn over the text). An empty
+// a comment's highlight (page-runtime/room/comments.ts: CSS highlights, drawn over the text). An empty
 // line stands for a gap between two lines of more than half a line (a paragraph's margin), so uneven spacing shows.
 //
 //   Groceries

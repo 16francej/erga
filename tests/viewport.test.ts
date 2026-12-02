@@ -1,8 +1,8 @@
-// Visual-viewport keyboard tracking (client/common/viewport.ts): verifies `--vv-top`, `--kb`, and `kbOpen` across
+// Visual-viewport keyboard tracking (shared/browser/viewport.ts): verifies `--vv-top`, `--kb`, and `kbOpen` across
 // iOS Safari overlay, iOS Safari visualViewport pan, Android resize, and browser pinch-zoom states.
 
 import { expect, test } from "bun:test";
-import { viewportVars } from "../client/common/viewport";
+import { viewportVars } from "../shared/browser/viewport";
 
 test("viewportVars keeps fixed panels inside the visual viewport across overlay, panned, and resized keyboards", () => {
   // Resting full screen: no keyboard offset.

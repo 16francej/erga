@@ -1,5 +1,5 @@
 // The box a person types a comment in. The window around the document's page draws it (the editor's shell, and a
-// commenter's viewer), over the page's frame, where the page's open card has its place for it (libs/text/ui/comments.ts).
+// commenter's viewer), over the page's frame, where the page's open card has its place for it (page-runtime/room/comments.ts).
 // It is on this origin, so the page's scripts can't read it, type in it or send it. Its comment goes with the person's
 // session (runTool), never with the page's edit key: it is always the person's own words, and their @erga runs at once
 // (server/operations/comments.ts). The page asks for a box by its card, never with text; an edit's text comes from the
@@ -10,7 +10,7 @@
 // the page itself could have sent it.
 
 import { decodeFromPage } from "../../contracts/page/messages";
-import { LOOK } from "../../libs/text/ui/look";
+import { LOOK } from "../../shared/browser/look";
 import { initial, step, type Ask, type BoxEvent, type Effect } from "./comment-box-state";
 import { runTool } from "./tools";
 
@@ -210,7 +210,7 @@ export function mountCommentBox(doc: string, page: () => string, on: () => boole
   });
 
   // The person's agent ended a turn (its panel says so: client/agent/person-agent.ts): a thread that waits for its
-  // reply, and has none, says why (libs/text/ui/comments-state.ts).
+  // reply, and has none, says why (page-runtime/room/comments-state.ts).
   addEventListener("erga:agent-turn-end", (e) => {
     if (on()) send({ type: "ended", why: String((e as CustomEvent).detail) });
   });

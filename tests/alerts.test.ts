@@ -1,4 +1,4 @@
-// The alerts' one state (client/common/alerts.ts): every alert in one card; a new error opens it and the same one counts;
+// The alerts' one state (shared/browser/alerts.ts): every alert in one card; a new error opens it and the same one counts;
 // progress is a line after its quiet second; Close dismisses the errors and stops nothing; a button acts on its own alert.
 
 import { expect, test } from "bun:test";
@@ -19,7 +19,7 @@ import {
   type Event,
   type Raise,
   type State,
-} from "../client/common/alerts.ts";
+} from "../shared/browser/alerts.ts";
 
 /** The events in turn: the last state, and each step's effects. */
 function run(s: State, ...events: Event[]) {

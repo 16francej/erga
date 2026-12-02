@@ -141,7 +141,7 @@ test("a library's address imports its newest build, asked for again each time, f
   expect(r.headers.get("access-control-allow-origin")).toBe("*");
   expect(r.headers.get("content-type")).toMatch(/^text\/javascript/);
   // A page that names the text editor asks for it, and loads no editor: a reader's page stays light. Room sync
-  // imports the build when the page is edited (libs/text/ui/frame.ts).
+  // imports the build when the page is edited (page-runtime/room/frame.ts).
   const text = await respond(Effect.succeed(serveLibrary("text.js")), new Request("https://erga.test/erga/text.js"), fakePlatform({}));
   expect(await text.text()).toBe("window.ergaEditor?.register({ text: true });\n");
   expect(text.headers.get("cache-control")).toBe("no-cache");

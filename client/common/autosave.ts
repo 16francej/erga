@@ -12,7 +12,7 @@
 // One state, and `autoStep`, the one function that says what happens. No IO in it: `autosave` keeps the timer, calls the
 // save and tells the save mark (save-mark.ts).
 
-import type { At, SaveMark } from "./save-mark";
+import type { At, SaveMark } from "../../shared/browser/save-mark";
 
 /** How long the typing rests before a typed value is saved. */
 export const PAUSE_MS = 800;

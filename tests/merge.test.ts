@@ -133,7 +133,7 @@ test("a rewrite stays fast when the clock stands still, as on Workers", () => {
   }
 });
 
-// A room that lost its history takes a kept replica's text as edits (libs/text/ui/collab.ts, adopt): `base` is the text
+// A room that lost its history takes a kept replica's text as edits (page-runtime/room/collab.ts, adopt): `base` is the text
 // that the old room last said its files hold, `room` the text of the files, `ours` the replica's.
 const page = (h1: string, p = "A page.") => `<body>\n<h1>${h1}</h1>\n<p>${p}</p>\n</body>\n`;
 const adopt = (base: string, room: string, ours: string) => apply(room, rebaseOnce(base, room, ours));

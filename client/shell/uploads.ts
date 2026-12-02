@@ -1,21 +1,21 @@
-// The uploads' owner: it keeps the one state (client/common/uploads.ts decides it) and does what the state says. For
+// The uploads' owner: it keeps the one state (shared/browser/uploads.ts decides it) and does what the state says. For
 // each file: its sha-256, the write that names it (the operation `write`, which an agent has too: the server checks the
 // size, the space and the path before a byte goes, and the write waits), then its bytes to the document's own address
 // (PUT /api/blobs/<sha-256>: document/api/uploads.ts), with XMLHttpRequest, which says how many went and can stop. It
 // raises the uploads' alerts in the card, and tells the page each file's state, for its element there
-// (libs/text/ui/pending.ts). The page's editor hands it the files a person dropped, pasted or picked, each with the
+// (page-runtime/room/pending.ts). The page's editor hands it the files a person dropped, pasted or picked, each with the
 // path the editor gave it.
 //
 // Trap: a message from the page can be the page's own script's. It may start an upload into this document and cancel
 // one (the page's edit key can do as much), never more: "Raise the limit" acts only from the card's own button.
 
 import { sha256Hex } from "../../shared/bytes";
-import { ms } from "../../libs/text/ui/timescale";
+import { ms } from "../../shared/browser/timescale";
 import type { Pending } from "../../contracts/room/socket";
-import { DISMISS, type Raise } from "../common/alerts";
-import { placeIn } from "../common/dropped";
+import { DISMISS, type Raise } from "../../shared/browser/alerts";
+import { placeIn } from "../../shared/browser/dropped";
 import { asUser, runTool } from "../common/tools";
-import * as U from "../common/uploads";
+import * as U from "../../shared/browser/uploads";
 import { BASE, type Shell } from "./shell";
 
 /**

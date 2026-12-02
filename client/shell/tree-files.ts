@@ -4,7 +4,7 @@
 // uploads.ts); no page changes. Each file has its row in the tree at once, pale, with how far it is, until its bytes
 // are there. A file on its way from anywhere else (a drop on the page, an agent) has its row the same way.
 
-import { droppedFiles } from "../common/dropped";
+import { droppedFiles } from "../../shared/browser/dropped";
 import type { TreeHandle, TreeOptions } from "../pages/pages-tree";
 import type { Shell } from "./shell";
 

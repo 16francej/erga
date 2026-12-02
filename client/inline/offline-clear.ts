@@ -2,7 +2,7 @@
 // offline (the replicas, the worker's copy, the worker), then tells the page that framed it (sign-out:
 // client/inline/sign-out.ts). It deletes only, and reads nothing.
 
-import { clearOffline } from "../common/offline";
+import { clearOffline } from "../../shared/browser/offline";
 
 export default function offlineClear(): void {
   void clearOffline().then(() => parent.postMessage({ type: "erga-cleared" }, "*"));

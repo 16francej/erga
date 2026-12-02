@@ -7,7 +7,7 @@ export const OFFLINE_CACHE = "erga-offline-v1";
 export const WORKER_PATH = "/erga-sw.js";
 /** The page on a pages origin that deletes its offline copies, for sign-out (client/inline/offline-clear.ts). */
 export const CLEAR_PATH = "/erga-clear";
-/** The IndexedDB database of the replicas this origin keeps (libs/text/ui/kept.ts). */
+/** The IndexedDB database of the replicas this origin keeps (page-runtime/room/kept.ts). */
 export const KEPT_DB = "erga-replicas";
 /** The "signed out" mark (an empty IndexedDB database): while it is there, nothing more goes into this origin's copies. */
 export const SIGNED_OUT = "erga-signed-out";

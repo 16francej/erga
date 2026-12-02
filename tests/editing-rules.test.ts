@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { ChangeSet, Text } from "@codemirror/state";
 import * as M from "../shared/manuscript";
 import { blockRange, joinBlocks, rules, type Intent, type Page, type Step } from "../libs/text/api/rules";
-import { caretNear } from "../libs/text/api/source";
+import { caretNear } from "../contracts/page/source";
 import type { Change } from "../libs/text/api/lists";
 import { keys, parse } from "./helpers/page-keys";
 

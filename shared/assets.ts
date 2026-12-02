@@ -47,7 +47,7 @@ export const SHARED_PREFIX = "/erga/";
  * Erga's libraries for a document's page: each has one address, /erga/<path>, which always gives its newest build
  * (server/pages/assets.ts, serveLibrary). By its path, the build's script:
  *
- *   room.js    room sync (libs/text/ui/frame.ts): the page in the document's room, with its undo history and its own
+ *   room.js    room sync (page-runtime/room/frame.ts): the page in the document's room, with its undo history and its own
  *              edits (ergaEditor). Erga adds it to a page as it is edited; no page imports it.
  *   text.js    the text editor (libs/text/ui/text.ts): typing, the caret, the style bar. Room sync loads its build
  *              where the page takes typing. The address itself is one line that asks for it: a page with an editor of

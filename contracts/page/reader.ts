@@ -1,9 +1,23 @@
-// What the page's first script (client/inline/reader.ts) offers the scripts it loads into the page: room sync
-// (libs/text/ui/frame.ts) and Erga's page tools (client/page-tools/tools.ts). Types only.
+// What the page's first script (page-runtime/reader/reader.ts) offers the scripts it loads into the page: room sync
+// (page-runtime/room/frame.ts) and Erga's page tools (page-runtime/tools/tools.ts). Types only.
 
 import type { ReaderConfig } from "../../shared/page-html";
+import type { StepShown } from "../../shared/view-page";
 
-/** An ask for Erga's page tools (client/page-tools/tools.ts) from the viewer: the live page's. */
+/**
+ * Where a page is: its origin, the path its document's files are under there (/t/<token>/), its own path in the
+ * document, the shell's origin, and the document's public address (https://<host>/<owner>/<slug>), once the viewer
+ * has said it (page-runtime/reader/reader.ts).
+ */
+export interface Place {
+  origin: string;
+  prefix: string;
+  page: string;
+  shell: string;
+  address: string | null;
+}
+
+/** An ask for Erga's page tools (page-runtime/tools/tools.ts) from the viewer: the live page's. */
 export type ToolAsk = { type: "erga-live"; id: number; req: unknown; frame?: { sandbox: string | null; allow: string | null } };
 
 declare global {
@@ -31,5 +45,9 @@ declare global {
       /** The page tools are here: they answer each ask, those that waited for them first. */
       tools?(answer: (ask: ToolAsk) => void): void;
     };
+    /** The page's steps (contracts/page/steps.ts), which a presentation page defines. */
+    ergaSteps?: unknown;
+    /** The steps library's answer to the agent's render (page-runtime/tools/capture.ts): the step a spec names, shown. */
+    ergaStepTo?: (spec: string) => StepShown | string;
   }
 }

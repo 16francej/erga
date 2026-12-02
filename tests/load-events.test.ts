@@ -1,6 +1,6 @@
 // An element's load event never comes to the window: the browser stops it at the document, though the element's error
 // event goes on to the window. A capture listener for "load" on the window waits for an image that loads, and never
-// runs. That kept an uploaded image an empty box (client/inline/reader.ts took the box away at the image's load). So
+// runs. That kept an uploaded image an empty box (page-runtime/reader/reader.ts took the box away at the image's load). So
 // no code that runs in a page listens that way: it listens on the document.
 
 import { expect, test } from "bun:test";
@@ -8,7 +8,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 const ROOT = join(import.meta.dir, "..");
-const DIRS = ["client", "libs", "templates"];
+const DIRS = ["client", "page-runtime", "shared/browser", "libs", "templates"];
 
 /** Every source file under `dir`. */
 function sources(dir: string): string[] {

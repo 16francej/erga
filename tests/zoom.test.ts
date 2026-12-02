@@ -1,4 +1,4 @@
-// The document's zoom (client/common/zoom.ts): its one state and the function that moves it, the point that stays as
+// The document's zoom (shared/browser/zoom.ts): its one state and the function that moves it, the point that stays as
 // the page is laid out again, and what a wheel with ctrl asks for.
 
 import { expect, test } from "bun:test";
@@ -13,7 +13,7 @@ import {
   type Point,
   type Zoom,
   type ZoomEvent,
-} from "../client/common/zoom";
+} from "../shared/browser/zoom";
 
 const still: Zoom = { phase: "still", keep: "none", level: 1, x: 0, y: 0 };
 const W = 1000,

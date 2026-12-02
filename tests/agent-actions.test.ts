@@ -76,6 +76,7 @@ const named = (a: Action) => `${a.method} ${a.path} (${a.action})`;
 /** The pages' own scripts (and the pages that carry theirs inline): every route they call must be audited. */
 const PAGE_SCRIPTS = [
   ...(readdirSync(ROOT + "client", { recursive: true }) as string[]).filter((f) => f.endsWith(".ts")).map((f) => `client/${f}`),
+  ...(readdirSync(ROOT + "page-runtime", { recursive: true }) as string[]).filter((f) => f.endsWith(".ts")).map((f) => `page-runtime/${f}`),
   "server/identity/tokens-page.ts",
   ...["settings", "agents", "auth", "access", "changes", "users"].map((p) => `server/admin/${p}.ts`),
   "server/documents/view.ts",

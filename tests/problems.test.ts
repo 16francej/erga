@@ -1,5 +1,5 @@
 // A page's problem in words (client/shell/problems.ts), from what the page's problem watch reports
-// (client/inline/page-problems.ts): an error thrown in Erga's own code is not the page's problem.
+// (page-runtime/inline/page-problems.ts): an error thrown in Erga's own code is not the page's problem.
 
 import { expect, test } from "bun:test";
 import { describeProblem, isOwnError } from "../client/shell/problems";

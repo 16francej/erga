@@ -4,7 +4,8 @@
 // the document in the viewer (`address`): someone signed in never sees / (it sends them to /documents). On a custom
 // domain, Erga's paths are under `base` ("/_erga"), and signing in comes back to the same page.
 
-import { llmFetch, makeErgaLLM } from "../common/page-llm";
+import { makeErgaLLM } from "../../contracts/page/llm";
+import { llmFetch } from "../common/page-llm";
 
 export default function siteLlm(doc: string, token: string, address: string, base = ""): void {
   const back = () => (base ? location.pathname + location.search : address) + location.hash;

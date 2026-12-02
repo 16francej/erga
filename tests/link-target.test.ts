@@ -1,8 +1,9 @@
-// Where a link on a document's page goes (client/common/link-target.ts): each link form, from the page about.html of
+// Where a link on a document's page goes (shared/browser/link-target.ts): each link form, from the page about.html of
 // /ada/site, framed on its pages origin under its token.
 import { expect, test } from "bun:test";
-import { followMod } from "../client/common/app-keys";
-import { editClick, linkTarget, type EditClick, type LinkTarget, type Place } from "../client/common/link-target";
+import { followMod } from "../shared/browser/app-keys";
+import type { Place } from "../contracts/page/reader";
+import { editClick, linkTarget, type EditClick, type LinkTarget } from "../shared/browser/link-target";
 
 const FRAME = "https://abcd1234-ada.erga-pages.dev",
   PREFIX = "/t/tok.mac/",

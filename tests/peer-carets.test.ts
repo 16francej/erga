@@ -1,10 +1,10 @@
-// Whose caret a tab shows (libs/text/ui/collab.ts: Collab.shown, activate), from the presence of everyone in the
+// Whose caret a tab shows (page-runtime/room/collab.ts: Collab.shown, activate), from the presence of everyone in the
 // room: someone with several tabs open shows by the tab that they used last, and a tab never shows its own person's
 // other tabs. Each tab here is a real Collab on a socket that never opens; the presence that the room would pass on
 // goes from each replica's awareness to the others'.
 
 import { expect, test } from "bun:test";
-import { Collab, type EarlySocket } from "../libs/text/ui/collab";
+import { Collab, type EarlySocket } from "../page-runtime/room/collab";
 import type { Author } from "../shared/author";
 import { applyAwarenessUpdate, encodeAwarenessUpdate } from "../contracts/room/yjs";
 
@@ -69,7 +69,7 @@ test("your other tabs' carets aren't drawn, and someone with several tabs shows 
   expect(a1.awareness.getLocalState()?.active).toBe(active);
 });
 
-// The page's editor stays in the room while its person views (libs/text/ui/frame.ts, standby).
+// The page's editor stays in the room while its person views (page-runtime/room/frame.ts, standby).
 test("a tab that stands by shows nobody; present, the others see its person; absent again, they don't, and it still sees them", () => {
   const { open } = room();
   const ada = open(person("Ada"), "h1"),

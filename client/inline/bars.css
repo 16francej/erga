@@ -103,10 +103,10 @@ button.erga-view-button { margin: 0; padding: 0; border: 0; background-color: tr
 .me-slot { display: flex; align-items: center; margin-left: 10px; margin-right: 2px; }
 .me-slot:empty { display: none; }
 
-/* The save mark (server/pages/bars.ts, SAVE_MARK; client/common/save-mark.ts), left of the buttons' bar and touching it,
+/* The save mark (server/pages/bars.ts, SAVE_MARK; shared/browser/save-mark.ts), left of the buttons' bar and touching it,
    in its band, outside its glass: a gray circle (saving), a gray check (saved), a red x (not saved). The circle turns
    while something saves: a faint ring, and a quarter of it that goes round. The check comes a moment after the last
-   save (the mark's state holds the circle: client/common/save-mark.ts, HOLD_MS), so the circle turns on while a person
+   save (the mark's state holds the circle: shared/browser/save-mark.ts, HOLD_MS), so the circle turns on while a person
    types. A few seconds later the check fades away (.fading), and then the mark is off the page (.gone) until the next
    save: its place stays, so nothing beside it moves. Where the person asked for no motion, the check goes with no fade. Where the person asked for no motion (prefers-reduced-motion), three dots stand still in the circle's place. A hover (.over) says which it is; on the red x, a hover
    or a click (.open) opens the card that says what failed. */

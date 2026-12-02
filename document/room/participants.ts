@@ -165,7 +165,7 @@ export type Tab = {
   /** The editor's shell (?shell=1): hears hello, events, and JSON presence — never joins Yjs sync. */
   shell?: boolean;
   who?: Asker;
-  /** It hears that the document's comments changed (?comments=1: the page's editor, libs/text/ui/comments.ts). */
+  /** It hears that the document's comments changed (?comments=1: the page's editor, page-runtime/room/comments.ts). */
   comments?: boolean;
 };
 

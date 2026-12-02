@@ -9,7 +9,7 @@ import { expect, goto, journey, servers, test, until, type Tab } from "../helper
 import { hold } from "../helpers/hold";
 import { markCard, markOf, marksSeen, marksShown, markThere, watchMark } from "../helpers/save-mark";
 import { idOf, runTool } from "../helpers/tools";
-import { GRACE_MS } from "../../libs/text/ui/unsaved";
+import { GRACE_MS } from "../../shared/browser/unsaved";
 import { act, openCard } from "../documents/tree-rows";
 import { soon } from "./shell";
 
@@ -86,7 +86,7 @@ function withoutOffline(tab: Tab) {
   tab.errors.splice(0, tab.errors.length, ...left);
 }
 
-/** The save mark (e2e/helpers/save-mark.ts): edits that are not on the server yet are its red x (libs/text/ui/unsaved.ts). */
+/** The save mark (e2e/helpers/save-mark.ts): edits that are not on the server yet are its red x (shared/browser/unsaved.ts). */
 const mark = (ed: Editor) => markOf(ed.page);
 const card = (ed: Editor) => markCard(ed.page);
 

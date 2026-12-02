@@ -1,11 +1,11 @@
-// A text file of the document beside the page, for the page's own script (ergaEditor.file: libs/text/ui/file-handle.ts):
+// A text file of the document beside the page, for the page's own script (ergaEditor.file: page-runtime/room/file-handle.ts):
 // a Typst or LaTeX source is one of the room's texts, and the page edits it key by key.
 
 import { expect, test } from "bun:test";
 import * as Y from "yjs";
 import { authors, files, isTextPath } from "../document/model/content";
 import { mimeOf } from "../document/api/view";
-import { fileHandle, filePathOf } from "../libs/text/ui/file-handle";
+import { fileHandle, filePathOf } from "../page-runtime/room/file-handle";
 import type { Author } from "../shared/author";
 
 test("a page names a file of its document relative to its own folder, or from the root; never one outside", () => {

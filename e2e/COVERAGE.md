@@ -42,7 +42,7 @@ suite without it (2026-11-13, 4 runs of each in turn, on a busy machine): 216 s 
 without; the whole run took 37 s and 36 s. V2's budget is 11 since its step for a second change in a row: the viewer
 loads a page again 2 s after the last time at the earliest, and the step waits for that (8.4 s at most in 13 runs).
 S3's budget is 9 since the save mark: its first step types for longer than the 2 s that an edit has to reach the server
-(libs/text/ui/unsaved.ts, GRACE_MS), 1 s more than before (7.8 s alone in 3 runs).
+(shared/browser/unsaved.ts, GRACE_MS), 1 s more than before (7.8 s alone in 3 runs).
 G1's budget is 16 since its step for the panel, open or closed on each document: it loads seven pages (1.1 s alone).
 A4's budget is 8 since its Deploy step: the page asks the server again each second while a job runs or an ask waits, and
 the step waits for that one time (1.4 s of 6.4 s alone).

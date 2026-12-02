@@ -1,24 +1,26 @@
-// The page editor's keys with no browser: PageEditor in headless mode (libs/text/ui/editor.ts), run on a source
-// string with no DOM. The source shows the caret as "|", and a selection as "[" (anchor) and "]" (head) or "]" … "["
-// for one made backwards.
+// The page editor's keys with no browser: Page + createTextEditor in headless mode (page-runtime/room/page.ts,
+// libs/text/ui/editor.ts), run on a source string with no DOM. The source shows the caret as "|", and a selection
+// as "[" (anchor) and "]" (head) or "]" … "[" for one made backwards.
 
-// client/common/app-keys.ts checks `navigator` at import time.
+// shared/browser/app-keys.ts checks `navigator` at import time.
 const g = globalThis as Record<string, unknown>;
 g.navigator ??= { platform: "MacIntel", userAgent: "bun" };
 
 import { expect } from "bun:test";
 import { EditorSelection, EditorState } from "@codemirror/state";
-import { history } from "../../libs/text/ui/history";
-import { PageEditor } from "../../libs/text/ui/editor";
-import { pasteBlocks } from "../../libs/text/ui/edit";
+import type * as C from "../../contracts/page/clipboard";
+import type { SlashKind } from "../../contracts/page/editor";
+import { stepTypedSpan } from "../../contracts/page/source";
+import { history } from "../../page-runtime/room/history";
+import { Page } from "../../page-runtime/room/page";
+import { createTextEditor } from "../../libs/text/ui/editor";
+import { pasteBlocks, type TextState } from "../../libs/text/ui/edit";
 import { styleKey } from "../../libs/text/ui/format";
 import { tableRow } from "../../libs/text/ui/markdown";
 import { cellStep } from "../../libs/text/ui/input";
 import { cut, paste } from "../../libs/text/ui/clipboard";
-import type * as C from "../../libs/text/api/clipboard";
-import { stepTypedSpan } from "../../libs/text/api/source";
-// (The editor's globals, for the type check: frame.ts declares them.)
-import type {} from "../../libs/text/ui/frame";
+// (The editor's globals, for the type check: page-runtime/room/frame.ts declares them.)
+import type {} from "../../page-runtime/room/frame";
 
 /** Marks the selection in `src`: "|" for a caret, else "[" at the anchor and "]" at the head. */
 export function show(src: string, sel: { anchor: number; head: number }): string {
@@ -43,49 +45,55 @@ export function parse(marked: string): { src: string; anchor: number; head: numb
 }
 
 class Keys {
-  readonly editor: PageEditor;
+  readonly page: Page;
+  readonly editor: ReturnType<typeof createTextEditor>;
+  readonly ts: TextState;
 
   constructor(marked: string) {
     const { src, anchor, head } = parse(marked);
     const state = EditorState.create({ doc: src, selection: EditorSelection.single(anchor, head), extensions: [history()] });
-    this.editor = new PageEditor({ state, headless: true });
+    let mounted!: ReturnType<typeof createTextEditor>;
+    this.page = new Page({ state, headless: true }, (host) => (mounted = createTextEditor(host)));
+    this.editor = mounted;
+    this.ts = mounted.ts;
   }
 
   get state() {
-    return this.editor.state;
+    return this.page.state;
   }
 
   get text() {
-    return show(this.editor.state.doc.toString(), this.editor.state.selection.main);
+    return show(this.page.state.doc.toString(), this.page.state.selection.main);
   }
 
   slashText(): string | null {
     return this.editor.slashText();
   }
 
-  slashBlock(kind: Parameters<PageEditor["slashBlock"]>[0]): number | false {
+  slashBlock(kind: SlashKind): number | false {
     return this.editor.slashBlock(kind);
   }
 
   make(changes: { from: number; to: number; insert: string }[], userEvent = "input.page", caret?: { at: number; select: boolean }): void {
-    this.editor.make(changes, userEvent, caret);
+    this.page.make(changes, userEvent, caret);
   }
 
   key(name: string): this {
     const ed = this.editor;
+    const ts = this.ts;
     const run: Record<string, () => unknown> = {
       Enter: () => ed.enter(false),
       "Shift+Enter": () => ed.enter(true),
       Backspace: () => ed.deleteChar(false),
       Delete: () => ed.deleteChar(true),
       // (As the editor's keydown: Tab in a table's last cell adds a row, in another cell it goes to the next one.)
-      Tab: () => tableRow(ed.core) || cellStep(ed.core, false) || ed.indentItem(false),
-      "Shift+Tab": () => cellStep(ed.core, true) || ed.indentItem(true),
-      "Mod+b": () => styleKey(ed.core, "strong"),
-      "Mod+i": () => styleKey(ed.core, "em"),
-      "Mod+u": () => styleKey(ed.core, "u"),
-      "Mod+Shift+x": () => styleKey(ed.core, "s"),
-      "Mod+e": () => styleKey(ed.core, "code"),
+      Tab: () => tableRow(ts) || cellStep(ts, false) || ed.indentItem(false),
+      "Shift+Tab": () => cellStep(ts, true) || ed.indentItem(true),
+      "Mod+b": () => styleKey(ts, "strong"),
+      "Mod+i": () => styleKey(ts, "em"),
+      "Mod+u": () => styleKey(ts, "u"),
+      "Mod+Shift+x": () => styleKey(ts, "s"),
+      "Mod+e": () => styleKey(ts, "code"),
       "Mod+\\": () => ed.clearStyles(),
       Undo: () => ed.undo(),
       Redo: () => ed.redo(),
@@ -96,7 +104,7 @@ class Keys {
   }
 
   pasteIn(blocks: C.Block[]): this {
-    pasteBlocks(this.editor.core, blocks);
+    pasteBlocks(this.ts, blocks);
     return this;
   }
 
@@ -106,21 +114,21 @@ class Keys {
    */
   select(marked: string): this {
     const { src, anchor, head } = parse(marked);
-    if (src != this.editor.state.doc.toString()) throw new Error(`select: the source is\n${this.text}\nnot\n${marked}`);
-    this.editor.state = this.editor.state.update({ selection: EditorSelection.single(anchor, head), userEvent: "select" }).state;
-    this.editor.core.typedSpan = stepTypedSpan(this.editor.core.typedSpan, { kind: "select", empty: anchor == head, head });
+    if (src != this.page.state.doc.toString()) throw new Error(`select: the source is\n${this.text}\nnot\n${marked}`);
+    this.page.state = this.page.state.update({ selection: EditorSelection.single(anchor, head), userEvent: "select" }).state;
+    this.page.core.typedSpan = stepTypedSpan(this.page.core.typedSpan, { kind: "select", empty: anchor == head, head });
     return this;
   }
 
-  /** A paste of plain text, through the editor's own paste handler (ui/clipboard.ts), with an event made for it. */
+  /** A paste of plain text, through the editor's own paste handler (libs/text/ui/clipboard.ts), with an event made for it. */
   pasteText(text: string): this {
-    paste(this.editor.core, clip({ "text/plain": text }));
+    paste(this.ts, clip({ "text/plain": text }));
     return this;
   }
 
   /** A cut of the selection, through the editor's own handler. (Its copy reads the page: with no page it copies nothing.) */
   cutOut(): this {
-    cut(this.editor.core, clip({}));
+    cut(this.ts, clip({}));
     return this;
   }
 }

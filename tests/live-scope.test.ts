@@ -10,7 +10,7 @@ import {
   parseSrcset,
   scopeViewPaths,
   usedChangedPaths,
-} from "../client/common/live-scope";
+} from "../shared/browser/live-scope";
 import { DocumentView } from "../document/api/view";
 import { files as texts } from "../document/model/content";
 import { MemoryStorage } from "./helpers/memory-store";

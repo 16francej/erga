@@ -1,8 +1,8 @@
-// The offline copies' sign-out machine (client/common/offline-state.ts) and a replica's keeper (libs/text/ui/keeper-state.ts).
+// The offline copies' sign-out machine (shared/browser/offline-state.ts) and a replica's keeper (page-runtime/room/keeper-state.ts).
 
 import { expect, test } from "bun:test";
-import { offlineStep } from "../client/common/offline-state.ts";
-import { keepStep } from "../libs/text/ui/keeper-state.ts";
+import { offlineStep } from "../shared/browser/offline-state.ts";
+import { keepStep } from "../page-runtime/room/keeper-state.ts";
 
 test("sign-out marks the origin before it clears; then no writer writes, and a write that lands after is undone", () => {
   expect(offlineStep("keeping", "sign-out")).toEqual({ state: "signed-out", effects: ["mark", "clear"] });

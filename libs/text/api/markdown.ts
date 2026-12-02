@@ -5,7 +5,7 @@
 import * as M from "../../../shared/manuscript";
 import { escapeAttr } from "../../../shared/html";
 import { ChangeSet } from "@codemirror/state";
-import { attrOf, detectUrls, norm, setChecked, TODO_BOX, TODO_ITEM, textIn, todoBox, type TypedSpan } from "./source";
+import { attrOf, detectUrls, norm, setChecked, TODO_BOX, TODO_ITEM, textIn, todoBox, type TypedSpan } from "../../../contracts/page/source";
 import { listNeighbors, trimEnd } from "./lists";
 import { editableAt, type Page, type Step } from "./rules";
 

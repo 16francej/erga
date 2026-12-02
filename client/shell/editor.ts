@@ -3,7 +3,7 @@
 // when the editor can't start. The key is kept in this tab (sessionStorage): the editor starts with it after a reload,
 // offline too.
 
-import { ms } from "../../libs/text/ui/timescale";
+import { ms } from "../../shared/browser/timescale";
 import { live } from "../live/client";
 import { initial, step, type EditorEvent, type Held } from "./editor-state";
 import { BASE, type Shell } from "./shell";

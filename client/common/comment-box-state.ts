@@ -1,5 +1,5 @@
 // The comment box's one state, in the window around the document's page (comment-box.ts draws it and does its IO).
-// The page's open card asks for the box (libs/text/ui/comments-state.ts, boxOf): a new comment's, a reply's or an
+// The page's open card asks for the box (page-runtime/room/comments-state.ts, boxOf): a new comment's, a reply's or an
 // edit's, never with text. The person types in it here, where the page's scripts can't reach, and Enter sends it with
 // the person's session. The page hears what was sent and the answer, and shows them in its card.
 //

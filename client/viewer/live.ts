@@ -13,7 +13,7 @@
 import { decodeFromPage } from "../../contracts/page/messages";
 import { liveSocket } from "../live/socket";
 import { DELETED_NOTE } from "../../contracts/room/socket";
-import { diffDigests, normalizePagePath, scopeViewPaths } from "../common/live-scope";
+import { diffDigests, normalizePagePath, scopeViewPaths } from "../../shared/browser/live-scope";
 import { DONE_MS, QUIET_MS, writerName, writerStep, writerText, type WriterEvent, type WriterPhase } from "../common/writer-phase";
 
 export function viewerLive(base: string): void {

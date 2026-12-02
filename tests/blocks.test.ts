@@ -5,9 +5,9 @@ import { ChangeSet, Text } from "@codemirror/state";
 import * as M from "../shared/manuscript";
 import { keys, parse, show, walk } from "./helpers/page-keys";
 import { clickBelow, leaveCode } from "../libs/text/api/blocks";
-import { textIn } from "../libs/text/api/source";
+import { textIn } from "../contracts/page/source";
 import { safeLink } from "../libs/text/api/format";
-import * as C from "../libs/text/api/clipboard";
+import * as C from "../contracts/page/clipboard";
 import { slashItems } from "../libs/text/ui/slash";
 
 /** Each key in a place: the source, the keys, the source after them. */

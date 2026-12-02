@@ -3,11 +3,12 @@
 // the pages tree and live reloads.
 
 import { decodeFromPage } from "../../contracts/page/messages";
-import { isMac } from "../common/app-keys";
+import { isMac } from "../../shared/browser/app-keys";
 import { mountBars } from "../common/bars";
 import { newDocPicker } from "../common/new-doc";
-import { llmFetch, type LlmOp } from "../common/page-llm";
-import { watchViewport } from "../common/viewport";
+import type { LlmOp } from "../../contracts/page/llm";
+import { llmFetch } from "../common/page-llm";
+import { watchViewport } from "../../shared/browser/viewport";
 import { mountBand } from "./band";
 import { mountComment, type Commenter } from "./comment";
 import { mountEditBoot } from "./edit-boot";

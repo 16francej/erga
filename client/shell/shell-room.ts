@@ -1,7 +1,7 @@
 // The editor shell's lightweight JSON-only room client (?events=1&shell=1): hears the document's hello, the user's
 // events (renames, tree changes, uploads, live page asks, undo counts) and JSON presence snapshots. Holds no Yjs doc,
 // no CodeMirror state, and writes nothing to IndexedDB. For offline reloads, it caches the small JSON hello in
-// localStorage (cleared on sign-out in client/common/offline.ts).
+// localStorage (cleared on sign-out in shared/browser/offline.ts).
 //
 // Trap: workerd's hibernatable WebSockets (ctx.acceptWebSocket) can drop server-initiated close frames (4403/4404/4408)
 // on a socket that has never sent a client frame. Sending PING when the socket opens primes it (answered by
@@ -11,7 +11,7 @@ import type { Hello } from "../../document/api/api";
 import type { Author } from "../../shared/author";
 import { PING, PONG } from "../../contracts/room/socket";
 import { SIGNED_OUT, socketStep, type PhaseEffect, type PhaseEvent, type SocketPhase } from "../../shared/socket-phase";
-import { keepWrite } from "../common/offline";
+import { keepWrite } from "../../shared/browser/offline";
 
 /** What the page shows of the socket. */
 export type RoomStatus = "up" | "down" | "gone";

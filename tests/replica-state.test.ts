@@ -1,15 +1,8 @@
-// Where a replica's first state comes from, with no replica (libs/text/ui/replica-state.ts): the start's answer, the
+// Where a replica's first state comes from, with no replica (page-runtime/room/replica-state.ts): the start's answer, the
 // socket's first sync, or what this browser kept.
 
 import { expect, test } from "bun:test";
-import {
-  holdsState,
-  replicaStep,
-  STARTING,
-  type Replica,
-  type ReplicaDo,
-  type ReplicaEvent,
-} from "../libs/text/ui/replica-state";
+import { holdsState, replicaStep, STARTING, type Replica, type ReplicaDo, type ReplicaEvent } from "../page-runtime/room/replica-state";
 
 function run(r: Replica, ...events: ReplicaEvent[]) {
   const effects: ReplicaDo[] = [];

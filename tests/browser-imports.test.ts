@@ -1,12 +1,10 @@
 // The browser's bundles (client/build.ts's entries, and the chunks they import later) import a few modules
-// outside client/ and libs/: shared/ and the document's content, pages, merge and
-// API types. Those must stay free of server and Cloudflare code: this test
-// follows every value import from the entries and fails on one that reaches
-// server/, cloudflare/, agents/, agents/document/, deploy/ or dev/, or a file of
-// document/ the browser isn't meant to have. Type-only imports are erased by
-// the bundler, so they may come from anywhere. A second test fails on a value
-// import of effect from any file the browser has: the server's code uses
-// Effect, the browser never does (its bundles stay small).
+// outside client/, page-runtime/ and libs/: shared/, contracts/page/, contracts/room/, and the document's content,
+// pages, merge and API types. Those must stay free of server and Cloudflare code: this test follows every value
+// import from the entries and fails on one that reaches server/, cloudflare/, agents/, agents/document/, deploy/ or
+// dev/, or a file of document/ the browser isn't meant to have. Type-only imports are erased by the bundler, so they
+// may come from anywhere. A second test fails on a value import of effect from any file the browser has: the server's
+// code uses Effect, the browser never does (its bundles stay small).
 
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
@@ -15,7 +13,7 @@ import { ENTRIES as BUILT } from "../client/build.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const ENTRIES = Object.values(BUILT);
-/** Outside client/, libs/ and shared/, the files the browser may have: the document's model, and Erga's logo (data). */
+/** Outside client/, page-runtime/, libs/, shared/ and browser contracts, the files the browser may have: document/model and Erga's logo (data). */
 const ALLOWED = new Set(["document/model/content.ts", "document/model/pages.ts", "document/model/merge.ts", "assets/logo/logo.ts"]);
 
 /**
@@ -64,6 +62,7 @@ test("the browser's bundles import nothing of the server, Cloudflare, the agents
     .filter(
       ([f]) =>
         !f.startsWith("client/") &&
+        !f.startsWith("page-runtime/") &&
         !f.startsWith("shared/") &&
         !f.startsWith("libs/") &&
         !f.startsWith("contracts/page/") &&
@@ -76,10 +75,13 @@ test("the browser's bundles import nothing of the server, Cloudflare, the agents
 });
 
 test("the browser's bundles never import effect (import type only)", () => {
-  // client/'s, libraries' and browser-contract files too: the inline scripts (build.ts --inline) aren't entries.
+  // client/, page-runtime/, libraries and browser-contract files too: the inline scripts (build.ts --inline) aren't entries.
   const files = new Set([
     ...reached().keys(),
-    ...new Bun.Glob("{client,libs,contracts/page,contracts/room}/**/*.ts").scanSync({ cwd: ROOT, absolute: true }),
+    ...new Bun.Glob("{client,page-runtime,libs,shared/browser,contracts/page,contracts/room}/**/*.ts").scanSync({
+      cwd: ROOT,
+      absolute: true,
+    }),
   ]);
   const wrong = [...files].flatMap((f) =>
     valueImports(readFileSync(f, "utf8"), true)
@@ -108,11 +110,16 @@ test("room sync loads the text editor only later (import()): what it loads first
       if (target?.endsWith(".ts")) queue.push(target);
     }
   }
-  const ui = ["text", "editor", "input", "edit", "format", "markdown", "clipboard", "clipboard-read", "controls", "slash", "caret"];
-  const api = ["rules", "lists", "blocks", "block-type", "format", "markdown", "clipboard"];
-  const text = [...ui.map((n) => `libs/text/ui/${n}.ts`), ...api.map((n) => `libs/text/api/${n}.ts`)];
+  const ui = ["text", "editor", "input", "edit", "format", "markdown", "clipboard", "controls", "slash", "caret"];
+  const api = ["rules", "lists", "blocks", "block-type", "format", "markdown"];
+  const text = [
+    ...ui.map((n) => `libs/text/ui/${n}.ts`),
+    ...api.map((n) => `libs/text/api/${n}.ts`),
+    "shared/browser/clipboard-read.ts",
+    "contracts/page/clipboard.ts",
+  ];
   expect(text.filter((f) => !existsSync(resolve(ROOT, f)))).toEqual([]);
   expect(text.filter((f) => first.has(resolve(ROOT, f)))).toEqual([]);
   expect(BUILT["text.js"]).toBe("libs/text/ui/text.ts");
-  expect(valueImports(readFileSync(room, "utf8"))).toContain("./text");
+  expect(valueImports(readFileSync(room, "utf8"))).toContain("../../libs/text/ui/text");
 });

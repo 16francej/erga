@@ -1,6 +1,6 @@
 // How a tab starts on its document, and what it says on its socket besides
 // the room's Yjs messages and the person's events: shared by the host
-// (document/api/host.ts, document/room/participants.ts) and the browser (libs/text/ui/collab.ts).
+// (document/api/host.ts, document/room/participants.ts) and the browser (page-runtime/room/collab.ts).
 //
 // A tab starts with one request on the connection it has already (GET
 // /d/<id>/api/start: its hello and the room's whole state, START below), and

@@ -11,7 +11,7 @@ import { K, MAX_COLS, MAX_ROWS, colName, format, isBold, isFormula, literal, mov
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const MOD = isMac ? "⌘" : "Ctrl+";
-/** Erga's own shortcuts (client/common/app-keys.ts): the sheet lets them pass. */
+/** Erga's own shortcuts (shared/browser/app-keys.ts): the sheet lets them pass. */
 function isAppKey(e) {
   const mod = isMac ? e.metaKey : e.ctrlKey,
     key = e.key.toLowerCase();

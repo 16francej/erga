@@ -178,7 +178,7 @@ const uploadRoute = ({ request, origin, ctx }: Asked): Route => {
 
 /**
  * POST /api/tools/comment or /api/tools/comments, ?doc=<id>&key=<edit key>, on the document's pages origin: the page's
- * editor there, which has no cookie (libs/text/ui/comments.ts). As the person the key names, on the key's document only, and only from
+ * editor there, which has no cookie (page-runtime/room/comments.ts). As the person the key names, on the key's document only, and only from
  * that document's page; the operation decides what they may do, as for any caller.
  */
 const fromPage = Effect.fnUntraced(function* (

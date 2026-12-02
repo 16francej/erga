@@ -1,7 +1,7 @@
 // The document's zoom, on a document's page (server/pages/viewer.ts), viewing and editing alike: ⌘+, ⌘− (Ctrl off a
 // Mac), ⌘0, a pinch on the trackpad and ctrl with the wheel zoom the document, never Erga's bars or the agent. This
-// keeps the zoom (client/common/zoom.ts: one state, one function) and does what it says: it hears the keys and the
-// gestures here and from the page (client/inline/reader.ts sends them), draws the page's frame at the level
+// keeps the zoom (shared/browser/zoom.ts: one state, one function) and does what it says: it hears the keys and the
+// gestures here and from the page (page-runtime/reader/reader.ts sends them), draws the page's frame at the level
 // (viewer-band.css, html.erga-zoomed: viewing, laid out for its place at the level; editing, at the width it has at
 // 100%, magnified; during a pinch, the picture scaled),
 // shows the level in the bar (#btn-zoom, or on a phone #zoom-pill in the corner, while it isn't 100%), which opens the
@@ -29,7 +29,7 @@
 // size last and alone, the last picture that moves the frame has the page's newest name.
 
 import { decodeFromPage } from "../../contracts/page/messages";
-import { isMac } from "../common/app-keys";
+import { isMac } from "../../shared/browser/app-keys";
 import {
   catchZoomGestures,
   clampZoom,
@@ -46,7 +46,7 @@ import {
   type ZoomBy,
   type ZoomEvent,
   type Zoomed,
-} from "../common/zoom";
+} from "../../shared/browser/zoom";
 
 export function mountZoom(): void {
   const root = document.documentElement;

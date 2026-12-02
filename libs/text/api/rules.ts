@@ -34,7 +34,7 @@ import {
   todoBox,
   WHOLE_BLOCKS,
   undoOf,
-} from "./source";
+} from "../../../contracts/page/source";
 import { backspaceBlock, enterBlock, indentBlocks } from "./blocks";
 import {
   carryLists,
@@ -52,7 +52,7 @@ import {
   untodo,
   unwrapItemP,
 } from "./lists";
-import * as C from "./clipboard";
+import * as C from "../../../contracts/page/clipboard";
 
 /** The page as the rules know it: its HTML, the text blocks in it, and what the page says about them. */
 export interface Page {

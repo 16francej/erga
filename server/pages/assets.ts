@@ -77,7 +77,7 @@ const ASKS_FOR_TEXT = "window.ergaEditor?.register({ text: true });\n";
 /**
  * A library's address: one line that imports its newest build (its chunks are named by their content's hash, kept for
  * a year). Asked for again each time (no-cache): a page always loads the newest. Loadable from any document's origin.
- * The text editor's is one line that asks for it (ergaEditor.register: client/inline/page-editing-api.ts): a reader's
+ * The text editor's is one line that asks for it (ergaEditor.register: page-runtime/inline/page-editing-api.ts): a reader's
  * page that names it loads no editor.
  */
 export const serveLibrary = (name: string) => {

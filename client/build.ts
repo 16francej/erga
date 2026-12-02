@@ -8,10 +8,10 @@
 //                      load when they're needed), the stylesheet, the editor's page and the typeface
 //     main-<h>.js        page.js: the page editor's shell (main.ts), which the viewer adds when you edit
 //     viewer-<h>.js      viewer.js: the viewer's post-frame behaviour (client/viewer/viewer.ts), on every document's page
-//     clipboard-<h>.js   clipboard.js: a reader's copy out of a document's page (client/reader/clipboard.ts), on each document's own origin
-//     tools-<h>.js       tools.js: Erga's page tools (client/page-tools/tools.ts: the live page's tools: page_log,
+//     clipboard-<h>.js   clipboard.js: a reader's copy out of a document's page (page-runtime/reader/clipboard.ts), on each document's own origin
+//     tools-<h>.js       tools.js: Erga's page tools (page-runtime/tools/tools.ts: the live page's tools: page_log,
 //                        page_input), on each document's own origin too, built with frame.js
-//     frame-<h>.js       frame.js: room sync (libs/text/ui/frame.ts, at /erga/room.js), which runs in each document's
+//     frame-<h>.js       frame.js: room sync (page-runtime/room/frame.ts, at /erga/room.js), which runs in each document's
 //                        page on its own origin while it is edited: the room, the page's source, its own edits
 //     text-<h>.js        text.js: the text editor (libs/text/ui/text.ts), which room sync imports only where the page
 //                        takes typing (a page with an editor of its own never loads it), built with frame.js
@@ -61,11 +61,11 @@ const DIR = ASSET_PREFIX.slice(1, -1);
 export const ENTRIES: Record<string, string> = {
   "page.js": "client/shell/main.ts",
   "viewer.js": "client/viewer/viewer.ts",
-  "frame.js": "libs/text/ui/frame.ts",
+  "frame.js": "page-runtime/room/frame.ts",
   "text.js": "libs/text/ui/text.ts",
   "steps.js": "libs/steps/ui/library.ts",
-  "tools.js": "client/page-tools/tools.ts",
-  "clipboard.js": "client/reader/clipboard.ts",
+  "tools.js": "page-runtime/tools/tools.ts",
+  "clipboard.js": "page-runtime/reader/clipboard.ts",
   "settings.js": "client/pages/settings.ts",
   "pages-tree.js": "client/pages/pages-tree.ts",
   "agent.js": "client/agent/person-agent.ts",
@@ -89,23 +89,34 @@ const integrityOf = (bytes: Uint8Array) => `sha384-${new Bun.CryptoHasher("sha38
 const INLINE_OUT = join(OUT, "inline-code.ts");
 
 /**
- * The inline code's file: each script of client/inline/ (a default-exported function) built alone and minified, as
- * the text of an expression whose value is the function, which the server calls in the page (server/pages/inline.ts);
- * and each stylesheet of client/inline/, without its comments, as the text for a <style>.
+ * The inline code's file: each inline script of client/inline/, page-runtime/inline/, and page-runtime/reader/reader.ts
+ * (each a default-exported function) built alone and minified, as the text of an expression whose value is the function,
+ * which the server calls in the page (server/pages/inline.ts); and each stylesheet of client/inline/, without its
+ * comments, as the text for a <style>.
  */
 export async function inlineCode(): Promise<string> {
   const dir = join(ROOT, "client/inline");
+  const pageDir = join(ROOT, "page-runtime/inline");
   const files = readdirSync(dir).sort();
+  const scriptSources = [
+    ...files
+      .filter((f) => f.endsWith(".ts") && !f.endsWith(".d.ts"))
+      .map((f) => ({ name: f.replace(/\.ts$/, ""), rel: `client/inline/${f}`, full: join(dir, f) })),
+    ...readdirSync(pageDir)
+      .filter((f) => f.endsWith(".ts") && !f.endsWith(".d.ts"))
+      .map((f) => ({ name: f.replace(/\.ts$/, ""), rel: `page-runtime/inline/${f}`, full: join(pageDir, f) })),
+    { name: "reader", rel: "page-runtime/reader/reader.ts", full: join(ROOT, "page-runtime/reader/reader.ts") },
+  ].sort((a, b) => a.name.localeCompare(b.name));
   const scripts: string[] = [];
-  for (const f of files.filter((f) => f.endsWith(".ts") && !f.endsWith(".d.ts"))) {
-    const result = await Bun.build({ entrypoints: [join(dir, f)], target: "browser", format: "esm", minify: true, splitting: false });
+  for (const s of scriptSources) {
+    const result = await Bun.build({ entrypoints: [s.full], target: "browser", format: "esm", minify: true, splitting: false });
     if (!result.success) {
       for (const l of result.logs) console.error(l);
-      throw new Error(`client/inline/${f} didn't build`);
+      throw new Error(`${s.rel} didn't build`);
     }
     const js = (await result.outputs[0].text()).trim();
     const m = /export\s*\{\s*([\w$]+)\s+as\s+default\s*\};?$/.exec(js);
-    if (!m) throw new Error(`client/inline/${f} has no default export (a function)`);
+    if (!m) throw new Error(`${s.rel} has no default export (a function)`);
     const code = js.slice(0, m.index).trim();
     // One function and nothing else is the function itself; anything more goes in a closure that answers it.
     let alone = false;
@@ -113,7 +124,7 @@ export async function inlineCode(): Promise<string> {
       alone = code.startsWith(`function ${m[1]}(`) && typeof new Function(`return (${code})`)() == "function";
     } catch {}
     const text = alone ? `(${code})` : `(()=>{${code};return ${m[1]}})()`;
-    scripts.push(`  ${JSON.stringify(f.replace(/\.ts$/, ""))}: ${JSON.stringify(text)},`);
+    scripts.push(`  ${JSON.stringify(s.name)}: ${JSON.stringify(text)},`);
   }
   const styles: string[] = [];
   for (const f of files.filter((f) => f.endsWith(".css"))) {

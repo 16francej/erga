@@ -4,7 +4,7 @@
 // feedback keeps when the agent sends one (window.ergaPage.feedbackContext, shared/feedback-context.ts): the same,
 // with the page's HTML near the caret and the keys pressed last.
 
-import { isMac } from "../common/app-keys";
+import { isMac } from "../../shared/browser/app-keys";
 import { type FeedbackContext, lookSteps, type Pressed, pressedWith } from "../../shared/feedback-context";
 import { pageReport } from "../../shared/page-report";
 import { plural } from "../../shared/time";
@@ -15,7 +15,7 @@ const MOST = 8;
 
 /**
  * What goes with a message that the person types: where they are, and each problem the alerts' card shows them now,
- * in the card's words (client/common/alerts.ts), as data (shared/page-report.ts).
+ * in the card's words (shared/browser/alerts.ts), as data (shared/page-report.ts).
  */
 export function messageContext(shell: Shell): string {
   const said = shell.alerts.said();
@@ -46,7 +46,7 @@ function caretContext(shell: Shell): string {
   return `The user's caret is on line ${latest.line} of ${shell.pagePath}: ${text}`;
 }
 
-/** The keys pressed last in the page, oldest first (the page says each: client/inline/reader.ts). */
+/** The keys pressed last in the page, oldest first (the page says each: page-runtime/reader/reader.ts). */
 let pressed: Pressed[] = [];
 export function keyPressed(key: Pressed): void {
   pressed = pressedWith(pressed, key);
