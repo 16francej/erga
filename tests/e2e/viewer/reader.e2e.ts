@@ -19,17 +19,27 @@ journey("a reader opens a document with several pages", () => {
   let page: Page, doc: Awaited<ReturnType<typeof site>>, ed: Editor;
   /** The owner's bars in the viewer, on a desktop. */
   let owner: Record<string, Box>;
-  /** A tab that a click opens: its address, once it has one; the tab closes. */
+  /**
+   * A tab that a click opens: its address, once it has one; the tab closes. (A click that opens none fails here, in
+   * words: the browser's own wait for a tab outlasts the test's limit, and said nothing.)
+   */
   const opened = async (click: () => Promise<unknown>) => {
-    const tab = page.context().waitForEvent("page");
+    let tab: Page | undefined;
+    page.context().once("page", (p) => (tab = p));
     await click();
-    const p = await tab;
+    const p = (await until(() => tab, 5000, "the click opens a new tab")) as Page;
     await until(() => p.url() != "about:blank", 5000, "the new tab has an address");
     const url = p.url();
     await p.close();
     return url;
   };
   const link = (name: string) => page.frameLocator("#frame").getByRole("link", { name, exact: true });
+  /**
+   * A click on a link of the page, with the pointer on the page first. (Was a flaky failure: just after the page's
+   * frame showed again, a click went to the viewer, on its frame element, the link did nothing, and the step waited
+   * for a tab until the test's limit: tests/e2e/helpers/press.ts, clickInPage.)
+   */
+  const follow = (name: string, how?: Parameters<typeof clickInPage>[2]) => clickInPage(page, link(name), how);
   /** A row of Connect an agent, open: "bridge", "mcp" or "token". */
   const way = (id: string) => page.locator(`erga-connect dialog[open] [data-way="${id}"]`);
   /** The details in the head of the blog's page, as the server lists them. */
@@ -71,7 +81,7 @@ journey("a reader opens a document with several pages", () => {
     await page.evaluate(() => {
       (window as any).__same = true;
     });
-    await link("Blog").click();
+    await follow("Blog");
     await expect.poll(async () => `${await where(page)} ${(await styled(page))?.h1}`).toBe(`${doc.path}/blog The blog`);
     expect(await page.evaluate(() => (window as any).__same)).toBe(true);
   });
@@ -99,7 +109,7 @@ journey("a reader opens a document with several pages", () => {
     await ed.settle();
     // Plain click and Shift-click on an editable link (even with target="_blank") stay in the editor.
     await inDoc(page, `document.querySelector("p a").setAttribute("target", "_blank")`);
-    await link("about us").click();
+    await follow("about us");
     await expect.poll(() => ed.caretIn("a")).toBe(true);
     expect(page.context().pages()).toHaveLength(1);
     const cursor = () => inDoc<string>(page, `getComputedStyle(document.querySelector("p a")).cursor`);
@@ -118,7 +128,7 @@ journey("a reader opens a document with several pages", () => {
     await expect.poll(held).toBe(true);
     await page.keyboard.up(modKey);
     await expect.poll(held).toBe(false);
-    await link("about us").click({ modifiers: ["Shift"] });
+    await follow("about us", { modifiers: ["Shift"] });
     expect(page.context().pages()).toHaveLength(1);
     // The pointer rests on the link: its tooltip, with the page's public address and the click that follows it.
     const tip = () => ed.controls<string>(`C.getElementById("tip").hidden ? "" : C.getElementById("tip").textContent`);
@@ -129,11 +139,11 @@ journey("a reader opens a document with several pages", () => {
     await pointerOnPage(page, 5, 300);
     await link("about us").hover();
     await expect.poll(tip).toMatch(new RegExp(`^${new URL(doc.address).host}/.*about(⌘|Ctrl)-click to open$`));
-    expect(await opened(() => link("about us").click({ modifiers: ["ControlOrMeta", "Shift"] }))).toBe(`${doc.address}/about`);
+    expect(await opened(() => follow("about us", { modifiers: ["ControlOrMeta", "Shift"] }))).toBe(`${doc.address}/about`);
     expect(await ed.frame<string>(`${F}.getSelection().toString()`)).toBe(selBefore);
     expect(await tip()).toBe("");
     // ⌘-click: the page opens in the editor, in this tab; Back returns, in the editor too.
-    await link("about us").click({ modifiers: ["ControlOrMeta"] });
+    await follow("about us", { modifiers: ["ControlOrMeta"] });
     await expect
       .poll(async () => `${await where(page)} ${await inDoc(page, `document.querySelector("h1").textContent`)}`)
       .toBe(`${doc.path}/about?edit About us`);
@@ -144,7 +154,7 @@ journey("a reader opens a document with several pages", () => {
       .toBe(`${doc.path}/blog?edit The blog`);
     await ed.loaded();
     // Out of the document (/documents, and with the server's name): Erga's page, never in the frame.
-    for (const name of ["Docs", "Full docs"]) expect(await opened(() => link(name).click()), name).toBe(`${s.root}/documents`);
+    for (const name of ["Docs", "Full docs"]) expect(await opened(() => follow(name)), name).toBe(`${s.root}/documents`);
     expect(`${await where(page)} ${await ed.textOf("h1")}`).toBe(`${doc.path}/blog?edit The blog`);
   });
 
@@ -338,12 +348,12 @@ journey("a reader opens a document with several pages", () => {
   });
 
   test("a link written as the page's Erga address opens that page in the frame; a ⌘-click or a middle click opens a page's address in a new tab", async () => {
-    await link("About").click();
+    await follow("About");
     await expect.poll(async () => `${await where(page)} ${(await styled(page))?.h1}`).toBe(`${doc.path}/about About us`);
     expect(await page.evaluate(() => (window as any).__same)).toBe(true);
     expect(page.context().pages()).toHaveLength(1);
-    expect(await opened(() => link("A post").click({ modifiers: ["ControlOrMeta"] }))).toBe(`${doc.address}/blog/spring-migration`);
-    expect(await opened(() => link("Blog").click({ button: "middle" }))).toBe(`${doc.address}/blog`);
+    expect(await opened(() => follow("A post", { modifiers: ["ControlOrMeta"] }))).toBe(`${doc.address}/blog/spring-migration`);
+    expect(await opened(() => follow("Blog", { button: "middle" }))).toBe(`${doc.address}/blog`);
     expect(`${await where(page)} ${(await styled(page))?.h1}`).toBe(`${doc.path}/about About us`);
   });
 

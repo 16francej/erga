@@ -217,9 +217,9 @@ export async function pointerOnPage(page: Page, x: number, y: number) {
  * Was a flaky failure: a click on the page just after something of the viewer's over the frame went away (a dialog, a
  * card) or the frame showed again went to the viewer, and did nothing.
  */
-export async function clickInPage(page: Page, el: Locator) {
+export async function clickInPage(page: Page, el: Locator, how?: Parameters<Locator["click"]>[0]) {
   const b = await el.boundingBox();
   if (!b) throw new Error("clickInPage: the element is not on the page");
   await pointerOnPage(page, b.x + b.width / 2, b.y + b.height / 2);
-  await el.click();
+  await el.click(how);
 }
