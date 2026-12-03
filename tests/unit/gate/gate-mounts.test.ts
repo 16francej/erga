@@ -466,9 +466,9 @@ describe("behind Cloudflare Access", () => {
     const before = upstream.seen.length;
     expect((await handle(withProof(null), mount)).status).toBe(401);
     expect((await handle(withProof(await proof({}, { key: other.privateKey })), mount)).status).toBe(401);
-    // Only /_edge/vouch is bypassed behind Access; every OAuth, MCP, llms.txt and bridge route requires Access's proof.
+    // Only /_edge/vouch and /api/health are bypassed behind Access; every OAuth, MCP, llms.txt and bridge route requires Access's proof.
     const open = async (path: string, init: RequestInit = {}) => (await handle(new Request(`https://${SHELL}${path}`, init), mount)).status;
-    expect(ACCESS_OPEN).toEqual(["/_edge/vouch"]);
+    expect(ACCESS_OPEN).toEqual(["/_edge/vouch", "/api/health"]);
     const form = {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },

@@ -259,12 +259,16 @@ export const SERVER = "/.well-known/oauth-authorization-server";
 export const PATTERNS = { edge: [`${EDGE}*`], forms: [TOKEN_PATH, REGISTER], fixed: ["/.well-known/oauth-*"] };
 
 /**
- * Behind Cloudflare Access: the one path of the shell's host that the Access application must let through with no
- * sign-in (a bypass policy for everyone). The vouch is loaded in a cross-origin document iframe, where browsers send
- * no Lax CF_Authorization cookie; the gate checks its own signed __Host-member cookie there. Agents authenticate
- * directly through Cloudflare Access Managed OAuth, so /mcp, /api/*, WebSockets, and OAuth metadata stay behind Access.
+ * Behind Cloudflare Access: the two paths of the shell's host that the Access application must let through with no
+ * sign-in (a bypass policy for everyone):
+ *   - /_edge/vouch: loaded in cross-origin document iframes where browsers send no Lax CF_Authorization cookie; the
+ *     gate checks its own signed __Host-member cookie there.
+ *   - /api/health: read-only deploy health report checked by each instance's cloud deployer and `bun erga status`
+ *     (names only release/checks, nothing of a person or a document).
+ * Agents authenticate directly through Cloudflare Access Managed OAuth, so /mcp, /api/* (except /api/health),
+ * WebSockets, and OAuth metadata stay behind Access.
  */
-export const ACCESS_OPEN = [VOUCH];
+export const ACCESS_OPEN = [VOUCH, HEALTH];
 
 /** The header a gate in front proves itself to Erga with: the key that the deploy gave both. Never from outside. */
 export const FRONT = "x-erga-front";

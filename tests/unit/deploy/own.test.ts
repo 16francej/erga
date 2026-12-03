@@ -290,9 +290,9 @@ test("a new server's settings and first rows: invited users only; single sign-on
     kind: "zone",
     zoneName: "example-pages.com",
   });
-  // The plan states that setup enables Managed OAuth on the host and configures the Bypass application for /_edge/vouch automatically.
+  // The plan states that setup enables Managed OAuth on the host and configures the Bypass application for /_edge/vouch and /api/health automatically.
   expect(planText(sso, seen(CF2)).join("\n")).toContain(
-    "Setup enables Managed OAuth on erga.example.com and configures the Bypass application for /_edge/vouch automatically while keeping your identity providers and allow policies"
+    "Setup enables Managed OAuth on erga.example.com and configures the Bypass application for /_edge/vouch, /api/health automatically while keeping your identity providers and allow policies"
   );
   // Or with no Access: an issuer of the organization's own. Its client's secret is the page's alone (the app step),
   // and the server's setting names the endpoints that the issuer publishes.
@@ -323,9 +323,9 @@ test("a new server's settings and first rows: invited users only; single sign-on
   // One of the two, and each one whole.
   const need = (...more: string[]) =>
     missing({ ...options("--host", "cloudflare", "--sign-in", "sso", "--pages", "example-pages.com", ...more).answers, deploys: "local" });
-  // Setup enables Managed OAuth and configures the /_edge/vouch bypass automatically: --aud is optional with --team.
+  // Setup enables Managed OAuth and configures the /_edge/vouch + /api/health bypass automatically: --aud is optional with --team.
   const steps =
-    "For Cloudflare Access: in Cloudflare Zero Trust: pass --team <name> (the part before .cloudflareaccess.com), and optionally --aud <tag> if you already created the Access application for erga.example.com. Setup enables Managed OAuth on the erga.example.com application and configures the Bypass application for /_edge/vouch automatically while preserving your identity providers and allow policies.";
+    "For Cloudflare Access: in Cloudflare Zero Trust: pass --team <name> (the part before .cloudflareaccess.com), and optionally --aud <tag> if you already created the Access application for erga.example.com. Setup enables Managed OAuth on the erga.example.com application and configures the Bypass application for /_edge/vouch, /api/health automatically while preserving your identity providers and allow policies.";
   expect(need()).toEqual([expect.stringContaining("--team <name> (and optionally --aud <tag>)"), steps]);
   expect(need("--team", "acme")).toEqual([]);
   expect(need("--aud", "f".repeat(64))).toEqual([

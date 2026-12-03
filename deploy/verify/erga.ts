@@ -441,10 +441,12 @@ export async function ergaChecks(run: Run, report: Report): Promise<void> {
   const reached: string[] = [];
   const pastAccess: string[] = [];
   const statuses = new Map<number, number>();
-  // Behind Access, Access itself intercepts every shell path not in ACCESS_OPEN (including /mcp, /api/health, and
-  // /bridge/*), answering 302 (browsers) or 401/200 metadata (Managed OAuth). With OIDC inside Cloudflare's Worker,
-  // /api/health and the open agent/bridge discovery routes on the shell go on as nobody (gate/core.ts).
-  const allowedOpen = (r: (typeof all)[number]) => r.at == "the shell" && !access && shellOpen(r.method, r.path, !!cloud);
+  // Behind Access, Access itself intercepts every shell path not in ACCESS_OPEN (including /mcp and /bridge/*),
+  // answering 302 (browsers) or 401/200 metadata (Managed OAuth); GET /api/health passes Access as nobody for
+  // deploy health checks. With OIDC inside Cloudflare's Worker, /api/health and the open agent/bridge discovery
+  // routes on the shell go on as nobody (gate/core.ts).
+  const allowedOpen = (r: (typeof all)[number]) =>
+    r.at == "the shell" && (access ? r.method == "GET" && r.path == HEALTH : shellOpen(r.method, r.path, !!cloud));
   const accessPrefix = access ? `https://${run.access!.team}.cloudflareaccess.com/` : "";
   for (let i = 0; i < all.length; i += 16)
     await Promise.all(
@@ -473,7 +475,7 @@ export async function ergaChecks(run: Run, report: Report): Promise<void> {
     const past = [...new Set(pastAccess)].sort();
     const want = shellPaths.filter(openAt).sort();
     report.add(
-      "Access lets through with no proof only the paths in ACCESS_OPEN (/_edge/vouch)",
+      "Access lets through with no proof only the paths in ACCESS_OPEN (/_edge/vouch, /api/health)",
       past.join() == want.join(),
       past.join() == want.join()
         ? `${past.length} of ${shellPaths.length} paths pass Access: ${past.join(", ")}`

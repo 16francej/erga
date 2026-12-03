@@ -215,7 +215,7 @@ test("an instance with an admin: a left-out option changes nothing, a given one 
   expect(plan).toEqual([
     `${HOST} runs, with an admin. I will change it as you chose. Its accounts and its documents stay:`,
     `• sign-in: from GitHub or Google sign-in to your organization's sign-in, with Cloudflare Access in front of ${HOST} (the team acme). After the deploy, Erga takes only a request with Access's proof for the application with your Audience tag. GitHub and Google sign-in stop`,
-    `• Cloudflare Access: I will enable Managed OAuth on the ${HOST} Access application and configure the Bypass application for /_edge/vouch (preserving your identity providers and allow policies)`,
+    `• Cloudflare Access: I will enable Managed OAuth on the ${HOST} Access application and configure the Bypass application for /_edge/vouch, /api/health (preserving your identity providers and allow policies)`,
     `• the documents' pages: from the shared workers.dev address to example-pages.com, each document on a subdomain of its own. I make the DNS record *.example-pages.com and the Worker's route there before the deploy. A document keeps its address on ${HOST}. When a page answers on example-pages.com, I delete the Worker of the old address (erga-example-com-pages): that address answers no more, and a page that is open there must be loaded again`,
     `• the settings' defaults: Anyone's level becomes "none", and sharing with anyone with the link is off. A setting that an admin set on the server stays as it is`,
     "• its 3 accounts: with single sign-on a person is known by their email address there. Each person takes their account at their first sign-in:",

@@ -350,7 +350,10 @@ test("single sign-on on Cloudflare: the gate's setting and the client's secret g
   await firstDeploy({ dir, answers: access, seen, net: mock.fetch, token, print: () => {} });
   expect(JSON.parse(bindingsOf(mock.state, WORKER).SSO.text!)).toEqual({ access: { team: "acme", aud: "f".repeat(64) } });
   expect(mock.state.accessApps.find((a) => a.id == "app-sso-main")?.oauth_configuration?.enabled).toBe(true);
-  expect(mock.state.accessApps.some((a) => a.domain == `${SSO}/_edge/vouch`)).toBe(true);
+  expect(mock.state.accessApps.find((a) => a.domain == `${SSO}/_edge/vouch`)?.self_hosted_domains).toEqual([
+    `${SSO}/_edge/vouch`,
+    `${SSO}/api/health`,
+  ]);
   expect((await observe(access, dir, connect)).live?.signIn).toBe("ok");
 }, 120_000);
 

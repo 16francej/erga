@@ -6,7 +6,7 @@
 //   - Never touches existing allow policies (who may sign in); preserves reusable policies when updating an app.
 //   - Configures Managed OAuth + Dynamic Client Registration on the main host app (`accessOAuthConfig`), with
 //     `https://<host>/oauth/device/done` in `allowed_uris` for remote machines and localhost/loopback enabled locally.
-//   - Configures the tiny Bypass app (`<host> open paths`) for ACCESS_OPEN (`["/_edge/vouch"]`) only.
+//   - Configures the tiny Bypass app (`<host> open paths`) for ACCESS_OPEN (`["/_edge/vouch", "/api/health"]`) only.
 
 import { ACCESS_OPEN, DEVICE_DONE } from "../../../gate/core.ts";
 import { DeployError } from "../../deployer/http.ts";
@@ -84,7 +84,7 @@ export function accessOAuthConfig(host: string, existingUris: readonly string[] 
   };
 }
 
-/** Desired Bypass app domains for `host`: the gate's ACCESS_OPEN paths (`["<host>/_edge/vouch"]`). */
+/** Desired Bypass app domains for `host`: the gate's ACCESS_OPEN paths (`["<host>/_edge/vouch", "<host>/api/health"]`). */
 export const accessBypassDomains = (host: string): string[] => ACCESS_OPEN.map((p) => `${host}${p}`);
 
 function sameOAuthConfig(cur: Partial<AccessOAuthConfig> | undefined, want: AccessOAuthConfig): boolean {
@@ -127,7 +127,7 @@ function putBodyOf(app: AccessApp, patch: Record<string, unknown>): Record<strin
 /**
  * Ensures the Cloudflare Access applications for `host` match Erga's requirements:
  * 1. Main self-hosted app for `host` with Managed OAuth + DCR enabled (preserves existing IdPs & allow policies).
- * 2. Bypass app (`<host> open paths`) narrowed to `ACCESS_OPEN` (`["/_edge/vouch"]`) only.
+ * 2. Bypass app (`<host> open paths`) narrowed to `ACCESS_OPEN` (`["/_edge/vouch", "/api/health"]`) only.
  */
 export async function ensureAccessApps(
   cf: Cloudflare,
@@ -186,7 +186,7 @@ export async function ensureAccessApps(
     }
   }
 
-  // 2. Single-path Bypass app for ACCESS_OPEN (`["<host>/_edge/vouch"]`)
+  // 2. Tiny Bypass app for ACCESS_OPEN (`["<host>/_edge/vouch", "<host>/api/health"]`)
   const wantBypass = accessBypassDomains(host);
   let bypass = apps.find(
     (a) =>
