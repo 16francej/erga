@@ -13,7 +13,7 @@ import type { Release } from "../../../deploy/deployer/release-format";
 import { mockCloudflare } from "../../mocks/mock-cloudflare";
 import { HEADERS } from "../../../client/build.ts";
 import type { AssetManifest } from "../../../shared/assets.ts";
-import { pagesHost, pagesOrigin, pagesToken } from "../../../server/documents/index.ts";
+import { isSharedPagesHost, pagesHost, pagesOrigin } from "../../../server/documents/index.ts";
 import { fakePlatform } from "../../helpers/platform";
 import { quietConsole } from "../../helpers/quiet.ts";
 import { readRelease } from "../../helpers/release.ts";
@@ -242,29 +242,25 @@ describe("around it", () => {
     expect(h).toBe(expected);
   });
 
-  test("a shared pages host finds the document by its token", async () => {
+  test("a shared pages host is recognized cleanly and per-doc origins parse owner and id from the host", async () => {
     const platform = fakePlatform({ pagesDomain: () => "erga-pages.dev", pagesShared: () => "erga-pages.ada.workers.dev" });
     const app = new URL("https://erga.ada.workers.dev/ada/notes?edit");
     expect(pagesOrigin("Ada", "abcd2345", app, platform)).toBe("https://erga-pages.ada.workers.dev");
-    const token = await pagesToken("secret", "Ada", "abcd2345", app.origin);
-    expect(pagesHost(new URL(`https://erga-pages.ada.workers.dev/t/${token}/doc/index.html`), platform)).toEqual({
-      owner: "ada",
-      id: "abcd2345",
-    });
-    expect(pagesHost(new URL("https://erga-pages.ada.workers.dev/t/garbage/"), platform)).toBeNull();
-    expect(pagesHost(new URL(`https://erga.ada.workers.dev/t/${token}/`), platform)).toBeNull();
+    expect(isSharedPagesHost(new URL("https://erga-pages.ada.workers.dev/ada/notes/index.html"), platform)).toBe(true);
+    expect(isSharedPagesHost(new URL("https://erga.ada.workers.dev/ada/notes/index.html"), platform)).toBe(false);
+    expect(pagesHost(new URL("https://erga-pages.ada.workers.dev/ada/notes/index.html"), platform)).toBeNull();
     // Without a shared host, as erga.dev: an origin each.
     const own = fakePlatform({ pagesDomain: () => "erga-pages.dev" });
     expect(pagesOrigin("Ada", "abcd2345", app, own)).toBe("https://abcd2345-ada.erga-pages.dev");
-    expect(pagesHost(new URL("https://abcd2345-ada.erga-pages.dev/t/x/"), own)).toEqual({ owner: "ada", id: "abcd2345" });
+    expect(pagesHost(new URL("https://abcd2345-ada.erga-pages.dev/ada/notes/index.html"), own)).toEqual({ owner: "ada", id: "abcd2345" });
     // Another instance: an origin each on its own pages zone, one level down (its Universal SSL certificate covers it).
     const other = fakePlatform({ pagesDomain: () => "erga-pages-next.test" });
     expect(pagesOrigin("Ada", "abcd2345", new URL("https://next.erga.test/ada/notes"), other)).toBe(
       "https://abcd2345-ada.erga-pages-next.test"
     );
-    expect(pagesHost(new URL("https://abcd2345-ada.erga-pages-next.test/t/x/"), other)).toEqual({ owner: "ada", id: "abcd2345" });
-    expect(pagesHost(new URL("https://abcd2345-ada.erga-pages.test/t/x/"), other)).toBeNull();
-    expect(pagesHost(new URL("https://abcd2345-ada.next.erga-pages-next.test/t/x/"), other)).toBeNull();
+    expect(pagesHost(new URL("https://abcd2345-ada.erga-pages-next.test/ada/notes/"), other)).toEqual({ owner: "ada", id: "abcd2345" });
+    expect(pagesHost(new URL("https://abcd2345-ada.erga-pages.test/ada/notes/"), other)).toBeNull();
+    expect(pagesHost(new URL("https://abcd2345-ada.next.erga-pages-next.test/ada/notes/"), other)).toBeNull();
   });
 
   test("DeployError carries Cloudflare's status", () => {

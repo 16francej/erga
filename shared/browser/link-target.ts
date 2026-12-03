@@ -1,10 +1,10 @@
-// Where a link on a document's page goes (docs: the Links plan). The page is in a frame on its pages origin, under a
-// token (/t/<token>/), and the viewer around it is on Erga's origin (the shell). A link names a page of this document
-// when it is under the token, or when it is the document's Erga address or under it (/<owner>/<slug>/<page>, on either
-// origin): "page". Any other path on the pages origin is an Erga address too, written root-relative ("/documents"), and so is
-// any link to the shell's origin: "erga", on Erga. Another site: "out". The viewer (page-runtime/reader/reader.ts), the
-// editor (page-runtime/room/frame.ts), the copy (publicHref) and the link bar (templates/shared/text/ui/controls.ts) read links
-// with it.
+// Where a link on a document's page goes. The page is in a frame on its pages origin at the document's public path
+// (/<owner>/<slug>/ or /_home/), and the viewer around it is on Erga's origin (the shell). A link names a page of this
+// document when it is under that prefix, or when it is the document's Erga address or under it (/<owner>/<slug>/<page>,
+// on either origin): "page". Any other path on the pages origin is an Erga address too, written root-relative
+// ("/documents"), and so is any link to the shell's origin: "erga", on Erga. Another site: "out". The viewer
+// (page-runtime/reader/reader.ts), the editor (page-runtime/room/frame.ts), the copy (publicHref) and the link bar
+// (templates/shared/text/ui/controls.ts) read links with it.
 
 import type { Place } from "../../contracts/page/reader";
 import { pageUrl } from "../../document/model/pages";

@@ -62,8 +62,8 @@ test("a WebSocket's answer goes as it is", () => {
 });
 
 test("a cookie that one document's page set for every page (erga-pages.dev isn't on the Public Suffix List yet) never reaches the document", async () => {
-  const { pagesRoutes, pagesToken } = await import("../../../server/documents/pages-origin.ts");
-  const token = await pagesToken("s", "ada", "abcd1234", "https://erga.dev");
+  const { pagesCookieToken, pagesRoutes } = await import("../../../server/documents/pages-origin.ts");
+  const token = await pagesCookieToken("s", "ada", "abcd1234", "https://erga.dev", "/ada/notes");
   let seen: Request | null = null;
   const platform = {
     secret: "s",
@@ -75,19 +75,30 @@ test("a cookie that one document's page set for every page (erga-pages.dev isn't
       },
     },
   } as never;
-  const url = new URL(`https://abcd1234-ada.erga-pages.dev/t/${token}/data.txt`);
+  const url = new URL("https://abcd1234-ada.erga-pages.dev/ada/notes/data.txt");
   const { respond } = await import("../../../server/http.ts");
-  const r = await respond(pagesRoutes({ owner: "ada", id: "abcd1234" }), new Request(url, { headers: { Cookie: "tossed=1" } }), platform);
+  const r = await respond(
+    pagesRoutes({ owner: "ada", id: "abcd1234" }),
+    new Request(url, { headers: { Cookie: `tossed=1; __Host-erga-pass=${token}`, "Sec-Fetch-Site": "same-origin" } }),
+    platform
+  );
   expect(await r.text()).toBe("x");
   expect(seen!.headers.get("cookie")).toBeNull();
 });
 
 test("a pass carries the document's share counter, and the document hears the pass's, never the browser's", async () => {
-  const { pagesRoutes, pagesToken, readPagesClaims } = await import("../../../server/documents/pages-origin.ts");
-  const token = await pagesToken("s", "ada", "abcd1234", "https://erga.dev", undefined, { shares: 3 });
-  expect((await readPagesClaims("s", token, "ada", "abcd1234"))?.shares).toBe(3);
+  const { pagesCookieToken, pagesRoutes, pagesToken, readPagesBoot, readPagesCookie } = await import(
+    "../../../server/documents/pages-origin.ts"
+  );
+  const boot = await pagesToken("s", "ada", "abcd1234", "https://erga.dev", "/ada/notes", undefined, { shares: 3 });
+  expect((await readPagesBoot("s", boot, "ada", "abcd1234"))?.shares).toBe(3);
+  const token = await pagesCookieToken("s", "ada", "abcd1234", "https://erga.dev", "/ada/notes", undefined, { shares: 3 });
+  expect((await readPagesCookie("s", token, "ada", "abcd1234"))?.shares).toBe(3);
   // A pass from before the counter: 0.
-  expect((await readPagesClaims("s", await pagesToken("s", "ada", "abcd1234", "https://erga.dev"), "ada", "abcd1234"))?.shares).toBe(0);
+  expect(
+    (await readPagesCookie("s", await pagesCookieToken("s", "ada", "abcd1234", "https://erga.dev", "/ada/notes"), "ada", "abcd1234"))
+      ?.shares
+  ).toBe(0);
   let seen: Request | null = null;
   const platform = {
     secret: "s",
@@ -102,7 +113,9 @@ test("a pass carries the document's share counter, and the document hears the pa
   const { respond } = await import("../../../server/http.ts");
   await respond(
     pagesRoutes({ owner: "ada", id: "abcd1234" }),
-    new Request(`https://abcd1234-ada.erga-pages.dev/t/${token}/data.txt`, { headers: { "x-erga-shares": "9" } }),
+    new Request("https://abcd1234-ada.erga-pages.dev/ada/notes/data.txt", {
+      headers: { Cookie: `__Host-erga-pass=${token}`, "Sec-Fetch-Site": "same-origin", "x-erga-shares": "9" },
+    }),
     platform
   );
   expect(seen!.headers.get("x-erga-shares")).toBe("3");

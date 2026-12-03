@@ -1,25 +1,26 @@
 // A document's pages origin (<id>-<owner>.<pages domain>, or one shared host): where the
 // document's page runs, for readers and editors alike, apart from the app's origin. The
 // viewer (view.ts) holds it in its one frame; the page editor runs inside it there (the
-// page needs an origin of its own for that, holding nothing but this one document). A
-// signed token in the address opens the document's files (pagesToken): /t/<token>/<path>
-// is the file at <path>, and a page (an HTML file the frame goes to) comes with what the
-// viewer and the editor need in it (pages/reader.ts, readerPage).
+// page needs an origin of its own for that, holding nothing but this one document). The
+// frame loads at the document's public path (/<owner>/<slug>/<path> or /_home/<path>):
+// the first load carries a 60-second ?erga-pass= query parameter (Sec-Fetch-Dest: iframe),
+// which this origin exchanges in 200 OK for a 1-hour sliding HttpOnly cookie (__Host-erga-pass,
+// Partitioned when cross-site). Every response carries Cache-Control: private so shared caches
+// (CloudFront) never cache one person's file for another.
 //
 // Trap: a pass carries the document's share counter (document/model/access.ts, `shares`), and the document refuses a pass
 // from before a share ended. A test that asks the document for a file with a checked key sends `x-erga-shares` too.
-// An open page keeps its old pass: after a share ends, its next file gets a 403 until the person loads the page again.
+// An open page keeps its old cookie: after a share ends, its next file gets a 403 until the person loads the page again.
 // Trap: a tab that opens an address here goes to the app's host (tabAddress). That host is the server's own, and the
 // request's path goes after it as text. Never `new URL(path, origin)`: a path "//evil.example" would name the host.
-// And never a file under a pass: the app sends a tab there itself (view.ts), so the two would send it back and forth.
 
 import * as Effect from "effect/Effect";
-import { call, ctx, fromWeb } from "../http.ts";
-import * as Base64Url from "effect/encoding/Base64Url";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import { call, ctx, fromWeb } from "../http.ts";
 import { signed } from "../signed.ts";
 import { ID, OWNER } from "../directory/index.ts";
+import { HOME_OWNER } from "../../document/model/names.ts";
+import { esc } from "../../shared/html.ts";
 import { handOff } from "../identity/index.ts";
 import type { Platform } from "../platform.ts";
 import { forwarded } from "./routes.ts";
@@ -29,12 +30,46 @@ import { PAGE_HEADER } from "../../shared/offline.ts";
 
 const PAGES_LABEL = /^([a-z0-9]{8})-([a-z0-9-]{1,39})$/;
 
-const DAY = 24 * 60 * 60,
-  WEEK = 7 * DAY;
+/** Bootstrap query pass lifetime (seconds), rounded into 15-second buckets so viewer ETags stay stable briefly. */
+export const BOOT_TTL = 60;
+const BOOT_BUCKET = 15;
+/** Sliding frame cookie lifetime (seconds). */
+export const COOKIE_TTL = 3600;
 
 /** Whether a request came to a document's pages origin (any of them), rather than the app's own. */
 export const isPagesSite = (url: URL, platform: Platform) =>
-  url.hostname.endsWith(`.${platform.pagesDomain(url)}`) || (!!platform.pagesShared?.(url) && url.hostname == platform.pagesShared(url));
+  url.hostname.endsWith(`.${platform.pagesDomain(url)}`) || isSharedPagesHost(url, platform);
+
+/** Whether a request came to the single shared pages host (`pagesHost` setting). */
+export const isSharedPagesHost = (url: URL, platform: Pick<Platform, "pagesShared">) =>
+  !!platform.pagesShared?.(url) && url.hostname == platform.pagesShared(url);
+
+/** Whether `url` is a potentially trustworthy (Secure Context) origin where browsers accept `Secure` and `__Host-` cookies. */
+export const isSecureOrigin = (url: URL) => url.protocol == "https:" || url.hostname == "localhost" || url.hostname.endsWith(".localhost");
+
+/**
+ * Whether `url` (a pages origin) is same-site with `shell` (the viewer's origin) for cookie attributes:
+ * HTTPS under the shell's host uses SameSite=Lax; cross-site HTTPS and `*.localhost` (browsers treat `localhost` as an
+ * eTLD, so `<id>-<owner>.localhost` is cross-site to both `localhost` and `127.0.0.1`) use SameSite=None; Partitioned.
+ */
+export function isSameSite(url: URL, shell: string): boolean {
+  try {
+    const host = url.hostname.toLowerCase(),
+      shellHost = new URL(shell).hostname.toLowerCase();
+    if (host == shellHost) return true;
+    if (host.endsWith(".localhost")) return false;
+    return host.endsWith(`.${shellHost}`);
+  } catch {
+    return false;
+  }
+}
+
+/** Whether `url` is a cross-site pages origin (used by the offline service worker to bypass Chrome's partitioned-cookie gap). */
+export function isCrossSitePages(url: URL, platform: Platform): boolean {
+  if (!isPagesSite(url, platform)) return false;
+  const app = appOrigin(url, platform);
+  return app != null && !isSameSite(url, app);
+}
 
 /**
  * Whether this origin has Erga's service worker (server/pages/worker.ts): the app's own, and a document's own pages
@@ -64,92 +99,171 @@ export function pagesOrigin(owner: string, id: string, url: URL, platform: Platf
     : `https://${id}-${owner.toLowerCase()}.${domain}`;
 }
 
-/** The document a pages origin is for, if the request came to one. */
+/** The document a per-document pages origin is for, if the request came to one. (Shared hosts resolve by path.) */
 export function pagesHost(url: URL, platform: Platform): { owner: string; id: string } | null {
-  // On a shared host the document is the one its token names (pagesRoutes checks the token itself).
-  const shared = platform.pagesShared?.(url);
-  if (shared && url.hostname == shared) {
-    const claims = /^\/t\/([^/.]+)\./.exec(url.pathname)?.[1];
-    try {
-      // (Only to find the document: pagesRoutes opens the token, with its signature.)
-      const d = claims && (JSON.parse(Result.getOrThrow(Base64Url.decodeString(claims))) as { v?: { d?: unknown } }).v?.d;
-      const [owner, id] = typeof d == "string" ? d.split("/") : [];
-      return owner && id && OWNER.test(owner) && ID.test(id) ? { owner, id } : null;
-    } catch {
-      return null;
-    }
-  }
+  if (isSharedPagesHost(url, platform)) return null;
   const domain = platform.pagesDomain(url);
   if (!url.hostname.endsWith(`.${domain}`)) return null;
   const m = PAGES_LABEL.exec(url.hostname.slice(0, -domain.length - 1));
   return m && OWNER.test(m[2]) && ID.test(m[1]) ? { owner: m[2], id: m[1] } : null;
 }
 
-/**
- * A pages token's value (server/signed.ts): the document (d), the viewer's origin (s),
- * whether for an editor (w), and the document's share counter when it was made (n).
- */
-const PagesToken = signed(
-  "pages",
-  Schema.Struct({
-    d: Schema.String,
-    s: Schema.String,
-    w: Schema.optionalKey(Schema.Literal(1)),
-    n: Schema.optionalKey(Schema.Number),
-  }),
-  WEEK
-);
+/** Splits a document path on a pages origin (`/<owner>/<slug>/<rest>` or `/_home/<rest>`) into its prefix and file rest. */
+export function pagesPath(pathname: string, owner: string): { prefix: string; rest: string } | null {
+  if (owner.toLowerCase() == HOME_OWNER) {
+    const m = /^\/_home(\/.*)$/.exec(pathname);
+    return m ? { prefix: "/_home/", rest: m[1] } : null;
+  }
+  const m = /^\/([^/]+)\/([^/]+)(\/.*)$/.exec(pathname);
+  if (!m || m[1].toLowerCase() != owner.toLowerCase()) return null;
+  return { prefix: `/${m[1]}/${m[2]}/`, rest: m[3] };
+}
 
 /**
- * A token that opens one document's files on its pages origin, for a week, for the viewer at `shell` (whose origin it names);
- * `edit`: for someone who may edit it, or comment on it (the comments are the editor's), whose pages come with what
- * the editor needs in them (readerPage).
- * Its expiry is rounded up to the next whole day, so the token, and with it the address of every file of the page, stays the
- * same all day: the browser's cache can answer for them (they're checked by ETag, pagesRoutes and document/api/host.ts's docFile).
- * `ttl`: good for that many seconds only, not rounded (the server's own browser: worker/render.ts).
- * `shares`: the document's share counter now (document/model/access.ts): the token opens its files only until a share of it ends.
+ * Signed pass claims (server/signed.ts): the document (d), the viewer's origin (s), the canonical public document
+ * path (a, e.g. "/ada/notes" or "/_home"), whether for an editor (w), and the document's share counter (n).
+ */
+const PagesClaimsSchema = Schema.Struct({
+  d: Schema.String,
+  s: Schema.String,
+  a: Schema.String,
+  w: Schema.optionalKey(Schema.Literal(1)),
+  n: Schema.optionalKey(Schema.Number),
+});
+
+/** Separate signed purposes so a 60 s bootstrap pass cannot be replayed as a cookie, nor a cookie in ?erga-pass=. */
+const PagesBootToken = signed("pages-boot", PagesClaimsSchema, BOOT_TTL);
+const PagesCookieToken = signed("pages-cookie", PagesClaimsSchema, COOKIE_TTL);
+
+export interface PagesClaims {
+  shell: string;
+  address: string;
+  edit?: boolean;
+  shares: number;
+}
+
+/**
+ * Mints a 60-second bootstrap pass (`?erga-pass=`) for the frame's first load. Without an explicit `ttl`, expiry is
+ * bucketed to 15-second boundaries (always 45–60 s remaining) so immediate conditional viewer checks still 304.
  */
 export async function pagesToken(
   secret: string,
   owner: string,
   id: string,
   shell: string,
+  address: string,
   now = Date.now(),
   opts: { edit?: boolean; ttl?: number; shares?: number } = {}
 ): Promise<string> {
-  // A token names nobody: a page's own scripts can read its address.
-  return PagesToken.seal(
+  const until = opts.ttl != null ? Math.ceil(now / 1000 + opts.ttl) : Math.floor(now / 1000 / BOOT_BUCKET) * BOOT_BUCKET + BOOT_TTL;
+  return PagesBootToken.seal(
     secret,
     {
       d: `${owner.toLowerCase()}/${id}`,
       s: shell,
+      a: address,
       ...(opts.edit ? { w: 1 as const } : {}),
       ...(opts.shares ? { n: opts.shares } : {}),
     },
-    { until: opts.ttl ? Math.ceil(now / 1000 + opts.ttl) : Math.ceil((now / 1000 + WEEK) / DAY) * DAY }
+    { until }
   );
 }
 
-/** The editor's origin, if `token` is good for this document and current. */
-export async function readPagesToken(secret: string, token: string, owner: string, id: string, now = Date.now()): Promise<string | null> {
-  return (await readPagesClaims(secret, token, owner, id, now))?.shell ?? null;
+/** Mints a 1-hour cookie token stored in `__Host-erga-pass` (or `erga-pass` on local HTTP). */
+export async function pagesCookieToken(
+  secret: string,
+  owner: string,
+  id: string,
+  shell: string,
+  address: string,
+  now = Date.now(),
+  opts: { edit?: boolean; ttl?: number; shares?: number } = {}
+): Promise<string> {
+  return PagesCookieToken.seal(
+    secret,
+    {
+      d: `${owner.toLowerCase()}/${id}`,
+      s: shell,
+      a: address,
+      ...(opts.edit ? { w: 1 as const } : {}),
+      ...(opts.shares ? { n: opts.shares } : {}),
+    },
+    { until: Math.ceil(now / 1000 + (opts.ttl ?? COOKIE_TTL)) }
+  );
 }
 
-/** What a good, current token for this document says: the viewer's origin, whether for an editor, and its share counter. */
-export async function readPagesClaims(
+function decodeClaims(c: (typeof PagesClaimsSchema)["Type"] | null, owner: string, id: string): PagesClaims | null {
+  if (!c || c.d != `${owner.toLowerCase()}/${id}` || !c.a.startsWith("/")) return null;
+  try {
+    return new URL(c.s).origin == c.s ? { shell: c.s, address: c.a, ...(c.w === 1 ? { edit: true } : {}), shares: c.n ?? 0 } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Verifies a 60-second bootstrap pass for `(owner, id)`. */
+export async function readPagesBoot(
   secret: string,
   token: string,
   owner: string,
   id: string,
   now = Date.now()
-): Promise<{ shell: string; edit?: boolean; shares: number } | null> {
-  const c = await PagesToken.open(secret, token, now);
-  if (!c || c.d != `${owner.toLowerCase()}/${id}`) return null;
-  try {
-    return new URL(c.s).origin == c.s ? { shell: c.s, ...(c.w === 1 ? { edit: true } : {}), shares: c.n ?? 0 } : null;
-  } catch {
-    return null;
+): Promise<PagesClaims | null> {
+  return decodeClaims(await PagesBootToken.open(secret, token, now), owner, id);
+}
+
+/** Verifies a 1-hour cookie pass for `(owner, id)`. */
+export async function readPagesCookie(
+  secret: string,
+  token: string,
+  owner: string,
+  id: string,
+  now = Date.now()
+): Promise<PagesClaims | null> {
+  return decodeClaims(await PagesCookieToken.open(secret, token, now), owner, id);
+}
+
+/** Cookie name for a pages origin: host-locked on HTTPS and `*.localhost`, per-document on a shared pages host. */
+export const passCookieName = (url: URL, docId: string, shared: boolean) =>
+  `${isSecureOrigin(url) ? "__Host-" : ""}${shared ? `erga-p-${docId}` : "erga-pass"}`;
+
+/** Formats a Set-Cookie header for a pages origin's pass cookie. */
+export function passSetCookie(url: URL, shell: string, docId: string, shared: boolean, value: string, maxAge = COOKIE_TTL): string {
+  const secure = isSecureOrigin(url);
+  const sameSite = !secure || isSameSite(url, shell);
+  const name = passCookieName(url, docId, shared);
+  return `${name}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly${secure ? "; Secure" : ""}; SameSite=${sameSite ? "Lax" : "None"}${!sameSite && secure ? "; Partitioned" : ""}`;
+}
+
+/** Set-Cookie headers that expire pass cookies on this pages origin (served on /erga-clear at sign-out). */
+export function clearPassCookies(request: Request, url: URL, platform: Platform): string[] {
+  const secure = isSecureOrigin(url);
+  const app = appOrigin(url, platform);
+  const sameSite = !secure || (app != null && isSameSite(url, app));
+  const attrs = `Path=/; Max-Age=0; HttpOnly${secure ? "; Secure" : ""}; SameSite=${sameSite ? "Lax" : "None"}${!sameSite && secure ? "; Partitioned" : ""}`;
+  const pfx = secure ? "__Host-" : "";
+  if (!isSharedPagesHost(url, platform)) return [`${pfx}erga-pass=; ${attrs}`];
+  const prefix = `${pfx}erga-p-`;
+  const names = new Set<string>();
+  for (const part of (request.headers.get("cookie") ?? "").split(";")) {
+    const eq = part.indexOf("=");
+    if (eq < 0) continue;
+    const name = part.slice(0, eq).trim();
+    if (name.startsWith(prefix) && ID.test(name.slice(prefix.length))) names.add(name);
   }
+  return [...names].map((name) => `${name}=; ${attrs}`);
+}
+
+/** Reads every cookie value matching `name` from a Cookie header (defends against duplicate-name cookie tossing). */
+function readCookies(header: string | null, name: string): string[] {
+  if (!header) return [];
+  const out: string[] = [];
+  for (const part of header.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq < 0) continue;
+    if (part.slice(0, eq).trim() == name) out.push(part.slice(eq + 1).trim());
+  }
+  return out;
 }
 
 /** An address under a document's that names a file that isn't a page: its last part has an extension, not .html. */
@@ -166,38 +280,28 @@ function appOrigin(url: URL, platform: Platform): string | null {
 }
 
 /**
- * Where a tab goes that opened an address of a pages origin (the browser's "Open Link in New Tab" on a link that a
- * page wrote root-relative, a page's window.open, a copied address): the same path and query on the app's host, where
- * it is an Erga address (shared/browser/link-target.ts reads a click on it so). A page under a pass
- * (/t/<token>/about.html) goes to its document's address there (/<owner>/<id>/about.html, which goes on to the
- * canonical one), without the viewer's own marks in its query (?erga-edit): the pass is checked no more, and the app
- * says who may see the document. Null: the request stays here. Not a tab's own GET (Sec-Fetch-Dest: a frame's page,
- * a page's fetch, a socket; the editor's fetch of its page), a file under a pass (FILE: the app itself sends a tab
- * there, view.ts), or a server that doesn't know its app's host.
+ * Where a tab goes that opened any address on a pages origin (Open Link in New Tab, window.open, or a copied address):
+ * the same path and query on the app's host, stripping Erga's own frame query marks (?erga-pass, ?erga-edit, etc.).
+ * Redirects HTML pages AND non-HTML files alike (view.ts serves raw files directly on the app host, so there is no loop).
+ * Null for non-document requests (frames, scripts, styles, fetches, sockets, POST/HEAD) or when the app host is unknown.
  */
 export function tabAddress(request: Request, url: URL, platform: Platform): string | null {
   if (request.method != "GET" || request.headers.get("sec-fetch-dest") != "document") return null;
   const app = appOrigin(url, platform);
   if (!app) return null;
-  const rest = /^\/t\/[^/]+(?:\/@[^/]+)?(\/.*)$/.exec(url.pathname)?.[1];
-  if (rest == null) return `${app}${url.pathname}${url.search}`;
-  const doc = pagesHost(url, platform);
-  const path = Result.getOrNull(Result.try(() => decodeURIComponent(rest)));
-  if (!doc || path == null || FILE.test(path)) return null;
   const query = url.search
     .slice(1)
     .split("&")
     .filter((q) => q && !q.startsWith("erga-"));
-  return `${app}/${doc.owner}/${doc.id}${rest == "/" ? "" : rest}${query.length ? `?${query.join("&")}` : ""}`;
+  return `${app}${url.pathname}${query.length ? `?${query.join("&")}` : ""}`;
 }
 
 /**
- * A request to a document's pages origin: /t/<token>/<path> is the document's file at <path> (/t/<token>/ its own
- * page), which only the viewer on the token's site may frame. A reader's address has the document's version after the
- * token (/t/<token>/@<ver>/<path>, server/documents/view.ts): its files are kept by the browser until the version changes. A page the frame goes to (an HTML file, as a frame's
- * document) comes with the viewer's script first in it (readerPage); anything else as the file is.
+ * A request to a document's pages origin: `/<owner>/<slug>/<path>` (or `/_home/<path>`) is the document's file at `<path>`.
+ * Authenticated by a 60 s `?erga-pass=` on the first iframe load (`Sec-Fetch-Dest: iframe`) or the 1 h `__Host-erga-pass`
+ * cookie thereafter (`Sec-Fetch-Site: same-origin` required for non-frame subresources).
  */
-export const pagesRoutes = (doc: { owner: string; id: string }) =>
+export const pagesRoutes = (doc: { owner: string; id: string; shared?: boolean }) =>
   Effect.flatMap(ctx, ({ request, url, platform }) =>
     Effect.map(
       call(() => pageFile(request, url, doc, platform)),
@@ -206,13 +310,12 @@ export const pagesRoutes = (doc: { owner: string; id: string }) =>
   );
 
 /**
- * A pass that opens nothing (it ended, a share ended, or this release reads no pass of an old one). As a frame's page it
- * tells its viewer, which gets a new page with a new pass (client/inline/viewer-refused.ts). It names no viewer: any
- * window may frame it, and it says nothing but that.
+ * A pass or cookie that opens nothing (expired, missing, revoked share, or cross-site subresource). As a frame's page
+ * it tells its viewer, which fetches a fresh page and bootstrap pass (client/inline/viewer-refused.ts).
  */
 function refused(page: boolean): Response {
   const said = "This link has expired: reload the page.";
-  const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+  const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
   if (!page) return new Response(said, { status: 403, headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" } });
   return new Response(
     `<!doctype html><meta charset="utf-8"><title>Erga</title><body style="margin: 0; padding: 96px 24px; font: 15px/1.4 system-ui, sans-serif; background: #fff; color: #1c1c1f">${said}<script>parent.postMessage({ type: "erga-refused" }, "*")</script>`,
@@ -220,32 +323,78 @@ function refused(page: boolean): Response {
   );
 }
 
-/** The answer of pagesRoutes, as a web Response: mostly the document's own, passed on. */
-async function pageFile(request: Request, url: URL, doc: { owner: string; id: string }, platform: Platform): Promise<Response> {
-  const notFound = () => new Response("Not found", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
-  // (/t/<token>/@<ver>/<path>: a reader's address, with the version of the document that the viewer showed.)
-  const [, token, ver, rest] = /^\/t\/([^/]+)(?:\/@([^/]+))?(\/.*)$/.exec(url.pathname) ?? [];
-  if (!token || (request.method != "GET" && request.method != "HEAD")) return notFound();
+/** A styled 404 page shown when a frame navigates to a missing page inside an authorized document. */
+function missingPage(shell: string, prefix: string, cookie?: string): Response {
+  const headers = new Headers({
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "private, no-store",
+    "Content-Security-Policy": `frame-ancestors ${shell}`,
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+  });
+  if (cookie) headers.append("Set-Cookie", cookie);
+  return new Response(
+    `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Page not found</title>` +
+      `<style>body{margin:0;padding:96px 24px;font:15px/1.5 system-ui,sans-serif;background:#fff;color:#1c1c1f}main{max-width:440px;margin:0 auto}h1{margin:0 0 8px;font-size:18px;font-weight:600}p{margin:0 0 16px;color:#52525b}a{color:#0066cc;text-decoration:none}a:hover{text-decoration:underline}@media(prefers-color-scheme:dark){body{background:#111113;color:#f4f4f5}p{color:#a1a1aa}a{color:#60a5fa}}</style>` +
+      `<main><h1>Page not found</h1><p>This document has no page here.</p><a href="${esc(prefix)}index.html">Open index.html</a></main>`,
+    { status: 404, headers }
+  );
+}
+
+/** The answer of pagesRoutes, as a web Response: mostly the document's own, passed on with private cache headers. */
+async function pageFile(
+  request: Request,
+  url: URL,
+  doc: { owner: string; id: string; shared?: boolean },
+  platform: Platform
+): Promise<Response> {
+  const notFound = () =>
+    new Response("Not found", {
+      status: 404,
+      headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" },
+    });
+  if (request.method != "GET" && request.method != "HEAD") return notFound();
+  const parsed = pagesPath(url.pathname, doc.owner);
+  if (!parsed) return notFound();
+  const { prefix, rest } = parsed;
+  const dest = request.headers.get("sec-fetch-dest") ?? "";
+  const site = request.headers.get("sec-fetch-site") ?? "";
+  const isFrameDest = dest == "iframe" || dest == "frame";
+  const isPageHeader = request.headers.get(PAGE_HEADER) == "1";
   // A frame's document (Sec-Fetch-Dest says so: a page's own fetch of an HTML file gets the file as it is), or the page's
-  // editor asking for its page as the frame got it (page-runtime/room/offline-page.ts: for the browser's copy).
-  const page =
-    request.method == "GET" &&
-    (/^(iframe|frame|document)$/.test(request.headers.get("sec-fetch-dest") ?? "") || request.headers.get(PAGE_HEADER) == "1");
-  const claims = await readPagesClaims(platform.secret, token, doc.owner, doc.id);
-  const shell = claims?.shell;
-  if (!claims || !shell) return refused(page);
-  // Its ETag is the file's with what goes in it (this code's version and the token's kind), so the browser's copy is
+  // editor / service worker asking for its page as the frame got it (x-erga-page: 1).
+  const page = request.method == "GET" && (isFrameDest || isPageHeader);
+
+  let claims: PagesClaims | null = null;
+  let bootstrapped = false;
+  // First-load bootstrap: ?erga-pass= is accepted ONLY on a GET with Sec-Fetch-Dest: iframe|frame.
+  const bootParam = url.searchParams.get("erga-pass");
+  if (bootParam && request.method == "GET" && isFrameDest) {
+    claims = await readPagesBoot(platform.secret, bootParam, doc.owner, doc.id);
+    if (claims) bootstrapped = true;
+  }
+  if (!claims) {
+    // Normal cookie auth: non-frame subresources must originate from this same pages origin.
+    if (!isFrameDest && site != "same-origin") return refused(page);
+    const name = passCookieName(url, doc.id, !!doc.shared);
+    for (const value of readCookies(request.headers.get("cookie"), name)) {
+      const got = await readPagesCookie(platform.secret, value, doc.owner, doc.id);
+      if (got) {
+        claims = got;
+        break;
+      }
+    }
+  }
+  if (!claims) return refused(page);
+  const shell = claims.shell;
+
+  // Its ETag is the file's with what goes in it (this code's version and the pass's kind), so the browser's copy is
   // checked against the file's: the file's own (stripped of ours) goes to the document.
   const ours = `.${readerVersion()}${claims.edit ? "w" : ""}`;
   const asked = new Headers(request.headers);
-  // This origin has no cookies of its own. Unless the pages domain is on the Public Suffix List (its owner asks publicsuffix.org),
-  // one document's page can set a cookie for all of them: it goes no further than here.
+  // Cookies from the browser (including any tossed domain cookie if pagesDomain is not on the PSL) never reach the document.
   asked.delete("cookie");
-  // A reader's address with a version: the document says its version now with the file. An address then always means the
-  // same files, and the browser keeps them. Not an editor's: its page changes under it, and is checked each time.
-  const versioned = !!ver && !claims.edit;
-  if (versioned) asked.set("x-erga-ver", ver);
-  else asked.delete("x-erga-ver");
+  asked.delete("x-erga-ver");
   const inm = asked.get("if-none-match");
   if (page && inm) {
     const theirs = inm
@@ -256,11 +405,11 @@ async function pageFile(request: Request, url: URL, doc: { owner: string; id: st
     if (theirs.length) asked.set("if-none-match", theirs.join(", "));
     else asked.delete("if-none-match");
   }
-  // The token names the document; the directory confirms it's still its owner's (remembered, so usually without asking the
-  // database). Both at once: a file is only read, so asking the document before the answer comes costs nothing if it's no.
-  // The document hears the token's share counter, and refuses one from before a share ended (document/model/access.ts).
+  // Strip erga-pass before forwarding so it never leaks into DO logs or relative redirect Location headers.
+  const cleanUrl = new URL(url);
+  cleanUrl.searchParams.delete("erga-pass");
   const at = { id: doc.id, owner: doc.owner.toLowerCase() };
-  const inner = forwarded(new Request(request.url, { method: request.method, headers: asked }), url, `/doc${rest}`, null, "files");
+  const inner = forwarded(new Request(cleanUrl, { method: request.method, headers: asked }), cleanUrl, `/doc${rest}`, null, "files");
   inner.headers.set("x-erga-shares", String(claims.shares));
   const [route, answer] = await Promise.all([platform.directory.route(doc.id), platform.docs.fetch(at, inner)]);
   if (!route || route.owner != at.owner) {
@@ -268,49 +417,63 @@ async function pageFile(request: Request, url: URL, doc: { owner: string; id: st
     return notFound();
   }
   // The document refused the pass (a share ended since: document/model/access.ts): the frame's page tells its viewer, too.
-  if (page && answer.status == 403) {
+  if (answer.status == 403) {
     await answer.body?.cancel();
-    return refused(true);
+    return refused(page);
   }
+
   const type = answer.headers.get("content-type") ?? "";
-  const now = versioned ? answer.headers.get("x-erga-ver") : null;
   const found = answer.status == 200 || answer.status == 304;
-  // A page at a version that is not the document's now (a link in an old page, a tab that was away): the same page at
-  // the version now, so its files are that version's too.
-  if (page && found && now && now != ver) {
+  const isHtmlPage = page && found && /^text\/html\b/i.test(type);
+  const mintCookie = async () =>
+    passSetCookie(
+      url,
+      shell,
+      doc.id,
+      !!doc.shared,
+      await pagesCookieToken(platform.secret, doc.owner, doc.id, shell, claims.address, Date.now(), {
+        ...(claims.edit ? { edit: true } : {}),
+        shares: claims.shares,
+      })
+    );
+
+  // Missing page navigated inside an authorized frame: styled 404 with a link back to index.html.
+  if (page && answer.status == 404) {
     await answer.body?.cancel();
-    return new Response(null, {
-      status: 302,
-      headers: { Location: `/t/${token}/@${now}${rest}${url.search}`, "Cache-Control": "no-store" },
-    });
+    return missingPage(shell, prefix, bootstrapped ? await mintCookie() : undefined);
   }
-  if (!page || !/^text\/html\b/i.test(type) || !found) {
-    // A file as it is, at the version now: this address never has other bytes.
-    if (answer.status != 200 || !now || now != ver) return answer;
-    const kept = new Headers(answer.headers);
-    kept.set("Cache-Control", "private, max-age=31536000, immutable");
-    return new Response(answer.body, { status: 200, headers: kept });
+
+  const shouldSetCookie = bootstrapped ? found || answer.status == 302 : isFrameDest && isHtmlPage;
+  const cookieHeader = shouldSetCookie ? await mintCookie() : null;
+
+  if (!isHtmlPage) {
+    const headers = new Headers(answer.headers);
+    headers.set("Cache-Control", bootstrapped || answer.status == 302 || answer.status == 404 ? "private, no-store" : "private, no-cache");
+    headers.set("Content-Security-Policy", `frame-ancestors ${shell}`);
+    if (cookieHeader) headers.append("Set-Cookie", cookieHeader);
+    return new Response(answer.body, { status: answer.status, statusText: answer.statusText, headers });
   }
+
   const etag = answer.headers.get("etag");
   const headers = new Headers(answer.headers);
   for (const h of ["content-length", "content-range", "accept-ranges"]) headers.delete(h);
   if (etag) headers.set("ETag", etag.replace(/"$/, `${ours}"`));
-  // Only the viewer that the token names may frame it.
+  headers.set("Cache-Control", bootstrapped ? "private, no-store" : "private, no-cache");
+  // Only the viewer that the pass names may frame it.
   headers.set("Content-Security-Policy", `frame-ancestors ${shell}`);
   headers.set("Referrer-Policy", "no-referrer");
+  if (cookieHeader) headers.append("Set-Cookie", cookieHeader);
   if (answer.status == 304) return new Response(null, { status: 304, headers });
   const text = await answer.text();
   return new Response(
     readerPage(text, {
       shell,
-      prefix: `/t/${token}/${ver ? `@${ver}/` : ""}`,
+      prefix,
+      address: `${shell}${claims.address}`,
       src: sourceDigest(text),
       editor: !!claims.edit,
       worker: workerFor(url, shell, platform),
     }),
-    {
-      status: 200,
-      headers,
-    }
+    { status: 200, headers }
   );
 }

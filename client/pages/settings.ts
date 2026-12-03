@@ -367,12 +367,13 @@ ${PUBLISHING_HTML}    <section class="ds-history" aria-labelledby="ds-history-ti
   const pageSec = $("ds-page");
   const meta = (name: string) => document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)?.content ?? "";
   const shownPage = () => tree?.entries.find((e) => e.type == "page" && e.path == (meta("erga-page") || tree?.index));
+  const docFiles = () => `/d/${host.docId}/doc/`;
   function renderPage() {
     const p = shownPage();
     pageSec.hidden = !p;
     if (!p) return;
     const head = p.head ?? {};
-    const icon = head.icon ? headUrl(head.icon, p.path, meta("erga-pages") || `${location.origin}/`) : null;
+    const icon = head.icon ? headUrl(head.icon, p.path, docFiles()) : null;
     $("ds-page-tab").innerHTML =
       `${icon ? `<img class="ds-page-icon" alt="" src="${esc(icon)}">` : `<span class="ds-page-icon"></span>`}<span>${esc(tabTitle(head, tree?.title ?? ""))}</span>`;
     $("ds-page-desc").textContent = head.description ?? "";
@@ -388,7 +389,7 @@ ${PUBLISHING_HTML}    <section class="ds-history" aria-labelledby="ds-history-ti
       docTitle: tree.title ?? "",
       images: tree.entries.filter((e) => e.type == "file" && /\.(png|jpe?g|gif|webp|svg|ico|avif)$/i.test(e.path)).map((e) => e.path),
       canEdit: !!tree.canEdit,
-      files: meta("erga-pages"),
+      files: docFiles(),
       onSaved: (head) => {
         p.head = head;
         renderPage();

@@ -52,6 +52,7 @@ export default function scratch(doc: string, tip: string): void {
     const meta = document.querySelector<HTMLMetaElement>('meta[name="erga-address"]');
     if (typeof address == "string" && meta && !document.body.classList.contains("erga-editing")) {
       meta.content = address;
+      window.ergaFrames?.send({ type: "erga-address", address: location.origin + address });
       const here = ergaPageAddress();
       if (location.pathname != here) history.replaceState(history.state, "", here + location.search + location.hash);
     }

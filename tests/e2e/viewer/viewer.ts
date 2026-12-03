@@ -14,8 +14,16 @@ export async function openViewer(page: Page, url: string, opts: { width?: number
 }
 
 /** The document's page: the tab's frame on the document's own origin; null while it loads. */
-export const docFrame = (page: Page): Frame | null =>
-  page.frames().find((f) => f.parentFrame() == page.mainFrame() && /\/t\//.test(f.url())) ?? null;
+export const docFrame = (page: Page): Frame | null => {
+  const shell = page.url().startsWith("http") ? new URL(page.url()).origin : "";
+  return (
+    page.frames().find((f) => {
+      if (f.parentFrame() != page.mainFrame() || !f.url().startsWith("http")) return false;
+      const u = new URL(f.url());
+      return u.origin != shell && !u.pathname.startsWith("/_erga/") && u.pathname != "/erga-clear";
+    }) ?? null
+  );
+};
 
 /** Evaluates `expr` in the document's page; null while the page loads or is replaced. */
 export const inDoc = <T>(page: Page, expr: string): Promise<T | null> =>

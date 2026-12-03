@@ -63,7 +63,16 @@ import { adminGate, isAdminPath } from "./admin/index.ts";
 import { agentApi, isAgentPath } from "../agents/person/routes.ts";
 import { DOMAIN_LLM_PATH, domainLlmApi, isPageLlmPath, pageLlmApi } from "../agents/page-llm.ts";
 import { serverApi, unauthorized } from "./api.ts";
-import { documentRoutes, ergaAddress, isKeyedOp, isPagesSite, tabAddress, workerHere } from "./documents/index.ts";
+import {
+  clearPassCookies,
+  documentRoutes,
+  ergaAddress,
+  isCrossSitePages,
+  isKeyedOp,
+  isPagesSite,
+  tabAddress,
+  workerHere,
+} from "./documents/index.ts";
 import { domainOf, ERGA, LIVE_FILES, liveDoc, nothing, serveDomain, serveLiveFile, serveRoot, serveSitePath } from "./sites/index.ts";
 import { DEVICE_AUTH, DEVICE_DONE, DEVICE_POLL } from "../gate/core.ts";
 import {
@@ -337,9 +346,9 @@ const route = (url: URL, outside: Outside): Route =>
     // Erga's service worker (pages/worker.ts), on the app's origin and on a document's own pages origin: never on a
     // shared pages host, where the origin isn't one document's.
     if (path == WORKER_PATH && (request.method == "GET" || request.method == "HEAD"))
-      return workerHere(url, p) ? serveWorker(isPagesSite(url, p)) : text("Not found", 404);
-    // A pages origin's page that deletes its offline copies: sign-out frames it (client/inline/sign-out.ts).
-    if (path == CLEAR_PATH && request.method == "GET" && isPagesSite(url, p)) return serveClear();
+      return workerHere(url, p) ? serveWorker(isPagesSite(url, p), isCrossSitePages(url, p)) : text("Not found", 404);
+    // A pages origin's page that deletes its offline copies and expires its pass cookies: sign-out frames it (client/inline/sign-out.ts).
+    if (path == CLEAR_PATH && request.method == "GET" && isPagesSite(url, p)) return serveClear(clearPassCookies(request, url, p));
     // A page of the documents' site with nothing on it: the list of documents frames it, so that a gate in front runs
     // its hand-off there before the person's first document (server/identity/caller.ts, handOff).
     if (path == WARM_PATH && request.method == "GET" && isPagesSite(url, p)) return html("", 200, { "Cache-Control": "no-store" });
@@ -357,7 +366,7 @@ const route = (url: URL, outside: Outside): Route =>
       if (isKeyedOp(url)) return yield* serverApi;
       // A tab that opened an address here (not the viewer's frame): on to the app's host, where the address is Erga's.
       const tab = tabAddress(request, url, p);
-      if (tab) return redirect(tab, 302, { "Cache-Control": "no-store" });
+      if (tab) return redirect(tab, 302, { "Cache-Control": "private, no-store" });
       return yield* documentRoutes;
     }
     // The build of each of the editor's files, for open pages to see a redeploy by: anyone may ask (ReleaseApi).

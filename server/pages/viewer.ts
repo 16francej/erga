@@ -98,8 +98,10 @@ export function viewerPage(o: {
   head: PageHead;
   /** The page's file, which the head's relative addresses are relative to. */
   file: string;
-  /** Where the document's files are, for the head's addresses (ends in "/"). */
-  files: string;
+  /** Same-origin base for the viewer tab's favicon (`/d/<id>/doc/` signed in, `/<owner>/<slug>/` public; ends in "/"). */
+  iconFiles: string;
+  /** Pass-free public base for `og:image` (`https://<host>/<owner>/<slug>/`; ends in "/"). */
+  imageFiles: string;
   docId: string;
   pages: string;
   meta: string;
@@ -157,7 +159,7 @@ export function viewerPage(o: {
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-${headTags(o.head, o.title, o.file, o.files)}
+${headTags(o.head, o.title, o.file, o.iconFiles, o.imageFiles)}
 <link rel="preconnect" href="${esc(o.pages)}">${viewerPreloads}
 <meta name="erga-doc" content="${esc(o.docId)}">
 ${o.meta}<script>${framesScript(o.pages)}</script><script>${REFUSED_SCRIPT}</script>${backdrop}${crumbsFont(session, true)}${style}<style>${BAND_STYLE}</style>${editing ? opening : ""}
@@ -173,6 +175,7 @@ ${o.meta}<script>${framesScript(o.pages)}</script><script>${REFUSED_SCRIPT}</scr
     editor: o.editable,
   });
   const viewerConfig = {
+    iconBase: o.iconFiles,
     ...(o.editable
       ? { edit: { scripts: assetScripts("page.js"), built: { "editor.html": asset("editor.html"), "frame.js": asset("frame.js") } } }
       : {}),
@@ -202,10 +205,10 @@ ${editing ? "" : opening + editingBody}${VIEW_STYLE}${NEW_DOC_STYLE}${BARS_STYLE
  * and a link's preview see only these. `erga-title` is the document's title, for the tab when the page has none
  * (client/viewer/nav.ts follows the page's head as it changes).
  */
-function headTags(head: PageHead, docTitle: string, file: string, files: string): string {
+function headTags(head: PageHead, docTitle: string, file: string, iconFiles: string, imageFiles: string): string {
   const title = tabTitle(head, docTitle);
-  const icon = head.icon ? headUrl(head.icon, file, files) : null;
-  const image = head.image ? headUrl(head.image, file, files) : null;
+  const icon = head.icon ? headUrl(head.icon, file, iconFiles) : null;
+  const image = head.image ? headUrl(head.image, file, imageFiles) : null;
   return [
     `<title>${esc(title)}</title>`,
     `<meta name="erga-title" content="${esc(docTitle)}">`,

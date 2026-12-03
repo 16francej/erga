@@ -310,8 +310,11 @@ test("documents on another site behind the gate: a document's page asks for no s
   const framed = async (origin: string, fetcher: (url: string, init?: RequestInit) => Promise<Response>, caller: Caller) => {
     const at = (await fetcher(`${origin}/new`, { redirect: "manual", headers: calling(caller) })).headers.get("location")!;
     const editor = await (await fetcher(origin + at, { headers: calling(caller) })).text();
-    const frame = /https?:\/\/[a-z0-9]+-[a-z0-9-]+\.localhost\/t\/[\w.-]+\//.exec(editor)![0];
-    const page = await fetcher(frame, { headers: { ...calling({ kind: "member" }), "sec-fetch-dest": "iframe" } });
+    const frame = /<meta name="erga-pages" content="([^"]+)"/.exec(editor)![1];
+    const pass = /<meta name="erga-pass" content="([^"]+)"/.exec(editor)![1];
+    const page = await fetcher(`${frame}index.html?erga-pass=${encodeURIComponent(pass)}`, {
+      headers: { ...calling({ kind: "member" }), "sec-fetch-dest": "iframe" },
+    });
     return /"worker":(true|false)/.exec(await page.text())?.[1];
   };
   const gated = (url: string, init: RequestInit = {}) =>

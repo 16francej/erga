@@ -5,9 +5,8 @@ import type { ReaderConfig } from "../../shared/page-html";
 import type { StepShown } from "../../shared/view-page";
 
 /**
- * Where a page is: its origin, the path its document's files are under there (/t/<token>/), its own path in the
- * document, the shell's origin, and the document's public address (https://<host>/<owner>/<slug>), once the viewer
- * has said it (page-runtime/reader/reader.ts).
+ * Where a page is: its origin, the path its document's files are under there (/<owner>/<slug>/ or /_home/), its own
+ * path in the document, the shell's origin, and the document's public address (https://<host>/<owner>/<slug>).
  */
 export interface Place {
   origin: string;

@@ -9,7 +9,7 @@
 
 import { decodeFromPage } from "../../contracts/page/messages";
 
-export function mountNav(): void {
+export function mountNav(iconBase?: string): void {
   const meta = (name: string) => document.querySelector<HTMLMetaElement>('meta[name="' + name + '"]');
   const suffix = (file: string) => {
     let s = file.replace(/\.html$/i, "");
@@ -59,8 +59,11 @@ export function mountNav(): void {
         const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
         if (m.icon) {
           if (link) {
+            // Document-relative favicons go through same-origin /d/<id>/doc/ (or public path), never cross-site pages origin.
+            const pages = meta("erga-pages")?.content;
+            const href = iconBase && pages && m.icon.startsWith(pages) ? iconBase + m.icon.slice(pages.length) : m.icon;
             link.removeAttribute("type");
-            link.href = m.icon;
+            link.href = href;
           }
         } else if (link && erga) link.replaceWith(erga.cloneNode());
         return;

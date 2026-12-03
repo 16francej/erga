@@ -50,7 +50,7 @@ import { HOME_OWNER, HOME_SLUG } from "../../document/model/names.ts";
 import { NO_WAIT } from "../../document/api/waits.ts";
 import { handOff } from "../identity/index.ts";
 import { newDoc, scratchDoc } from "./make.ts";
-import { pagesOrigin, pagesRoutes, pagesHost } from "./pages-origin.ts";
+import { isSharedPagesHost, pagesHost, pagesOrigin, pagesRoutes } from "./pages-origin.ts";
 import { editKey, type KeyPerson, keyWho, readEditKey } from "./edit-key.ts";
 import { locating, viewAddress, viewPublic } from "./view.ts";
 import { documentsPage, notFound, OWN_ACCOUNT, page, signInFirst } from "../pages/index.ts";
@@ -64,6 +64,17 @@ export const documentRoutes: HttpRoute = Effect.gen(function* () {
   // A document's pages origin: its files; and its page's own socket and start, with an edit key (below).
   const pages = pagesHost(url, platform);
   if (pages && !(KEYED_PATH.test(path) && url.searchParams.has("key"))) return yield* pagesRoutes(pages);
+  const sharedPages = !pages && isSharedPagesHost(url, platform);
+  if (sharedPages && !(KEYED_PATH.test(path) && url.searchParams.has("key"))) {
+    const home = /^\/_home(\/.*)$/.exec(path);
+    const m = home ? null : /^\/([^/]+)\/([^/]+)(\/.*)$/.exec(path);
+    const doc = home
+      ? yield* call(() => documentRoute(platform, HOME_OWNER, HOME_SLUG))
+      : m
+        ? yield* call(() => documentRoute(platform, m[1], m[2]))
+        : null;
+    return doc ? yield* pagesRoutes({ ...doc, shared: true }) : text("Not found", 404, { "Cache-Control": "private, no-store" });
+  }
   const list = routeAt(PAGES, path);
   if (list) return yield* list.run;
   if (isAdminPath(path)) return yield* adminRoutes;
@@ -139,7 +150,7 @@ export const documentRoutes: HttpRoute = Effect.gen(function* () {
     return fromWeb(answer);
   }
   // A pages origin has nothing else of the document's host: its files, and those two.
-  if (pages) return text("Not found", 404);
+  if (pages || sharedPages) return text("Not found", 404, { "Cache-Control": "private, no-store" });
   // The bytes of a file that an agent's write waits for (document/api/uploads.ts, arrive): from its shell, which has no
   // session. The document takes them only where a write named their sha-256 and size, as the person who wrote; so
   // nobody is forwarded, whoever asks. A document there is, before its host is asked.
@@ -165,6 +176,7 @@ export const documentRoutes: HttpRoute = Effect.gen(function* () {
   const headers = new Headers(answer.headers);
   headers.set("Content-Security-Policy", "sandbox");
   headers.set("X-Content-Type-Options", "nosniff");
+  if (!/\bprivate\b|\bno-store\b/i.test(headers.get("cache-control") ?? "")) headers.set("Cache-Control", "private, no-cache");
   // A document's own files are its own: nothing of the site's goes into them.
   if (/^text\/html\b/i.test(answer.headers.get("content-type") ?? "")) headers.set(OWN_ACCOUNT, "1");
   return fromWeb(new Response(answer.body, { status: answer.status, statusText: answer.statusText, headers }));

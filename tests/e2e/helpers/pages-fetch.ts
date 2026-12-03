@@ -13,7 +13,11 @@ export function pagesFetch(u: string, headers: Record<string, string> = {}): Pro
         res.on("data", (c: Buffer) => chunks.push(c));
         res.on("end", () => {
           const h = new Headers();
-          for (const [k, v] of Object.entries(res.headers)) if (v != null) h.set(k, Array.isArray(v) ? v.join(", ") : v);
+          for (const [k, v] of Object.entries(res.headers)) {
+            if (v == null) continue;
+            if (Array.isArray(v)) for (const item of v) h.append(k, item);
+            else h.set(k, v);
+          }
           const status = res.statusCode ?? 0;
           resolve(new Response([101, 204, 205, 304].includes(status) ? null : Buffer.concat(chunks), { status, headers: h }));
         });

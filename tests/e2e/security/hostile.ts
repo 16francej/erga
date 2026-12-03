@@ -133,8 +133,16 @@ export async function docOf(s: Server, name: string, html: string): Promise<stri
 }
 
 /** The document's page in the tab's frame, on the document's own origin; null while it loads. */
-export const docFrame = (page: Page): Frame | null =>
-  page.frames().find((f) => f.parentFrame() == page.mainFrame() && /\/t\//.test(f.url())) ?? null;
+export const docFrame = (page: Page): Frame | null => {
+  const shell = page.url().startsWith("http") ? new URL(page.url()).origin : "";
+  return (
+    page.frames().find((f) => {
+      if (f.parentFrame() != page.mainFrame() || !f.url().startsWith("http")) return false;
+      const u = new URL(f.url());
+      return u.origin != shell && !u.pathname.startsWith("/_erga/") && u.pathname != "/erga-clear";
+    }) ?? null
+  );
+};
 
 /** What the page's script wrote down as it loaded (#loot), once it has. */
 export async function lootOf(page: Page) {

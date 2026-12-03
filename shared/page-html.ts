@@ -9,18 +9,18 @@
 
 import { LIBRARIES, SHARED_PREFIX } from "./assets";
 
-/** What the script needs: the viewer's origin, where the document's files are (with the token), and its text's digest. */
+/** What the script needs: the viewer's origin, where the document's files are, its public address, and its text's digest. */
 export interface ReaderConfig {
-  /** The viewer's origin (the token names it): the only one it talks to. */
+  /** The viewer's origin (the pass names it): the only one it talks to. */
   shell: string;
-  /** The path the document's files are under on this origin: /t/<token>/. */
+  /** The path the document's files are under on this origin: /<owner>/<slug>/ or /_home/. */
   prefix: string;
   /** The digest of the text the page was made from (shared/page-html.ts, sourceDigest): the editor checks it has the same. */
   src: string;
+  /** The document's public address (https://<host>/<owner>/<slug> or https://<host>/_home): given synchronously at boot and updated on live renames (erga-address). */
+  address: string;
   /** Whether the page asks for Erga's service worker on this origin (server/documents/pages-origin.ts, workerFor). */
   worker: boolean;
-  /** The document's public address (https://<host>/<owner>/<slug>): the viewer says it once the page is up (erga-address). */
-  address?: string;
   /**
    * For whoever may edit: room sync (at its address, /erga/room.js) with its build and chunks to preload, the text
    * editor's build and chunks (`text`: preloaded on a page that takes typing), the integrity of every script of Erga's the page may load, and Erga's page tools

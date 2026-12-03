@@ -106,6 +106,7 @@ export function mountNaming(shell: Shell) {
     if (!n.address) return;
     const at = viewHref(n.address);
     document.querySelector<HTMLMetaElement>('meta[name="erga-address"]')?.setAttribute("content", n.address);
+    window.ergaFrames?.send({ type: "erga-address", address: location.origin + n.address });
     if (location.pathname != at) window.history.replaceState(window.history.state, "", at + location.search + location.hash);
   }
   /** This page's address in the viewer (without the query): the pencil goes there, or to its editor while viewing (client/viewer/edit-boot.ts). */

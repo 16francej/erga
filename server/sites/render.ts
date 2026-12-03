@@ -144,9 +144,9 @@ export async function renderSite(opts: {
   const headPart = source.slice(0, Math.max(0, source.search(/<body[\s>]/i)) || source.length);
   const titled = /<title[\s>]/i.test(headPart);
   const title = tabTitle(headOf(source), opts.title);
-  // And first, window.ergaLLM, the Document LLM API, before any script of its own (client/inline/site-llm.ts), with the slot
+  // And first, window.ergaLLM and window.erga before any script of its own (client/inline/site-llm.ts), with the slot
   // for its page token, which serve.ts fills for each visitor (withToken).
-  const extra = `${VIEWPORT}<script>${inlineCall("site-llm", opts.doc, TOKEN_SLOT, opts.address)}</script>${STILL}${titled ? "" : `<title>${esc(title)}</title>`}`;
+  const extra = `${VIEWPORT}<script>${inlineCall("site-llm", opts.doc, TOKEN_SLOT, opts.address, "", opts.index)}</script>${STILL}${titled ? "" : `<title>${esc(title)}</title>`}`;
   let css = "",
     titleDone = false;
   const rewriter = new HTMLRewriter()
@@ -235,9 +235,9 @@ const headStart = (html: string) => {
  * and its page `token` before any script of its own, as the site's own page has it (renderSite). `address`: the
  * document's, in the viewer. `base`: where Erga's paths are ("/_erga" on a custom domain).
  */
-export function withLlm(html: string, doc: string, token: string, address: string, base = ""): string {
+export function withLlm(html: string, doc: string, token: string, address: string, base = "", page = "index.html"): string {
   const at = headStart(html);
-  return `${html.slice(0, at)}<script>${inlineCall("site-llm", doc, token, address, base)}</script>${html.slice(at)}`;
+  return `${html.slice(0, at)}<script>${inlineCall("site-llm", doc, token, address, base, page)}</script>${html.slice(at)}`;
 }
 
 /**

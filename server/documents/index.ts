@@ -8,12 +8,22 @@ export { forgetDecisions } from "./view.ts";
 export { makeHome } from "./landing.ts";
 export { makeDoc, startingFiles } from "./make.ts";
 export {
+  BOOT_TTL,
+  clearPassCookies,
+  COOKIE_TTL,
+  isCrossSitePages,
   isPagesSite,
+  isSameSite,
+  isSharedPagesHost,
+  pagesCookieToken,
   pagesHost,
   pagesOrigin,
+  pagesPath,
   pagesToken,
-  readPagesClaims,
-  readPagesToken,
+  passCookieName,
+  passSetCookie,
+  readPagesBoot,
+  readPagesCookie,
   tabAddress,
   workerHere,
 } from "./pages-origin.ts";

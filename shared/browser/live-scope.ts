@@ -62,14 +62,12 @@ export function scopeViewPaths(currentPage: string, paths: readonly string[] | n
 
 /**
  * Extracts a document-relative file path from a resource URL `href` resolved against `baseHref` on `origin`.
- * Handles both unversioned (`/t/<token>/<path>`) and versioned (`/t/<token>/@<ver>/<path>`) prefixes.
  */
 export function extractDocPath(href: string, origin: string, prefix: string, baseHref: string): string | null {
   try {
     const u = new URL(href, baseHref);
-    const tokenPrefix = prefix.replace(/@[^/]+\/$/, "");
-    if (u.origin != origin || !u.pathname.startsWith(tokenPrefix)) return null;
-    const rest = u.pathname.slice(tokenPrefix.length).replace(/^@[^/]+\//, "");
+    if (u.origin != origin || !u.pathname.startsWith(prefix)) return null;
+    const rest = u.pathname.slice(prefix.length);
     return rest ? decodeURIComponent(rest) : null;
   } catch {
     return null;

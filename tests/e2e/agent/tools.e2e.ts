@@ -742,7 +742,7 @@ test("the agent reads the person's live page and clicks play: the audio plays, a
   // The requests: the audio file, from Erga's server, as audio/wav.
   const net = await t.ok("page_log", { kind: "network", pattern: "tone\\.wav" });
   expect(net.text).toMatch(/GET {2}doc\/tone\.wav {2}20[06] {2}audio\/wav/);
-  expect(net.text).not.toMatch(/\/t\/ey/); // the token in the files' address stays in the tab
+  expect(net.text).not.toMatch(/\/t\/ey|erga-pass=/); // no pass token leaks into logged file addresses
   expect(net.text).toMatch(/via erga/);
   // A key that Erga takes for itself (⌘S / Ctrl+S, its own save): the events say that Erga's page script consumed it.
   const key = await t.ok("page_input", { key: "s", modifiers: ["meta", "ctrl"], selector: "p" });

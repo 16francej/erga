@@ -25,7 +25,7 @@
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Effect from "effect/Effect";
 import { HttpServerResponse } from "effect/http";
-import { call, ctx, html, redirect } from "../http.ts";
+import { call, ctx, fromWeb, html, redirect } from "../http.ts";
 import { pageAddress } from "../../document/model/pages.ts";
 import type { ViewAnswer } from "../../document/api/view.ts";
 import type { PageHead } from "../../shared/page-head.ts";
@@ -37,6 +37,7 @@ import { handOff, isAccessMode } from "../identity/index.ts";
 import { bridgeInstallUrl } from "../../shared/bridge-install.ts";
 import { githubRepo } from "../../shared/release-run.ts";
 import { FILE, pagesOrigin, pagesToken } from "./pages-origin.ts";
+import { forwarded } from "./routes.ts";
 import {
   accountHtml,
   accountOf,
@@ -186,6 +187,47 @@ export function locating(platform: Platform, url: URL, first: string, second: st
 }
 
 /**
+ * Serves a document's raw non-HTML file directly on the app origin (live session or public document access).
+ * PDFs render inline with `default-src 'none'` (no sandbox, since Chromium blocks its built-in PDF viewer under sandbox);
+ * all other files run inside `CSP: sandbox` with `nosniff`.
+ */
+async function serveRawFile(
+  platform: Platform,
+  request: Request,
+  url: URL,
+  at: { id: string; owner: string },
+  wanted: string,
+  session: Session | null,
+  shares?: number
+): Promise<HttpServerResponse.HttpServerResponse> {
+  const inner = forwarded(request, url, `/doc/${wanted}`, session, session ? undefined : "files");
+  if (!session && shares != null) inner.headers.set("x-erga-shares", String(shares));
+  const answer = await platform.docs.fetch({ id: at.id, owner: at.owner.toLowerCase() }, inner);
+  if (answer.status == 404) {
+    await answer.body?.cancel();
+    return fromWeb(
+      new Response("Not found", {
+        status: 404,
+        headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" },
+      })
+    );
+  }
+  const headers = new Headers(answer.headers);
+  const isPdf = /^application\/pdf\b/i.test(headers.get("content-type") ?? "");
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Referrer-Policy", "no-referrer");
+  headers.set("Cache-Control", "private, no-cache");
+  headers.set(OWN_ACCOUNT, "1");
+  if (isPdf) {
+    headers.set("Content-Disposition", "inline");
+    headers.set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'self'");
+  } else {
+    headers.set("Content-Security-Policy", "sandbox");
+  }
+  return fromWeb(new Response(answer.body, { status: answer.status, statusText: answer.statusText, headers }));
+}
+
+/**
  * The viewer at /<first>/<second>[/<page>] (`first` an owner, or "d" with an id): the document's page for whoever
  * it's shared with, at its canonical address (other addresses redirect there). `located`: its row, asked for already.
  */
@@ -225,15 +267,9 @@ async function address(
     }
     const name = row ?? answer.name ?? (await platform.directory.get(id));
     if (!name) return nothing();
-    // A file that isn't a page (style.css, assets/owl.png: a document's tree links to them) opens as itself, on the
-    // document's pages origin, where its scripts can't reach the app; the pages origin answers 404 if it isn't there.
-    if (answer.file == null && FILE.test(wanted)) {
-      const token = await pagesToken(platform.secret, name.owner, id, url.origin, undefined, { shares: answer.shares });
-      return redirect(`${pagesOrigin(name.owner, id, url, platform)}/t/${token}/${wanted}`, 302, {
-        "Cache-Control": "no-store",
-        "Referrer-Policy": "no-referrer",
-      });
-    }
+    // A file that isn't a page (style.css, assets/owl.png, report.pdf) is served directly on the app origin with live
+    // session auth (inline with default-src 'none' for PDFs; sandboxed for all other files).
+    if (answer.file == null && FILE.test(wanted)) return serveRawFile(platform, request, url, { id, owner: name.owner }, wanted, session);
     if (answer.file == null || answer.ver == null) return noPage(addressOf(name));
     d = {
       id,
@@ -283,7 +319,10 @@ async function publicView(
     // The default homepage is public.
     if (!row || (row.owner != HOME_OWNER && !(await platform.directory.isPublic(row.id)))) return null;
     const answer = await platform.docs.view(row.id, null, { page: wanted, anyone: true });
-    if (!answer || answer.file == null || answer.ver == null) return null;
+    if (!answer) return null;
+    if (answer.file == null && FILE.test(wanted))
+      return serveRawFile(platform, request, url, { id: row.id, owner: row.owner }, wanted, null, answer.shares);
+    if (answer.file == null || answer.ver == null) return null;
     d = {
       id: row.id,
       owner: row.owner,
@@ -355,15 +394,16 @@ async function render(
     pastedTokens: !accessMode,
     ...(slug ? { bridgeInstall: bridgeInstallUrl(url.origin, slug) } : {}),
   };
-  const token = await pagesToken(platform.secret, d.owner, d.id, url.origin, undefined, {
+  const address = addressOf(d);
+  const pass = await pagesToken(platform.secret, d.owner, d.id, url.origin, address, undefined, {
     ...(canEdit || canComment ? { edit: true } : {}),
     shares: d.shares,
   });
   const origin = pagesOrigin(d.owner, d.id, url, platform);
-  // A reader's files are at an address with the document's version: the browser keeps them until the version changes
-  // (pages-origin.ts). Whoever has the page's editor gets them checked each time: the page changes under it.
-  const files = `${origin}/t/${token}/${canEdit || canComment ? "" : `@${d.ver}/`}`;
-  const address = addressOf(d);
+  const files = `${origin}${address}/`;
+  // Favicons go through same-origin /d/<id>/doc/ when signed in (public docs use their pass-free public path).
+  const iconFiles = session ? `/d/${d.id}/doc/` : `${address}/`;
+  const imageFiles = `${url.origin}${address}/`;
   const clone = link(`/new?from=${d.id}`, session);
   const here = pageAddress(d.file) ? `${address}/${pageAddress(d.file).split("/").map(encodeURIComponent).join("/")}` : address;
   const edit = canEdit ? editButton(withEdit(link(here, session)), false) : "";
@@ -374,7 +414,7 @@ async function render(
   // Made at the start of a half hour, so the page, and its ETag, stay the same for a while.
   const llmToken = session ? "" : await pageToken(platform.secret, d.id, Math.floor(Date.now() / HALF_HOUR) * HALF_HOUR);
   const meta =
-    `<meta name="erga-address" content="${esc(address)}"><meta name="erga-page" content="${esc(d.file)}"><meta name="erga-pages" content="${esc(files)}">` +
+    `<meta name="erga-address" content="${esc(address)}"><meta name="erga-page" content="${esc(d.file)}"><meta name="erga-pages" content="${esc(files)}"><meta name="erga-pass" content="${esc(pass)}">` +
     (llmToken ? `<meta name="erga-llm-token" content="${esc(llmToken)}">` : "") +
     (canEdit && session
       ? `<meta name="erga-base" content="/d/${d.id}">${canShare ? `<meta name="erga-share" content="owner">` : ""}${accountMeta(session, admin && !session.agent, feedback, feedbackContext)}`
@@ -383,7 +423,8 @@ async function render(
     title: d.title,
     head: d.head ?? {},
     file: d.file,
-    files,
+    iconFiles,
+    imageFiles,
     docId: d.id,
     pages: origin,
     meta,

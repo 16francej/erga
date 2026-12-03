@@ -6,7 +6,7 @@ import type { Place } from "../../../contracts/page/reader";
 import { editClick, linkTarget, type EditClick, type LinkTarget } from "../../../shared/browser/link-target";
 
 const FRAME = "https://abcd1234-ada.erga-pages.dev",
-  PREFIX = "/t/tok.mac/",
+  PREFIX = "/ada/site/",
   SHELL = "https://erga.dev";
 const place = (address: string | null = `${SHELL}/ada/site`): Place => ({
   origin: FRAME,
@@ -60,9 +60,9 @@ test("each link form gives its kind, and where it goes", () => {
   ]);
 });
 
-test("before the viewer says the document's address, its Erga address is an Erga link, and a page has no public address", () => {
+test("before the viewer says the document's address, a link under the document's prefix is still a page (with no public address), while a shell URL is an erga link", () => {
   const p = place(null);
-  expect([kind("/ada/site/about", p), kind("blog/", p)]).toEqual([
+  expect([kind(`${SHELL}/ada/site/about`, p), kind("blog/", p)]).toEqual([
     `erga ${SHELL}/ada/site/about`,
     `page blog/ ${FRAME}${PREFIX}blog/ null`,
   ]);

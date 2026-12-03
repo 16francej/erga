@@ -75,7 +75,8 @@ test("an editor's page names room sync and the text editor's chunks on its own o
   useAssets(MANIFEST);
   const page = readerPage('<!doctype html><html><head><script type="module" src="app.js"></script></head><body></body></html>', {
     shell: "https://erga.test",
-    prefix: "/t/x/",
+    prefix: "/ada/notes/",
+    address: "https://erga.test/ada/notes",
     src: "s",
     editor: true,
     worker: true,
@@ -89,8 +90,10 @@ test("an editor's page names room sync and the text editor's chunks on its own o
     "/_erga/chunk-hhhh8888.js": "sha384-later",
     "/_erga/clipboard-cccc1111.js": "sha384-clip",
   });
-  // A document's page calls only its own origin: nothing in it names the app's origin but the viewer's (`shell`).
-  expect(page.replace('"shell":"https://erga.test"', "")).not.toContain("https://erga.test");
+  // A document's page loads assets only from its own origin: nothing in it names the app's origin except `shell` and `address`.
+  expect(page.replace('"shell":"https://erga.test"', "").replace('"address":"https://erga.test/ada/notes"', "")).not.toContain(
+    "https://erga.test"
+  );
   expect(page.indexOf('type="importmap"')).toBeLessThan(page.indexOf('src="app.js"'));
   const config = JSON.parse(/\((\{"shell":.*?\})\);\}catch/.exec(page)![1]);
   expect(page).toContain('<script type="module" src="/_erga/clipboard-cccc1111.js" crossorigin data-erga></script>');
@@ -111,7 +114,14 @@ test("an editor's page names room sync and the text editor's chunks on its own o
   expect(tries(inline(page)[0] ?? "")).toBe(5);
   expect(page.match(/<(script|style|link)\b[^>]*\bdata-erga\b/g)?.length).toBe(3);
   // A reader's page has none of the editor's.
-  const reader = readerPage("<p>x</p>", { shell: "https://erga.test", prefix: "/t/x/", src: "s", editor: false, worker: true });
+  const reader = readerPage("<p>x</p>", {
+    shell: "https://erga.test",
+    prefix: "/ada/notes/",
+    address: "https://erga.test/ada/notes",
+    src: "s",
+    editor: false,
+    worker: true,
+  });
   expect(reader).not.toContain("importmap");
   expect(reader).not.toContain("frame-bbbb2222");
   expect(reader).not.toContain("text-tttt3333");
@@ -176,15 +186,25 @@ test("a file has an ETag, is checked each time, and is a 304 with no body when u
   const id = await p.make();
   const address = (await p.tool<{ address: string }>("ls", { document: id })).result!.address;
   const viewer = await (await p.get(address)).text();
-  // The address of the document's files on its own origin, with the token: the viewer names it.
+  // The address of the document's files on its own origin (clean path) and one-shot bootstrap pass: the viewer names them.
   const url = /<meta name="erga-pages" content="([^"]+)">/.exec(viewer)![1];
+  const pass = /<meta name="erga-pass" content="([^"]+)">/.exec(viewer)![1];
   const at = new URL(url);
-  const framed = (u: string, headers: Record<string, string> = {}) => s.fetch(u, { headers: { ...headers, "Sec-Fetch-Dest": "iframe" } });
-  const file = await s.fetch(`${url}index.html`);
+  const first = await s.fetch(`${url}index.html?erga-pass=${encodeURIComponent(pass)}`, {
+    headers: { "Sec-Fetch-Dest": "iframe" },
+  });
+  expect(first.status).toBe(200);
+  const cookie = first.headers.getSetCookie()[0]?.split(";")[0] ?? "";
+  expect(cookie).toStartWith("__Host-erga-pass=");
+  const framed = (u: string, headers: Record<string, string> = {}) =>
+    s.fetch(u, { headers: { Cookie: cookie, ...headers, "Sec-Fetch-Dest": "iframe" } });
+  const file = await s.fetch(`${url}index.html`, { headers: { Cookie: cookie, "Sec-Fetch-Site": "same-origin" } });
   const etag = file.headers.get("etag");
   expect(etag).toBeTruthy();
-  expect(file.headers.get("cache-control")).toBe("no-cache");
-  const again = await s.fetch(`${url}index.html`, { headers: { "If-None-Match": etag! } });
+  expect(file.headers.get("cache-control")).toBe("private, no-cache");
+  const again = await s.fetch(`${url}index.html`, {
+    headers: { Cookie: cookie, "Sec-Fetch-Site": "same-origin", "If-None-Match": etag! },
+  });
   expect(again.status).toBe(304);
   expect(await again.text()).toBe("");
   // The page: its own ETag (the file's, and what goes in it), a 304 when neither changed; its address is the file's own.

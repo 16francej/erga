@@ -73,19 +73,18 @@ test("diffDigests computes exact changed, added, and deleted paths across reconn
   ).toEqual(["b.html", "new.json", "old.json"]);
 });
 
-test("extractDocPath resolves relative, versioned, and encoded URLs inside the document token", () => {
+test("extractDocPath resolves relative and encoded URLs inside the document prefix", () => {
   const origin = "https://doc12345-ada.erga-pages.dev";
-  const baseEdit = `${origin}/t/tok123/projects/a/index.html`;
-  const baseRead = `${origin}/t/tok123/@l1/projects/a/index.html`;
+  const prefix = "/ada/notes/";
+  const base = `${origin}${prefix}projects/a/index.html`;
 
-  expect(extractDocPath("demo.js?v=1", origin, "/t/tok123/", baseEdit)).toBe("projects/a/demo.js");
-  expect(extractDocPath("../../style.css#top", origin, "/t/tok123/", baseEdit)).toBe("style.css");
-  expect(extractDocPath("style.css", origin, "/t/tok123/@l1/", baseRead)).toBe("projects/a/style.css");
-  expect(extractDocPath(`${origin}/t/tok123/@l2/style.css`, origin, "/t/tok123/@l1/", baseRead)).toBe("style.css");
-  expect(extractDocPath("images/my%20pic.png", origin, "/t/tok123/", `${origin}/t/tok123/index.html`)).toBe("images/my pic.png");
-  // External origin or different token prefix is ignored.
-  expect(extractDocPath("https://other.example/style.css", origin, "/t/tok123/", baseEdit)).toBeNull();
-  expect(extractDocPath("/erga/room.js", origin, "/t/tok123/", baseEdit)).toBeNull();
+  expect(extractDocPath("demo.js?v=1", origin, prefix, base)).toBe("projects/a/demo.js");
+  expect(extractDocPath("../../style.css#top", origin, prefix, base)).toBe("style.css");
+  expect(extractDocPath("style.css", origin, prefix, base)).toBe("projects/a/style.css");
+  expect(extractDocPath("images/my%20pic.png", origin, prefix, `${origin}${prefix}index.html`)).toBe("images/my pic.png");
+  // External origin or different path prefix is ignored.
+  expect(extractDocPath("https://other.example/style.css", origin, prefix, base)).toBeNull();
+  expect(extractDocPath("/erga/room.js", origin, prefix, base)).toBeNull();
 });
 
 test("parseSrcset extracts candidate URLs cleanly", () => {

@@ -240,8 +240,20 @@ journey("custom domains, from a new server on", () => {
     expect(await p.evaluate(() => getComputedStyle(document.querySelector("h1")!).color)).toBe("rgb(1, 2, 3)");
     await until(() => p.evaluate(() => (document.querySelector("#pic") as HTMLImageElement).naturalWidth == 4), 5_000, "the picture loads");
     expect(await p.locator("erga-controls, #erga-editor, iframe").count()).toBe(0);
+    expect(
+      await p.evaluate(() => ({
+        frozen: Object.isFrozen(window.erga),
+        address: window.erga?.address,
+        page: window.erga?.page,
+        about: window.erga?.url("about.html"),
+      }))
+    ).toEqual({ frozen: true, address: origin, page: "index.html", about: `${origin}/about` });
     await Promise.all([p.waitForURL((u) => u.pathname == "/about"), p.click("a")]);
     expect(await heading()).toBe("About me");
+    expect(await p.evaluate(() => ({ page: window.erga?.page, home: window.erga?.url("index.html") }))).toEqual({
+      page: "about.html",
+      home: origin,
+    });
 
     await write(own, site.id, { "index.html": html("Site home, edited", HOME_BODY) });
     await p.goto(`${origin}/`);

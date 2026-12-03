@@ -32,12 +32,10 @@ export function viewerLive(base: string): void {
     timer: ReturnType<typeof setTimeout> | undefined;
   // (erga-commenting: a commenter's page shows each change in place itself, client/viewer/comment.ts.)
   const editing = () => document.body.classList.contains("erga-editing") || document.body.classList.contains("erga-commenting");
-  /** Updates the reader's versioned files prefix to `to` without reloading the frame. */
+  /** Records the viewer's current document version without reloading the frame. */
   function advanceVersion(to: string): HTMLMetaElement | null {
     shown = to;
-    const pages = document.querySelector<HTMLMetaElement>('meta[name="erga-pages"]');
-    if (pages) pages.content = pages.content.replace(/\/@[^/]+\/$/, "/@" + to + "/");
-    return pages;
+    return document.querySelector<HTMLMetaElement>('meta[name="erga-pages"]');
   }
   const noteWriter = (by: string) => {
     if (by && !editing()) writer({ type: "change", by: writerName(by.slice(0, 200)) });

@@ -39,46 +39,56 @@ test("an agent's token and a sign-in's cookie work only on the server whose secr
   expect([refused.status, refused.headers.get("www-authenticate")]).toEqual([401, expect.stringContaining('error="invalid_token"')]);
 });
 
-test("a document's pages token is checked whole (its MAC compared in constant time): a changed one opens nothing", async () => {
-  const { pagesToken, readPagesToken } = await import("../../../server/documents");
-  const token = await pagesToken("pages-secret", "ada", "abcd1234", "https://erga.dev");
-  expect(await readPagesToken("pages-secret", token, "ada", "abcd1234")).toBe("https://erga.dev");
-  const flip = token.slice(0, -1) + (token.endsWith("A") ? "B" : "A");
-  for (const bad of [flip, token.slice(0, -1), `${token}x`, token.split(".")[0] + "."])
-    expect(await readPagesToken("pages-secret", bad, "ada", "abcd1234")).toBeNull();
-  expect(await readPagesToken("another-secret", token, "ada", "abcd1234")).toBeNull();
+test("a document's pages bootstrap pass and cookie token are checked whole (constant-time MAC) and cannot substitute for each other", async () => {
+  const { pagesCookieToken, pagesToken, readPagesBoot, readPagesCookie } = await import("../../../server/documents");
+  const boot = await pagesToken("pages-secret", "ada", "abcd1234", "https://erga.dev", "/ada/notes");
+  const cookie = await pagesCookieToken("pages-secret", "ada", "abcd1234", "https://erga.dev", "/ada/notes");
+  expect((await readPagesBoot("pages-secret", boot, "ada", "abcd1234"))?.shell).toBe("https://erga.dev");
+  expect((await readPagesCookie("pages-secret", cookie, "ada", "abcd1234"))?.shell).toBe("https://erga.dev");
+  // Distinct signed purposes: neither token opens as the other.
+  expect(await readPagesCookie("pages-secret", boot, "ada", "abcd1234")).toBeNull();
+  expect(await readPagesBoot("pages-secret", cookie, "ada", "abcd1234")).toBeNull();
+  const flip = boot.slice(0, -1) + (boot.endsWith("A") ? "B" : "A");
+  for (const bad of [flip, boot.slice(0, -1), `${boot}x`, boot.split(".")[0] + "."])
+    expect(await readPagesBoot("pages-secret", bad, "ada", "abcd1234")).toBeNull();
+  expect(await readPagesBoot("another-secret", boot, "ada", "abcd1234")).toBeNull();
 });
 
-test("a person removed from a document can't read it with the page address they kept; the others can, after a load", async () => {
-  // The whole app, in memory: a share that ends stops the address of the document's page (its pass:
-  // server/documents/pages-origin.ts) that the person kept; someone whose share stays gets a new address at their next load.
+test("a person removed from a document can't read it with the pass or cookie they kept; the others can, after a load", async () => {
   const s = app();
   const at = (await s.fetch("/new")).headers.get("location")!.replace(/[?&]edit=?$/, "");
   const id = ((await (await s.fetch(`${at}/api/doc`)).json()) as { docName: { id: string } }).docName.id;
-  /** Shares as the owner (the dev login), as their page does. */
   const share = async (login: string, role: string) => (await runTool(s, "share_document", { document: id, login, role })).status;
-  /** The address of the document's files that the viewer gives `who`: its pages origin, with their pass. */
-  const filesOf = async (server: Server, who: string) => {
+  /** Opens the viewer for `who`, bootstraps the frame once, and returns the frame URL + pass cookie. */
+  const openFor = async (server: Server, who: string) => {
     const html = await (await server.fetch(`${at}?user=${who}`)).text();
-    const files = /https?:\/\/[^"'\s]+\/t\/[^/"'\s]+\//.exec(html)?.[0];
-    expect(files, `${who}'s viewer names the page's address`).toBeTruthy();
-    return files!;
+    const meta = (name: string) => new RegExp(`<meta name="${name}" content="([^"]*)"`).exec(html)?.[1].replace(/&amp;/g, "&") ?? "";
+    const files = meta("erga-pages");
+    const pass = meta("erga-pass");
+    expect(files && pass, `${who}'s viewer names clean files and bootstrap pass`).toBeTruthy();
+    const first = await server.fetch(`${files}index.html?erga-pass=${encodeURIComponent(pass)}`, {
+      headers: { "Sec-Fetch-Dest": "iframe" },
+    });
+    expect(first.status).toBe(200);
+    const cookie = first.headers.getSetCookie()[0]?.split(";")[0] ?? "";
+    expect(cookie).toStartWith("__Host-erga-pass=");
+    return { url: `${files}index.html`, pass, cookie };
   };
   const sam = freshLogin("sam"),
     kim = freshLogin("kim");
   expect(await share(sam, "viewer")).toBe(200);
   expect(await share(kim, "viewer")).toBe(200);
-  const sams = await filesOf(s, sam),
-    kims = await filesOf(s, kim);
-  expect((await s.fetch(`${sams}index.html`)).status).toBe(200);
+  const sams = await openFor(s, sam),
+    kims = await openFor(s, kim);
+  expect((await s.fetch(sams.url, { headers: { Cookie: sams.cookie, "Sec-Fetch-Site": "same-origin" } })).status).toBe(200);
   // The owner removes Sam.
   expect(await share(sam, "none")).toBe(200);
-  const kept = await s.fetch(`${sams}index.html`);
+  const kept = await s.fetch(sams.url, { headers: { Cookie: sams.cookie, "Sec-Fetch-Site": "same-origin" } });
   expect(kept.status).toBe(403);
   expect(await kept.text()).toBe("This link has expired: reload the page.");
-  // Kim's address from before stops too; the next load gives a new one, which opens the page.
-  expect((await s.fetch(`${kims}index.html`)).status).toBe(403);
-  const again = await filesOf(s, kim);
-  expect(again).not.toBe(kims);
-  expect((await s.fetch(`${again}index.html`)).status).toBe(200);
+  // Kim's cookie from before stops too; the next load gives a fresh pass/cookie, which opens the page.
+  expect((await s.fetch(kims.url, { headers: { Cookie: kims.cookie, "Sec-Fetch-Site": "same-origin" } })).status).toBe(403);
+  const again = await openFor(s, kim);
+  expect(again.cookie).not.toBe(kims.cookie);
+  expect((await s.fetch(again.url, { headers: { Cookie: again.cookie, "Sec-Fetch-Site": "same-origin" } })).status).toBe(200);
 });

@@ -44,16 +44,16 @@ journey("a reader's open page shows an agent's change", () => {
       return e && !e.hidden ? e.textContent : null;
     });
 
-  /** The page's address in its frame: it names the version of the document that the reader sees. */
+  /** The page's address in its frame: its clean public path on the pages origin. */
   const frameAt = () => inDoc<string>(page, "location.pathname");
-  /** The first page with its stylesheet as the browser got it: bytes over the network (0: from its own copy), the heading's colour, its address. */
+  /** The first page with its stylesheet as the browser got it: the heading's colour and its address. */
   const seen = () =>
     until(
       () =>
-        inDoc<{ network: number; colour: string; at: string }>(
+        inDoc<{ colour: string; at: string }>(
           page,
           `(() => { const css = performance.getEntriesByType("resource").find((r) => r.name.endsWith("/style.css")), h1 = document.querySelector("h1");
-            return css && h1 ? { network: css.transferSize, colour: getComputedStyle(h1).color, at: location.pathname } : null; })()`
+            return css && h1 ? { colour: getComputedStyle(h1).color, at: location.pathname } : null; })()`
         ),
       10_000,
       "the page with its stylesheet"
@@ -64,6 +64,10 @@ journey("a reader's open page shows an agent's change", () => {
   }) => {
     page = tab.page;
     tab.strict = true;
+    const cssStatuses: number[] = [];
+    page.on("response", (r) => {
+      if (new URL(r.url()).pathname.endsWith("/style.css")) cssStatuses.push(r.status());
+    });
     const made = await runTool(s.root, "create_document", {
       title: "Live read",
       files: { "index.html": FIRST, "second.html": LONG, "style.css": "h1 { color: rgb(200, 0, 0) }" },
@@ -80,16 +84,16 @@ journey("a reader's open page shows an agent's change", () => {
     // port that the system gave out, and the page read its own request as the answer: dev/vite-plugin.ts, alsoOnV6.)
     if (Object.values(networkInterfaces()).some((l) => l?.some((a) => a.address == "::1")))
       expect((await fetch(`http://[::1]:${s.port}/logo.png`)).ok, "the server on ::1").toBe(true);
-    // The files are at an address with the document's version in it: the browser keeps them until the document changes.
+    // The files are at the document's clean public path, validated with ETag/304 on repeat visits.
     const first = (await seen())!;
     expect(first.colour).toBe("rgb(200, 0, 0)");
-    expect(first.network).toBeGreaterThan(0);
-    expect(first.at).toMatch(/^\/t\/[^/]+\/@[^/]+\/index\.html$/);
-    // Away, and back: nothing of the stylesheet comes over the network.
+    expect(cssStatuses.at(-1)).toBe(200);
+    expect(first.at).toBe(`${path}/index.html`);
+    // Away, and back: the stylesheet revalidates via ETag (304 Not Modified).
     await page.goto("about:blank");
     await page.goto(`${s.root}${path}?user=${reader}`);
     const second = (await seen())!;
-    expect([second.network, second.colour, second.at]).toEqual([0, "rgb(200, 0, 0)", first.at]);
+    expect([cssStatuses.at(-1), second.colour, second.at]).toEqual([304, "rgb(200, 0, 0)", first.at]);
   });
 
   // The reader saw the first page again after a change to the page that a link had opened.
@@ -136,8 +140,11 @@ journey("a reader's open page shows an agent's change", () => {
     const viewer = await (await fetch(`${s.root}${path}/second`, { headers: as })).text();
     const meta = (name: string) => new RegExp(`<meta name="${name}" content="([^"]*)"`).exec(viewer)?.[1].replace(/&amp;/g, "&") ?? "";
     const src = meta("erga-pages") + meta("erga-page");
-    expect(await (await framed(src)).text()).toContain(WRITTEN);
-    expect(await (await pagesFetch(src)).text()).toContain(WRITTEN);
+    const pass = meta("erga-pass");
+    const bootRes = await framed(`${src}?erga-pass=${encodeURIComponent(pass)}`);
+    const passCookie = bootRes.headers.getSetCookie()[0]?.split(";")[0] ?? "";
+    expect(await bootRes.text()).toContain(WRITTEN);
+    expect(await (await pagesFetch(src, { Cookie: passCookie, "Sec-Fetch-Site": "same-origin" })).text()).toContain(WRITTEN);
     const copy = (await fetch(`${s.root}/new?from=${id}`, { headers: as, redirect: "manual" })).headers
       .get("location")!
       .replace(/[?&]edit$/, "");
@@ -148,10 +155,10 @@ journey("a reader's open page shows an agent's change", () => {
     expect(await shown()).toContain("Long read");
     expect(new URL(page.url()).pathname).toBe(`${path}/second`);
     expect(await page.evaluate(() => (window as any).sameViewer)).toBe(true);
-    // Patched in place: same iframe window, updated versioned address, and no writer pill.
+    // Patched in place: same iframe window, same clean public path, and no writer pill.
     expect(await inDoc<boolean>(page, "window.__secondStay === true"), "second.html patched in place without reload").toBe(true);
-    expect(await frameAt()).toMatch(/^\/t\/[^/]+\/@[^/]+\/second\.html$/);
-    expect(await frameAt()).not.toBe(before);
+    expect(await frameAt()).toBe(`${path}/second.html`);
+    expect(await frameAt()).toBe(before);
     expect(await pill()).toBeNull();
     // The tab on index.html heard the new version, updated its meta prefix, and neither reloaded nor flashed the writer pill.
     await expect.poll(() => indexHeard.at(-1)).not.toBe(indexVerBefore);
@@ -214,7 +221,7 @@ journey("a reader's open page shows an agent's change", () => {
     await page.goto(`${s.root}${own.address}#place`);
     // (With its stylesheet, and the viewer's band and seat applied. The files' address of someone who can edit has no version in it.)
     const at = `performance.getEntriesByType("resource").some((r) => r.name.endsWith("/style.css")) && document.readyState == "complete" ? location.pathname : null`;
-    expect(await until(() => inDoc<string>(page, at), 10_000, "the page with its stylesheet")).toMatch(/^\/t\/[^/]+\/index\.html$/);
+    expect(await until(() => inDoc<string>(page, at), 10_000, "the page with its stylesheet")).toBe(`${own.address}/index.html`);
     await until(
       () => page.evaluate(() => !document.documentElement.classList.contains("erga-band-wait")),
       10_000,
@@ -429,7 +436,7 @@ journey("a document's page loads one time, for a reader and in the editor", () =
     // (Routed: nothing comes from the cache, so each run of the page asks again. Not Erga's service worker's requests.)
     await page.context().route("**/*", (r) => r.continue());
     page.context().on("request", (r) => {
-      if (r.serviceWorker()) return;
+      if (r.serviceWorker() || r.headers()["x-erga-keep"]) return;
       const f = FILES.find((n) => new URL(r.url()).pathname.endsWith(`/${n}`));
       if (f) asked.set(f, (asked.get(f) ?? 0) + 1);
     });

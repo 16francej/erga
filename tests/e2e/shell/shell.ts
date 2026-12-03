@@ -45,8 +45,14 @@ export async function openPage(page: Page, url: string) {
 }
 
 /** The document's page in the tab's frame, viewing and editing alike. */
-export const docFrame = (page: Page) =>
-  page.frames().find((f) => f.parentFrame() == page.mainFrame() && /\/t\//.test(f.url())) as Frame | undefined;
+export const docFrame = (page: Page) => {
+  const shell = page.url().startsWith("http") ? new URL(page.url()).origin : "";
+  return page.frames().find((f) => {
+    if (f.parentFrame() != page.mainFrame() || !f.url().startsWith("http")) return false;
+    const u = new URL(f.url());
+    return u.origin != shell && !u.pathname.startsWith("/_erga/") && u.pathname != "/erga-clear";
+  }) as Frame | undefined;
+};
 
 /** Evaluates `expr` in the frames of the tab's own: the first answer that isn't null. */
 export async function inPage<T>(page: Page, expr: string): Promise<T | null> {

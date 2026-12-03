@@ -125,9 +125,12 @@ test("the gate inside, with an issuer: one sign-in, then documents open on both 
   expect(editor.status).toBe(200);
   const html = await editor.text();
   expect(html).toContain('<meta name="erga-doc"');
-  const frame = new RegExp(`https://[a-z0-9]+-ada\\.${CONTENT}/t/[\\w.-]+/`).exec(html)![0];
+  const meta = (src: string, name: string) => new RegExp(`<meta name="${name}" content="([^"]+)"`).exec(src)![1];
+  const frame = meta(html, "erga-pages");
+  const pass = meta(html, "erga-pass");
+  expect(frame).toMatch(new RegExp(`^https://[a-z0-9]{8}-ada\\.${CONTENT}/ada/[^/]+/$`));
   b.trail.length = 0;
-  const page = await b.go(frame, { frame: true });
+  const page = await b.go(`${frame}index.html?erga-pass=${encodeURIComponent(pass)}`, { frame: true });
   expect([page.status, b.trail.length]).toEqual([200, 1]);
   const framed = await page.text();
   expect(framed).toContain("<!doctype html>");
@@ -138,8 +141,10 @@ test("the gate inside, with an issuer: one sign-in, then documents open on both 
     headers: { "sec-fetch-dest": "serviceworker", "service-worker": "script" },
   });
   expect((await gate(script)).status).toBe(401);
-  // A script's request on that site passes by the frame's cookie; another browser's does not.
-  expect((await b.go(`${frame}style.css`, { frame: true, dest: "style" })).status).not.toBe(401);
+  // A script's request on that site passes by the frame's cookies (member + __Host-erga-pass); another browser's does not.
+  expect((await b.go(`${frame}style.css`, { frame: true, dest: "style", headers: { "sec-fetch-site": "same-origin" } })).status).not.toBe(
+    401
+  );
   expect((await gate(new Request(frame, { headers: { "sec-fetch-dest": "empty" } }))).status).toBe(401);
 
   // --- An agent connects: the gate's metadata and token endpoint, the server's approval page.
@@ -297,10 +302,11 @@ test("the gate inside, behind Cloudflare Access: Access's proof is the sign-in; 
   expect([list.status, b.trail]).toEqual([200, [`${SHELL}/documents`, `${SHELL}/auth/sign-in`, `${SHELL}/auth/sso`, `${SHELL}/documents`]]);
   expect((await s.dir.identities.find("sso", "sub-ada"))?.login).toBe("ada");
   expect([b.cookie("__Host-erga", SHELL), !!b.cookie("__Host-member", SHELL)]).toEqual([undefined, true]);
-  // A document opens in its frame on the documents' site, through the gate's hand-off (the vouch has no Access proof).
+  // A document opens in its frame on the documents' site, through the gate's hand-off (the vouch preserves ?erga-pass=).
   const html = await (await b.go(`${ORIGIN}/new`)).text();
-  const frame = new RegExp(`https://[a-z0-9]+-ada\\.${CONTENT}/t/[\\w.-]+/`).exec(html)![0];
-  expect((await b.go(frame, { frame: true })).status).toBe(200);
+  const frame = /<meta name="erga-pages" content="([^"]+)"/.exec(html)![1];
+  const pass = /<meta name="erga-pass" content="([^"]+)"/.exec(html)![1];
+  expect((await b.go(`${frame}index.html?erga-pass=${encodeURIComponent(pass)}`, { frame: true })).status).toBe(200);
   // With no proof, with a proof that the team did not sign, or for another application: nobody, and nothing of Erga.
   const other = await crypto.subtle.generateKey(
     { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
@@ -388,8 +394,9 @@ test("behind Cloudflare Access, a service-worker navigation after __Host-member 
     expect(b.cookie("__Host-member", SHELL)).toBeDefined();
     const html = await edit.text();
     const pages = /<meta name="erga-pages" content="([^"]+)"/.exec(html)![1];
-    expect(pages).toMatch(new RegExp(`^https://[a-z0-9]{8}--home\\.${CONTENT}/t/[\\w.-]+/$`));
-    const frame = await b.go(`${pages}index.html?erga-edit`, { frame: true });
+    const pass = /<meta name="erga-pass" content="([^"]+)"/.exec(html)![1];
+    expect(pages).toMatch(new RegExp(`^https://[a-z0-9]{8}--home\\.${CONTENT}/_home/$`));
+    const frame = await b.go(`${pages}index.html?erga-pass=${encodeURIComponent(pass)}&erga-edit`, { frame: true });
     expect(frame.status).toBe(200);
     expect(b.trail).toContain(`${SHELL}/_edge/vouch`);
     expect(b.trail).toContain(`accept.${CONTENT}/_edge/accept`);

@@ -250,12 +250,13 @@ journey("offline, and back; then sign-out", () => {
   }) => {
     const page = tab.page;
     const at = new URL(ed.address);
-    // The copy's pass, as after a week, or after a release that reads no old pass: the pages origin refuses it.
+    // The copy's pass and cookie, as after a week or after a key rotation: the pages origin refuses both.
     await ed.eval(`(async () => {
       const c = await caches.open("erga-offline-v1"), k = location.href.replace(/[?#].*$/, "") + "?edit=&erga-page=", r = await c.match(k), t = await r.text();
-      const pass = t.split("/t/")[1].split("/")[0];
+      const pass = /<meta name="erga-pass" content="([^"]+)"/.exec(t)[1];
       await c.put(k, new Response(t.split(pass).join(pass.slice(0, -6) + "AAAAAA"), { status: 200, headers: r.headers }));
     })()`);
+    await page.context().clearCookies({ name: "__Host-erga-pass" });
     // The app's worker answers from its copy, as when it thinks the browser is offline (after a sleep).
     const worker = page
       .context()

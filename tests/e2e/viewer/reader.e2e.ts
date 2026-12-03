@@ -1,6 +1,7 @@
 // A reader opens a document: the page shows whole with its stylesheets, Erga's two bars sit in their places for the
 // owner, a reader and someone signed out, on a desktop and on a phone, and links stay in the viewer. The pencil goes
 // into the editor and back on the same page.
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { editor, F, type Editor } from "../helpers/editor";
 import { expect, journey, servers, test, until, type Page } from "../helpers/fixtures";
@@ -10,6 +11,7 @@ import { runTool, textOf } from "../helpers/tools";
 import { diff, layout, layoutOk, type Layout } from "./band";
 import { bars, docFrame, docShows, editorUp, GLASS, inDoc, openViewer, site, styled, viewing, where, type Box } from "./viewer";
 import { clickInPage, clickOn, pointerOnPage } from "../helpers/press";
+import { pagesFetch } from "../helpers/pages-fetch";
 
 const s = await servers.main();
 
@@ -362,9 +364,9 @@ journey("a reader opens a document with several pages", () => {
     expect(await lands(() => docFrame(page)!.evaluate((to) => void window.open(to), `${doc.path}/blog?x=1#top`), "The blog")).toBe(
       `${erga}${doc.path}/blog?x=1#top`
     );
-    // The link's address as the browser has it, for "Open Link in New Tab" and "Copy Link Address": under the page's pass.
+    // The link's address as the browser has it, for "Open Link in New Tab" and "Copy Link Address": clean public path (no /t/ pass).
     const own = await link("A post").evaluate((a: HTMLAnchorElement) => a.href);
-    expect(new URL(own).pathname).toMatch(/^\/t\/[^/]+\/(@[^/]+\/)?blog\/spring-migration\.html$/);
+    expect(new URL(own).pathname).toBe(`${doc.path}/blog/spring-migration.html`);
     expect(await lands(() => page.evaluate((to) => void window.open(to), own), "Spring migration")).toBe(
       `${erga}${doc.path}/blog/spring-migration`
     );
@@ -576,7 +578,9 @@ journey("a reader opens a document with several pages", () => {
     expect(await way("token").locator(".head span span").textContent()).toBe("Give your agent a temporary admin token for Erga's API.");
   });
 
-  test("a page two folders down shows whole at its own address on the document's origin: its stylesheet, image and font come from the folders above", async () => {
+  test("a page two folders down shows whole at its own address on the document's origin: its stylesheet, image and font come from the folders above", async ({
+    tab,
+  }) => {
     // (In the viewer's frame: a tab at the page's own address there goes to the viewer too.)
     await page.goto(`${doc.address}/blog/drafts/owls`);
     const look = () =>
@@ -594,6 +598,84 @@ journey("a reader opens a document with several pages", () => {
         })()`
       );
     await expect.poll(look).toEqual({ width: "608px", image: 120, font: true });
+    // Frame runs at the document's clean public path (no /t/ pass, no ?erga-pass=), with frozen window.erga ready.
+    expect(
+      await inDoc(
+        page,
+        `({
+          path: location.pathname,
+          search: location.search,
+          frozen: Object.isFrozen(window.erga),
+          address: window.erga?.address,
+          page: window.erga?.page,
+          root: window.erga?.url("../../index.html"),
+          blog: window.erga?.url("../index.html"),
+          asset: window.erga?.url("../../style.css"),
+        })`
+      )
+    ).toEqual({
+      path: `${doc.path}/blog/drafts/owls.html`,
+      search: "",
+      frozen: true,
+      address: doc.address,
+      page: "blog/drafts/owls.html",
+      root: doc.address,
+      blog: `${doc.address}/blog`,
+      asset: `${doc.address}/style.css`,
+    });
+    const copiedPage = await inDoc<string>(page, "location.href");
+    const copiedCss = new URL("../../style.css", copiedPage!).href;
+    expect(copiedPage).not.toContain("/t/");
+    expect(copiedPage).not.toContain("erga-pass");
+
+    // Dynamic erga-head favicon routes through same-origin /d/<id>/doc/, never the pages origin.
+    await inDoc(
+      page,
+      `(() => { const l = document.createElement("link"); l.rel = "icon"; l.href = "../../images/owl.png"; document.head.append(l); })()`
+    );
+    await expect
+      .poll(() => page.evaluate(() => document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.getAttribute("href")))
+      .toBe(`/d/${doc.id}/doc/images/owl.png`);
+
+    // Inline PDF on erga.dev (no sandbox) and styled in-frame 404 with link back to index.html.
+    writeFileSync(join(doc.dir, "notes.pdf"), "%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
+    const pdfRes = (await until(
+      async () => {
+        const r = await fetch(`${doc.address}/notes.pdf`);
+        return r.status == 200 ? r : null;
+      },
+      5_000,
+      "inline PDF served on app origin"
+    ))!;
+    expect([
+      pdfRes.status,
+      pdfRes.headers.get("content-type"),
+      pdfRes.headers.get("content-disposition"),
+      pdfRes.headers.get("content-security-policy"),
+    ]).toEqual([200, "application/pdf", "inline", "default-src 'none'; frame-ancestors 'self'"]);
+    await inDoc(page, `location.assign("no-such-page.html")`);
+    await expect.poll(() => inDoc<string>(page, `document.body?.innerText ?? ""`)).toContain("This document has no page here.");
+    await clickInPage(page, page.frameLocator("#frame").getByRole("link", { name: "Open index.html" }));
+    await expect.poll(async () => (await styled(page))?.h1).toBe("Field guide");
+
+    // Copied link opened without auth: raw fetch gets 403, and a private tab redirects to the app host then /auth/sign-in (HTML and CSS alike).
+    expect((await runTool(s.root, "share_document", { document: doc.id, login: "*", role: "none" })).status).toBe(200);
+    expect((await pagesFetch(copiedPage!)).status).toBe(403);
+    expect((await pagesFetch(copiedCss)).status).toBe(403);
+    for (const copied of [copiedPage!, copiedCss]) {
+      const tabHop = await pagesFetch(copied, { "Sec-Fetch-Dest": "document" });
+      expect(tabHop.status).toBe(302);
+      const appUrl = tabHop.headers.get("location")!;
+      expect(new URL(appUrl).pathname).toBe(new URL(copied).pathname);
+      const signInHop = await fetch(appUrl, {
+        headers: { Cookie: `erga_signed_out_${s.port}=1` },
+        redirect: "manual",
+      });
+      expect(signInHop.status).toBe(302);
+      expect(signInHop.headers.get("location")).toMatch(/^\/auth\/sign-in\?next=/);
+    }
+    // Clear the intentional 404 console error from navigating to no-such-page.html.
+    tab.errors.splice(0, tab.errors.length, ...tab.errors.filter((e) => !/status of 404/.test(e)));
   });
 });
 

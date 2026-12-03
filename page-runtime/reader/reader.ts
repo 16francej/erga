@@ -30,6 +30,8 @@ import { mountPageFiles } from "./page-files";
 import { patchDocumentHtml } from "./viewer-patch";
 import { catchZoomGestures, zoomKey, type ZoomAim, type Zoomed } from "../../shared/browser/zoom";
 import { makeErgaLLM, type LlmAnswer, type LlmOp } from "../../contracts/page/llm";
+import { makeErgaPage } from "../../contracts/page/address";
+import { stripBootstrapPass, watchCookieBlocked } from "./cookie-guard";
 
 /** The page's canvas, as it goes to the viewer (client/viewer/band.ts draws it). */
 type Canvas = {
@@ -48,10 +50,21 @@ type Canvas = {
   h?: number;
 };
 export default function reader(C: ReaderConfig): void {
+  const bootstrapped = stripBootstrapPass();
   // Only as the viewer's document: not opened by itself, nor in a frame inside the page.
   if (parent == window || parent != top) return;
   const P = parent,
     root = document.documentElement;
+  let page = location.pathname.indexOf(C.prefix) == 0 ? location.pathname.slice(C.prefix.length) : "";
+  try {
+    page = decodeURIComponent(page);
+  } catch {}
+  // Synchronous frozen page contract (contracts/page/address.ts): live getters follow live slug renames (erga-address).
+  window.erga = makeErgaPage(
+    () => C.address || "",
+    () => page || "index.html"
+  );
+  if (bootstrapped) watchCookieBlocked(() => C.prefix);
   function tell(m: unknown) {
     try {
       P.postMessage(m, C.shell);
@@ -281,10 +294,6 @@ export default function reader(C: ReaderConfig): void {
   }
   // Which of the document's pages this is ("" for its own page), told before erga-hello so the viewer and the editor
   // agree on the page that loaded before the editor sends erga-mode to it.
-  let page = location.pathname.indexOf(C.prefix) == 0 ? location.pathname.slice(C.prefix.length) : "";
-  try {
-    page = decodeURIComponent(page);
-  } catch {}
   if (!page || /\.html$/i.test(page)) tell({ type: "erga-nav", path: page || "" });
   // Up. `deep`: this frame has entries of its own in the tab's history (a link to another of the document's pages was
   // followed in it), which a new frame in its place would lose: the viewer loads the page again in this one then.
@@ -523,6 +532,7 @@ export default function reader(C: ReaderConfig): void {
       sy = scrollY;
     if (!patchDocumentHtml(document, html, pageFiles.docPath)) return "reload";
     C.src = sourceDigest(html);
+    page = targetPage;
     try {
       const nextUrl = new URL(files + encoded);
       if (nextUrl.origin == location.origin) {

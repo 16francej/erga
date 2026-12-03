@@ -70,11 +70,22 @@ const bootScript = (calls: string[]) => calls.map((call) => `try{${call}}catch(e
  * links the ones it uses (/erga/erga.css), and the editor brings its controls' own when it starts
  * (page-runtime/room/frame.ts).
  */
-export function readerPage(html: string, o: { shell: string; prefix: string; src: string; editor: boolean; worker: boolean }): string {
+export function readerPage(
+  html: string,
+  o: { shell: string; prefix: string; address: string; src: string; editor: boolean; worker: boolean }
+): string {
   // Room sync loads with the pencil, and the text editor with it unless the page has an editor of its own: the page's
   // script says so as it runs (ergaEditor.register), which only the page knows (page-runtime/reader/reader.ts, load).
   const editor = o.editor ? frameScripts() : undefined;
-  const reader = readerScript({ shell: o.shell, prefix: o.prefix, src: o.src, worker: o.worker, ...(editor ? { editor } : {}) });
+  // Keep `prefix` immediately before `src` so shared/page-html.ts `pageAgain` updates `src` cleanly.
+  const reader = readerScript({
+    shell: o.shell,
+    prefix: o.prefix,
+    src: o.src,
+    address: o.address,
+    worker: o.worker,
+    ...(editor ? { editor } : {}),
+  });
   const head =
     (editor ? `<script type="importmap" data-erga>${jsonInScript({ imports: {}, integrity: editor.map })}</script>` : "") +
     `<script data-erga>${bootScript(editor ? [reader, PROBLEM_WATCH, LIVE_WATCH, TEXT_GUARD, EDITING_API] : [reader])}</script>` +
@@ -85,7 +96,7 @@ export function readerPage(html: string, o: { shell: string; prefix: string; src
 /** The version of what the pages origin puts in a page: this script's and the editor's build's (frame.js, text.js and clipboard.js name it). */
 export const readerVersion = () =>
   versionOf(
-    readerScript({ shell: "", prefix: "", src: "", worker: true }) +
+    readerScript({ shell: "", prefix: "", src: "", address: "", worker: true }) +
       PROBLEM_WATCH +
       TEXT_GUARD +
       EDITING_API +

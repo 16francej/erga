@@ -50,7 +50,7 @@ async function front(allow: string[] | null = [], content = "localhost") {
         erga: async (request) => {
           const url = new URL(request.url);
           const who = (await sessionOf(server.platform, request))?.login ?? null;
-          const at = `${request.method} ${url.host}${url.pathname.replace(/^\/t\/[^/]+/, "/t/<pass>")}`;
+          const at = `${request.method} ${url.host}${url.pathname}`;
           asked.push({ at, who });
           said[at] = `${request.headers.get("sec-fetch-dest")}, ${request.headers.get("sec-fetch-site")}`;
           // The test's own address for a body: its bytes back, with what an app's answer may carry for a gate and a cookie.
@@ -134,15 +134,18 @@ for (const [browser, allow, content] of [
     expect(view.text).toContain("Shown as its user sees it, in Erga's viewer.");
     expect(view.text).toContain("No script errors.");
     expect(view.result.some((c) => c.type == "image")).toBe(true);
-    // The viewer's page was Ada's; the document's page and its stylesheet came by the pass, as nobody's.
+    // The viewer's page was Ada's; the document's page and its stylesheet came by the pass/cookie, as nobody's.
     const id = pages.slice(8, 16);
+    const frameIndex = asked.find((a) => a.at.startsWith(`GET ${pages.slice(8)}/ada/`) && a.at.endsWith("/index.html"));
+    const frameCss = asked.find((a) => a.at.startsWith(`GET ${pages.slice(8)}/ada/`) && a.at.endsWith("/style.css"));
     expect(asked).toContainEqual({ at: `GET erga.example/d/${id}`, who: "ada" });
-    expect(asked).toContainEqual({ at: `GET ${pages.slice(8)}/t/<pass>/index.html`, who: null });
-    expect(asked).toContainEqual({ at: `GET ${pages.slice(8)}/t/<pass>/style.css`, who: null });
-    // Each said what a browser says of it: the window's page, the frame's page, the viewer's own request.
+    expect(frameIndex).toEqual({ at: expect.stringMatching(/\/ada\/[^/]+\/index\.html$/), who: null });
+    expect(frameCss).toEqual({ at: expect.stringMatching(/\/ada\/[^/]+\/style\.css$/), who: null });
+    // Each said what a browser says of it: the window's page, the frame's page, the frame's CSS, the viewer's own request.
     expect(await evaluate(`fetch("/d/${id}/api/doc").then((r) => r.status)`, true)).toBe(200);
     expect(said[`GET erga.example/d/${id}`]).toBe("document, none");
-    expect(said[`GET ${pages.slice(8)}/t/<pass>/index.html`]).toBe("iframe, null");
+    expect(said[frameIndex!.at]).toBe("iframe, cross-site");
+    expect(said[frameCss!.at]).toBe("null, same-origin");
     expect(said[`GET erga.example/d/${id}/api/doc`]).toBe("null, same-origin");
     // The page itself: on the document's own origin, a secure one, with the stylesheet's colour.
     expect(

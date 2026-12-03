@@ -2,7 +2,7 @@
 // other token (a pages token) passes as one.
 import { expect, test } from "bun:test";
 import { editKey, KEY_SECONDS, keyWho, readEditKey } from "../../../server/documents/edit-key.ts";
-import { pagesToken } from "../../../server/documents/index.ts";
+import { pagesCookieToken, pagesToken } from "../../../server/documents/index.ts";
 
 const ada = { login: "Ada", name: "Ada L.", avatar: "a1" };
 
@@ -24,9 +24,24 @@ test("an edit key names its person for one document, and only for a while", asyn
       now
     )
   ).toBeNull();
-  // A pages token for the same document is not a key.
+  // A pages bootstrap pass or cookie token for the same document is not a key.
   expect(
-    await readEditKey("s", await pagesToken("s", "koomen", "abcd2345", "https://erga.dev", now, { edit: true }), "koomen", "abcd2345", now)
+    await readEditKey(
+      "s",
+      await pagesToken("s", "koomen", "abcd2345", "https://erga.dev", "/koomen/notes", now, { edit: true }),
+      "koomen",
+      "abcd2345",
+      now
+    )
+  ).toBeNull();
+  expect(
+    await readEditKey(
+      "s",
+      await pagesCookieToken("s", "koomen", "abcd2345", "https://erga.dev", "/koomen/notes", now, { edit: true }),
+      "koomen",
+      "abcd2345",
+      now
+    )
   ).toBeNull();
 });
 

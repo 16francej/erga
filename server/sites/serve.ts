@@ -298,14 +298,14 @@ async function siteFile(
   if (domain != ERGA) {
     const app = new URL(request.url);
     if (platform.deploy.app) app.hostname = platform.deploy.app;
-    const body = withLlm(localLibraries(html, platform.deploy.app ? app.origin : ""), page.docId, token, page.address, "/_erga");
+    const body = withLlm(localLibraries(html, platform.deploy.app ? app.origin : ""), page.docId, token, page.address, "/_erga", rel);
     return new Response(request.method == "HEAD" ? null : body, { status, headers });
   }
   // On the Erga domain, the page is its own: never the app's bare corner (withAccount). With Erga's bars, it has the
   // controls / has, and starts below their band.
   headers[OWN_ACCOUNT] = "1";
   headers["Cache-Control"] = "private, no-cache";
-  let body = withLlm(localLibraries(html, ""), page.docId, token, page.address);
+  let body = withLlm(localLibraries(html, ""), page.docId, token, page.address, "", rel);
   if (bars) body = withControls(body, await controlsOf(request, platform, page, new URL(request.url), rel));
   return new Response(request.method == "HEAD" ? null : body, { status, headers });
 }

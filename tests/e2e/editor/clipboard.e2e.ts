@@ -189,7 +189,13 @@ journey("the clipboard in the editor", () => {
 const readerFrame = (page: Page) =>
   until<Frame | null>(
     async () => {
-      const f = page.frames().find((f) => f.parentFrame() == page.mainFrame() && /\/t\//.test(f.url())) ?? null;
+      const shell = page.url().startsWith("http") ? new URL(page.url()).origin : "";
+      const f =
+        page.frames().find((f) => {
+          if (f.parentFrame() != page.mainFrame() || !f.url().startsWith("http")) return false;
+          const u = new URL(f.url());
+          return u.origin != shell && !u.pathname.startsWith("/_erga/") && u.pathname != "/erga-clear";
+        }) ?? null;
       return f && (await f.evaluate("!!window.__ergaReader?.config.address").catch(() => false)) ? f : null;
     },
     10_000,

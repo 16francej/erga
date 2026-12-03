@@ -9,6 +9,7 @@ import { newDocPicker } from "../common/new-doc";
 import type { LlmOp } from "../../contracts/page/llm";
 import { llmFetch } from "../common/page-llm";
 import { watchViewport } from "../../shared/browser/viewport";
+import { rememberOrigin } from "../../shared/browser/offline";
 import { mountBand } from "./band";
 import { mountComment, type Commenter } from "./comment";
 import { mountEditBoot } from "./edit-boot";
@@ -19,6 +20,7 @@ import { mountTree } from "./tree";
 import { mountZoom } from "./zoom";
 
 export interface ViewerConfig {
+  iconBase?: string;
   edit?: { scripts: string[]; built: Record<string, string> };
   commenter?: Commenter;
   tree?: { script: string; address: string; query: string };
@@ -83,14 +85,17 @@ addEventListener("resize", () => {
 });
 mountViewerBars();
 mountSelect();
-mountNav();
+mountNav(config.iconBase);
 mountLlm(docId);
 mountBand();
 mountFull();
 mountZoom();
 if (config.edit) mountEditBoot(config.edit.scripts, config.edit.built);
 if (config.commenter) mountComment(`/d/${docId}`, config.commenter);
-if (config.tree) mountTree(config.tree.script, docId, config.tree.address, config.tree.query);
+if (config.tree) {
+  rememberOrigin(ergaFrames.pages);
+  mountTree(config.tree.script, docId, config.tree.address, config.tree.query);
+}
 if (document.querySelector('meta[name="erga-ver"]')) viewerLive(`/d/${docId}`);
 // If the page in the frame was up before this module loaded, ask it to send its band, canvas, seat, head and zoom state again.
 ergaFrames.send({ type: "erga-sync" });

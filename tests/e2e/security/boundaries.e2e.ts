@@ -291,11 +291,13 @@ test("every kind of the site's own page sends frame-ancestors 'self', X-Frame-Op
   // The frame's address, as the page makes it from its metas (ergaFrames.src(), client/inline/viewer-frames.ts).
   const meta = (name: string) => new RegExp(`<meta name="${name}" content="([^"]*)"`).exec(viewer)?.[1].replaceAll("&amp;", "&");
   const src = meta("erga-pages") && meta("erga-pages")! + (meta("erga-page") ?? "").split("/").map(encodeURIComponent).join("/");
-  expect(src, "the viewer's frame").toBeTruthy();
-  const page = await framed(src!);
+  const pass = meta("erga-pass");
+  expect(src && pass, "the viewer's frame and bootstrap pass").toBeTruthy();
+  const page = await framed(`${src!}?erga-pass=${encodeURIComponent(pass!)}`);
   expect(page.status).toBe(200);
   expect(page.headers.get("content-security-policy")).toBe(`frame-ancestors ${s.root}`);
   expect(page.headers.get("x-frame-options")).toBeNull();
+  expect(page.headers.get("cache-control")).toBe("private, no-store");
 });
 
 journey("the site's own addresses, in a browser", () => {

@@ -68,7 +68,12 @@ journey("a document that is slow to open", () => {
     );
     await until(
       async () => {
-        const shown = page.frames().filter((f) => f.parentFrame() == page.mainFrame() && /\/t\//.test(f.url()));
+        const shell = new URL(page.url()).origin;
+        const shown = page.frames().filter((f) => {
+          if (f.parentFrame() != page.mainFrame() || !f.url().startsWith("http")) return false;
+          const u = new URL(f.url());
+          return u.origin != shell && !u.pathname.startsWith("/_erga/") && u.pathname != "/erga-clear";
+        });
         const frame = await (await page.$("#frame"))?.contentFrame();
         return shown.length == 1 && shown[0] == frame && started.has(shown[0]);
       },

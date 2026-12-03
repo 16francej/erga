@@ -17,7 +17,8 @@ const frameOf = (editable: boolean, editing = false) => {
     title: "T",
     head: {},
     file: "index.html",
-    files: "https://abcd1234-ada.erga-pages.dev/t/tok/",
+    iconFiles: "/d/abcd1234/doc/",
+    imageFiles: "https://erga.example/ada/notes/",
     docId: "abcd1234",
     pages: "https://abcd1234-ada.erga-pages.dev",
     meta: "",
@@ -56,7 +57,8 @@ test("the document's page is in one frame on its pages origin, for everyone: nev
 test("the viewer's script goes first in the page's head, and nothing in the page or its config can close its element", () => {
   const page = readerPage("<!DOCTYPE html><html><head><title>x</title><script>own()</script></head><body></body></html>", {
     shell: "https://erga.dev",
-    prefix: "/t/x/",
+    prefix: "/ada/notes/",
+    address: "https://erga.dev/ada/notes",
     src: "s",
     editor: false,
     worker: true,
@@ -65,7 +67,8 @@ test("the viewer's script goes first in the page's head, and nothing in the page
   expect(page.indexOf("own()")).toBeGreaterThan(page.indexOf("erga-hello"));
   const hostile = readerPage("<p>x</p>", {
     shell: "https://erga.dev",
-    prefix: "/t/</script><script>alert(1)</script>/",
+    prefix: "/ada/</script><script>alert(1)</script>/",
+    address: "https://erga.dev/ada/notes",
     src: "s",
     editor: true,
     worker: true,
@@ -73,7 +76,14 @@ test("the viewer's script goes first in the page's head, and nothing in the page
   expect(hostile).not.toContain("</script><script>alert(1)");
   // No head of its own, no <html>, only a doctype: still first, and the page keeps its mode.
   expect(
-    readerPage("<!doctype html><p>x</p>", { shell: "https://erga.dev", prefix: "/t/x/", src: "s", editor: false, worker: true })
+    readerPage("<!doctype html><p>x</p>", {
+      shell: "https://erga.dev",
+      prefix: "/ada/notes/",
+      address: "https://erga.dev/ada/notes",
+      src: "s",
+      editor: false,
+      worker: true,
+    })
   ).toStartWith("<!doctype html><script data-erga>");
 });
 
@@ -105,25 +115,36 @@ test("a reader's viewer holds the page in one frame on its own origin (allow-sam
   expect(frame).not.toContain(" src=");
   const meta = (name: string) => new RegExp(`<meta name="${name}" content="([^"]*)"`).exec(html)?.[1].replace(/&amp;/g, "&") ?? "";
   const src = meta("erga-pages") + meta("erga-page").split("/").map(encodeURIComponent).join("/");
+  const pass = meta("erga-pass");
+  expect(pass).toBeTruthy();
   expect(new URL(src).origin).not.toBe(p.origin);
-  // (A reader's files are at an address with the document's version: the browser keeps them until it changes.)
-  expect(new URL(src).pathname).toMatch(/^\/t\/[^/]+\/@[^/]+\/index\.html$/);
+  // Clean public path on the pages origin: no /t/<pass>/ and no /@<ver>/.
+  expect(new URL(src).pathname).toBe(`${address}/index.html`);
   expect(html).not.toContain('name="erga-base"');
   // Unchanged: a 304, with no body.
   const etag = view.headers.get("etag")!;
   expect(etag).toBeTruthy();
   expect((await as("Ada", { headers: { "If-None-Match": etag } })).status).toBe(304);
-  // The page: none of the editor's (its half, its integrity, its watches).
-  const page = await (await framed(src)).text();
+  // The page: first load exchanges ?erga-pass= for an HttpOnly cookie, with none of the editor's scripts.
+  const first = await framed(`${src}?erga-pass=${encodeURIComponent(pass)}`);
+  expect(first.status).toBe(200);
+  const cookie = first.headers.getSetCookie()[0]?.split(";")[0] ?? "";
+  expect(cookie).toStartWith("__Host-erga-pass=");
+  const page = await first.text();
   expect(page).toContain("erga-hello");
   expect(page).not.toContain("importmap");
   expect(page).not.toContain("erga-problem");
+  // Subsequent load uses the cookie cleanly (no ?erga-pass=), with ETag -> 304 when unchanged.
+  const second = await s.fetch(src, { headers: { "Sec-Fetch-Dest": "iframe", Cookie: cookie } });
+  expect(second.status).toBe(200);
+  const pageEtag = second.headers.get("etag")!;
+  expect(pageEtag).toBeTruthy();
+  expect((await s.fetch(src, { headers: { "Sec-Fetch-Dest": "iframe", Cookie: cookie, "If-None-Match": pageEtag } })).status).toBe(304);
   // Someone it isn't shared with gets no page.
   expect((await as("Zed")).status).toBe(403);
-  // Edited: the next load shows it (readers see the document as it is now).
+  // Edited: the next load at the same clean URL shows the edit (ETag changes, no /@<ver>/ redirect).
   expect((await p.get(`/d/${id}/api/stored/index.html`, { method: "PUT", body: "<h1>Edited</h1>" })).status).toBe(200);
-  // (The address the viewer gave names the version from before: the page is at the version now.)
-  const moved = await framed(src);
-  expect(moved.status).toBe(302);
-  expect(await (await framed(new URL(moved.headers.get("location")!, src).href)).text()).toContain("<h1>Edited</h1>");
+  const updated = await s.fetch(src, { headers: { "Sec-Fetch-Dest": "iframe", Cookie: cookie, "If-None-Match": pageEtag } });
+  expect(updated.status).toBe(200);
+  expect(await updated.text()).toContain("<h1>Edited</h1>");
 });

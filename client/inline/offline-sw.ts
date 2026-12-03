@@ -31,7 +31,7 @@ import { keepWrite } from "../../shared/browser/offline";
 
 /** What this script uses of the worker's scope. */
 interface Scope {
-  addEventListener(type: "install" | "activate" | "fetch" | "message", f: (e: Ev) => void): void;
+  addEventListener(type: "install" | "activate" | "fetch" | "message" | "online", f: (e: Ev) => void): void;
   skipWaiting(): Promise<void>;
   clients: { claim(): Promise<void> };
 }
@@ -45,10 +45,12 @@ interface Ev {
 /** How long a copy is kept after its last good answer: a pages origin's files change address with its token's day. */
 const KEEP_MS = 14 * 24 * 3600_000;
 
-/** `pages`: this is a document's pages origin, not the app's (server/pages/worker.ts). */
-export default function offlineWorker(pages = false): void {
+/** `pages`: this is a document's pages origin, not the app's; `crossSite`: pages origin is cross-site to the app (server/pages/worker.ts). */
+export default function offlineWorker(pages = false, crossSite = false): void {
   const sw = self as unknown as Scope;
   let pruned = 0;
+  /** True on a cross-site pages origin after a navigation fell back to OFFLINE_CACHE (so subresources also read cache even if navigator.onLine stays true). */
+  let offlineMode = false;
 
   /** How a request is answered: null, by the network alone. */
   function kind(r: Request): "page" | "built" | "file" | null {
@@ -57,8 +59,27 @@ export default function offlineWorker(pages = false): void {
     const u = new URL(r.url);
     const same = u.origin == location.origin;
     if (same && /^\/(api|auth|mcp|oauth|tokens|__erga|_edge)(\/|$)|^\/erga-(sw\.js|clear|warm)$/.test(u.pathname)) return null;
-    if (r.mode == "navigate") return (pages ? r.destination == "document" : r.destination != "document") ? null : "page";
     if (same && u.pathname.startsWith("/_erga/")) return "built";
+    // Erga's public shared libraries (/erga/*) need no pass cookie and can always be cached by the SW.
+    if (same && u.pathname.startsWith("/erga/")) return "file";
+    if (r.mode == "navigate") {
+      if (pages ? r.destination == "document" : r.destination != "document") return null;
+      // On a pages origin: an online frame navigation without erga-offline bypasses the SW so the browser sends
+      // Sec-Fetch-Dest: iframe directly and receives/sends its Partitioned __Host-erga-pass cookie. When the app
+      // origin's SW served a cached viewer page, viewer-frame-src adds ?erga-offline so this worker intercepts and
+      // falls back to OFFLINE_CACHE even when navigator.onLine stays true (e.g. captive portal or site-isolated reload).
+      if (pages) {
+        const offlineHint = u.searchParams.has("erga-offline");
+        const freshBoot = u.searchParams.has("erga-pass") && !offlineHint;
+        if (freshBoot && navigator.onLine) {
+          offlineMode = false;
+          return null;
+        }
+        if (!offlineHint && !offlineMode && navigator.onLine && crossSite) return null;
+      }
+      return "page";
+    }
+    if (pages && crossSite && navigator.onLine && !offlineMode) return null;
     return same || (pages && r.mode == "cors") ? "file" : null;
   }
 
@@ -104,16 +125,29 @@ export default function offlineWorker(pages = false): void {
     );
   }
 
+  /** Marks a cached app-origin viewer HTML response so viewer-frame-src passes ?erga-offline to the pages origin's SW. */
+  async function markOffline(res: Response): Promise<Response> {
+    if (pages || !/^text\/html\b/i.test(res.headers.get("content-type") ?? "")) return res;
+    const headers = new Headers(res.headers);
+    headers.delete("content-length");
+    const html = (await res.text()).replace(/<meta name="erga-pages"/i, '<meta name="erga-offline" content="1">$&');
+    return new Response(html, { status: res.status, statusText: res.statusText, headers });
+  }
+
   async function answer(r: Request, how: "page" | "built" | "file", e: Ev): Promise<Response> {
     const key = how == "page" ? keptAddress(r.url) : r.url;
     // (A read never makes the copy again: caches.open would, after sign-out.)
     const kept = (at = key) => caches.match(at, { cacheName: OFFLINE_CACHE }).catch(() => undefined);
-    if (how == "built" || !navigator.onLine) {
+    if (how == "built" || !navigator.onLine || (pages && offlineMode && how == "file")) {
       const hit = await kept();
-      if (hit) return hit;
+      if (hit) {
+        if (pages && how == "page") offlineMode = true;
+        return how == "page" ? markOffline(hit) : hit;
+      }
     }
     try {
       const res = await fetch(asked(r));
+      if (pages && how == "page") offlineMode = false;
       // A file that the server sent on to another address (a shared part to its exact build: server/pages/shared.ts)
       // is answered as the file at the address asked, with the same bytes and headers. Firefox fails a worker's answer
       // that was sent on, and the request never ends. It is not kept: the browser keeps the exact build itself.
@@ -124,13 +158,19 @@ export default function offlineWorker(pages = false): void {
     } catch {
       // A tab's page with no copy at its address: the copy from before the pencil, or after it, is the same page.
       const hit = (await kept()) ?? (how == "page" && r.destination == "document" ? await kept(pencilAddress(key)) : undefined);
-      if (hit) return hit;
+      if (hit) {
+        if (pages && how == "page") offlineMode = true;
+        return how == "page" ? markOffline(hit) : hit;
+      }
       return how == "page" ? unavailable() : Response.error();
     }
   }
 
   sw.addEventListener("install", () => void sw.skipWaiting());
   sw.addEventListener("activate", (e) => e.waitUntil(sw.clients.claim().then(prune)));
+  sw.addEventListener("online", () => {
+    offlineMode = false;
+  });
   sw.addEventListener("fetch", (e) => {
     const how = kind(e.request);
     if (how) e.respondWith(answer(e.request, how, e));

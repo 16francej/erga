@@ -205,7 +205,7 @@ export async function pointerOnPage(page: Page, x: number, y: number) {
       frames: page.frames().map((f) =>
         f
           .url()
-          .replace(/\/t\/[^/]+/, "/t/…")
+          .replace(/([?&]erga-pass=)[^&]+/, "$1…")
           .slice(0, 80)
       ),
     })

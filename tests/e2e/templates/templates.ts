@@ -32,7 +32,12 @@ export async function openTab(tab: Tab, url: string, size?: { width: number; hei
 
 /** Evaluates an expression in the document's page; null while the page loads. */
 export async function inPage<T = any>(page: Page, expr: string): Promise<T> {
-  const f = page.frames().find((f) => f.parentFrame() == page.mainFrame() && /\/t\//.test(f.url()));
+  const shell = page.url().startsWith("http") ? new URL(page.url()).origin : "";
+  const f = page.frames().find((f) => {
+    if (f.parentFrame() != page.mainFrame() || !f.url().startsWith("http")) return false;
+    const u = new URL(f.url());
+    return u.origin != shell && !u.pathname.startsWith("/_erga/") && u.pathname != "/erga-clear";
+  });
   return (f ? await f.evaluate(expr).catch(() => null) : null) as T;
 }
 

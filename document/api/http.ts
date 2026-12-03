@@ -609,7 +609,7 @@ export function failed(e: unknown) {
  * The relative URL from a request's path to a file, both inside the
  * document's folder ("blog" to "blog/index.html" is "blog/index.html"; from
  * "blog/" it's "index.html"): a redirect that keeps whatever comes before
- * (the pages origin's /t/<token>/doc/).
+ * (the pages origin's /<owner>/<slug>/).
  */
 export function relativeUrl(from: string, to: string): string {
   const dir = from.split("/").filter(Boolean);

@@ -101,27 +101,41 @@ journey("an owner shares a document with a reader", () => {
     expect([hers.status, hers.result?.access]).toEqual([200, undefined]);
   });
 
-  test("the viewer names the document's own origin, which serves the page only to this site's frame; a forged token opens nothing", async () => {
+  test("the viewer names the document's own origin at its public path, exchanging ?erga-pass= for a cookie; a forged pass or cookie opens nothing", async () => {
     const viewer = await (await mine(doc.address)).text();
-    const url = /<meta name="erga-pages" content="([^"]+)">/.exec(viewer)?.[1] ?? "";
-    expect(url, viewer.slice(0, 1500)).toBeTruthy();
+    const meta = (name: string) => new RegExp(`<meta name="${name}" content="([^"]+)">`).exec(viewer)?.[1] ?? "";
+    const url = meta("erga-pages");
+    const pass = meta("erga-pass");
+    expect(url && pass, viewer.slice(0, 1500)).toBeTruthy();
     const at = new URL(url),
       origin = new URL(root).origin;
     expect(at.hostname.startsWith(`${doc.id}-${owner}.`), url).toBe(true);
     expect(at.origin).not.toBe(origin);
-    // The page, as a frame's: only this site may frame it; its HTML as written, the viewer's script first.
-    const frame = await framed(`${url}index.html`);
+    expect(at.pathname).toBe(`${doc.address}/`);
+    // The page, as a frame's first load: only this site may frame it; its HTML as written, the viewer's script first, and sets an HttpOnly cookie.
+    const frame = await framed(`${url}index.html?erga-pass=${encodeURIComponent(pass)}`);
     expect(frame.status).toBe(200);
     expect(frame.headers.get("content-security-policy") ?? "").toContain(`frame-ancestors ${origin}`);
+    expect(frame.headers.get("cache-control")).toBe("private, no-store");
+    const cookie = frame.headers.getSetCookie()[0]?.split(";")[0] ?? "";
+    expect(cookie.startsWith("__Host-erga-pass=")).toBe(true);
     const html = await frame.text();
     expect(html.replace(/<script[^]*?<\/script>/g, "")).not.toContain("data-erga-text");
     expect(html.indexOf("erga-hello")).toBeGreaterThan(0);
-    // The file itself, as a page's own fetch has it, without a cookie: as it is.
-    expect(await (await pagesFetch(`${url}index.html`)).text()).toBe(await (await mine(`/d/${doc.id}/doc/index.html`)).text());
-    // A forged token, or a good one at another document's origin, opens nothing; none of this site's pages are there.
-    const forged = url.replace(/\/t\/([^/.]+)\.[^/]+\//, "/t/$1.forged/");
-    expect((await pagesFetch(`${forged}index.html`)).status).toBe(403);
-    expect((await pagesFetch(`${at.origin.replace(doc.id, "aaaaaaaa")}${at.pathname}index.html`)).status).toBe(403);
+    // The file itself, as a same-origin page fetch with the frame cookie: as it is (and Cache-Control: private, no-cache).
+    const raw = await pagesFetch(`${url}index.html`, { Cookie: cookie, "Sec-Fetch-Site": "same-origin" });
+    expect([raw.status, raw.headers.get("cache-control")]).toEqual([200, "private, no-cache"]);
+    expect(await raw.text()).toBe(await (await mine(`/d/${doc.id}/doc/index.html`)).text());
+    // Without the cookie, or with a forged pass/cookie, or at another document's origin: 403; none of this site's pages are there.
+    expect((await pagesFetch(`${url}index.html`)).status).toBe(403);
+    const forgedPass = pass.replace(/\.[^.]+$/, ".forged");
+    expect((await framed(`${url}index.html?erga-pass=${encodeURIComponent(forgedPass)}`)).status).toBe(403);
+    expect(
+      (await pagesFetch(`${url}index.html`, { Cookie: `${cookie.replace(/\.[^.]+$/, ".forged")}`, "Sec-Fetch-Site": "same-origin" })).status
+    ).toBe(403);
+    expect(
+      (await framed(`${at.origin.replace(doc.id, "aaaaaaaa")}${at.pathname}index.html?erga-pass=${encodeURIComponent(pass)}`)).status
+    ).toBe(403);
     expect((await pagesFetch(`${at.origin}/documents`)).status).toBe(404);
   });
 

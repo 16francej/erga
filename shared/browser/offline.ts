@@ -6,16 +6,18 @@
 // still writes after a sign-out. A new writer goes through `keepWrite`. A read of the copy uses `caches.match`, never
 // `caches.open`: that makes the copy again.
 
-import { KEPT_DB, OFFLINE_CACHE, ORIGINS_KEY, SIGNED_OUT, WORKER_PATH } from "../offline";
+import { KEPT_AT, KEPT_DB, OFFLINE_CACHE, ORIGINS_KEY, SIGNED_OUT, WORKER_PATH } from "../offline";
 import { type Offline, type OfflineEffect, type OfflineEvent, offlineStep } from "./offline-state";
 
 /** This page's sign-in (keepOffline): the writers of this page wait for it. */
 let signedIn: Promise<void> = Promise.resolve();
 
 /**
- * Registers the worker, and has it keep the files this page loaded, and the page itself at `page` (the shell's address;
- * not the editor's page, which puts its own in: page-runtime/room/offline-page.ts). Whether this origin has the worker. The
- * page that calls it is signed in: first it takes away the "signed out" mark of an earlier sign-out.
+ * Registers the worker, and keeps the files this page loaded and the page itself at `page` (the shell's address;
+ * not the editor's page, which puts its own in: page-runtime/room/offline-page.ts). On a pages origin (`page == null`),
+ * loaded resources are cached directly from the frame window (which carries the Partitioned pass cookie that Chrome
+ * omits inside cross-site service worker fetches). Whether this origin has the worker. The page that calls it is
+ * signed in: first it takes away the "signed out" mark of an earlier sign-out.
  */
 export async function keepOffline(page: string | null): Promise<boolean> {
   await (signedIn = offlineEvent("sign-in"));
@@ -23,8 +25,43 @@ export async function keepOffline(page: string | null): Promise<boolean> {
   if (!sw) return false;
   const got = await sw.register(WORKER_PATH, { scope: "/" }).catch(() => sw.getRegistration("/"));
   if (!got) return false;
-  void sw.ready.then((r) => r.active?.postMessage({ type: "erga-keep", urls: loaded(), page }));
+  if (page == null) {
+    const keep = () => void keepWindowFiles();
+    void sw.ready.then(keep);
+    if (document.readyState != "complete") addEventListener("load", keep, { once: true });
+  } else {
+    void sw.ready.then((r) => r.active?.postMessage({ type: "erga-keep", urls: loaded(), page }));
+  }
   return true;
+}
+
+/** Caches this frame's loaded subresources directly from the window into OFFLINE_CACHE (respecting sign-out via keepWrite). */
+async function keepWindowFiles(): Promise<void> {
+  if (typeof caches == "undefined") return;
+  await Promise.all(
+    loaded().map(async (url) => {
+      try {
+        const u = new URL(url);
+        const same = u.origin == location.origin;
+        if (same && /^\/(api|auth|mcp|oauth|tokens|__erga|_edge)(\/|$)|^\/erga-(sw\.js|clear|warm)$/.test(u.pathname)) return;
+        if (await caches.match(url, { cacheName: OFFLINE_CACHE })) return;
+        const res = await fetch(url, {
+          credentials: "same-origin",
+          mode: same ? "same-origin" : "cors",
+          cache: "force-cache",
+          ...(same ? { headers: { "x-erga-keep": "1" } } : {}),
+        });
+        if (res.status != 200 || res.redirected || res.type == "opaque") return;
+        const headers = new Headers(res.headers);
+        headers.set(KEPT_AT, String(Date.now()));
+        const body = await res.blob();
+        await keepWrite(
+          async () => (await caches.open(OFFLINE_CACHE)).put(url, new Response(body, { status: 200, statusText: res.statusText, headers })),
+          () => caches.delete(OFFLINE_CACHE)
+        );
+      } catch {}
+    })
+  );
 }
 
 /** Notes a pages origin that keeps copies (the shell's document's), for sign-out to clear (client/inline/sign-out.ts). */
