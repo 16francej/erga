@@ -323,6 +323,61 @@ export async function runLocalBridgeChecks(tab: Tab, off: Server): Promise<void>
     } finally {
       bridge2.stop();
     }
+
+    // Attached live session: shows truthful name, offers Detach (never "Stop and disconnect") even while busy,
+    // and mirrors terminal-typed turns (user bubble + tool + reply) straight into the document's pane.
+    const attachedTold: string[] = [];
+    const attached = new ErgaBridgeClient({
+      origin: off.root,
+      id: "attach-e2e-cc",
+      agent: "claude-code",
+      label: "Claude Code (manager)",
+      version: "dev",
+      attached: true,
+      token: async () => token,
+      onMessage: (msg) => void attachedTold.push(msg.type),
+    });
+    try {
+      await attached.start();
+      attached.bind(docId, { label: "Claude Code (manager)", sessionId: "cc-live-e2e", attached: true });
+      await until(
+        () => ed.eval<boolean>(`document.getElementById("agent-model").textContent == "Claude Code (manager)"`),
+        5_000,
+        "attached session in header"
+      );
+      await page.click("#agent-model-btn");
+      expect(await menu()).toEqual([
+        "Claude Code (manager)",
+        "# Connected agents",
+        "✓ Claude Code (manager) [Detach]",
+        "Connect your agent…",
+      ]);
+      expect(await page.getAttribute("#agent-menu .dc", "aria-label")).toBe("Detach Claude Code (manager)");
+      await page.click("#agent-model-btn");
+
+      // Mirror a turn typed directly in the terminal into Erga's pane.
+      attached.sendEvent(docId, { t: "user", text: "Typed in terminal" });
+      attached.sendEvent(docId, { t: "busy", busy: true });
+      attached.sendEvent(docId, { t: "tool", id: "term-1", name: "edit", path: "index.html", status: "running" });
+      attached.sendEvent(docId, { t: "tool", id: "term-1", name: "edit", path: "index.html", status: "done" });
+      attached.sendEvent(docId, { t: "text", delta: "Answered from running terminal." });
+      attached.sendEvent(docId, { t: "busy", busy: false });
+      attached.turnDone(docId);
+      await answered(tab.page, "Answered from running terminal.", 5_000);
+      expect(await ed.eval<string[]>(`[...document.querySelectorAll("#agent-log .msg-user")].map((e) => e.textContent)`)).toEqual([
+        "Typed in terminal",
+      ]);
+
+      // Detach while busy happens in ONE press (never turns into red "Stop and disconnect").
+      attached.sendEvent(docId, { t: "busy", busy: true });
+      await expect.poll(async () => (await box()).working).toBe(true);
+      await page.click("#agent-model-btn");
+      await page.click("#agent-menu .dc");
+      await until(() => attachedTold.includes("disconnect"), 5_000, "attached bridge told to detach");
+      expect(await ed.eval<boolean>(`document.getElementById("agent-menu").hidden`)).toBe(true);
+    } finally {
+      attached.stop();
+    }
   } finally {
     bridge.stop();
     await sync.stop();

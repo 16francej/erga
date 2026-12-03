@@ -1,0 +1,726 @@
+// Unit tests for attach-self (connecting a running terminal agent to Erga):
+// - Pure caller detection, refusal (never silent duplicate), --new escape hatch, truthful naming
+// - Pure JSONL transcript mirror (mirrorStep) for Claude Code, Antigravity, and Codex,
+//   mirroring BOTH pane-originated turns (deduped) and terminal-typed turns (with user bubble)
+// - Pure waiter state machine (waiterStep) and explicit `erga-bridge reply` fallback
+// - ErgaDaemon end-to-end: live JSONL tailing, hc/antigravity/codex/waiter delivery,
+//   terminal-typed turn mirroring, detach without killing terminal, terminal exit detection,
+//   daemon restart never respawning ACP duplicates, and CLI --help / refusal exit code 1.
+
+import { expect, test } from "bun:test";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import * as Y from "yjs";
+import {
+  attachConnectionId,
+  canRestoreAttachedTarget,
+  decideConnectCaller,
+  encodeClaudeProjectDir,
+  findAntigravityTranscript,
+  findClaudeTranscript,
+  findCodexTranscript,
+  formatAttachLabel,
+  sanitizeAttachForDisk,
+  type AttachTarget,
+} from "../../../bridge/attach/detect.ts";
+import { createAttachedHandle, INITIAL_WAITER_STATE, waiterStep, type AttachIO } from "../../../bridge/attach/driver.ts";
+import { INITIAL_MIRROR_STATE, mirrorStep, type MirrorState } from "../../../bridge/attach/transcript.ts";
+import { saveToken } from "../../../bridge/core/auth.ts";
+import { ErgaDaemon } from "../../../bridge/core/daemon.ts";
+import type { AgentDriver } from "../../../bridge/drivers/stdio.ts";
+import { encodeStart } from "../../../contracts/room/socket.ts";
+import { Decoder, Encoder, readSyncMessage, writeSyncStep1 } from "../../../contracts/room/yjs.ts";
+import { files, roomInfo } from "../../../document/model/content.ts";
+import { until } from "../../helpers/until.ts";
+
+// ---------------------------------------------------------------- 1. Caller detection, refusal, truthful naming
+
+test("decideConnectCaller attaches Claude Code, Antigravity, and Codex by default, respects --new, and never spawns silent duplicates", () => {
+  const cwd = "/tmp/erga-repo";
+
+  // Plain human shell -> spawn standalone ACP as before.
+  expect(decideConnectCaller({ env: {}, cwd, flags: {} })).toEqual({ kind: "spawn" });
+
+  // Claude Code inside hc -> attaches via hc with truthful hc terminal name.
+  const ccHc = decideConnectCaller({
+    env: {
+      CLAUDECODE: "1",
+      CLAUDE_CODE_SESSION_ID: "cc-sess-1",
+      CLAUDE_PID: "4242",
+      HC_TERMINAL_ID: "t1",
+      HC_TERMINAL_SOCKET: "/tmp/hc.sock",
+    },
+    cwd,
+    flags: {},
+    hcInfo: { address: "t1", name: "manager", state: "live", exitCode: null, pid: 4242 },
+  });
+  expect(ccHc.kind).toBe("attach");
+  if (ccHc.kind == "attach") {
+    expect([ccHc.target.agent, ccHc.target.delivery, ccHc.target.label, ccHc.target.hcTerminalId, ccHc.target.hcSocket]).toEqual([
+      "claude-code",
+      "hc",
+      "Claude Code (manager)",
+      "t1",
+      "/tmp/hc.sock",
+    ]);
+  }
+
+  // Claude Code outside hc -> falls back to waking background waiter with folder name; --label overrides.
+  const ccWaiter = decideConnectCaller({
+    env: { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "cc-sess-2" },
+    cwd,
+    flags: {},
+  });
+  expect(ccWaiter.kind == "attach" && [ccWaiter.target.delivery, ccWaiter.target.label]).toEqual(["waiter", "Claude Code (erga-repo)"]);
+
+  const ccLabeled = decideConnectCaller({
+    env: { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "cc-sess-2" },
+    cwd,
+    flags: { label: "Chief" },
+  });
+  expect(ccLabeled.kind == "attach" && ccLabeled.target.label).toBe("Chief");
+
+  // --new inside Claude Code explicitly spawns a separate ACP agent.
+  expect(decideConnectCaller({ env: { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "cc-sess-1" }, cwd, flags: { new: true } })).toEqual({
+    kind: "spawn",
+  });
+
+  // Mismatched --agent inside Claude Code without --new -> refuse (never silent duplicate).
+  const mismatch = decideConnectCaller({
+    env: { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "cc-sess-1" },
+    cwd,
+    flags: { agent: "antigravity" },
+  });
+  expect(mismatch.kind).toBe("refuse");
+  if (mismatch.kind == "refuse") expect(mismatch.error).toContain("--new");
+
+  // Matching --agent claude inside Claude Code -> attaches cleanly.
+  expect(decideConnectCaller({ env: { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "cc-sess-1" }, cwd, flags: { agent: "claude" } }).kind).toBe(
+    "attach"
+  );
+
+  // Claude Code with stripped env (no session id, no hc, no pid) -> refuses instead of spawning duplicate.
+  expect(decideConnectCaller({ env: { CLAUDECODE: "1" }, cwd, flags: {} }).kind).toBe("refuse");
+
+  // Antigravity with full env -> attaches natively; missing CSRF token -> refuses.
+  const agy = decideConnectCaller({
+    env: {
+      ANTIGRAVITY_AGENT: "1",
+      ANTIGRAVITY_CONVERSATION_ID: "conv-abc",
+      ANTIGRAVITY_LS_ADDRESS: "localhost:60033",
+      ANTIGRAVITY_CSRF_TOKEN: "secret-tok",
+      HC_TERMINAL_ID: "t9",
+    },
+    cwd,
+    flags: {},
+    hcInfo: { address: "t9", name: "attach-self", state: "live" },
+  });
+  expect(agy.kind == "attach" && [agy.target.agent, agy.target.delivery, agy.target.label]).toEqual([
+    "antigravity",
+    "antigravity",
+    "Antigravity (attach-self)",
+  ]);
+  expect(
+    decideConnectCaller({
+      env: { ANTIGRAVITY_AGENT: "1", ANTIGRAVITY_CONVERSATION_ID: "conv-abc", ANTIGRAVITY_LS_ADDRESS: "localhost:60033" },
+      cwd,
+      flags: {},
+    }).kind
+  ).toBe("refuse");
+
+  // Codex with thread id -> attaches via codex queue; sandbox without thread id -> refuses.
+  const codex = decideConnectCaller({
+    env: { CODEX_THREAD_ID: "01a23255-thread" },
+    cwd,
+    flags: {},
+  });
+  expect(codex.kind == "attach" && [codex.target.agent, codex.target.delivery, codex.target.label]).toEqual([
+    "codex",
+    "codex",
+    "Codex (erga-repo)",
+  ]);
+  expect(decideConnectCaller({ env: { CODEX_SANDBOX: "read-only" }, cwd, flags: {} }).kind).toBe("refuse");
+
+  // Persistence safety: csrfToken stripped from disk; Antigravity/waiter never respawn on restart.
+  if (agy.kind == "attach" && ccHc.kind == "attach" && ccWaiter.kind == "attach" && codex.kind == "attach") {
+    expect(sanitizeAttachForDisk(agy.target).csrfToken).toBeUndefined();
+    expect(canRestoreAttachedTarget(sanitizeAttachForDisk(agy.target))).toBe(false);
+    expect(canRestoreAttachedTarget(ccWaiter.target)).toBe(false);
+    expect(canRestoreAttachedTarget(ccHc.target)).toBe(true);
+    expect(canRestoreAttachedTarget(codex.target)).toBe(true);
+    expect(attachConnectionId(ccHc.target)).toBe(attachConnectionId(ccHc.target));
+    expect(formatAttachLabel("claude-code", { hcName: "manager", cwd })).toBe("Claude Code (manager)");
+  }
+});
+
+test("transcript path helpers locate Claude Code, Antigravity, and Codex JSONL files", () => {
+  const root = mkdtempSync("/tmp/erga-attach-paths-");
+  try {
+    const cwd = join(root, "my.project");
+    mkdirSync(cwd, { recursive: true });
+    const claudeHome = join(root, ".claude");
+    const claudeFile = join(claudeHome, "projects", encodeClaudeProjectDir(cwd), "sess-123.jsonl");
+    mkdirSync(join(claudeHome, "projects", encodeClaudeProjectDir(cwd)), { recursive: true });
+    writeFileSync(claudeFile, "");
+    expect(findClaudeTranscript("sess-123", cwd, claudeHome)).toBe(claudeFile);
+
+    const agyHome = join(root, ".agy");
+    const agyDir = join(agyHome, "brain", "conv-77", ".system_generated", "logs");
+    mkdirSync(agyDir, { recursive: true });
+    writeFileSync(join(agyDir, "transcript.jsonl"), "");
+    expect(findAntigravityTranscript("conv-77", agyHome)).toBe(join(agyDir, "transcript.jsonl"));
+    writeFileSync(join(agyDir, "transcript_full.jsonl"), "");
+    expect(findAntigravityTranscript("conv-77", agyHome)).toBe(join(agyDir, "transcript_full.jsonl"));
+
+    const codexHome = join(root, ".codex");
+    const codexDir = join(codexHome, "sessions", "2026", "12", "02");
+    mkdirSync(codexDir, { recursive: true });
+    const rollout = join(codexDir, "rollout-2026-12-02T08-00-00-thread-xyz.jsonl");
+    writeFileSync(rollout, "");
+    expect(findCodexTranscript("thread-xyz", codexHome)).toBe(rollout);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------- 2. Pure JSONL mirror (pane turns AND terminal-typed turns)
+
+function runLines(agent: "claude-code" | "antigravity" | "codex", start: MirrorState, lines: unknown[]) {
+  let state = start;
+  const events = [];
+  for (const obj of lines) {
+    const res = mirrorStep(state, { on: "line", agent, raw: typeof obj == "string" ? obj : JSON.stringify(obj) });
+    state = res.state;
+    events.push(...res.events);
+  }
+  return { state, events };
+}
+
+test("mirrorStep (Claude Code): deduplicates pane prompt, mirrors terminal-typed turns, tracks tools, and skips compaction meta", () => {
+  // Turn 1: pane-originated prompt -> user bubble NOT duplicated; tools normalized; ends on end_turn; turn_duration idempotent.
+  const s0 = mirrorStep(INITIAL_MIRROR_STATE, {
+    on: "pane_prompt",
+    rawText: "What's our codename?",
+    deliveredText: "[erga-pane] What's our codename?",
+  }).state;
+
+  const t1 = runLines("claude-code", s0, [
+    { type: "user", message: { role: "user", content: "[erga-pane] What's our codename?" } },
+    { type: "assistant", message: { stop_reason: "tool_use", content: [{ type: "thinking", thinking: "Checking file" }] } },
+    {
+      type: "assistant",
+      message: {
+        stop_reason: "tool_use",
+        content: [{ type: "tool_use", id: "tu-1", name: "Edit", input: { file_path: "index.html" } }],
+      },
+    },
+    { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-1", is_error: false }] } },
+    {
+      type: "assistant",
+      message: { stop_reason: "end_turn", content: [{ type: "text", text: "Codename is CORAL-742." }] },
+    },
+    { type: "system", subtype: "turn_duration", durationMs: 1200 },
+  ]);
+  expect(t1.events).toEqual([
+    { t: "thinking", delta: "Checking file" },
+    { t: "tool", id: "tu-1", name: "edit", path: "index.html", status: "running" },
+    { t: "tool", id: "tu-1", name: "edit", path: "index.html", status: "done" },
+    { t: "text", delta: "Codename is CORAL-742." },
+    { t: "busy", busy: false },
+    { t: "turn_done" },
+  ]);
+
+  // Compaction boundary + synthetic continuation message -> ignored cleanly.
+  const comp = runLines("claude-code", t1.state, [
+    { type: "system", subtype: "compact_boundary" },
+    { type: "user", message: { role: "user", content: "This session is being continued from a previous conversation..." } },
+    { type: "user", isMeta: true, message: { role: "user", content: "<local-command-caveat>x</local-command-caveat>" } },
+  ]);
+  expect(comp.events).toEqual([]);
+
+  // Turn 2: typed directly in the terminal -> user bubble IS mirrored into the document's pane!
+  const t2 = runLines("claude-code", comp.state, [
+    { type: "user", message: { role: "user", content: "Run the tests too" } },
+    {
+      type: "assistant",
+      message: {
+        stop_reason: "tool_use",
+        content: [{ type: "tool_use", id: "tu-2", name: "Bash", input: { command: "bun run check" } }],
+      },
+    },
+    { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-2", is_error: true }] } },
+    { type: "assistant", message: { stop_reason: "end_turn", content: [{ type: "text", text: "One test failed." }] } },
+  ]);
+  expect(t2.events).toEqual([
+    { t: "user", text: "Run the tests too" },
+    { t: "busy", busy: true },
+    { t: "tool", id: "tu-2", name: "run_command", path: "bun run check", status: "running" },
+    { t: "tool", id: "tu-2", name: "run_command", path: "bun run check", status: "error" },
+    { t: "text", delta: "One test failed." },
+    { t: "busy", busy: false },
+    { t: "turn_done" },
+  ]);
+});
+
+test("mirrorStep (Antigravity): mirrors terminal-typed turns, unwraps USER_REQUEST and quoted tool args, deduplicates pane prompts", () => {
+  // Terminal-typed turn wrapped in <USER_REQUEST>
+  const t1 = runLines("antigravity", INITIAL_MIRROR_STATE, [
+    {
+      step_index: 10,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      content: "<USER_REQUEST>\nUpdate the title\n</USER_REQUEST>\n<ADDITIONAL_METADATA>now</ADDITIONAL_METADATA>",
+    },
+    {
+      step_index: 11,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      thinking: "Inspecting index.html",
+      tool_calls: [{ name: "edit_file", args: { Path: '"index.html"' } }],
+    },
+    { step_index: 12, source: "MODEL", type: "GENERIC", status: "DONE", content: "Made 1 replacement" },
+    {
+      step_index: 13,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      content: "Updated the title.",
+    },
+  ]);
+  expect(t1.events).toEqual([
+    { t: "user", text: "Update the title" },
+    { t: "busy", busy: true },
+    { t: "thinking", delta: "Inspecting index.html" },
+    { t: "tool", id: "agy-11-0", name: "edit_file", path: "index.html", status: "running" },
+    { t: "tool", id: "agy-11-0", name: "edit_file", path: "index.html", status: "done" },
+    { t: "text", delta: "Updated the title." },
+    { t: "busy", busy: false },
+    { t: "turn_done" },
+  ]);
+
+  // Pane-originated turn delivered via `agy agentapi send-message` -> deduped (no duplicate user bubble).
+  const s1 = mirrorStep(t1.state, {
+    on: "pane_prompt",
+    rawText: "Check status",
+    deliveredText: "[erga-pane] Check status",
+  }).state;
+  const t2 = runLines("antigravity", s1, [
+    { step_index: 14, source: "AGENT", type: "SYSTEM_MESSAGE", status: "DONE", content: "[erga-pane] Check status" },
+    { step_index: 15, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", content: "All green." },
+  ]);
+  expect(t2.events).toEqual([{ t: "text", delta: "All green." }, { t: "busy", busy: false }, { t: "turn_done" }]);
+});
+
+test("mirrorStep (Codex): mirrors terminal-typed turns, normalizes exec tool calls, skips AGENTS.md bootstrap, handles fallback last_agent_message", () => {
+  // Terminal-typed turn with tool call + response_item assistant reply + task_complete (no duplicate text).
+  const t1 = runLines("codex", INITIAL_MIRROR_STATE, [
+    { type: "event_msg", payload: { type: "task_started" } },
+    {
+      type: "response_item",
+      payload: { type: "message", role: "user", content: [{ type: "input_text", text: "# AGENTS.md instructions\n<INSTRUCTIONS>..." }] },
+    },
+    {
+      type: "response_item",
+      payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Check git status" }] },
+    },
+    {
+      type: "response_item",
+      payload: { type: "custom_tool_call", call_id: "c1", name: "exec", input: 'text(await tools.exec_command({cmd:"git status"}))' },
+    },
+    { type: "response_item", payload: { type: "custom_tool_call_output", call_id: "c1" } },
+    {
+      type: "response_item",
+      payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Working tree is clean." }] },
+    },
+    { type: "event_msg", payload: { type: "task_complete", last_agent_message: "Working tree is clean." } },
+  ]);
+  expect(t1.events).toEqual([
+    { t: "busy", busy: true },
+    { t: "user", text: "Check git status" },
+    { t: "tool", id: "c1", name: "run_command", path: "git status", status: "running" },
+    { t: "tool", id: "c1", name: "run_command", path: "git status", status: "done" },
+    { t: "text", delta: "Working tree is clean." },
+    { t: "busy", busy: false },
+    { t: "turn_done" },
+  ]);
+
+  // Pane prompt with fallback last_agent_message when response_item text wasn't present.
+  const s1 = mirrorStep(t1.state, {
+    on: "pane_prompt",
+    rawText: "What is the codename?",
+    deliveredText: "[erga-pane] What is the codename?",
+  }).state;
+  const t2 = runLines("codex", s1, [
+    { type: "event_msg", payload: { type: "task_started" } },
+    {
+      type: "response_item",
+      payload: { type: "message", role: "user", content: [{ type: "input_text", text: "[erga-pane] What is the codename?" }] },
+    },
+    { type: "event_msg", payload: { type: "task_complete", last_agent_message: "AMBER-911" } },
+  ]);
+  expect(t2.events).toEqual([{ t: "text", delta: "AMBER-911" }, { t: "busy", busy: false }, { t: "turn_done" }]);
+
+  // Explicit `erga-bridge reply` fallback works regardless of transcript schema.
+  const rep = mirrorStep(INITIAL_MIRROR_STATE, { on: "explicit_reply", text: "Fallback answer" });
+  expect(rep.events).toEqual([
+    { t: "busy", busy: true },
+    { t: "text", delta: "Fallback answer" },
+    { t: "busy", busy: false },
+    { t: "turn_done" },
+  ]);
+});
+
+// ---------------------------------------------------------------- 3. Pure waiter state machine
+
+test("waiterStep queues prompts FIFO, wakes active waiter immediately, and resolves detached on detach", () => {
+  // Prompt arrives before waiter -> queued; waiter pops immediately.
+  let s = waiterStep(INITIAL_WAITER_STATE, { on: "prompt", item: { text: "[erga-pane] first", rawText: "first" } });
+  expect(s.effect).toBeNull();
+  s = waiterStep(s.state, { on: "wait_start" });
+  expect(s.effect).toEqual({ do: "deliver", item: { text: "[erga-pane] first", rawText: "first" } });
+
+  // Waiter starts first -> prompt delivers immediately.
+  s = waiterStep(s.state, { on: "wait_start" });
+  expect(s.effect).toBeNull();
+  s = waiterStep(s.state, { on: "prompt", item: { text: "[erga-pane] second", rawText: "second" } });
+  expect(s.effect).toEqual({ do: "deliver", item: { text: "[erga-pane] second", rawText: "second" } });
+
+  // Detach while waiting -> wakes waiter with resolve_detached; subsequent waits also return resolve_detached.
+  s = waiterStep(s.state, { on: "wait_start" });
+  const det = waiterStep(s.state, { on: "detach" });
+  expect(det.effect).toEqual({ do: "resolve_detached" });
+  expect(waiterStep(det.state, { on: "wait_start" }).effect).toEqual({ do: "resolve_detached" });
+});
+
+// ---------------------------------------------------------------- 4. ErgaDaemon end-to-end attach-self
+
+test("ErgaDaemon attaches live sessions, mirrors pane & terminal-typed turns, supports wait/reply/detach, and never respawns ACP on restart", async () => {
+  const serverDoc = new Y.Doc();
+  serverDoc.transact(() => {
+    roomInfo(serverDoc).set("epoch", "ep-1");
+    const t = new Y.Text();
+    t.insert(0, "<h1>Initial</h1>");
+    files(serverDoc).set("index.html", t);
+  });
+
+  const fromBridge: Array<Record<string, unknown>> = [];
+  const bridgeSockets: Bun.ServerWebSocket<{ path: string }>[] = [];
+  const server = Bun.serve<{ path: string }>({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req, srv) {
+      const url = new URL(req.url);
+      if (url.pathname == "/d/doc1/api/doc") return Response.json({ docName: { id: "doc1", owner: "ada", slug: "demo", title: "Demo" } });
+      if (url.pathname == "/d/doc1/api/start") {
+        return new Response(new Uint8Array(encodeStart({ type: "hello", epoch: "ep-1" }, Y.encodeStateAsUpdate(serverDoc))));
+      }
+      if (url.pathname == "/d/doc1/api/room" || url.pathname == "/api/agent/bridge") {
+        if (srv.upgrade(req, { data: { path: url.pathname } })) return undefined;
+      }
+      return new Response("not found", { status: 404 });
+    },
+    websocket: {
+      open(ws) {
+        if (ws.data.path == "/api/agent/bridge") return void bridgeSockets.push(ws);
+        const e = new Encoder();
+        e.writeUint(0);
+        writeSyncStep1(e, serverDoc);
+        ws.send(e.toBytes());
+      },
+      message(ws, data) {
+        if (typeof data == "string") {
+          if (ws.data.path == "/api/agent/bridge" && data.startsWith("{")) fromBridge.push(JSON.parse(data) as Record<string, unknown>);
+          return;
+        }
+        const d = new Decoder(new Uint8Array(data));
+        if (d.readUint() != 0) return;
+        const reply = new Encoder();
+        reply.writeUint(0);
+        readSyncMessage(d, reply, serverDoc, ws);
+        if (reply.length > 1) ws.send(reply.toBytes());
+      },
+    },
+  });
+
+  const root = mkdtempSync("/tmp/erga-attach-daemon-");
+  const home = join(root, "home");
+  const prevHome = process.env.ERGA_HOME;
+  const prevToken = process.env.ERGA_TOKEN;
+  process.env.ERGA_HOME = home;
+  delete process.env.ERGA_TOKEN;
+
+  const origin = `http://127.0.0.1:${server.port}`;
+  saveToken({ origin, clientName: "Erga Bridge", clientId: "c1", accessToken: "tok", expiresAt: Date.now() + 60_000 });
+
+  const ccTranscript = join(root, "cc-session.jsonl");
+  // Pre-existing history must NOT be replayed on attach.
+  writeFileSync(
+    ccTranscript,
+    JSON.stringify({ type: "user", message: { role: "user", content: "Old turn before attach" } }) +
+      "\n" +
+      JSON.stringify({ type: "assistant", message: { stop_reason: "end_turn", content: [{ type: "text", text: "Old reply" }] } }) +
+      "\n"
+  );
+
+  const hcSent: Array<{ terminalId: string; text: string }> = [];
+  let hcAlive = true;
+  let acpSpawned = 0;
+
+  const mockIO: AttachIO = {
+    async sendHc(terminalId, text) {
+      hcSent.push({ terminalId, text });
+    },
+    async sendAntigravity() {},
+    async sendCodex() {},
+    async probeHc(terminalId) {
+      return hcAlive
+        ? { address: terminalId, name: "manager", state: "live", exitCode: null, pid: 1234 }
+        : { address: terminalId, state: "exited", exitCode: 0 };
+    },
+    async checkAntigravity() {
+      return "idle";
+    },
+    isPidAlive: () => true,
+  };
+
+  const refuseAcpFactory = (): AgentDriver => ({
+    id: "antigravity",
+    label: "Antigravity",
+    async open() {
+      acpSpawned++;
+      throw new Error("Should never spawn ACP for an attached session");
+    },
+  });
+
+  const daemon = new ErgaDaemon({
+    version: "v1",
+    home,
+    defaultOrigin: origin,
+    driverFactory: refuseAcpFactory,
+    attachIO: mockIO,
+    attachPollMs: 25,
+    attachLivenessMs: 50,
+  });
+
+  try {
+    await daemon.start();
+
+    // 1. Attach live Claude Code (hc) session — must emit attached: true and NEVER spawn ACP.
+    const hcTarget: AttachTarget = {
+      agent: "claude-code",
+      delivery: "hc",
+      sessionId: "cc-live-1",
+      cwd: root,
+      label: "Claude Code (manager)",
+      transcriptPath: ccTranscript,
+      hcTerminalId: "t1",
+    };
+    const res = await daemon.connectAgent({ origin, document: "/d/doc1", attach: hcTarget });
+    expect(res.ok && [res.attached, res.delivery, res.label, res.agent]).toEqual([true, "hc", "Claude Code (manager)", "claude-code"]);
+    expect(acpSpawned).toBe(0);
+    await until(() => fromBridge.some((m) => m.type == "bind" && m.doc == "doc1" && m.attached === true));
+    expect(fromBridge.some((m) => m.type == "hello" && m.attached === true && m.label == "Claude Code (manager)")).toBe(true);
+
+    // 2. Pane prompt -> delivered via hc send, transcript reply mirrored WITHOUT duplicating user bubble, turn_done emitted.
+    const ws = bridgeSockets.at(-1)!;
+    ws.send(JSON.stringify({ type: "prompt", doc: "doc1", text: "What's our codename?", context: null }));
+    await until(() => hcSent.length == 1);
+    expect(hcSent[0]).toEqual({ terminalId: "t1", text: "[erga-pane] What's our codename?" });
+
+    appendFileSync(
+      ccTranscript,
+      JSON.stringify({ type: "user", message: { role: "user", content: "[erga-pane] What's our codename?" } }) +
+        "\n" +
+        JSON.stringify({ type: "assistant", message: { stop_reason: "end_turn", content: [{ type: "text", text: "CORAL-742" }] } }) +
+        "\n"
+    );
+    await until(() => fromBridge.some((m) => m.type == "turn_done" && m.doc == "doc1"));
+    const paneEvents = fromBridge.filter((m) => m.type == "event").map((m) => m.ev as Record<string, unknown>);
+    expect(paneEvents.some((e) => e.t == "user")).toBe(false);
+    expect(paneEvents.some((e) => e.t == "text" && e.delta == "CORAL-742")).toBe(true);
+    expect(paneEvents.some((e) => e.t == "text" && e.delta == "Old reply")).toBe(false);
+
+    // 3. Terminal-typed turn -> mirrored into Erga's pane WITH its user bubble, tool call, and reply!
+    const beforeCount = fromBridge.length;
+    appendFileSync(
+      ccTranscript,
+      JSON.stringify({ type: "user", message: { role: "user", content: "Also polish the footer" } }) +
+        "\n" +
+        JSON.stringify({
+          type: "assistant",
+          message: {
+            stop_reason: "tool_use",
+            content: [{ type: "tool_use", id: "t-foot", name: "Edit", input: { file_path: "index.html" } }],
+          },
+        }) +
+        "\n" +
+        JSON.stringify({
+          type: "user",
+          message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t-foot", is_error: false }] },
+        }) +
+        "\n" +
+        JSON.stringify({ type: "assistant", message: { stop_reason: "end_turn", content: [{ type: "text", text: "Footer polished." }] } }) +
+        "\n"
+    );
+    await until(() => fromBridge.slice(beforeCount).some((m) => m.type == "turn_done"));
+    const termEvents = fromBridge
+      .slice(beforeCount)
+      .filter((m) => m.type == "event")
+      .map((m) => m.ev as Record<string, unknown>);
+    expect(termEvents).toEqual([
+      { t: "user", text: "Also polish the footer" },
+      { t: "busy", busy: true },
+      { t: "tool", id: "t-foot", name: "edit", path: "index.html", status: "running" },
+      { t: "tool", id: "t-foot", name: "edit", path: "index.html", status: "done" },
+      { t: "text", delta: "Footer polished." },
+      { t: "busy", busy: false },
+    ]);
+
+    // 4. Reset from pane rotates thread without closing/killing live terminal session.
+    const prevThread = daemon.status().connections[0].threadId;
+    ws.send(JSON.stringify({ type: "reset", doc: "doc1" }));
+    await until(() => daemon.status().connections[0]?.threadId != prevThread);
+    expect(daemon.status().connections.length).toBe(1);
+
+    // 5. Waiter mode + explicit `reply` fallback + Detach wakes waiter with `detached`!
+    const waiterTarget: AttachTarget = {
+      agent: "claude-code",
+      delivery: "waiter",
+      sessionId: "cc-waiter-1",
+      cwd: root,
+      label: "Claude Code (shell)",
+      transcriptPath: join(root, "nonexistent.jsonl"),
+    };
+    const wRes = await daemon.connectAgent({ origin, document: "/d/doc1", attach: waiterTarget });
+    expect(wRes.ok && [wRes.delivery, Boolean(wRes.waitCommand?.startsWith("erga-bridge wait "))]).toEqual(["waiter", true]);
+    const wId = wRes.ok ? wRes.id : "";
+    await until(() => bridgeSockets.length >= 2);
+    const wWs = bridgeSockets.at(-1)!;
+
+    const waiting = daemon.waitAttachedPrompt(wId, { timeoutMs: 5_000 });
+    wWs.send(JSON.stringify({ type: "prompt", doc: "doc1", text: "Ping waiter", context: null }));
+    expect(await waiting).toEqual({
+      ok: true,
+      kind: "prompt",
+      text: "[erga-pane] Ping waiter",
+      rawText: "Ping waiter",
+      id: wId,
+    });
+
+    const beforeReply = fromBridge.length;
+    expect(daemon.replyAttached(wId, "Explicit fallback reply")).toEqual({ ok: true, id: wId });
+    await until(() => fromBridge.slice(beforeReply).some((m) => m.type == "turn_done"));
+    expect(
+      fromBridge
+        .slice(beforeReply)
+        .some((m) => m.type == "event" && (m.ev as { t?: string; delta?: string }).delta == "Explicit fallback reply")
+    ).toBe(true);
+
+    // Detach while waiter is waiting -> resolves waiter with `detached`.
+    const waiting2 = daemon.waitAttachedPrompt(wId, { timeoutMs: 5_000 });
+    const disc = await daemon.disconnectByFilter({ id: wId });
+    expect(disc).toEqual({ ok: true, id: wId, detached: true });
+    expect(await waiting2).toEqual({ ok: true, kind: "detached", id: wId });
+
+    // 6. Persist bindings and restart daemon:
+    //    - Antigravity CSRF token must NOT be written to bindings.json
+    //    - Dead hc terminal stays detached (never respawns ACP duplicate!)
+    const agyTarget: AttachTarget = {
+      agent: "antigravity",
+      delivery: "antigravity",
+      sessionId: "agy-live-1",
+      cwd: root,
+      label: "Antigravity (work)",
+      lsAddress: "localhost:60033",
+      csrfToken: "SUPER_SECRET_CSRF",
+    };
+    await daemon.connectAgent({ origin, document: "/d/doc1", attach: agyTarget });
+    const bindingsText = readFileSync(join(home, "state", "bindings.json"), "utf8");
+    expect(bindingsText).not.toContain("SUPER_SECRET_CSRF");
+
+    await daemon.stop();
+    hcAlive = false;
+    const daemon2 = new ErgaDaemon({
+      version: "v2",
+      home,
+      defaultOrigin: origin,
+      driverFactory: refuseAcpFactory,
+      attachIO: mockIO,
+      attachPollMs: 25,
+      attachLivenessMs: 50,
+    });
+    await daemon2.start();
+    expect(daemon2.status().connections).toEqual([]);
+    expect(acpSpawned).toBe(0);
+    await daemon2.stop();
+  } finally {
+    await daemon.stop().catch(() => {});
+    server.stop(true);
+    serverDoc.destroy();
+    if (prevHome === undefined) delete process.env.ERGA_HOME;
+    else process.env.ERGA_HOME = prevHome;
+    if (prevToken !== undefined) process.env.ERGA_TOKEN = prevToken;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("AttachedHandle detects terminal exit (hc exit / Antigravity gone) and closes cleanly", async () => {
+  let state: "live" | "exited" = "live";
+  let closed = false;
+  const h = createAttachedHandle(
+    {
+      agent: "claude-code",
+      delivery: "hc",
+      sessionId: "cc-exit-1",
+      cwd: "/tmp",
+      label: "Claude Code (worker)",
+      hcTerminalId: "t7",
+      transcriptPath: "/tmp/erga-does-not-exist-attach-test.jsonl",
+    },
+    {
+      livenessMs: 20,
+      pollMs: 50,
+      io: {
+        async sendHc() {},
+        async sendAntigravity() {},
+        async sendCodex() {},
+        async probeHc(id) {
+          return { address: id, state, exitCode: state == "live" ? null : 0 };
+        },
+        async checkAntigravity() {
+          return "idle";
+        },
+        isPidAlive: () => true,
+      },
+    }
+  );
+  h.onClose(() => (closed = true));
+  state = "exited";
+  await until(() => closed, 2_000);
+  expect(h.closed).toBe(true);
+});
+
+test("CLI --help lists --label and --new, and connect refuses mismatched agent caller with exit 1", async () => {
+  const cli = join(import.meta.dir, "../../../bridge/core/cli.ts");
+  const helpProc = Bun.spawn([process.execPath, cli, "--help"], { stdout: "pipe", stderr: "pipe" });
+  const [helpOut, helpCode] = await Promise.all([new Response(helpProc.stdout).text(), helpProc.exited]);
+  expect(helpCode).toBe(0);
+  expect(helpOut).toContain("--label <name>");
+  expect(helpOut).toContain("--new");
+  expect(helpOut).toContain("erga-bridge disconnect");
+  expect(helpOut).toContain("erga-bridge wait");
+  expect(helpOut).toContain("erga-bridge reply");
+
+  const refProc = Bun.spawn([process.execPath, cli, "connect", "--agent", "antigravity"], {
+    env: { PATH: process.env.PATH ?? "", CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "cc-1" },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [refOut, refCode] = await Promise.all([new Response(refProc.stdout).text(), refProc.exited]);
+  expect(refCode).toBe(1);
+  const parsed = JSON.parse(refOut) as { ok: boolean; error: string };
+  expect(parsed.ok).toBe(false);
+  expect(parsed.error).toContain("--new");
+});

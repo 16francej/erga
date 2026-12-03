@@ -22,6 +22,14 @@ import { realpath, rm } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import type { Attachment } from "../../shared/attach.ts";
 import type { ToBridge } from "../../contracts/bridge/protocol.ts";
+import {
+  attachConnectionId,
+  canRestoreAttachedTarget,
+  sanitizeAttachForDisk,
+  type AttachDelivery,
+  type AttachTarget,
+} from "../attach/detect.ts";
+import { createAttachedHandle, defaultAttachIO, type AttachedHandle, type AttachIO } from "../attach/driver.ts";
 import { createAcpDriver } from "../drivers/acp.ts";
 import { detectAgents, resolveAgentPreset } from "../drivers/presets.ts";
 import type { AgentDriver, AgentHandle, DriverEvent, LocalAttachment, McpServerSpec } from "../drivers/stdio.ts";
@@ -92,8 +100,10 @@ interface AgentConnection {
   autoApprove: boolean;
   model?: string;
   threadId: string;
-  driver: AgentDriver;
-  handle: AgentHandle;
+  attached?: boolean;
+  attach?: AttachTarget;
+  driver?: AgentDriver;
+  handle: AgentHandle | AttachedHandle;
   unsubEvent: () => void;
   unsubClose: () => void;
   client: ErgaBridgeClient;
@@ -118,6 +128,8 @@ interface PersistedConnection {
   model?: string;
   sessionId: string;
   threadId: string;
+  attached?: boolean;
+  attach?: AttachTarget;
 }
 
 interface PersistedState {
@@ -140,6 +152,7 @@ export interface OpenDocumentRequest {
   cwd?: string;
   model?: string;
   autoApprove?: boolean;
+  attach?: AttachTarget;
   nonBlockingAuth?: boolean;
 }
 
@@ -155,6 +168,7 @@ export interface ConnectAgentRequest {
   threadId?: string;
   model?: string;
   autoApprove?: boolean;
+  attach?: AttachTarget;
   reconnect?: boolean;
   nonBlockingAuth?: boolean;
 }
@@ -200,6 +214,9 @@ export type ConnectAgentResult =
       threadId: string;
       cwd: string;
       docId: string | null;
+      attached?: boolean;
+      delivery?: AttachDelivery;
+      waitCommand?: string;
       url?: string;
       dir?: string;
       /** What `dir` is, and how to use it: the agent that ran the command reads it. */
@@ -230,6 +247,9 @@ export interface DaemonOptions {
   defaultOrigin?: string;
   selfCmd?: { command: string; prefix: readonly string[] };
   driverFactory?: (req: ConnectAgentRequest) => AgentDriver;
+  attachIO?: AttachIO;
+  attachPollMs?: number;
+  attachLivenessMs?: number;
   log?: (line: string) => void;
   onRestart?: (nextVersion: string) => void;
 }
@@ -390,8 +410,16 @@ export class ErgaDaemon {
               return Response.json(await this.connectAgent((await req.json()) as ConnectAgentRequest));
             }
             if (url.pathname == "/disconnect" && req.method == "POST") {
-              const body = (await req.json()) as { id: string };
-              return Response.json({ ok: await this.disconnectAgent(body.id) });
+              const body = (await req.json().catch(() => ({}))) as { id?: string; doc?: string; origin?: string };
+              return Response.json(await this.disconnectByFilter(body));
+            }
+            if (url.pathname == "/wait" && req.method == "POST") {
+              const body = (await req.json().catch(() => ({}))) as { id?: string; timeoutMs?: number };
+              return Response.json(await this.waitAttachedPrompt(body.id, { signal: req.signal, timeoutMs: body.timeoutMs }));
+            }
+            if (url.pathname == "/reply" && req.method == "POST") {
+              const body = (await req.json()) as { id?: string; text?: string };
+              return Response.json(this.replyAttached(body.id, String(body.text ?? "")));
             }
             if (url.pathname == "/unmount" && req.method == "POST") {
               const body = (await req.json()) as { origin?: string; docId: string };
@@ -449,6 +477,7 @@ export class ErgaDaemon {
         cwd: c.cwd,
         sessionId: c.handle.sessionId,
         threadId: c.threadId,
+        ...(c.attached ? { attached: true, delivery: c.attach?.delivery } : {}),
         connected: c.client.connected,
         busy: c.busy,
       })),
@@ -562,6 +591,7 @@ export class ErgaDaemon {
         cwd: req.cwd,
         model: req.model,
         autoApprove: req.autoApprove,
+        attach: req.attach,
         nonBlockingAuth: req.nonBlockingAuth,
       });
       if (!bound.ok) return bound;
@@ -584,7 +614,7 @@ export class ErgaDaemon {
     };
   }
 
-  /** Mounts optional document, spawns a standalone ACP agent session, and bridges it to Erga's native chat pane. */
+  /** Mounts optional document, attaches a live terminal session (or spawns standalone ACP), and bridges it to Erga. */
   async connectAgent(req: ConnectAgentRequest): Promise<ConnectAgentResult> {
     const origin = normalizeOrigin(req.origin || this.opts.defaultOrigin || defaultOrigin());
     const tok = await getAccessToken(origin, CLIENT_NAME, { interactive: !req.nonBlockingAuth, log: this.log });
@@ -594,35 +624,57 @@ export class ErgaDaemon {
     }
 
     const mount = req.document ? await this.ensureMount(origin, req.document, { interactive: !req.nonBlockingAuth }) : undefined;
-    const cwd = req.cwd ? resolve(req.cwd) : (mount?.dir ?? process.cwd());
+    const attach = req.attach;
+    const cwd = attach ? resolve(attach.cwd) : req.cwd ? resolve(req.cwd) : (mount?.dir ?? process.cwd());
     const addDirs = mount && resolve(cwd) != resolve(mount.dir) ? [mount.dir] : [];
 
-    const driver =
-      this.opts.driverFactory?.(req) ?? createAcpDriver(resolveAgentPreset({ agent: req.agent, acp: req.acp, label: req.label }), this.log);
+    let id: string;
+    let agentId: string;
+    let label: string;
+    let driver: AgentDriver | undefined;
+    let handle: AgentHandle | AttachedHandle;
 
-    const mcpServers: McpServerSpec[] = this.opts.selfCmd
-      ? [{ name: "erga", command: this.opts.selfCmd.command, args: [...this.opts.selfCmd.prefix, "mcp", "--server", origin] }]
-      : [];
+    if (attach) {
+      id = req.id || attachConnectionId(attach);
+      if (this.connections.has(id)) await this.disconnectAgent(id);
+      agentId = attach.agent;
+      label = req.label || attach.label;
+      handle = createAttachedHandle(attach, {
+        io: this.opts.attachIO,
+        pollMs: this.opts.attachPollMs,
+        livenessMs: this.opts.attachLivenessMs,
+        connectionId: id,
+        log: this.log,
+      });
+    } else {
+      driver =
+        this.opts.driverFactory?.(req) ??
+        createAcpDriver(resolveAgentPreset({ agent: req.agent, acp: req.acp, label: req.label }), this.log);
+      const mcpServers: McpServerSpec[] = this.opts.selfCmd
+        ? [{ name: "erga", command: this.opts.selfCmd.command, args: [...this.opts.selfCmd.prefix, "mcp", "--server", origin] }]
+        : [];
+      handle = await driver.open({
+        cwd,
+        addDirs,
+        resumeId: req.resumeId,
+        model: req.model,
+        autoApprove: req.autoApprove,
+        systemPrompt: buildSystemPrompt(origin, mount),
+        mcpServers,
+      });
+      id = req.id || `${driver.id}-${hostSlug()}-${crypto.randomUUID().slice(0, 6)}`;
+      agentId = driver.id;
+      label = req.label || (mount && req.cwd ? `${driver.label} ("${basename(cwd)}")` : driver.label);
+    }
 
-    const handle = await driver.open({
-      cwd,
-      addDirs,
-      resumeId: req.resumeId,
-      model: req.model,
-      autoApprove: req.autoApprove,
-      systemPrompt: buildSystemPrompt(origin, mount),
-      mcpServers,
-    });
-
-    const id = req.id || `${driver.id}-${hostSlug()}-${crypto.randomUUID().slice(0, 6)}`;
-    const label = req.label || (mount && req.cwd ? `${driver.label} ("${basename(cwd)}")` : driver.label);
     const threadId = req.threadId || handle.sessionId || crypto.randomUUID();
     const docId = mount?.docId ?? null;
+    const attached = Boolean(attach);
 
     const client = new ErgaBridgeClient({
       origin,
       id,
-      agent: driver.id,
+      agent: agentId,
       label,
       version: this.version,
       doc: docId,
@@ -630,6 +682,7 @@ export class ErgaDaemon {
       threadId,
       cwd,
       model: handle.model,
+      attached,
       initialReconnect: req.reconnect,
       token: async () => {
         const t = await getAccessToken(origin, CLIENT_NAME, { interactive: false, log: this.log });
@@ -637,14 +690,14 @@ export class ErgaDaemon {
         return t;
       },
       onMessage: (msg) => void this.handleBridgeMessage(id, msg),
-      onStatus: (up) => this.event(up ? "erga_up" : "erga_down", { id, agent: driver.id, docId }),
+      onStatus: (up) => this.event(up ? "erga_up" : "erga_down", { id, agent: agentId, docId }),
       log: this.log,
     });
 
     const conn: AgentConnection = {
       id,
       origin,
-      agent: req.agent || driver.id,
+      agent: attach ? attach.agent : req.agent || agentId,
       acp: req.acp,
       label,
       docId,
@@ -653,6 +706,7 @@ export class ErgaDaemon {
       autoApprove: Boolean(req.autoApprove),
       model: req.model,
       threadId,
+      ...(attach ? { attached: true, attach } : {}),
       driver,
       handle,
       unsubEvent: () => {},
@@ -667,7 +721,7 @@ export class ErgaDaemon {
     try {
       await client.start();
       if (docId) {
-        client.bind(docId, { label, sessionId: handle.sessionId, threadId, cwd });
+        client.bind(docId, { label, sessionId: handle.sessionId, threadId, cwd, ...(attached ? { attached: true } : {}) });
       }
     } catch (e) {
       this.connections.delete(id);
@@ -679,17 +733,24 @@ export class ErgaDaemon {
     }
 
     this.persistBindings();
-    this.event("connect", conn, { session: handle.sessionId });
+    this.event("connect", conn, { session: handle.sessionId, ...(attached ? { attached: true } : {}) });
     return {
       ok: true,
       id,
       origin,
-      agent: driver.id,
+      agent: agentId,
       label,
       sessionId: handle.sessionId,
       threadId,
       cwd,
       docId,
+      ...(attach
+        ? {
+            attached: true,
+            delivery: attach.delivery,
+            ...(attach.delivery == "waiter" ? { waitCommand: `erga-bridge wait ${id}` } : {}),
+          }
+        : {}),
       ...(mount ? { url: urlOf(mount), dir: mount.dir, note: copyNote(mount), merged: mount.sync.merged, kept: mount.sync.kept } : {}),
     };
   }
@@ -753,10 +814,10 @@ export class ErgaDaemon {
     if (msg.type == "prompt") {
       const mount = msg.doc ? this.mounts.get(mountKey(conn.origin, msg.doc)) : undefined;
       const attachments = saveAttachmentsToDisk(conn.cwd, msg.files);
-      const text = buildPromptText(msg, mount);
+      const text = conn.attached ? msg.text : buildPromptText(msg, mount);
       // (steer: the agent works, so the message joins its turn.)
       this.event("prompt", conn, { chars: msg.text.length, files: attachments.length, steer: conn.busy });
-      await conn.handle.prompt({ text, attachments });
+      await conn.handle.prompt({ text, rawText: msg.text, attachments });
       return;
     }
 
@@ -768,6 +829,12 @@ export class ErgaDaemon {
 
     if (msg.type == "reset") {
       this.event("reset", conn);
+      if (conn.attached || !conn.driver) {
+        // Attached live sessions keep their running terminal alive; only rotate the pane's threadId.
+        conn.threadId = crypto.randomUUID();
+        this.persistBindings();
+        return;
+      }
       const prev = conn.handle;
       conn.unsubEvent();
       conn.unsubClose();
@@ -790,6 +857,59 @@ export class ErgaDaemon {
       this.wireHandle(conn);
       this.persistBindings();
     }
+  }
+
+  private findAttached(id?: string): { conn: AgentConnection; handle: AttachedHandle } | null {
+    const isAttached = (c: AgentConnection): c is AgentConnection & { handle: AttachedHandle } =>
+      Boolean(c.attached && "waitNext" in c.handle);
+    if (id) {
+      const c = this.connections.get(id);
+      return c && isAttached(c) ? { conn: c, handle: c.handle } : null;
+    }
+    const all = [...this.connections.values()].filter(isAttached);
+    return all.length == 1 ? { conn: all[0], handle: all[0].handle } : null;
+  }
+
+  async disconnectByFilter(filter: { id?: string; doc?: string; origin?: string }): Promise<{
+    ok: boolean;
+    id?: string;
+    detached?: boolean;
+    error?: string;
+  }> {
+    let target: AgentConnection | undefined;
+    if (filter.id) {
+      target = this.connections.get(filter.id);
+    } else if (filter.doc) {
+      const clean = filter.doc.replace(/^\/+|\/+$/g, "");
+      const docId = clean.startsWith("d/") ? clean.slice(2) : clean;
+      target = [...this.connections.values()].find((c) => c.docId == docId);
+      if (!target) {
+        const mount = [...this.mounts.values()].find((m) => `${m.owner}/${m.slug}` == clean || m.docId == docId);
+        if (mount) target = [...this.connections.values()].find((c) => c.docId == mount.docId);
+      }
+    } else {
+      const attached = [...this.connections.values()].filter((c) => c.attached);
+      if (attached.length == 1) target = attached[0];
+      else if (this.connections.size == 1) target = [...this.connections.values()][0];
+    }
+    if (!target) return { ok: false, error: "No matching connection found. Run `erga-bridge status` to list connections." };
+    const detached = Boolean(target.attached);
+    const ok = await this.disconnectAgent(target.id);
+    return { ok, id: target.id, detached };
+  }
+
+  async waitAttachedPrompt(id: string | undefined, opts: { signal?: AbortSignal; timeoutMs?: number } = {}) {
+    const found = this.findAttached(id);
+    if (!found) return { ok: false as const, error: "No matching attached session found. Run `erga-bridge status`." };
+    const res = await found.handle.waitNext(opts);
+    return { ...res, id: found.conn.id };
+  }
+
+  replyAttached(id: string | undefined, text: string): { ok: boolean; id?: string; error?: string } {
+    const found = this.findAttached(id);
+    if (!found) return { ok: false, error: "No matching attached session found. Run `erga-bridge status`." };
+    found.handle.explicitReply(text);
+    return { ok: true, id: found.conn.id };
   }
 
   async disconnectAgent(id: string): Promise<boolean> {
@@ -931,6 +1051,7 @@ export class ErgaDaemon {
           ...(c.model ? { model: c.model } : {}),
           sessionId: c.handle.sessionId,
           threadId: c.threadId,
+          ...(c.attached && c.attach ? { attached: true, attach: sanitizeAttachForDisk(c.attach) } : {}),
         })),
       };
       const tmp = `${p}.${process.pid}.tmp`;
@@ -956,8 +1077,30 @@ export class ErgaDaemon {
         this.log(`restore mount ${m.docId} skipped: ${e instanceof Error ? e.message : e}`)
       );
     }
+    const attachIO = this.opts.attachIO ?? defaultAttachIO;
     for (const c of saved?.connections ?? []) {
       if (this.stopped) return;
+      if (c.attached) {
+        // Attached live sessions NEVER respawn as ACP duplicates on daemon restart.
+        if (!canRestoreAttachedTarget(c.attach)) continue;
+        const alive = c.attach.hcTerminalId
+          ? await attachIO
+              .probeHc(c.attach.hcTerminalId, c.attach.hcSocket)
+              .then((i) => Boolean(i && i.state == "live" && i.exitCode == null))
+          : !c.attach.pid || attachIO.isPidAlive(c.attach.pid);
+        if (!alive) continue;
+        await this.connectAgent({
+          id: c.id,
+          origin: c.origin,
+          ...(c.docId ? { document: `/d/${c.docId}` } : {}),
+          label: c.label,
+          threadId: c.threadId,
+          attach: c.attach,
+          reconnect: true,
+          nonBlockingAuth: true,
+        }).catch((e) => this.log(`re-attach ${c.id} skipped: ${e instanceof Error ? e.message : e}`));
+        continue;
+      }
       await this.connectAgent({
         id: c.id,
         origin: c.origin,

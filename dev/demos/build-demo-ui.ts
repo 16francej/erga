@@ -509,9 +509,10 @@ export function generateDemoUiScript(root = ROOT): { code: string; hash: string 
       ];
       var rowHtml = function (item) {
         var agent = item.group === "local";
-        var act = !agent ? "" : item.sure
+        var verb = item.disconnected ? "Remove" : item.attached ? "Detach" : "Disconnect";
+        var act = !agent ? "" : item.sure && !item.attached
           ? '<button type="button" class="dc sure">' + DATA.icons.unplug + "<span>Stop and disconnect</span></button>"
-          : '<button type="button" class="dc" data-tip="' + (item.disconnected ? "Remove" : "Disconnect") + '">' + DATA.icons.unplug + "</button>";
+          : '<button type="button" class="dc" data-tip="' + verb + '">' + DATA.icons.unplug + "</button>";
         return '<div class="row' + (item.disconnected ? " dropped" : "") + '"><button type="button" class="pick" role="menuitemradio" aria-checked="' + (item.active ? "true" : "false") + '">' +
           (item.active ? DATA.icons.tick : '<span class="tick"></span>') +
           (agent ? '<span class="dot"></span>' : "") +

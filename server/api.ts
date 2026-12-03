@@ -372,7 +372,7 @@ Install if \`erga-bridge\` is missing:
   curl -fsSL ${installUrl} | sh
 Mount it (prints the folder, "dir"):
   erga-bridge open <document-url>
-With an agent in Erga's chat pane:
+Attach this session to the chat pane (or --new):
   erga-bridge connect <document-url>
 Sign in: \`erga-bridge login\`
 Stdio MCP tools: \`erga-bridge mcp\`

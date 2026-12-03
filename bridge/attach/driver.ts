@@ -1,0 +1,426 @@
+// Live attached-session driver (`createAttachedHandle`): implements `AgentHandle`
+// against an ALREADY-RUNNING terminal agent (Claude Code, Antigravity, or Codex)
+// without spawning an ACP subprocess.
+//
+// - Inbound delivery: `hc send` (Claude Code in hc), `agy agentapi send-message`
+//   (Antigravity), `codex queue --thread` (Codex), or `erga-bridge wait` fallback
+//   (Claude Code outside hc).
+// - Outbound mirror: live O(new-bytes) JSONL transcript tailer (`transcript.ts`)
+//   mirroring BOTH pane-originated turns and terminal-typed turns, plus explicit
+//   `erga-bridge reply` fallback.
+// - Detach (`close()`): stops tailer + liveness poller + wakes any waiter with
+//   `detached`, NEVER kills the running terminal process.
+
+import { isPidAlive } from "../core/daemon-io.ts";
+import { attachmentNote, DriverEvents, type AgentHandle, type LocalAttachment } from "../drivers/stdio.ts";
+import { probeHcTerminal, resolveTranscriptPath, type AttachTarget, type HcTerminalInfo } from "./detect.ts";
+import { INITIAL_MIRROR_STATE, mirrorStep, TranscriptTailer, type MirrorState } from "./transcript.ts";
+
+// ---------------------------------------------------------------- pure waiter state machine
+
+export interface QueuedPanePrompt {
+  readonly text: string;
+  readonly rawText: string;
+}
+
+export type WaiterState =
+  | { readonly at: "open"; readonly queue: readonly QueuedPanePrompt[]; readonly waiting: boolean }
+  | { readonly at: "detached" };
+
+export type WaiterEvent =
+  | { readonly on: "prompt"; readonly item: QueuedPanePrompt }
+  | { readonly on: "wait_start" }
+  | { readonly on: "wait_cancel" }
+  | { readonly on: "detach" };
+
+export type WaiterEffect = { readonly do: "deliver"; readonly item: QueuedPanePrompt } | { readonly do: "resolve_detached" };
+
+export const INITIAL_WAITER_STATE: WaiterState = { at: "open", queue: [], waiting: false };
+
+/** Pure state machine coordinating pane prompts with `erga-bridge wait` long-poll callers. */
+export function waiterStep(state: WaiterState, ev: WaiterEvent): { readonly state: WaiterState; readonly effect: WaiterEffect | null } {
+  if (state.at == "detached") {
+    return { state, effect: ev.on == "wait_start" ? { do: "resolve_detached" } : null };
+  }
+  switch (ev.on) {
+    case "prompt":
+      if (state.waiting) {
+        return { state: { at: "open", queue: state.queue, waiting: false }, effect: { do: "deliver", item: ev.item } };
+      }
+      return { state: { at: "open", queue: [...state.queue, ev.item], waiting: false }, effect: null };
+    case "wait_start":
+      if (state.queue.length) {
+        const [item, ...rest] = state.queue;
+        return { state: { at: "open", queue: rest, waiting: false }, effect: { do: "deliver", item } };
+      }
+      return { state: { at: "open", queue: [], waiting: true }, effect: null };
+    case "wait_cancel":
+      return { state: { at: "open", queue: state.queue, waiting: false }, effect: null };
+    case "detach":
+      return { state: { at: "detached" }, effect: state.waiting ? { do: "resolve_detached" } : null };
+  }
+}
+
+export type WaitResult =
+  | { readonly ok: true; readonly kind: "prompt"; readonly text: string; readonly rawText: string }
+  | { readonly ok: true; readonly kind: "detached" }
+  | { readonly ok: true; readonly kind: "timeout" };
+
+// ---------------------------------------------------------------- prompt formatting
+
+/** Formats a pane message concisely for delivery into a live interactive terminal session. */
+export function formatPanePrompt(input: { rawText: string; context?: string | null; attachments?: readonly LocalAttachment[] }): string {
+  const parts: string[] = [`[erga-pane] ${input.rawText.trim()}`];
+  if (input.attachments?.length) {
+    for (const att of input.attachments) {
+      if (att.kind == "text") parts.push(attachmentNote(att));
+      else parts.push(`Attached image: ${att.name}`);
+    }
+  }
+  return parts.join("\n\n");
+}
+
+// ---------------------------------------------------------------- injectable IO
+
+export interface AttachIO {
+  sendHc(terminalId: string, text: string, hcSocket?: string): Promise<void>;
+  sendAntigravity(target: AttachTarget, text: string): Promise<void>;
+  sendCodex(target: AttachTarget, text: string): Promise<void>;
+  probeHc(terminalId: string, hcSocket?: string): Promise<HcTerminalInfo | null>;
+  checkAntigravity(target: AttachTarget): Promise<"running" | "idle" | "gone">;
+  isPidAlive(pid: number): boolean;
+}
+
+async function runCliSend(cmd: string[], cwd: string, env?: Record<string, string | undefined>): Promise<void> {
+  const proc = Bun.spawn(cmd, {
+    cwd,
+    env: env ? { ...process.env, ...env } : process.env,
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  if (code != 0) {
+    const detail = (stderr || stdout).trim().slice(0, 260);
+    throw new Error(detail || `${cmd[0]} exited with code ${code}`);
+  }
+}
+
+/** Checks whether a live Antigravity CLI session is running, idle, or gone via its local language server. */
+export async function checkLiveAntigravityState(
+  target: Pick<AttachTarget, "lsAddress" | "csrfToken" | "sessionId">
+): Promise<"running" | "idle" | "gone"> {
+  if (!target.lsAddress || !target.csrfToken) return "gone";
+  try {
+    const res = await fetch(`http://${target.lsAddress}/product.v1.ConversationService/GetConversation`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Connect-Protocol-Version": "1",
+        "x-antigravity-csrf-token": target.csrfToken,
+      },
+      body: JSON.stringify({ conversationId: target.sessionId }),
+      signal: AbortSignal.timeout(3_000),
+    });
+    if (!res.ok) return "gone";
+    const data = (await res.json()) as { state?: { runState?: string } };
+    return data.state?.runState == "RUN_STATE_RUNNING" ? "running" : "idle";
+  } catch {
+    return "gone";
+  }
+}
+
+export const defaultAttachIO: AttachIO = {
+  async sendHc(terminalId, text, hcSocket) {
+    await runCliSend(["hc", "send", terminalId, text], process.cwd(), hcSocket ? { HC_TERMINAL_SOCKET: hcSocket } : undefined);
+  },
+  async sendAntigravity(target, text) {
+    const bin = target.agyBin || process.env.AGY_BIN || "agy";
+    if (!target.lsAddress || !target.csrfToken) throw new Error("Missing Antigravity LS address or CSRF token.");
+    await runCliSend([bin, "agentapi", "send-message", "--title", "Erga pane", target.sessionId, text], target.cwd, {
+      ANTIGRAVITY_LS_ADDRESS: target.lsAddress,
+      ANTIGRAVITY_CSRF_TOKEN: target.csrfToken,
+    });
+  },
+  async sendCodex(target, text) {
+    const bin = process.env.CODEX_BIN || "codex";
+    await runCliSend(
+      [bin, "queue", "--thread", target.sessionId, "--message", text],
+      target.cwd,
+      target.codexHome ? { CODEX_HOME: target.codexHome } : undefined
+    );
+  },
+  probeHc: (terminalId, hcSocket) => probeHcTerminal(terminalId, { hcSocket }),
+  checkAntigravity: (target) => checkLiveAntigravityState(target),
+  isPidAlive,
+};
+
+// ---------------------------------------------------------------- AttachedHandle
+
+export interface AttachedHandle extends AgentHandle {
+  readonly attached: true;
+  readonly target: AttachTarget;
+  /** Long-polls for the next pane prompt (for `erga-bridge wait` fallback mode). */
+  waitNext(opts?: { signal?: AbortSignal; timeoutMs?: number }): Promise<WaitResult>;
+  /** Fallback outbound reply (`erga-bridge reply`) when transcript mirroring is unavailable or drifts. */
+  explicitReply(text: string): void;
+  /** Forces an immediate incremental transcript scan (tests & post-send). */
+  pokeTranscript(): void;
+}
+
+export interface AttachedHandleOptions {
+  readonly io?: AttachIO;
+  readonly pollMs?: number;
+  readonly livenessMs?: number;
+  readonly waiterWarnMs?: number;
+  readonly connectionId?: string;
+  readonly log?: (line: string) => void;
+}
+
+class LiveAttachedHandle extends DriverEvents implements AttachedHandle {
+  readonly attached = true as const;
+  readonly models = [] as const;
+  readonly model = null;
+  closed = false;
+
+  private readonly io: AttachIO;
+  private readonly tailer: TranscriptTailer;
+  private mirror: MirrorState = INITIAL_MIRROR_STATE;
+  private waiter: WaiterState = INITIAL_WAITER_STATE;
+  private waiterResolve: ((res: WaitResult) => void) | null = null;
+  private waiterWarnTimer: ReturnType<typeof setTimeout> | null = null;
+  private livenessTimer: ReturnType<typeof setInterval> | null = null;
+  private closeListeners = new Set<() => void>();
+  private sawBlocked = false;
+  private idleChecks = 0;
+
+  constructor(
+    readonly target: AttachTarget,
+    private readonly opts: AttachedHandleOptions = {}
+  ) {
+    super();
+    this.io = opts.io ?? defaultAttachIO;
+    this.tailer = new TranscriptTailer({
+      resolvePath: () => resolveTranscriptPath(this.target),
+      pollMs: opts.pollMs ?? 250,
+      onLine: (raw) => this.handleTranscriptLine(raw),
+    });
+    this.tailer.start();
+    const livenessMs = opts.livenessMs ?? 3_000;
+    if (livenessMs > 0) {
+      this.livenessTimer = setInterval(() => void this.checkAlive(), livenessMs);
+    }
+  }
+
+  get sessionId(): string {
+    return this.target.sessionId;
+  }
+
+  private handleTranscriptLine(raw: string): void {
+    if (this.closed) return;
+    this.idleChecks = 0;
+    const res = mirrorStep(this.mirror, { on: "line", agent: this.target.agent, raw });
+    this.mirror = res.state;
+    for (const ev of res.events) this.emit(ev);
+  }
+
+  pokeTranscript(): void {
+    this.tailer.poke();
+  }
+
+  explicitReply(text: string): void {
+    if (this.closed) return;
+    const res = mirrorStep(this.mirror, { on: "explicit_reply", text });
+    this.mirror = res.state;
+    for (const ev of res.events) this.emit(ev);
+  }
+
+  async prompt(input: { text: string; rawText?: string; attachments?: readonly LocalAttachment[] }): Promise<void> {
+    if (this.closed) throw new Error("Attached session is closed.");
+    const rawText = input.rawText ?? input.text;
+    const deliveredText = formatPanePrompt({ rawText, attachments: input.attachments });
+
+    // Record pane prompt BEFORE sending so fast transcripts never race and double-emit the user bubble.
+    const next = mirrorStep(this.mirror, { on: "pane_prompt", deliveredText, rawText });
+    this.mirror = next.state;
+    this.idleChecks = 0;
+
+    if (this.target.delivery == "waiter") {
+      const step = waiterStep(this.waiter, { on: "prompt", item: { text: deliveredText, rawText } });
+      this.waiter = step.state;
+      if (step.effect?.do == "deliver") {
+        this.clearWaiterWarn();
+        this.resolveWaiter({ ok: true, kind: "prompt", text: step.effect.item.text, rawText: step.effect.item.rawText });
+      } else {
+        this.scheduleWaiterWarn();
+      }
+      return;
+    }
+
+    try {
+      if (this.target.delivery == "hc") {
+        if (!this.target.hcTerminalId) throw new Error("Missing hc terminal id.");
+        await this.io.sendHc(this.target.hcTerminalId, deliveredText, this.target.hcSocket);
+      } else if (this.target.delivery == "antigravity") {
+        await this.io.sendAntigravity(this.target, deliveredText);
+      } else if (this.target.delivery == "codex") {
+        await this.io.sendCodex(this.target, deliveredText);
+      }
+    } catch (e) {
+      const detail = e instanceof Error ? e.message : String(e);
+      this.opts.log?.(`attach prompt delivery failed (${this.target.delivery}): ${detail}`);
+      this.emit({ t: "error", text: `Could not deliver message to ${this.target.label}: ${detail}` });
+      const done = mirrorStep(this.mirror, { on: "idle_check" });
+      this.mirror = done.state;
+      for (const ev of done.events) this.emit(ev);
+      // Verify whether the terminal actually exited so the pane flips to the disconnected banner promptly.
+      await this.checkAlive();
+    }
+  }
+
+  waitNext(opts: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<WaitResult> {
+    if (this.closed) return Promise.resolve({ ok: true, kind: "detached" });
+    this.clearWaiterWarn();
+    // Replace any stale previous waiter so only one active waiter listens at a time.
+    if (this.waiterResolve) {
+      this.resolveWaiter({ ok: true, kind: "timeout" });
+    }
+    const step = waiterStep(this.waiter, { on: "wait_start" });
+    this.waiter = step.state;
+    if (step.effect?.do == "resolve_detached") return Promise.resolve({ ok: true, kind: "detached" });
+    if (step.effect?.do == "deliver") {
+      return Promise.resolve({ ok: true, kind: "prompt", text: step.effect.item.text, rawText: step.effect.item.rawText });
+    }
+
+    return new Promise<WaitResult>((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const finish = (res: WaitResult) => {
+        if (timer) clearTimeout(timer);
+        opts.signal?.removeEventListener("abort", onAbort);
+        if (this.waiterResolve === finish) this.waiterResolve = null;
+        resolve(res);
+      };
+      const onAbort = () => {
+        this.waiter = waiterStep(this.waiter, { on: "wait_cancel" }).state;
+        finish({ ok: true, kind: "timeout" });
+      };
+      this.waiterResolve = finish;
+      if (opts.signal) {
+        if (opts.signal.aborted) return onAbort();
+        opts.signal.addEventListener("abort", onAbort, { once: true });
+      }
+      if (opts.timeoutMs && opts.timeoutMs > 0) {
+        timer = setTimeout(() => {
+          this.waiter = waiterStep(this.waiter, { on: "wait_cancel" }).state;
+          finish({ ok: true, kind: "timeout" });
+        }, opts.timeoutMs);
+      }
+    });
+  }
+
+  async answer(): Promise<boolean> {
+    return false;
+  }
+
+  onClose(fn: () => void): () => void {
+    this.closeListeners.add(fn);
+    return () => this.closeListeners.delete(fn);
+  }
+
+  /** Detaches the bridge cleanly WITHOUT killing the running terminal session. */
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    this.clearWaiterWarn();
+    this.tailer.stop();
+    if (this.livenessTimer) {
+      clearInterval(this.livenessTimer);
+      this.livenessTimer = null;
+    }
+    const step = waiterStep(this.waiter, { on: "detach" });
+    this.waiter = step.state;
+    if (step.effect?.do == "resolve_detached") {
+      this.resolveWaiter({ ok: true, kind: "detached" });
+    }
+    for (const fn of [...this.closeListeners]) fn();
+  }
+
+  private resolveWaiter(res: WaitResult): void {
+    const fn = this.waiterResolve;
+    this.waiterResolve = null;
+    fn?.(res);
+  }
+
+  private clearWaiterWarn(): void {
+    if (this.waiterWarnTimer) {
+      clearTimeout(this.waiterWarnTimer);
+      this.waiterWarnTimer = null;
+    }
+  }
+
+  private scheduleWaiterWarn(): void {
+    if (this.waiterWarnTimer || this.closed) return;
+    const delay = this.opts.waiterWarnMs ?? 4_000;
+    this.waiterWarnTimer = setTimeout(() => {
+      this.waiterWarnTimer = null;
+      if (this.closed || this.waiter.at != "open" || this.waiter.waiting || !this.waiter.queue.length) return;
+      const id = this.opts.connectionId ? ` ${this.opts.connectionId}` : "";
+      this.emit({
+        t: "thinking",
+        delta: `Waiting for this session to run \`erga-bridge wait${id}\` in the background…`,
+      });
+    }, delay);
+  }
+
+  private async checkAlive(): Promise<void> {
+    if (this.closed) return;
+    if (this.target.hcTerminalId) {
+      const info = await this.io.probeHc(this.target.hcTerminalId, this.target.hcSocket);
+      if (this.closed) return;
+      if (!info || info.state != "live" || info.exitCode != null) {
+        await this.close();
+        return;
+      }
+      if (info.statusState == "blocked") {
+        if (!this.sawBlocked) {
+          this.sawBlocked = true;
+          this.emit({ t: "thinking", delta: "Waiting for approval in terminal…" });
+        }
+      } else {
+        this.sawBlocked = false;
+      }
+    }
+
+    if (this.target.delivery == "antigravity") {
+      const st = await this.io.checkAntigravity(this.target);
+      if (this.closed) return;
+      if (st == "gone") {
+        await this.close();
+        return;
+      }
+      if (st == "idle" && this.mirror.busy) {
+        this.idleChecks++;
+        if (this.idleChecks >= 2) {
+          this.tailer.poke();
+          if (this.mirror.busy) {
+            const done = mirrorStep(this.mirror, { on: "idle_check" });
+            this.mirror = done.state;
+            for (const ev of done.events) this.emit(ev);
+          }
+          this.idleChecks = 0;
+        }
+      } else {
+        this.idleChecks = 0;
+      }
+      return;
+    }
+
+    if (this.target.pid && !this.io.isPidAlive(this.target.pid)) {
+      await this.close();
+    }
+  }
+}
+
+export function createAttachedHandle(target: AttachTarget, opts: AttachedHandleOptions = {}): AttachedHandle {
+  return new LiveAttachedHandle(target, opts);
+}

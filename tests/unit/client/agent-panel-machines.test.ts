@@ -2,7 +2,7 @@
 // now" gate (client/agent/send-gate.ts), the panel kept from page to page and its menu (client/common/agent-panel.ts),
 // and Connect an agent (client/common/connect-dialog.ts).
 
-import { headHtml, type PickerOption } from "../../../client/agent/agent-picker";
+import { disconnectVerb, headHtml, type PickerOption } from "../../../client/agent/agent-picker";
 import { expect, test } from "bun:test";
 import { sendStep, type SendEvent, type SendState } from "../../../client/agent/sends";
 import { canSend, type SendFacts } from "../../../client/agent/send-gate";
@@ -270,8 +270,14 @@ test("the head's title names the agent in use: a connected agent with its dot, a
   const view = (choice: string | null, options: PickerOption[], label = "") => headHtml({ label, choice, options });
   const DOT = `<span class="dot"></span>`;
   expect(view("local:a", [local('Antigravity ("erga")')])).toBe(`${DOT}<b>Antigravity</b> (&quot;erga&quot;)`);
+  expect(view("local:a", [local("Claude Code (manager)")])).toBe(`${DOT}<b>Claude Code</b> (manager)`);
   expect(view("local:a", [local("Antigravity")])).toBe(`${DOT}<b>Antigravity</b>`);
   expect(view("local:a", [local('Antigravity ("erga")', true)])).toBe(`${DOT}<b>Antigravity</b> (&quot;erga&quot;) <i>(disconnected)</i>`);
+  expect([disconnectVerb({}), disconnectVerb({ attached: true }), disconnectVerb({ attached: true, disconnected: true })]).toEqual([
+    "Disconnect",
+    "Detach",
+    "Remove",
+  ]);
   expect(view("opus", [{ id: "opus", label: "Opus 5.5", group: "embedded" }])).toBe("<b>Erga Agent</b> (Opus 5.5)");
   expect(view("opus", [{ id: "opus", label: "Opus 5.5", group: "embedded", key: "own" }])).toBe("<b>Erga Agent</b> (Opus 5.5, your key)");
   // No option in use: the server's own word ("off"), or none.

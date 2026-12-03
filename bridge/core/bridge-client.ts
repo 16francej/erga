@@ -15,6 +15,7 @@ export interface BridgeBinding {
   sessionId?: string | null;
   threadId?: string | null;
   cwd?: string | null;
+  attached?: boolean;
 }
 
 export interface BridgeClientOptions {
@@ -28,6 +29,7 @@ export interface BridgeClientOptions {
   threadId?: string | null;
   cwd?: string | null;
   model?: string | null;
+  attached?: boolean;
   initialReconnect?: boolean;
   token: () => Promise<string>;
   onMessage: (msg: ToBridge) => void;
@@ -130,6 +132,7 @@ export class ErgaBridgeClient {
           ...(this.opts.threadId !== undefined ? { threadId: this.opts.threadId } : {}),
           ...(this.opts.cwd !== undefined ? { cwd: this.opts.cwd } : {}),
           ...(this.opts.model !== undefined ? { model: this.opts.model } : {}),
+          ...(this.opts.attached ? { attached: true } : {}),
           ...(reconnect ? { reconnect: true } : {}),
         });
         for (const [doc, info] of this.bindings) {

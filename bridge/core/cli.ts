@@ -19,6 +19,7 @@
 
 import { existsSync, realpathSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
+import { resolveConnectAttach, runAttachCommand } from "../attach/cli-ops.ts";
 import { detectAgents } from "../drivers/presets.ts";
 import { defaultOrigin, ergaHome, login, LoginCancelledError, normalizeOrigin } from "./auth.ts";
 import { ErgaDaemon } from "./daemon.ts";
@@ -72,7 +73,7 @@ export function selfCommand(home = ergaHome()): { command: string; prefix: strin
   return { command: process.execPath, prefix: [script] };
 }
 
-const BOOL_FLAGS = new Set(["create", "connect", "help", "no-open", "check", "version", "foreground", "auto-approve"]);
+const BOOL_FLAGS = new Set(["create", "connect", "help", "no-open", "check", "version", "foreground", "auto-approve", "new"]);
 
 function parseFlags(argv: string[]): { cmd: string; pos: string[]; flags: Record<string, string | boolean> } {
   const flags: Record<string, string | boolean> = {};
@@ -198,10 +199,16 @@ async function main(): Promise<void> {
     console.log(`erga-bridge (${BRIDGE_VERSION}): live copies of Erga documents on this disk, and agents in Erga's chat pane
 
 Usage:
-  erga-bridge connect [doc-url] [--agent <name>] [--acp "<cmd>"] [--cwd <dir>] [--resume <id>] [--model <id>] [--auto-approve]
-      Mounts the document, and starts an agent in its chat pane.
-  erga-bridge open    [doc-url] [--connect] [--agent <name>] [--create] [--title <t>] [--from <dir>]
+  erga-bridge connect [doc-url] [--label <name>] [--new] [--agent <name>] [--acp "<cmd>"] [--cwd <dir>] [--resume <id>] [--model <id>] [--auto-approve]
+      Mounts the document and attaches this running agent session to its chat pane (pass --new to start a separate agent).
+  erga-bridge open    [doc-url] [--connect] [--label <name>] [--new] [--agent <name>] [--create] [--title <t>] [--from <dir>]
       Mounts the document: a live copy of its files in ~/.erga/docs/<host>/<owner>/<slug>/. Prints the folder ("dir").
+  erga-bridge disconnect [id|doc-url]
+      Detaches an attached session (leaving its terminal alive) or disconnects a standalone agent.
+  erga-bridge wait    [id] [--timeout <sec>]
+      Waits for the next pane message (fallback for sessions outside herdr-core).
+  erga-bridge reply   [id] <text>
+      Sends an explicit reply and ends the current pane turn (fallback if transcript mirroring is unavailable).
   erga-bridge unmount <doc-id>
       Ends the sync. After a last sync the folder moves to ~/.erga/trash/; what Erga does not hold stays, and is named.
   erga-bridge agents
@@ -281,6 +288,11 @@ A file you delete there is deleted for everyone. What changes while the bridge i
   if (cmd == "connect") {
     const docArg = pos[0];
     const targetOrigin = docArg ? parseDocumentRef(docArg, server).origin : server;
+    const resolved = await resolveConnectAttach(flags);
+    if (resolved.kind == "refuse") {
+      console.log(JSON.stringify({ ok: false, error: resolved.error }, null, 2));
+      process.exit(1);
+    }
     const req = {
       origin: targetOrigin,
       ...(docArg ? { document: parseDocumentRef(docArg, targetOrigin).ref } : {}),
@@ -291,6 +303,7 @@ A file you delete there is deleted for everyone. What changes while the bridge i
       ...(typeof flags.resume == "string" ? { resumeId: flags.resume } : {}),
       ...(typeof flags.model == "string" ? { model: flags.model } : {}),
       ...(flags["auto-approve"] ? { autoApprove: true } : {}),
+      ...(resolved.kind == "attach" ? { attach: resolved.target } : {}),
     };
     if (flags.foreground) {
       const daemon = new ErgaDaemon({ defaultOrigin: targetOrigin, selfCmd: self, log });
@@ -335,6 +348,11 @@ A file you delete there is deleted for everyone. What changes while the bridge i
   if (cmd == "open") {
     const docArg = pos[0];
     const targetOrigin = docArg ? parseDocumentRef(docArg, server).origin : server;
+    const resolved = flags.connect ? await resolveConnectAttach(flags) : { kind: "spawn" as const };
+    if (resolved.kind == "refuse") {
+      console.log(JSON.stringify({ ok: false, error: resolved.error }, null, 2));
+      process.exit(1);
+    }
     const req = {
       origin: targetOrigin,
       ...(docArg ? { document: parseDocumentRef(docArg, targetOrigin).ref } : {}),
@@ -346,9 +364,11 @@ A file you delete there is deleted for everyone. What changes while the bridge i
       ...(flags.connect ? { connect: true } : {}),
       ...(typeof flags.agent == "string" ? { agent: flags.agent } : {}),
       ...(typeof flags.acp == "string" ? { acp: flags.acp } : {}),
+      ...(typeof flags.label == "string" ? { label: flags.label } : {}),
       ...(typeof flags.cwd == "string" ? { cwd: flags.cwd } : {}),
       ...(typeof flags.model == "string" ? { model: flags.model } : {}),
       ...(flags["auto-approve"] ? { autoApprove: true } : {}),
+      ...(resolved.kind == "attach" ? { attach: resolved.target } : {}),
     };
     if (flags.foreground) {
       const daemon = new ErgaDaemon({ defaultOrigin: targetOrigin, selfCmd: self, log });
@@ -373,6 +393,11 @@ A file you delete there is deleted for everyone. What changes while the bridge i
     if (!res) throw new Error("Could not reach local Erga bridge daemon.");
     console.log(JSON.stringify(res, null, 2));
     if (!res.ok && !res.needsAuth) process.exit(1);
+    return;
+  }
+
+  if (cmd == "disconnect" || cmd == "wait" || cmd == "reply") {
+    await runAttachCommand(cmd, pos, flags, server);
     return;
   }
 

@@ -22,6 +22,7 @@ export interface PanelOption {
   group: "local" | "embedded";
   key?: "own" | "server";
   agent?: string;
+  attached?: boolean;
   disconnected?: boolean;
 }
 
@@ -56,6 +57,7 @@ const FromBridge = Schema.Union([
     cwd: opt(doc),
     model: opt(doc),
     models: opt(Schema.Array(BridgeModel)),
+    attached: opt(Bool),
     reconnect: opt(Bool),
   }),
   Struct({
@@ -65,6 +67,7 @@ const FromBridge = Schema.Union([
     sessionId: opt(doc),
     threadId: opt(doc),
     cwd: opt(doc),
+    attached: opt(Bool),
     reconnect: opt(Bool),
   }),
   Struct({ type: Literal("unbind"), doc: Str }),

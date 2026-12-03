@@ -261,6 +261,55 @@ test("bridge enforces document-scoped grant onlyDoc", () => {
   expect(badBind.ok).toBe(false);
 });
 
+test("bridgeStep and PersonAgents preserve attached flag in panelOptions", async () => {
+  let st = bridgeStep(EMPTY_BRIDGES, {
+    on: "connect",
+    fallbackThreadId: "t1",
+    bridge: {
+      id: "attach-cc-1",
+      agent: "claude-code",
+      label: "Claude Code (manager)",
+      version: "v1",
+      grantId: "g1",
+      onlyDoc: null,
+      doc: "doc1",
+      sessionId: "cc-1",
+      cwd: "/tmp/work",
+      attached: true,
+      connectedAt: 10,
+    },
+  }).state;
+  expect(panelOptions(st, "doc1", [])).toEqual([
+    { id: "local:attach-cc-1", label: "Claude Code (manager)", group: "local", agent: "claude-code", attached: true },
+  ]);
+  st = bridgeStep(st, { on: "disconnect", id: "attach-cc-1", now: 20 }).state;
+  expect(panelOptions(st, "doc1", [])).toEqual([
+    { id: "local:attach-cc-1", label: "Claude Code (manager)", group: "local", agent: "claude-code", attached: true, disconnected: true },
+  ]);
+
+  const platform = fakePlatform({
+    agentSettings: async () => ({ missing: "no API keys configured" }),
+    directory: { route: async (id: string) => ({ id, owner: "ada", test: false }), users: { isAdmin: async () => false } },
+  });
+  const agents = new PersonAgents({ sql: sqliteChat(), platform });
+  const b = agents.joinBridge(
+    { login: "ada", grantId: "g1", label: "Erga Bridge", onlyDoc: null, origin: "http://localhost:4400" },
+    () => {},
+    () => {}
+  );
+  b.message(
+    JSON.stringify({ type: "hello", id: "attach-cc-1", agent: "claude-code", label: "Claude Code (manager)", doc: "doc1", attached: true })
+  );
+  const state = await agents.agentState("ada", "doc1", "http://localhost:4400", "Ada");
+  expect(state.enabled && state.models[0]).toEqual({
+    id: "local:attach-cc-1",
+    label: "Claude Code (manager)",
+    group: "local",
+    agent: "claude-code",
+    attached: true,
+  });
+});
+
 test("a bridge that the person disconnects from the page leaves each thread, and is not let back in by itself", () => {
   const bridge = (id: string, connectedAt: number) => ({
     id,

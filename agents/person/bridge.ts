@@ -34,6 +34,8 @@ export interface ConnectedBridge {
   readonly threadId: string;
   readonly sessionId: string | null;
   readonly cwd: string | null;
+  /** True when the bridge attached an already-running terminal session (Detach, never kill). */
+  readonly attached?: boolean;
   readonly connectedAt: number;
 }
 
@@ -43,6 +45,7 @@ export interface DisconnectedBridge {
   readonly agent: string;
   readonly label: string;
   readonly threadId: string;
+  readonly attached?: boolean;
   readonly disconnectedAt: number;
 }
 
@@ -107,6 +110,7 @@ export type BridgeEvent =
       readonly threadId?: string | null;
       readonly fallbackThreadId: string;
       readonly cwd?: string | null;
+      readonly attached?: boolean;
       readonly reconnect?: boolean;
     }
   | { readonly on: "unbind"; readonly id: string; readonly doc: string; readonly now?: number }
@@ -206,6 +210,7 @@ export function panelOptions(
       label: bridgeLabelFor(b, doc),
       group: "local",
       agent: b.agent,
+      ...(b.attached ? { attached: true } : {}),
     })
   );
   const disc = disconnectedBridge(state, doc);
@@ -215,6 +220,7 @@ export function panelOptions(
       label: disc.label,
       group: "local",
       agent: disc.agent,
+      ...(disc.attached ? { attached: true } : {}),
       disconnected: true,
     });
   }
@@ -300,6 +306,7 @@ export function bridgeStep(state: BridgeState, ev: BridgeEvent): BridgeStepResul
         docThreads,
         sessionId: ev.sessionId !== undefined ? ev.sessionId : target.sessionId,
         cwd: ev.cwd !== undefined ? ev.cwd : target.cwd,
+        ...(ev.attached !== undefined ? (ev.attached ? { attached: true } : { attached: undefined }) : {}),
       };
       const bridges = state.bridges.map((b) => (b.id == ev.id ? updated : b));
       const picks = ev.reconnect ? state.picks : { ...state.picks, [key]: localChoice(ev.id) };
@@ -327,6 +334,7 @@ export function bridgeStep(state: BridgeState, ev: BridgeEvent): BridgeStepResul
           agent: target.agent,
           label: bridgeLabelFor(target, ev.doc),
           threadId: bridgeThreadId(target, ev.doc),
+          ...(target.attached ? { attached: true } : {}),
           disconnectedAt: ev.now ?? 0,
         };
       } else if (picks[key] == localChoice(ev.id)) {
@@ -360,6 +368,7 @@ export function bridgeStep(state: BridgeState, ev: BridgeEvent): BridgeStepResul
           agent: had.agent,
           label: bridgeLabelFor(had, doc),
           threadId: bridgeThreadId(had, doc),
+          ...(had.attached ? { attached: true } : {}),
           disconnectedAt: at,
         };
       };
@@ -377,6 +386,7 @@ export function bridgeStep(state: BridgeState, ev: BridgeEvent): BridgeStepResul
             agent: had.agent,
             label: had.label,
             threadId: had.threadId,
+            ...(had.attached ? { attached: true } : {}),
             disconnectedAt: at,
           };
         }

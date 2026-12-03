@@ -16,6 +16,7 @@ export interface PickerOption {
   label: string;
   group: "local" | "embedded";
   key?: "own" | "server";
+  attached?: boolean;
   disconnected?: boolean;
 }
 /** What the menu shows: the options, the one in use (`choice`), and the head's text when no option is in use ("off"). */
@@ -40,6 +41,10 @@ const TICK = `<svg class="tick" viewBox="0 0 16 16" aria-hidden="true"><path d="
 const PLUS = `<svg class="plus" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 2.5v9M2.5 7h9"/></svg>`;
 /** A plug pulled out of its socket. */
 const UNPLUG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m19 5 3-3"/><path d="m2 22 3-3"/><path d="M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z"/><path d="M7.5 13.5 10 11"/><path d="M10.5 16.5 13 14"/><path d="m12 6 6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z"/></svg>`;
+
+/** The button verb for a local agent row: Remove if dropped, Detach if attached to a live terminal, else Disconnect. */
+export const disconnectVerb = (o: Pick<PickerOption, "attached" | "disconnected">): "Remove" | "Detach" | "Disconnect" =>
+  o.disconnected ? "Remove" : o.attached ? "Detach" : "Disconnect";
 
 /** An option's name as its row has it: a model that the person's own key runs says so. */
 const named = (o: PickerOption) => (o.key == "own" ? `${o.label} (your key)` : o.label);
@@ -81,8 +86,8 @@ export function mountPicker(h: PickerHost) {
   function row(o: PickerOption) {
     const on = o.id == view.choice,
       agent = o.group == "local",
-      sure = state.sure == o.id,
-      verb = o.disconnected ? "Remove" : "Disconnect";
+      sure = state.sure == o.id && !o.attached,
+      verb = disconnectVerb(o);
     const act = !agent
       ? ""
       : sure
@@ -141,8 +146,10 @@ export function mountPicker(h: PickerHost) {
   menu.addEventListener("click", (e) => {
     const on = (sel: string) => (e.target as Element).closest<HTMLElement>(sel);
     const id = on(".row")?.dataset.id;
-    if (on(".dc") && id) apply({ t: "disconnect", id, working: id == view.choice && h.working() });
-    else if (on(".row.add")) apply({ t: "connect" });
+    if (on(".dc") && id) {
+      const opt = view.options.find((o) => o.id == id);
+      apply({ t: "disconnect", id, working: !opt?.attached && id == view.choice && h.working() });
+    } else if (on(".row.add")) apply({ t: "connect" });
     else if (on(".pick") && id) apply({ t: "pick", id, current: view.choice });
   });
   menu.addEventListener("keydown", (e) => {

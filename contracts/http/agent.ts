@@ -40,6 +40,7 @@ export const AgentModelOption = Schema.Struct({
   group: Schema.Literals(["local", "embedded"]),
   key: Schema.optional(Schema.Literals(["own", "server"])),
   agent: Schema.optional(Schema.String),
+  attached: Schema.optional(Schema.Boolean),
   disconnected: Schema.optional(Schema.Boolean),
 });
 export type AgentModelOption = typeof AgentModelOption.Type;
@@ -51,6 +52,7 @@ const ControlModelOption = Schema.Struct({
   group: Schema.optional(Schema.Literals(["local", "embedded"])),
   key: Schema.optional(Schema.Literals(["own", "server"])),
   agent: Schema.optional(Schema.String),
+  attached: Schema.optional(Schema.Boolean),
   disconnected: Schema.optional(Schema.Boolean),
 });
 

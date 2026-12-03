@@ -876,6 +876,7 @@ export class PersonAgents {
               sessionId: msg.sessionId ?? null,
               threadId: msg.threadId ?? null,
               cwd: msg.cwd ?? null,
+              ...(msg.attached ? { attached: true } : {}),
               connectedAt: Date.now(),
             },
           })
@@ -906,6 +907,7 @@ export class PersonAgents {
           threadId: msg.threadId,
           fallbackThreadId: crypto.randomUUID(),
           cwd: msg.cwd,
+          ...(msg.attached !== undefined ? { attached: msg.attached } : {}),
           ...(msg.reconnect ? { reconnect: true } : {}),
         })
       );

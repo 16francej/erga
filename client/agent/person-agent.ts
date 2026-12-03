@@ -621,11 +621,13 @@ const picker = mountPicker({
     void change("model", o, "Couldn't switch models.", () => (log.busy ? `${o.label}: from your next message` : `Switched to ${o.label}`)),
   disconnect(o) {
     const inView = o.id == choice;
+    const past = o.disconnected ? "Removed" : o.attached ? "Detached" : "Disconnected";
+    const fail = o.attached ? "detach" : "disconnect";
     void change(
       "disconnect",
       o,
-      `Couldn't disconnect ${o.label}.`,
-      (r) => `${o.disconnected ? "Removed" : "Disconnected"} ${o.label}.${inView && r.model ? ` Now using ${r.model}.` : ""}`
+      `Couldn't ${fail} ${o.label}.`,
+      (r) => `${past} ${o.label}.${inView && r.model ? ` Now using ${r.model}.` : ""}`
     );
   },
   connect: () => window.dispatchEvent(new Event(CONNECT_AGENT)),

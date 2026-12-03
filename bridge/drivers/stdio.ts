@@ -61,7 +61,7 @@ export interface AgentHandle {
   readonly model: string | null;
   readonly closed: boolean;
   /** A message; while the agent works it steers the turn. Ends when the agent answered it. */
-  prompt(input: { text: string; attachments?: readonly LocalAttachment[] }): Promise<void>;
+  prompt(input: { text: string; rawText?: string; attachments?: readonly LocalAttachment[] }): Promise<void>;
   answer(callId: string, approve: boolean, choice?: string): Promise<boolean>;
   setModel?(modelId: string): Promise<boolean>;
   onEvent(listener: (ev: DriverEvent) => void): () => void;
@@ -78,7 +78,18 @@ export interface AgentDriver {
 /** Extracts a concise path or command label from a tool call's arguments for Erga's tool line UI. */
 export function extractToolPath(name: string, args: Record<string, unknown> | undefined): string | null {
   if (!args) return null;
-  for (const key of ["path", "file_path", "filePath", "TargetFile", "AbsolutePath", "SearchPath", "DirectoryPath", "document", "url"]) {
+  for (const key of [
+    "path",
+    "Path",
+    "file_path",
+    "filePath",
+    "TargetFile",
+    "AbsolutePath",
+    "SearchPath",
+    "DirectoryPath",
+    "document",
+    "url",
+  ]) {
     const v = args[key];
     if (typeof v == "string" && v.trim()) return v.trim().slice(0, 140);
   }
