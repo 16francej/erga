@@ -170,6 +170,11 @@ const extended = web.extend<{ tab: Tab }>({
       const errors: string[] = [],
         refused: string[] = [];
       heard.set(page, (h = { errors, refused, strict: false }));
+      // Playwright's own waits (a click, a locator's wait, a load, a new tab) get the assertions' limit. The engine
+      // gives them 30 s, which outlasts a test's limit: a wait that hung was a bare timeout of the test, with no word
+      // of what it waited for (reader.e2e.ts, 3 December: a click that opened no tab). Now it fails in words, and
+      // names it. A step that needs longer gives its own limit, with the reason.
+      page.context().setDefaultTimeout(5_000 * FACTOR);
       page.on("pageerror", (e) => errors.push(e.stack ?? e.message));
       page.on("console", (m) => {
         if (m.type() == "error") errors.push(`console.error: ${m.text()}`);
