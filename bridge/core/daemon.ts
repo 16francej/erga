@@ -27,13 +27,17 @@ import { detectAgents, resolveAgentPreset } from "../drivers/presets.ts";
 import type { AgentDriver, AgentHandle, DriverEvent, LocalAttachment, McpServerSpec } from "../drivers/stdio.ts";
 import {
   defaultOrigin,
+  discoverAuth,
   ergaFetch,
   ergaHome,
   getAccessToken,
+  isRemoteSession,
   normalizeOrigin,
+  startAccessLoopback,
   startDeviceLogin,
   stateDir,
   waitForDeviceLogin,
+  type PendingAccessLoopback,
   type PendingDeviceAuth,
 } from "./auth.ts";
 import { ErgaBridgeClient } from "./bridge-client.ts";
@@ -295,6 +299,7 @@ export class ErgaDaemon {
   private openingMounts = new Map<string, Promise<MountedDoc>>();
   private connections = new Map<string, AgentConnection>();
   private pendingAuth = new Map<string, PendingDeviceAuth>();
+  private pendingAccessAuth = new Map<string, PendingAccessLoopback>();
   private updateState: UpdateState;
   private activeTurns = 0;
   private server: ReturnType<typeof Bun.serve> | null = null;
@@ -895,6 +900,8 @@ export class ErgaDaemon {
         await m.sync.stop().catch(() => {});
       }
       this.mounts.clear();
+      for (const p of this.pendingAccessAuth.values()) p.close();
+      this.pendingAccessAuth.clear();
       this.server?.stop(true);
       this.server = null;
       this.cleanupOwnedFiles();
@@ -1051,6 +1058,42 @@ export class ErgaDaemon {
   }
 
   private async beginNonBlockingAuth(origin: string): Promise<NeedsAuthResult> {
+    const auth = await discoverAuth(origin);
+    if (auth.kind == "access") {
+      if (isRemoteSession()) {
+        return {
+          ok: false,
+          needsAuth: true,
+          origin,
+          verificationUri: origin,
+          verificationUriComplete: origin,
+          userCode: "",
+          message: `Run \`erga-bridge login ${origin}\` in your terminal to sign in through Cloudflare Access and paste the one-time code.`,
+        };
+      }
+      let pending = this.pendingAccessAuth.get(origin);
+      if (!pending || pending.expiresAt <= Date.now() + 15_000) {
+        pending?.close();
+        pending = await startAccessLoopback(origin, CLIENT_NAME, auth);
+        this.pendingAccessAuth.set(origin, pending);
+        void pending
+          .wait()
+          .catch((e) => this.log(`access auth failed: ${e instanceof Error ? e.message : e}`))
+          .finally(() => {
+            if (this.pendingAccessAuth.get(origin) === pending) this.pendingAccessAuth.delete(origin);
+          });
+      }
+      return {
+        ok: false,
+        needsAuth: true,
+        origin,
+        verificationUri: pending.authUrl,
+        verificationUriComplete: pending.authUrl,
+        userCode: "",
+        message: `Open ${pending.authUrl} in your browser, approve sign-in, then retry.`,
+      };
+    }
+
     let pending = this.pendingAuth.get(origin);
     if (!pending || pending.expiresAt <= Date.now() + 15_000) {
       pending = await startDeviceLogin(origin, CLIENT_NAME);

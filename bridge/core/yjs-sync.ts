@@ -303,7 +303,7 @@ export class YjsDiskSync {
   private async askStart(): Promise<{ hello: { epoch?: string }; state: Uint8Array }> {
     const token = await this.opts.token();
     const res = await fetch(`${this.opts.origin}/d/${this.opts.docId}/api/start`, {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token}`, "User-Agent": "erga-bridge" },
       signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) throw new Error(`GET /d/${this.opts.docId}/api/start failed (${res.status}): ${await res.text()}`);
@@ -333,7 +333,7 @@ export class YjsDiskSync {
       };
       // Bun's WebSocket constructor accepts custom headers in the second argument.
       const ws = new (WebSocket as unknown as new (url: string, opts: { headers: Record<string, string> }) => WebSocket)(wsUrl.toString(), {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { Authorization: `Bearer ${token}`, "User-Agent": "erga-bridge" },
       });
       ws.binaryType = "arraybuffer";
       this.ws = ws;
@@ -537,7 +537,7 @@ export class YjsDiskSync {
       if (!token) continue;
       const encoded = rel.split("/").map(encodeURIComponent).join("/");
       const res = await fetch(`${this.opts.origin}/d/${this.opts.docId}/doc/${encoded}`, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { Authorization: `Bearer ${token}`, "User-Agent": "erga-bridge" },
         signal: AbortSignal.timeout(30_000),
       }).catch(() => null);
       if (!res?.ok) continue;
@@ -709,7 +709,7 @@ export class YjsDiskSync {
     const encoded = rel.split("/").map(encodeURIComponent).join("/");
     const res = await fetch(`${this.opts.origin}/d/${this.opts.docId}/api/files/${encoded}`, {
       method: "PUT",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/octet-stream" },
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/octet-stream", "User-Agent": "erga-bridge" },
       body: new Uint8Array(bytes),
       signal: AbortSignal.timeout(30_000),
     }).catch(() => null);

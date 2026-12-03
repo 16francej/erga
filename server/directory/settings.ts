@@ -328,8 +328,8 @@ export interface SettingChange {
   user?: { login: string; event: "added" | "role" | "removed"; role?: string };
   /** An access rule (key "access"; server/directory/access.ts): added, its access changed, or removed. `from` and `to` are null. */
   access?: { event: "added" | "changed" | "removed"; kind: string; value: string; access: string; from?: string };
-  /** An agent token (key "token"): revoked (`by` revoked it; `of`, whose it was). `from` and `to` are null. */
-  token?: { id: string; label: string; event: "revoked"; of: string };
+  /** An agent token (key "token"): revoked (`by` revoked it; `of`, whose it was) or scope changed (`from` -> `to`). */
+  token?: { id: string; label: string; event: "revoked" | "scope"; of: string };
   /** A server's sign-in app (key "sign-in"; server/identity/sign-in.ts): set, waiting for a test sign-in, put in use by one, discarded or cleared. Never the secret. */
   signIn?: SignInChange;
   /** Before #69, how the version's `by` did it, kept on the change; now on the version (SettingsVersion.via). */

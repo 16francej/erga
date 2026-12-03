@@ -51,7 +51,7 @@ async function admit(platform: Platform, request: Request): Promise<Session | nu
   const mark = views.get(request);
   if (mark) return view(platform, mark, url);
   const who = callerOf(request);
-  if (who.kind == "agent") return agent(platform, who, url);
+  if (who.kind == "agent") return agent(platform, request, who, url);
   if (who.kind == "person") return person(platform, request, who, url);
   return null;
 }
@@ -113,11 +113,37 @@ async function person(platform: Platform, request: Request, who: Extract<Caller,
   };
 }
 
+/** Display label for an auto-created Cloudflare Access OAuth agent grant, derived from User-Agent or client_id. */
+export function accessAgentLabel(request: Request, clientId: string): string {
+  const ua = request.headers.get("user-agent") ?? "";
+  if (/\berga-bridge\b/i.test(ua)) return "Erga Bridge";
+  if (/\bclaude[- ]?code\b/i.test(ua)) return "Claude Code";
+  if (/\bclaude\b|\banthropic\b/i.test(ua)) return "Claude";
+  if (/\bcodex\b/i.test(ua)) return "Codex";
+  if (/\bchatgpt\b|\bopenai\b/i.test(ua)) return "ChatGPT";
+  const short = clientId.replace(/[^A-Za-z0-9-]/g, "").slice(0, 8);
+  return short ? `Access agent (${short})` : "Access agent";
+}
+
 /** The person an agent's grant stands for, within the grant's scope; null for a grant that isn't good. */
-async function agent(platform: Platform, who: Extract<Caller, { kind: "agent" }>, url: URL): Promise<Session | null> {
+async function agent(platform: Platform, request: Request, who: Extract<Caller, { kind: "agent" }>, url: URL): Promise<Session | null> {
+  const users = platform.directory.users;
+  if (who.p == "access" && who.c) {
+    const login = await accountOf(platform, who, url);
+    if (!login || !(await users.allowed(login))) return null;
+    const grant = await platform.grants
+      .forAccessClient({ p: who.p, sub: who.sub, c: who.c }, login, accessAgentLabel(request, who.c))
+      .catch(() => null);
+    if (!grant) return null;
+    return {
+      login: grant.login,
+      name: (await users.get(grant.login))?.name || grant.login,
+      agent: grant,
+      ...(grant.scope == "admin" ? { admin: true } : {}),
+    };
+  }
   // The dev issuer's grants count on this machine only, as its sign-ins do.
   const grant = ofDev(platform, who) && !platform.dev(url) ? null : await platform.grants.good(who).catch(() => null);
-  const users = platform.directory.users;
   if (!grant || !(platform.dev(url) || (await users.allowed(grant.login)))) return null;
   return {
     login: grant.login,

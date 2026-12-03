@@ -11,6 +11,7 @@ import { page } from "../pages/index.ts";
 import { whoOf } from "../platform.ts";
 import { asking, callerOf } from "./caller.ts";
 import { type Maker, type Scope, ScopeError } from "./grants.ts";
+import { isAccessMode } from "./mode.ts";
 
 /** A token's expiry as given: an ISO 8601 time, a date (the end of that day, UTC), milliseconds since the epoch, or nothing (the longest). */
 function expiryOf(v: unknown): number | null | "bad" {
@@ -50,6 +51,13 @@ const newToken: Route = Effect.gen(function* () {
   if (!who) return json({ ok: false, error: "Tokens are made by people, signed in." }, 403);
   // Only this site's own pages may make one.
   if (request.headers.get("origin") != url.origin) return text("Forbidden", 403);
+  if (isAccessMode(platform.signIn)) {
+    return json(
+      { ok: false, error: "Pasted API tokens are disabled behind Cloudflare Access. Connect agents through Erga Bridge or MCP instead." },
+      403,
+      NO_STORE
+    );
+  }
   const f = yield* call(() => request.json().catch(() => ({}))).pipe(
     Effect.flatMap((b) => Schema.decodeUnknownEffect(NewToken)(b)),
     Effect.orElseSucceed(() => ({}) as typeof NewToken.Type)
@@ -70,8 +78,45 @@ const newToken: Route = Effect.gen(function* () {
   return asking(json({ ok: true, info: made }, 200, NO_STORE), `token ${made.id} ${Math.floor(made.expires / 1000)}`);
 });
 
+const ScopeBody = Schema.Struct({
+  id: Schema.String,
+  scope: Schema.Literals(["documents", "admin"]),
+});
+
+/** POST /tokens/scope { id, scope }: an admin changes a live agent grant's scope between documents and admin. */
+const setTokenScope: Route = Effect.gen(function* () {
+  const { request, platform, url } = yield* ctx;
+  const who = yield* makerOf;
+  if (!who) return json({ ok: false, error: "Grant scopes are changed by people, signed in." }, 403, NO_STORE);
+  if (request.headers.get("origin") != url.origin) return text("Forbidden", 403);
+  const parsed = yield* call(() => request.json().catch(() => null)).pipe(Effect.map((b) => Schema.decodeUnknownOption(ScopeBody)(b)));
+  if (parsed._tag != "Some" || !parsed.value.id)
+    return json({ ok: false, error: "Give a grant id and scope (documents or admin)." }, 400, NO_STORE);
+  const updated = yield* Effect.tryPromise({
+    try: () => platform.grants.setScope(who, parsed.value.id, parsed.value.scope),
+    catch: (e) => e,
+  }).pipe(
+    Effect.catchIf(
+      (e): e is ScopeError => e instanceof ScopeError,
+      (e) => Effect.succeed(e)
+    ),
+    Effect.orDie
+  );
+  if (updated instanceof ScopeError) return json({ ok: false, error: updated.message }, 403, NO_STORE);
+  if (!updated) return json({ ok: false, error: "Grant not found." }, 404, NO_STORE);
+  return json({ ok: true, info: updated }, 200, NO_STORE);
+});
+
 export const ROUTES: readonly RouteRow<Route>[] = [
   { method: "POST", path: "/tokens/new", run: newToken, action: "Make an agent token (Settings)", domain: "admin", exempt: SECRET },
+  {
+    method: "POST",
+    path: "/tokens/scope",
+    run: setTokenScope,
+    action: "Change an agent grant's scope (Settings)",
+    domain: "admin",
+    exempt: `${SECRET} (an agent never grants itself admin power)`,
+  },
 ];
 
 export const tokensRoutes: Route = Effect.gen(function* () {

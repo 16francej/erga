@@ -55,8 +55,8 @@ export interface Mount {
   port: Port;
   /** The callback's network call: the code, traded at the issuer for who signed in. */
   exchange(x: Extract<Answer, { do: "exchange" }>, request: Request): Promise<Exchanged>;
-  /** Behind Cloudflare Access: the person of the request's proof, as access.ts checked it. */
-  access?(request: Request): Promise<(Identity & { e: number }) | null>;
+  /** Behind Cloudflare Access: the person (or OAuth agent) of the request's proof, as access.ts checked it. */
+  access?(request: Request): Promise<(Identity & { e: number; oauthClient?: string }) | null>;
   /** Erga. */
   upstream(request: Request): Promise<Response>;
 }

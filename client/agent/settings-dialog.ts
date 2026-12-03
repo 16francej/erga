@@ -149,6 +149,9 @@ const SHOWN = 5,
 let loads = 0;
 const moreButton = () => $<HTMLButtonElement>("section.tokens p.more button");
 
+/** Whether the current viewer has admin power (read from whoami). */
+let viewerAdmin = false;
+
 async function tokens() {
   const list = $("section.tokens ul.rows");
   const load = ++loads;
@@ -172,8 +175,14 @@ async function tokens() {
     moreTokens(0);
     return;
   }
+  viewerAdmin = Boolean(me.adminPower);
+  const pasted = me.pastedTokens !== false;
+  $<HTMLElement>("section.tokens form.make").hidden = !pasted;
+  $("section.tokens p.sub").textContent = pasted
+    ? "A token lets an outside agent or script act as you, for 30 days at most."
+    : "Outside agents and bridges signed in through Cloudflare Access. Revoke stops an agent at once.";
   const rows = me.tokens ?? [];
-  list.innerHTML = rows.length ? "" : `<li class="none">No tokens yet.</li>`;
+  list.innerHTML = rows.length ? "" : `<li class="none">${pasted ? "No tokens yet." : "No connected agents yet."}</li>`;
   addTokens(rows);
   moreTokens(me.moreTokens ?? 0);
 }
@@ -208,18 +217,43 @@ function moreTokens(n: number) {
   p.querySelector("button")!.textContent = `Show ${Math.min(n, MORE)} more`;
 }
 
-/** Rows for `rows` at the end of the list, each with Revoke; the first of them. */
+/** Rows for `rows` at the end of the list, each with Revoke (and for admins, scope toggle); the first of them. */
 function addTokens(rows: readonly Token[]): HTMLElement | null {
   const list = $("section.tokens ul.rows");
   let first: HTMLElement | null = null;
   for (const t of rows) {
+    const toggle =
+      viewerAdmin && (t.scope == "documents" || t.scope == "admin")
+        ? `<button type="button" class="pill scope-btn" data-next="${t.scope == "admin" ? "documents" : "admin"}">${t.scope == "admin" ? "Documents only" : "Give admin"}</button>`
+        : "";
     list.insertAdjacentHTML(
       "beforeend",
       `<li data-id="${esc(t.id)}"><div class="what"><b>${esc(t.label)}</b> <span class="state">${esc(SCOPES[t.scope] ?? t.scope)} · expires ${esc(day(t.expires))} · last used ${esc(day(t.lastUsed))}</span></div>
-<button type="button" class="pill revoke">Revoke</button></li>`
+${toggle}<button type="button" class="pill revoke">Revoke</button></li>`
     );
     const li = list.lastElementChild as HTMLElement;
     first ??= li;
+    li.querySelector<HTMLButtonElement>(".scope-btn")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget as HTMLButtonElement;
+      const next = btn.dataset.next as "documents" | "admin";
+      const label = li.querySelector("b")!.textContent ?? "Agent";
+      if (next == "admin" && !confirm(`Give “${label}” admin power? It will be able to change server settings, users, and sign-in.`))
+        return;
+      btn.disabled = true;
+      try {
+        const r = await fetch(asUser("/tokens/scope"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: li.dataset.id, scope: next }),
+        });
+        const body = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+        if (!r.ok || !body.ok) throw new Error(body.error ?? "Couldn't update scope.");
+        await tokens();
+      } catch (err) {
+        alert((err as Error).message);
+        btn.disabled = false;
+      }
+    });
     li.querySelector(".revoke")!.addEventListener("click", async () => {
       if (!confirm(`Revoke “${li.querySelector("b")!.textContent}”? Agents using it lose access at once.`)) return;
       try {

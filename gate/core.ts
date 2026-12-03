@@ -191,8 +191,8 @@ export type Caller =
   | { kind: "member" }
   /** `i`: when they signed in (milliseconds); `e`: when this sign-in ends (seconds). */
   | ({ kind: "person"; i: number; e: number } & Identity)
-  /** An agent of the person, by the grant `g`. `x`: the exchange of the grant's code that made its token (`token`). */
-  | { kind: "agent"; p: string; sub: string; g: string; x?: string };
+  /** An agent of the person, by the grant `g` (or Access OAuth client `c` when `p == "access"`). `x`: the exchange of the grant's code that made its token (`token`). */
+  | { kind: "agent"; p: string; sub: string; g: string; x?: string; c?: string };
 
 export interface Req {
   method: string;
@@ -209,8 +209,8 @@ export interface Req {
   id: string;
   /** Milliseconds. */
   now: number;
-  /** idp "access" only: the person of Access's proof, which the mount checked (`e`: its end, seconds). */
-  access?: (Identity & { e: number }) | null;
+  /** idp "access" only: the person (or OAuth agent, with `oauthClient`) of Access's proof, which the mount checked (`e`: its end, seconds). */
+  access?: (Identity & { e: number; oauthClient?: string }) | null;
 }
 
 export type Answer =
@@ -259,13 +259,12 @@ export const SERVER = "/.well-known/oauth-authorization-server";
 export const PATTERNS = { edge: [`${EDGE}*`], forms: [TOKEN_PATH, REGISTER], fixed: ["/.well-known/oauth-*"] };
 
 /**
- * Behind Cloudflare Access: the paths of the shell's host that the Access application must let through with no
- * sign-in (a bypass policy for everyone), because what comes there has no Access proof. The vouch: a frame of the
- * documents' site, and the browser sends no Lax cookie with it. The agents' metadata, registration, device-code and token
- * endpoints: an agent's app has no proof before its token. MCP: an agent's app has the gate's token, never an Access
- * sign-in. The gate checks its own values on each.
+ * Behind Cloudflare Access: the one path of the shell's host that the Access application must let through with no
+ * sign-in (a bypass policy for everyone). The vouch is loaded in a cross-origin document iframe, where browsers send
+ * no Lax CF_Authorization cookie; the gate checks its own signed __Host-member cookie there. Agents authenticate
+ * directly through Cloudflare Access Managed OAuth, so /mcp, /api/*, WebSockets, and OAuth metadata stay behind Access.
  */
-export const ACCESS_OPEN = [VOUCH, RESOURCE, SERVER, TOKEN_PATH, REGISTER, DEVICE_AUTH, "/mcp", "/llms.txt", "/bridge"];
+export const ACCESS_OPEN = [VOUCH];
 
 /** The header a gate in front proves itself to Erga with: the key that the deploy gave both. Never from outside. */
 export const FRONT = "x-erga-front";
@@ -309,13 +308,14 @@ export async function pass(q: Req, c: Config, p: Port): Promise<Answer> {
     const auth = q.headers.authorization;
     return unauthorized(c, /^Bearer\s/i.test(auth != null ? auth : ""));
   }
-  if (c.oauth && q.path == "/oauth/authorize") {
+  const ergaOauth = c.oauth && c.idp != "access";
+  if (ergaOauth && q.path == "/oauth/authorize") {
     if (who.kind != "person") return isPage(q) ? toSignIn(q, c) : unauthorized(c);
     return asked(q, c) ? forward(who) : respond(400, "This authorization request isn't valid.");
   }
-  if (c.oauth && q.method == "POST" && (q.path == DEVICE_AUTH || q.path == DEVICE_POLL)) return forward(NOBODY);
+  if (ergaOauth && q.method == "POST" && (q.path == DEVICE_AUTH || q.path == DEVICE_POLL)) return forward(NOBODY);
   if (
-    c.oauth &&
+    ergaOauth &&
     q.method == "GET" &&
     (q.path == "/llms.txt" || q.path == "/bridge/install.sh" || q.path == "/bridge/latest.json" || q.path == "/bridge/bridge.js")
   )
@@ -359,25 +359,30 @@ export async function callerOf(q: Req, c: Config, p: Port, now?: number): Promis
   const m = /^Bearer\s+(\S+)\s*$/i.exec(auth != null ? auth : "");
   const bearer = m ? m[1] : undefined;
   let who: Caller = NOBODY;
-  if (bearer) {
+  if (c.idp == "access") {
+    const a = q.access;
+    // Behind Access, only Access's signed JWT counts (never Erga-signed Bearer tokens).
+    // A JWT carrying an OAuth client_id is an agent; a browser session JWT has none.
+    if (a && a.e > t) {
+      if (a.oauthClient) {
+        who = { kind: "agent", p: "access", sub: a.sub, g: "", c: a.oauthClient };
+      } else {
+        const hours = c.hours != null ? c.hours : SIGN_IN_DAYS * 24;
+        who = {
+          kind: "person",
+          p: "access",
+          sub: a.sub,
+          email: a.email,
+          name: a.name,
+          i: q.now,
+          e: Math.min(a.e, t + hours * HOUR),
+        };
+      }
+    }
+  } else if (bearer) {
     const a = await open<{ p: string; sub: string; g: string; x?: string }>(p, c.key, "a", bearer, t);
     if (!a) return "bad";
     who = { kind: "agent", p: a.p, sub: a.sub, g: a.g, x: a.x };
-  } else if (c.idp == "access") {
-    const a = q.access;
-    // (Until the proof's end, at most the shell cookie's hours from now.)
-    if (a && a.e > t) {
-      const hours = c.hours != null ? c.hours : SIGN_IN_DAYS * 24;
-      who = {
-        kind: "person",
-        p: "access",
-        sub: a.sub,
-        email: a.email,
-        name: a.name,
-        i: q.now,
-        e: Math.min(a.e, t + hours * HOUR),
-      };
-    }
   } else {
     const s = await each<Identity & { i: number }>(p, c.key, "s", q.cookies[SHELL(c)], t);
     if (s) who = { kind: "person", p: s.p, sub: s.sub, email: s.email, name: s.name, i: s.i, e: s.e };
@@ -618,7 +623,7 @@ function asked(q: Req, c: Config) {
  * token endpoint. Null: another address, or the server is off.
  */
 export async function agents(q: Req, c: Config, p: Port): Promise<Answer | null> {
-  if (!c.oauth || q.host != c.shell) return null;
+  if (!c.oauth || c.idp == "access" || q.host != c.shell) return null;
   const now = Math.floor(q.now / 1000);
   if (q.path == TOKEN_PATH) return await token(q, c, p, now);
   if (q.path == REGISTER) return await register(q, c, p, now);
@@ -838,7 +843,7 @@ export async function after(
         sameSite(c) ? cookie(c, MEMBER(c), "", 0, "Lax", c.shell) : cookie(c, SHELL_MEMBER(c), "", 0, "None"),
       ],
     };
-  if (who.kind != "person" || q.method != "POST") return null;
+  if (who.kind != "person" || q.method != "POST" || c.idp == "access") return null;
   const days = now + (c.grantDays != null ? c.grantDays : 30) * 24 * HOUR;
   const a = c.oauth && q.path == "/oauth/authorize" ? asked(q, c) : null;
   const back = (o: Record<string, string>) => ({

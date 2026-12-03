@@ -21,6 +21,9 @@ export interface Access {
   aud: string;
 }
 
+/** A verified Cloudflare Access proof: the person (`e`: end in seconds), and `oauthClient` when an OAuth agent called. */
+export type AccessProof = Identity & { e: number; oauthClient?: string };
+
 type Jwk = JsonWebKey & { kid?: string };
 /** The team's keys, kept for an hour (they change rarely; a proof signed with a key not among them asks again, once a minute at most). */
 const kept = new Map<string, { keys: Jwk[]; at: number }>();
@@ -38,13 +41,8 @@ async function keysOf(team: string, ask: typeof fetch, now: number, fresh: boole
 const bytes = (b64url: string) => Uint8Array.from(atob(b64url.replace(/-/g, "+").replace(/_/g, "/")), (ch) => ch.charCodeAt(0));
 const json = (b64url: string) => JSON.parse(new TextDecoder().decode(bytes(b64url)));
 
-/** The person of a request's Access proof (`e`: its end, seconds), or null. */
-export async function accessOf(
-  request: Request,
-  o: Access,
-  ask: typeof fetch = fetch,
-  now = Date.now()
-): Promise<(Identity & { e: number }) | null> {
+/** The person (and OAuth client, for an agent) of a request's Access proof (`e`: its end, seconds), or null. */
+export async function accessOf(request: Request, o: Access, ask: typeof fetch = fetch, now = Date.now()): Promise<AccessProof | null> {
   const jwt = request.headers.get("cf-access-jwt-assertion");
   if (!jwt || jwt.length > 8192) return null;
   try {
@@ -62,7 +60,16 @@ export async function accessOf(
     if (c.iss !== `https://${o.team}.cloudflareaccess.com` || !aud.includes(o.aud)) return null;
     if (typeof c.exp != "number" || c.exp * 1000 <= now || typeof c.sub != "string" || !c.sub) return null;
     const email = typeof c.email == "string" ? c.email : "";
-    return { p: "access", sub: c.sub, email, name: typeof c.name == "string" ? c.name : "", e: c.exp };
+    const oauthClient =
+      c.oauth && typeof c.oauth == "object" && typeof c.oauth.client_id == "string" ? c.oauth.client_id.trim().slice(0, 200) : "";
+    return {
+      p: "access",
+      sub: c.sub,
+      email,
+      name: typeof c.name == "string" ? c.name : "",
+      e: c.exp,
+      ...(oauthClient ? { oauthClient } : {}),
+    };
   } catch {
     return null;
   }

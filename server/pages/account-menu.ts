@@ -29,13 +29,22 @@ export interface Account {
   admin: boolean;
   /** The menu has Send feedback: the setting feedback is on. */
   feedback: boolean;
+  /** False behind Cloudflare Access, where pasted Erga tokens are disabled. */
+  pastedTokens?: boolean;
+  /** URL of the erga-bridge installer (GitHub Releases when tracking a GitHub repo, else /bridge/install.sh). */
+  bridgeInstall?: string;
   /** Their picture (shared/avatars.ts); absent: none, so their initial shows. */
   avatar?: string;
   /** The ?user= a local tab carries, kept on the menu's links. */
   session: Session;
 }
 
-export const accountOf = (session: Session | null, admin: boolean, feedback: boolean): Account | null =>
+export const accountOf = (
+  session: Session | null,
+  admin: boolean,
+  feedback: boolean,
+  extra?: { pastedTokens?: boolean; bridgeInstall?: string }
+): Account | null =>
   !session || session.agent
     ? null
     : {
@@ -43,6 +52,8 @@ export const accountOf = (session: Session | null, admin: boolean, feedback: boo
         name: session.name,
         admin,
         feedback,
+        ...(extra?.pastedTokens === false ? { pastedTokens: false } : {}),
+        ...(extra?.bridgeInstall ? { bridgeInstall: extra.bridgeInstall } : {}),
         session,
         ...(session.avatar ? { avatar: session.avatar } : {}),
       };
@@ -70,7 +81,8 @@ export function accountMarkup(account: Account | null, here: string): string {
   }
   const initial = (account.name.trim()[0] ?? account.login[0] ?? "?").toUpperCase();
   const s = account.session;
-  return `<div class="erga-account" data-erga-account="in">
+  const attrs = `${account.pastedTokens === false ? ' data-erga-pasted-tokens="0"' : ""}${account.bridgeInstall ? ` data-erga-bridge-install="${esc(account.bridgeInstall)}"` : ""}`;
+  return `<div class="erga-account" data-erga-account="in"${attrs}>
 <button type="button" class="erga-account-btn" style="--c: ${colorFor(account.login.toLowerCase())}" aria-label="${esc(`You (${account.name})`)}" data-tip="${esc(account.name)}" aria-haspopup="true" aria-expanded="false" aria-controls="${id}">
 <span aria-hidden="true">${esc(initial)}</span>${account.avatar ? `<img src="${esc(account.avatar)}" alt="" draggable="false" referrerpolicy="no-referrer" data-erga-fallback>` : ""}
 </button>

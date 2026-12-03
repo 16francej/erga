@@ -44,6 +44,16 @@ if (import.meta.main) {
   const routes = async () =>
     (await c.cf.call<{ id: string; pattern: string; script: string }[]>("GET", `${zone}/workers/routes`, "read the routes")) ?? [];
   const subdomain = (await c.cf.call<{ subdomain: string }>("GET", `${acc}/workers/subdomain`, "read the subdomain"))?.subdomain ?? null;
+  // Seed an existing Access app with aud "f".repeat(64) so `--team acme --aud fff...` reconciles it via ensureAccessApps.
+  await c.cf.call("POST", `${acc}/access/apps`, "seed Access app", {
+    name: HOST,
+    type: "self_hosted",
+    domain: HOST,
+    self_hosted_domains: [HOST],
+    aud: "f".repeat(64),
+    allowed_idps: ["idp-github"],
+    policies: [{ id: "pol-allow-1", decision: "allow", reusable: true, precedence: 1 }],
+  });
   await firstDeploy({
     dir: DIR,
     answers: { ...noAnswers(HOST), where: "cloudflare", account: FLEET_ACCOUNT, deploys: "local" },

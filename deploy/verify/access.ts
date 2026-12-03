@@ -19,6 +19,7 @@
 // to Erga, with its own cookies.
 
 import { ACCESS_OPEN } from "../../gate/core.ts";
+import { accessOAuthConfig } from "../hosts/cloudflare/access.ts";
 import { account } from "./dedicated.ts";
 import { type Answer, ask, CLIENT, type Jar, local, type Run, type Setting } from "./run.ts";
 import { mine } from "./safe.ts";
@@ -105,6 +106,7 @@ export async function deployAccess(
       auto_redirect_to_identity: true,
       http_only_cookie_attribute: true,
       same_site_cookie_attribute: "lax",
+      oauth_configuration: accessOAuthConfig(s.shell),
     },
     policy: { decision: "allow", include: PEOPLE.map((email) => ({ email: { email } })) },
   });

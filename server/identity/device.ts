@@ -15,8 +15,9 @@ import { clientLabel, DEVICE_DONE } from "../../gate/core.ts";
 import { esc } from "../../shared/html.ts";
 import { call, ctx, html, json, NO_STORE, type Route, text } from "../http.ts";
 import { appPage, inlineScript, inlineStyle, pageBars, signInFirst } from "../pages/index.ts";
-import { alreadyUsedCard, formatCountdown, isBridgeClient, timedOutCard } from "./authorize.ts";
+import { alreadyUsedCard, cmdBox, formatCountdown, isBridgeClient, timedOutCard } from "./authorize.ts";
 import { formatUserCode, GRANT_DAYS } from "./grants.ts";
+import { isAccessMode } from "./mode.ts";
 import { makerOf } from "./tokens-page.ts";
 
 const B64_CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
@@ -71,6 +72,7 @@ const codeForm = (value = "", error = "") => {
 /** POST /oauth/device_authorization: starts a remote device-code sign-in. */
 export const deviceStart: Route = Effect.gen(function* () {
   const { request, platform, url } = yield* ctx;
+  if (isAccessMode(platform.signIn)) return text("Not found", 404, NO_STORE);
   const raw = yield* call(() => readBody(request));
   const parsed = raw ? Schema.decodeUnknownOption(StartBody)(raw) : null;
   if (!parsed || parsed._tag != "Some") {
@@ -103,6 +105,7 @@ export const deviceStart: Route = Effect.gen(function* () {
 /** POST /oauth/device_authorization/poll: checks whether the human approved the device code. */
 export const devicePoll: Route = Effect.gen(function* () {
   const { request, platform, url } = yield* ctx;
+  if (isAccessMode(platform.signIn)) return text("Not found", 404, NO_STORE);
   const raw = yield* call(() => readBody(request));
   const parsed = raw ? Schema.decodeUnknownOption(PollBody)(raw) : null;
   if (!parsed || parsed._tag != "Some" || !parsed.value.device_code || !parsed.value.client_id) {
@@ -126,6 +129,7 @@ export const devicePoll: Route = Effect.gen(function* () {
 /** GET /oauth/device[?user_code=...]: the human verifies the code and approves or denies via /oauth/authorize. */
 export const devicePage: Route = Effect.gen(function* () {
   const { request, platform, url } = yield* ctx;
+  if (isAccessMode(platform.signIn)) return text("Not found", 404, NO_STORE);
   const session = yield* call(() => platform.sessionOf(request));
   if (!session) return signInFirst(url.pathname + url.search);
   const who = yield* makerOf;
@@ -173,7 +177,12 @@ export const devicePage: Route = Effect.gen(function* () {
   return html(page(session, card), 200, NO_STORE);
 });
 
-/** GET /oauth/device/done: stores the gate-signed PKCE code (or denial) for the polling client and shows a plain done state. */
+/**
+ * GET /oauth/device/done:
+ * - Behind Cloudflare Access: remote PKCE callback after Access's consent screen; shows the one-time code to paste
+ *   into `erga-bridge` on the remote machine (never stores Access's code on the server).
+ * - Outside Access: stores the gate-signed PKCE code (or denial) for the polling client and shows a plain done state.
+ */
 export const deviceDone: Route = Effect.gen(function* () {
   const { request, platform, url } = yield* ctx;
   const session = yield* call(() => platform.sessionOf(request));
@@ -182,8 +191,25 @@ export const deviceDone: Route = Effect.gen(function* () {
   if (!who) return text("Only a user, signed in as themselves, can let an app act for them.", 403);
 
   const state = url.searchParams.get("state") ?? "";
-  const code = url.searchParams.get("code") ?? "";
-  const err = url.searchParams.get("error") ?? "";
+  const code = url.searchParams.get("code")?.trim() ?? "";
+  const err = url.searchParams.get("error")?.trim() ?? "";
+
+  if (isAccessMode(platform.signIn)) {
+    if (err) {
+      const card = `<section class="card done"><h2>Denied</h2><p>The agent was not signed in. You can close this tab.</p></section>`;
+      return html(page(session, card), 200, NO_STORE);
+    }
+    if (code && code.length <= 512 && !/[\s\x00-\x1f]/.test(code)) {
+      const card = `<section class="card done"><h2>Copy this code to your terminal</h2>
+<p>Paste this one-time code into <code>erga-bridge</code> on your remote machine, then close this tab.</p>
+${cmdBox(code)}
+<p class="hint">This code expires quickly and only works on the machine that started sign-in.</p></section>${inlineScript("authorize", {})}`;
+      return html(page(session, card), 200, NO_STORE);
+    }
+    const card = `<section class="card expired"><h2>Sign-in timed out</h2><p>No authorization code came back from sign-in. Start sign-in again, then close this tab.</p></section>`;
+    return html(page(session, card), 200, NO_STORE);
+  }
+
   const done =
     state && (code || err)
       ? yield* call(() => platform.grants.completeDevice(state, code ? { ok: true, code } : { ok: false }))

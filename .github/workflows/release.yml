@@ -66,10 +66,13 @@ jobs:
           package-manager-cache: false
       - run: bun install --frozen-lockfile
       - run: bun deploy/pipeline/build.ts bundle.json
+      - run: bun deploy/pipeline/bridge-release.ts "$GITHUB_REPOSITORY" bridge-release
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bundle
-          path: bundle.json
+          path: |
+            bundle.json
+            bridge-release/
           if-no-files-found: error
           retention-days: 1
 
@@ -79,6 +82,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       packages: write
+      contents: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -110,6 +114,21 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ] && [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             ./oras tag "$release" "$GITHUB_REF_NAME"
             echo "\`ghcr.io/$package:$GITHUB_REF_NAME\` -> \`$GITHUB_SHA\`" >>"$GITHUB_STEP_SUMMARY"
+          fi
+      - name: publish bridge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          [ "$GITHUB_REF_NAME" != verify ] || exit 0
+          if gh release view bridge-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload bridge-latest bridge-release/install.sh bridge-release/latest.json bridge-release/bridge.js --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create bridge-latest bridge-release/install.sh bridge-release/latest.json bridge-release/bridge.js --title "Erga Bridge (latest)" --notes "Latest SHA-256-verified erga-bridge bundle." --prerelease --repo "$GITHUB_REPOSITORY"
+          fi
+          if [ "$GITHUB_REF_TYPE" = tag ] && [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release upload "$GITHUB_REF_NAME" bridge-release/install.sh bridge-release/latest.json bridge-release/bridge.js --clobber --repo "$GITHUB_REPOSITORY"
+            fi
           fi
       # verify's package keeps 7 days of releases: each older version goes.
       - name: old verify releases

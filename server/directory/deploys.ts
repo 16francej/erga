@@ -92,6 +92,7 @@ const read = <A>(schema: Schema.Codec<A>, json: string | null | undefined): A | 
   json == null ? null : Option.getOrNull(Schema.decodeUnknownOption(Schema.fromJsonString(schema))(json));
 
 export class Deploys {
+  private repoCache: { at: number; value: string | null } | null = null;
   constructor(
     private sql: Sql,
     private users: Users
@@ -101,6 +102,15 @@ export class Deploys {
   async hasDeployer(now = Date.now()): Promise<boolean> {
     const [row] = await this.sql.all<{ looked: number | null }>("SELECT looked FROM deploy_control WHERE id = 1");
     return row?.looked != null && Number(row.looked) > now - DEPLOYER_MS;
+  }
+
+  /** The repository this instance tracks (e.g. "github.com/owner/erga"), or null if none is recorded. Cached for 60 s once present. */
+  async repo(now = Date.now()): Promise<string | null> {
+    if (this.repoCache && now - this.repoCache.at < 60_000) return this.repoCache.value;
+    const [row] = await this.sql.all<{ spec: string }>("SELECT spec FROM deploy_spec WHERE id = 1").catch(() => []);
+    const value = read(Schema.Struct({ repo: Schema.String }), row?.spec)?.repo ?? null;
+    if (value) this.repoCache = { at: now, value };
+    return value;
   }
 
   /** What the instance tracks, its jobs, and what it and its deployer told each other (admins only). */

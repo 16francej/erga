@@ -103,6 +103,10 @@ export interface MockState {
   homes?: string[];
   /** The time of the server's scheduled runs: a test's own clock. Default: the real time. */
   now?: () => number;
+  /** Zero Trust organization auth_domain (e.g. "acme.cloudflareaccess.com"). */
+  accessOrg?: string;
+  /** Cloudflare Access self-hosted applications in this account. */
+  accessApps?: any[];
 }
 
 /** A Worker's tag (its id in GET /workers/scripts): fixed by its name, here. */
@@ -245,6 +249,53 @@ export function mockCloudflare(
             named_handlers: s.namespaces.map((name) => ({ name, handlers: ["class"] })),
           }))
         );
+      if (rest == "/access/organizations") {
+        if (m == "GET") return ok({ auth_domain: state.accessOrg ?? "acme.cloudflareaccess.com" });
+      }
+      if (rest.startsWith("/access/apps")) {
+        state.accessApps ??= [];
+        const cleanRest = rest.split("?")[0];
+        if (m == "GET" && cleanRest == "/access/apps") return ok(state.accessApps);
+        if (m == "POST" && cleanRest == "/access/apps") {
+          const b = await body();
+          const app = {
+            id: b.id ?? `${randomHex(4)}-${randomHex(2)}-${randomHex(2)}-${randomHex(2)}-${randomHex(6)}`,
+            aud: b.aud ?? randomHex(32),
+            policies: [],
+            ...b,
+          };
+          state.accessApps.push(app);
+          return ok(app);
+        }
+        const appMatch = /^\/access\/apps\/([^/]+)$/.exec(cleanRest);
+        if (appMatch) {
+          const app = state.accessApps.find((a) => a.id == appMatch[1]);
+          if (!app) return fail(404, 11021, "Application not found");
+          if (m == "GET") return ok(app);
+          if (m == "PUT") {
+            const b = await body();
+            const existingPolicies: any[] = app.policies ?? [];
+            const nextPolicies = Array.isArray(b.policies)
+              ? b.policies.map((ref: any) => existingPolicies.find((p) => p.id == ref.id) ?? ref)
+              : existingPolicies.filter((p) => !p.reusable);
+            Object.assign(app, b, { policies: nextPolicies });
+            return ok(app);
+          }
+          if (m == "DELETE") {
+            state.accessApps = state.accessApps.filter((a) => a.id != appMatch[1]);
+            return ok({ id: appMatch[1] });
+          }
+        }
+        const polMatch = /^\/access\/apps\/([^/]+)\/policies$/.exec(cleanRest);
+        if (polMatch && m == "POST") {
+          const app = state.accessApps.find((a) => a.id == polMatch[1]);
+          if (!app) return fail(404, 11021, "Application not found");
+          const b = await body();
+          const pol = { id: `${randomHex(4)}-${randomHex(2)}-${randomHex(2)}-${randomHex(2)}-${randomHex(6)}`, ...b };
+          app.policies = [...(app.policies ?? []), pol];
+          return ok(pol);
+        }
+      }
       if (rest.startsWith("/r2/buckets")) {
         state.buckets ??= [];
         if (m == "GET") {

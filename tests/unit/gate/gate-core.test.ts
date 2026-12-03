@@ -2,7 +2,7 @@
 // No server and no browser: a request in, an answer out. (Its agents' side: tests/unit/gate/gate-agents.test.ts.)
 
 import { describe, expect, test } from "bun:test";
-import { type Config, edge, GATE_COOKIES, HEALTH, open, type Req, seal, signedIn } from "../../../gate/core.ts";
+import { after, type Config, edge, GATE_COOKIES, HEALTH, open, type Req, seal, signedIn } from "../../../gate/core.ts";
 import {
   access,
   ADA,
@@ -730,7 +730,7 @@ describe("behind Cloudflare Access", () => {
     expect(responded(await signedIn(req("https://erga.example.com/_edge/callback?code=x&state=y"), access, port, ADA)).status).toBe(400);
   });
 
-  test("the hand-off and agent tokens are the same", async () => {
+  test("the hand-off stays the same; Access OAuth JWT is an agent, Erga bearer tokens and OAuth endpoints are disabled", async () => {
     const m = await memberCookie(access);
     const v = responded(
       await gate(
@@ -742,8 +742,30 @@ describe("behind Cloudflare Access", () => {
       )
     );
     expect(hopOf(v.body).startsWith("https://accept.pages.example.net/_edge/accept?ticket=")).toBe(true);
+    // An Access JWT with oauthClient identifies an Access OAuth agent; one without identifies a person.
+    const agentProof = { ...proof, oauthClient: "cf-client-1" };
+    expect(forwarded(await gate(req("https://erga.example.com/mcp", { access: agentProof }), access, port))).toEqual({
+      kind: "agent",
+      p: "access",
+      sub: "sub-ada",
+      g: "",
+      c: "cf-client-1",
+    });
+    // Erga-signed bearer tokens are ignored behind Access, and Erga's OAuth endpoints are disabled.
     const t = await seal(port, KEY, "a", { p: "access", sub: "sub-ada", g: "g1" }, now + 60);
-    expect(forwarded(await gate(req("https://erga.example.com/mcp", { bearer: t }), access, port)).kind).toBe("agent");
+    expect(responded(await gate(req("https://erga.example.com/mcp", { bearer: t }), access, port)).status).toBe(401);
+    expect(responded(await gate(req("https://erga.example.com/.well-known/oauth-authorization-server"), access, port)).status).toBe(401);
+    expect(responded(await gate(req("https://erga.example.com/.well-known/oauth-protected-resource"), access, port)).status).toBe(401);
+    expect(responded(await gate(req("https://erga.example.com/oauth/device_authorization", { method: "POST" }), access, port)).status).toBe(
+      401
+    );
+    expect(responded(await gate(req("https://erga.example.com/llms.txt"), access, port)).status).toBe(401);
+    expect(responded(await gate(req("https://erga.example.com/bridge/install.sh"), access, port)).status).toBe(401);
+    // after() never mints Erga OAuth codes or pasted tokens behind Access.
+    const personCaller = { kind: "person" as const, ...ADA, p: "access", i: NOW, e: now + 600 };
+    const r = req("https://erga.example.com/tokens/new", { method: "POST" });
+    expect(await after(r, access, port, `token g1 ${now + 600}`, personCaller)).toBeNull();
+    expect(await after(r, access, port, `code g1 client1 https://x.example/cb ${"c".repeat(43)}`, personCaller)).toBeNull();
   });
 });
 

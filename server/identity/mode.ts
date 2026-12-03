@@ -58,3 +58,7 @@ export const signInOf = (o: {
 
 /** The providers whose accounts sign in here, by id (shared/sign-in.ts has each one's name): those an admin adds a person by. */
 export const providersOf = (signIn: SignIn): string[] => (signIn.mode == "gate" ? [SSO] : Object.keys(PROVIDERS));
+
+/** Whether Cloudflare Access is in front of this server (SSO with Access, where Access handles agent OAuth). */
+export const isAccessMode = (signIn: SignIn | null | undefined): boolean =>
+  signIn?.mode == "gate" && signIn.at == "inside" && signIn.sso.idp == "access";

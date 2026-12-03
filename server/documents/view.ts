@@ -33,7 +33,9 @@ import { type DocRow, ID, OWNER, roleMay } from "../directory/index.ts";
 import type { Role } from "../../document/model/access.ts";
 import { BUILD_HEADER, CHECK_HEADER, pageBuild } from "../live.ts";
 import { type Platform, type Session, whoOf } from "../platform.ts";
-import { handOff } from "../identity/index.ts";
+import { handOff, isAccessMode } from "../identity/index.ts";
+import { bridgeInstallUrl } from "../../shared/bridge-install.ts";
+import { githubRepo } from "../../shared/release-run.ts";
 import { FILE, pagesOrigin, pagesToken } from "./pages-origin.ts";
 import {
   accountHtml,
@@ -339,9 +341,20 @@ async function render(
   // Someone who may comment and not edit: the comments alone, on the page (client/viewer/comment.ts).
   const canComment = !canEdit && !!session && !session.agent && roleMay(d.role, "comment");
   // Send feedback, in the menu on the avatar: while the setting is on.
-  const [admin, feedback, feedbackContext] = session
-    ? await Promise.all([dir.users.isAdmin(whoOf(session)), dir.config.get("feedback"), dir.config.get("feedback_context")])
-    : [false, false, false];
+  const accessMode = isAccessMode(platform.signIn);
+  const [admin, feedback, feedbackContext, repo] = session
+    ? await Promise.all([
+        dir.users.isAdmin(whoOf(session)),
+        dir.config.get("feedback"),
+        dir.config.get("feedback_context"),
+        accessMode ? dir.deploys.repo().catch(() => null) : Promise.resolve(null),
+      ])
+    : [false, false, false, null];
+  const slug = repo ? githubRepo(repo) : null;
+  const accountExtra = {
+    pastedTokens: !accessMode,
+    ...(slug ? { bridgeInstall: bridgeInstallUrl(url.origin, slug) } : {}),
+  };
   const token = await pagesToken(platform.secret, d.owner, d.id, url.origin, undefined, {
     ...(canEdit || canComment ? { edit: true } : {}),
     shares: d.shares,
@@ -380,7 +393,7 @@ async function render(
     editing,
     clone,
     edit,
-    corner: accountHtml(accountOf(session, admin, feedback), url.pathname + url.search),
+    corner: accountHtml(accountOf(session, admin, feedback, accountExtra), url.pathname + url.search),
     // The page follows each change while it's open: for someone signed in in their browser, who may open its room. Not
     // the server's browser (view_page: Session.view): its page stays as it loaded, while the picture is taken.
     ...(session && !session.agent && !session.view ? { live: d.ver } : {}),

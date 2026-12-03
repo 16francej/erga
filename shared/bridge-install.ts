@@ -1,19 +1,43 @@
-// How the local bridge gets onto a machine: the server's addresses that give it out, the installer, and the launcher
-// that the installer writes. The server serves them (server/pages/bridge.ts); the bridge's updater uses the same
-// addresses (bridge/core/updater.ts).
+// How the local bridge gets onto a machine: public GitHub Releases (when an instance tracks a GitHub repository,
+// keeping the instance 100% behind Cloudflare Access with no /bridge bypass) or the server's own /bridge/* addresses
+// (local development and tests). Both verify SHA-256 before installing or updating (bridge/core/updater.ts).
 //
 // On disk, under ~/.erga (ERGA_HOME):
 //   bridge/               the program: only the installer and the updater write here
 //     erga-bridge         the launcher, with a link in ~/.local/bin
-//     origin              the one server this install updates from
+//     origin              the one HTTPS release source (GitHub Releases URL or server origin) this install updates from
 //     versions/<v>/bridge.js, current -> versions/<v>, previous -> versions/<v>
 //   state/                what the running bridge remembers (bridge/core/auth.ts)
 //   docs/                 the person's documents (bridge/core/yjs-sync.ts)
 
-/** GET: the newest version and its SHA-256. */
+/** GET on an Erga server: the newest version and its SHA-256. */
 export const BRIDGE_LATEST = "/bridge/latest.json";
-/** GET: the program, one JavaScript file. */
+/** GET on an Erga server: the program, one JavaScript file. */
 export const BRIDGE_BUNDLE = "/bridge/bridge.js";
+/** Floating GitHub Releases tag carrying public install.sh, latest.json, and bridge.js assets. */
+export const BRIDGE_RELEASE_TAG = "bridge-latest";
+
+/** Public GitHub Releases download base URL for a `githubSlug` ("owner/repo"), with no trailing slash. */
+export const bridgeReleaseBase = (githubSlug: string): string => `https://github.com/${githubSlug}/releases/download/${BRIDGE_RELEASE_TAG}`;
+
+/**
+ * The installer URL to show users and agents: public GitHub Releases when the server tracks a GitHub repository
+ * (`githubSlug`: "owner/repo"), else `${origin}/bridge/install.sh` (local development and tests).
+ */
+export const bridgeInstallUrl = (origin: string, githubSlug: string | null | undefined): string =>
+  githubSlug ? `${bridgeReleaseBase(githubSlug)}/install.sh` : `${origin.replace(/\/+$/, "")}/bridge/install.sh`;
+
+/**
+ * Resolves a bridge release asset ("install.sh" | "latest.json" | "bridge.js") under `source`:
+ * - a release download base URL with a path (e.g. GitHub Releases) -> `${source}/${file}`
+ * - a bare server origin (e.g. `http://127.0.0.1:4400` or `https://erga.example.com`) -> `${origin}/bridge/${file}`
+ */
+export function bridgeAssetUrl(source: string, file: "install.sh" | "latest.json" | "bridge.js"): string {
+  const clean = source.replace(/\/+$/, "");
+  const u = new URL(clean);
+  if (u.pathname && u.pathname != "/") return `${clean}/${file}`;
+  return `${u.origin}/bridge/${file}`;
+}
 
 /**
  * The launcher, ~/.erga/bridge/erga-bridge: it runs the current version with Bun. A new version that stops in its first
@@ -44,12 +68,19 @@ exit "$CODE"
 `;
 
 /**
- * The installer that the server at `origin` gives out: it downloads the newest version from that server, checks its
- * SHA-256, and puts the command on PATH by a link in ~/.local/bin. It changes no file of the shell.
+ * The installer for `source` (a GitHub Releases download base URL, or an Erga server origin): it downloads the newest
+ * version, verifies its SHA-256, records `source` in ~/.erga/bridge/origin, and puts `erga-bridge` on PATH via
+ * ~/.local/bin. It changes no shell config file.
  */
-export const installerScript = (origin: string): string => `#!/bin/sh
+export const installerScript = (source: string): string => {
+  const pinned = source.replace(/\/+$/, "");
+  const latestUrl = bridgeAssetUrl(pinned, "latest.json");
+  const bundleUrl = bridgeAssetUrl(pinned, "bridge.js");
+  return `#!/bin/sh
 set -eu
-ORIGIN=${JSON.stringify(origin)}
+SOURCE=${JSON.stringify(pinned)}
+LATEST_URL=${JSON.stringify(latestUrl)}
+BUNDLE_URL=${JSON.stringify(bundleUrl)}
 HOME_DIR="\${ERGA_HOME:-$HOME/.erga}"
 DIR="$HOME_DIR/bridge"
 BIN="$HOME/.local/bin"
@@ -59,11 +90,11 @@ if ! command -v bun >/dev/null 2>&1 && [ ! -x "$HOME/.bun/bin/bun" ]; then
   exit 1
 fi
 
-LATEST=$(curl -fsSL "$ORIGIN${BRIDGE_LATEST}")
-VERSION=$(printf '%s' "$LATEST" | sed -n 's/.*"version":"\\([A-Za-z0-9._-]*\\)".*/\\1/p')
-SHA=$(printf '%s' "$LATEST" | sed -n 's/.*"sha256":"\\([0-9a-f]*\\)".*/\\1/p')
+LATEST=$(curl -fsSL "$LATEST_URL")
+VERSION=$(printf '%s' "$LATEST" | sed -n 's/.*"version" *: *"\\([A-Za-z0-9._-]*\\)".*/\\1/p')
+SHA=$(printf '%s' "$LATEST" | sed -n 's/.*"sha256" *: *"\\([0-9a-f]*\\)".*/\\1/p')
 if [ -z "$VERSION" ] || [ -z "$SHA" ]; then
-  echo "$ORIGIN${BRIDGE_LATEST} names no version." >&2
+  echo "$LATEST_URL names no version." >&2
   exit 1
 fi
 
@@ -71,7 +102,7 @@ VERSION_DIR="$DIR/versions/$VERSION"
 mkdir -p "$VERSION_DIR" "$BIN"
 chmod 700 "$HOME_DIR"
 TMP="$VERSION_DIR/bridge.js.$$"
-curl -fsSL "$ORIGIN${BRIDGE_BUNDLE}" -o "$TMP"
+curl -fsSL "$BUNDLE_URL" -o "$TMP"
 if command -v shasum >/dev/null 2>&1; then
   GOT=$(shasum -a 256 "$TMP" | awk '{print $1}')
 else
@@ -84,7 +115,7 @@ if [ "$GOT" != "$SHA" ]; then
 fi
 mv "$TMP" "$VERSION_DIR/bridge.js"
 ln -sfn "$VERSION_DIR" "$DIR/current"
-printf '%s\\n' "$ORIGIN" > "$DIR/origin"
+printf '%s\\n' "$SOURCE" > "$DIR/origin"
 
 cat <<'LAUNCHER' > "$DIR/erga-bridge"
 ${launcherScript()}LAUNCHER
@@ -97,3 +128,4 @@ case ":$PATH:" in
   *) echo "$BIN is not on your PATH. Run: $BIN/erga-bridge connect <document-url>" ;;
 esac
 `;
+};

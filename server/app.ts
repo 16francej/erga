@@ -78,6 +78,7 @@ import {
   domainPass,
   domainSignIn,
   devSignIn,
+  isAccessMode,
   refusedAgent,
   setupRoute,
   signedOut,
@@ -114,6 +115,8 @@ import { withSecurity } from "./security.ts";
 import { HttpServerResponse } from "effect/http";
 import { call, fromWeb, html, platform, redirect, text, toWeb, webRequest, type Needs, type Route } from "./http.ts";
 import { AGENT_SIGN_IN, DEV, routeAt, routeFor, SECRET, SIGN_IN, type RouteRow } from "../contracts/http/index.ts";
+import { bridgeInstallUrl } from "../shared/bridge-install.ts";
+import { githubRepo } from "../shared/release-run.ts";
 
 /** The routes that live outside the app (on Cloudflare, or in the dev server): the answer, or null for a path that isn't theirs. */
 export type Outside = (url: URL) => Effect.Effect<HttpServerResponse.HttpServerResponse | null, never, Needs>;
@@ -161,7 +164,17 @@ export const app = (outside: Outside): Route =>
           const session = await p.sessionOf(request);
           if (!session) return null;
           const dir = p.directory;
-          return accountOf(session, ...(await Promise.all([dir.users.isAdmin(whoOf(session)), dir.config.get("feedback")])));
+          const accessMode = isAccessMode(p.signIn);
+          const [admin, feedback, repo] = await Promise.all([
+            dir.users.isAdmin(whoOf(session)),
+            dir.config.get("feedback"),
+            accessMode ? dir.deploys.repo().catch(() => null) : Promise.resolve(null),
+          ]);
+          const slug = repo ? githubRepo(repo) : null;
+          return accountOf(session, admin, feedback, {
+            pastedTokens: !accessMode,
+            ...(slug ? { bridgeInstall: bridgeInstallUrl(url.origin, slug) } : {}),
+          });
         },
         url.pathname + url.search
       )

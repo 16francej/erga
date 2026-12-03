@@ -81,9 +81,15 @@ test("the command says each option it still needs, before it looks at anything",
     missing(
       options("--host", "cloudflare", "--sign-in", "sso", "--team", "acme", "--pages", "example-pages.com", "--deploys", "cloud").answers
     )
+  ).toEqual([]);
+  expect(
+    missing(
+      options("--host", "cloudflare", "--sign-in", "sso", "--aud", "f".repeat(64), "--pages", "example-pages.com", "--deploys", "cloud")
+        .answers
+    )
   ).toEqual([
-    "--aud <tag>: the Access application's Audience tag.",
-    expect.stringContaining("For --team and --aud: in Cloudflare Zero Trust, in this order: 1."),
+    "--team <name>: the Cloudflare Zero Trust team, the part before .cloudflareaccess.com.",
+    expect.stringContaining("For Cloudflare Access: in Cloudflare Zero Trust:"),
   ]);
   // AWS: without single sign-on the pages need a domain of their own.
   expect(missing(options("--host", "aws").answers)).toEqual([
@@ -284,9 +290,9 @@ test("a new server's settings and first rows: invited users only; single sign-on
     kind: "zone",
     zoneName: "example-pages.com",
   });
-  // The plan names the paths that the Access application must let through: the gate's own list.
+  // The plan states that setup enables Managed OAuth on the host and configures the Bypass application for /_edge/vouch automatically.
   expect(planText(sso, seen(CF2)).join("\n")).toContain(
-    "(Bypass, everyone): /_edge/vouch, /.well-known/oauth-protected-resource, /.well-known/oauth-authorization-server, /oauth/token, /oauth/register, /oauth/device_authorization, /mcp, /llms.txt, /bridge."
+    "Setup enables Managed OAuth on erga.example.com and configures the Bypass application for /_edge/vouch automatically while keeping your identity providers and allow policies"
   );
   // Or with no Access: an issuer of the organization's own. Its client's secret is the page's alone (the app step),
   // and the server's setting names the endpoints that the issuer publishes.
@@ -317,11 +323,15 @@ test("a new server's settings and first rows: invited users only; single sign-on
   // One of the two, and each one whole.
   const need = (...more: string[]) =>
     missing({ ...options("--host", "cloudflare", "--sign-in", "sso", "--pages", "example-pages.com", ...more).answers, deploys: "local" });
-  // The Audience tag is there only when the Access application is: the command says the person's steps, in their order.
+  // Setup enables Managed OAuth and configures the /_edge/vouch bypass automatically: --aud is optional with --team.
   const steps =
-    "For --team and --aud: in Cloudflare Zero Trust, in this order: 1. Add a self-hosted Access application for erga.example.com, with the policy that lets your people in. It may go in front of a server that runs: people pass Access first, then sign in as before. 2. Add a second Access application for these paths of erga.example.com, with one policy (Bypass, Everyone): /_edge/vouch, /.well-known/oauth-protected-resource, /.well-known/oauth-authorization-server, /oauth/token, /oauth/register, /oauth/device_authorization, /mcp, /llms.txt, /bridge. They carry no Access sign-in (agents use them), and Erga checks its own tokens there. 3. Copy the Audience tag (AUD) of the first application: it is --aud. The team's name, the part before .cloudflareaccess.com, is --team.";
-  expect(need()).toEqual([expect.stringContaining("--team <name> and --aud <tag>"), steps]);
-  expect(need("--team", "acme")).toEqual(["--aud <tag>: the Access application's Audience tag.", steps]);
+    "For Cloudflare Access: in Cloudflare Zero Trust: pass --team <name> (the part before .cloudflareaccess.com), and optionally --aud <tag> if you already created the Access application for erga.example.com. Setup enables Managed OAuth on the erga.example.com application and configures the Bypass application for /_edge/vouch automatically while preserving your identity providers and allow policies.";
+  expect(need()).toEqual([expect.stringContaining("--team <name> (and optionally --aud <tag>)"), steps]);
+  expect(need("--team", "acme")).toEqual([]);
+  expect(need("--aud", "f".repeat(64))).toEqual([
+    "--team <name>: the Cloudflare Zero Trust team, the part before .cloudflareaccess.com.",
+    steps,
+  ]);
   expect(need("--issuer", "https://idp.example.com")).toEqual(["--client <ID>: Erga's client ID at the organization's sign-in."]);
   expect(need("--team", "acme", "--aud", "f".repeat(64), "--issuer", "https://idp.example.com", "--client", "c")).toEqual([
     "--team and --aud (Cloudflare Access), or --issuer and --client (the organization's own sign-in): not both.",

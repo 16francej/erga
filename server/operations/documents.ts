@@ -29,7 +29,10 @@ import {
 import { sitePages } from "./pages.ts";
 import { addressOf } from "../../document/model/names.ts";
 import { WAIT_MINUTES } from "../../document/api/waits.ts";
+import { bridgeInstallUrl } from "../../shared/bridge-install.ts";
 import { DEFAULT_PAGE_LLM_MODEL, isModelChoice, MODELS, pageLlmChoices, PROVIDERS, type ModelChoice } from "../../shared/models.ts";
+import { githubRepo } from "../../shared/release-run.ts";
+import { isAccessMode } from "../identity/index.ts";
 
 /**
  * How to write a page people can keep editing by hand (agents/document/PROMPT.md, short): in the manual (guideFor),
@@ -51,22 +54,28 @@ export const SHARED_NOTE =
  * (`initialize`) give it, and the skill tool, for an MCP app that drops the instructions. Keep it short: MCP apps cut
  * long ones.
  */
-export async function guideFor({ dir, who, name, origin }: Caller): Promise<string> {
+export async function guideFor(caller: Caller): Promise<string> {
+  const { dir, who, name, origin } = caller;
   const admin = (await dir.users.actsAsAdmin(who)) ? true : (await dir.users.isAdmin(who)) ? "locked" : false;
+  const accessMode = caller.platform ? isAccessMode(caller.platform.signIn) : false;
+  const repo = origin && accessMode ? await dir.deploys?.repo?.().catch(() => null) : null;
+  const installUrl = origin ? bridgeInstallUrl(origin, repo ? githubRepo(repo) : null) : "";
   return [
     `Erga${origin ? ` (${origin})` : ""} as ${name ?? who.login} (${who.login}): their documents, and any document they may edit`,
     admin === true ? "; as they're an admin, the server too: its settings, users and sign-in, and what is published to its domains" : "",
     ".",
     who.onlyDoc != null ? ` This token reaches one document only (id ${who.onlyDoc}).` : "",
     admin == "locked"
-      ? " They're an admin, but this token has no admin power: they sign in again and keep Admin power, or use Connect an agent on an admin page."
+      ? accessMode
+        ? " They're an admin, but this agent has Documents only access: they can grant Admin power in Settings."
+        : " They're an admin, but this token has no admin power: they sign in again and keep Admin power, or use Connect an agent on an admin page."
       : "",
     ' Name a document with "document": its address (/<owner>/<slug>), URL or id. Paths are relative to its folder; each .html file is a page, at its path without .html.',
     ' Each tool takes "op", the operation it does (its first, when left out).',
     "\n\nA document's files are on the server: you have no copy on your disk, unless the Erga bridge on your machine named you its folder.",
     ' Change files with edit: exact oldText to newText, several in one call, in one file or (a glob path) in many. You need not read a file before you edit it; read and grep take a glob, for many files in one call. A page may have edits of its own (read op document_api: a deck\'s add_slide, say); use those for what they name. A file on your disk that isn\'t text (an image, a PDF): never as base64; make its document first, then write it (edit, op write) as {"blob": its sha-256, "size": its bytes}, and send its bytes where the answer says.',
     origin
-      ? ` The Erga bridge keeps a live copy of a document's files on disk, to edit with your own file tools. With a shell, when your user asks: curl -fsSL ${origin}/bridge/install.sh | sh, then erga-bridge open <document URL>.`
+      ? ` The Erga bridge keeps a live copy of a document's files on disk, to edit with your own file tools. With a shell, when your user asks: curl -fsSL ${installUrl} | sh, then erga-bridge open <document URL>.`
       : "",
     `\n\n${PAGE_RULES}`,
     `\n\n${SHARED_NOTE}`,
@@ -100,6 +109,7 @@ export const DOCUMENT_OPERATIONS: Operation[] = [
         ...(caller.origin ? { server: caller.origin } : {}),
         ...(who.via ? { via: who.via } : {}),
         adminPower: await dir.users.actsAsAdmin(who),
+        pastedTokens: !isAccessMode(platformOf(caller).signIn),
         ...(token
           ? {
               token: {

@@ -85,6 +85,8 @@ function eventItem(c: SettingChange): string {
     return `<li><span class="key">Sign-in</span> the ${name} app ${what}</li>`;
   }
   const t = c.token!;
+  if (t.event == "scope")
+    return `<li><span class="key">Token</span> <span class="title">${esc(t.label)}</span> (${esc(t.of)}’s) scope <span class="was">${esc(String(c.from ?? ""))}</span> → <span class="now">${esc(String(c.to ?? ""))}</span></li>`;
   return `<li><span class="key">Token</span> <span class="title">${esc(t.label)}</span> (${esc(t.of)}’s) revoked</li>`;
 }
 

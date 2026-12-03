@@ -21,7 +21,9 @@ import { whoOf, type Platform } from "../platform.ts";
 import { type Copy, decide, isServed, type LivePage, type Served, settle, tagOf } from "./snapshot.ts";
 import { LIVE_FILES, siteHeader, withBand, withControls, withLlm, withToken } from "./render.ts";
 import { pageToken } from "./llm-token.ts";
-import { actingAdmin } from "../identity/index.ts";
+import { actingAdmin, isAccessMode } from "../identity/index.ts";
+import { bridgeInstallUrl } from "../../shared/bridge-install.ts";
+import { githubRepo } from "../../shared/release-run.ts";
 import { fileOf, NOT_FOUND, redirectOf } from "./addresses.ts";
 import { localLibraries } from "../../shared/page-html.ts";
 import { pageAddress } from "../../document/model/pages.ts";
@@ -130,17 +132,27 @@ async function controlsOf(request: Request, platform: Platform, page: LivePage, 
   const session = await platform.sessionOf(request);
   const dir = platform.directory;
   const inPerson = !!session && !session.agent;
+  const accessMode = isAccessMode(platform.signIn);
   // Someone signed out asks the database nothing.
-  const [admin, doc, feedback] = inPerson
-    ? await Promise.all([actingAdmin(dir.users, session), dir.route(page.docId), dir.config.get("feedback")])
-    : [false, null, false];
+  const [admin, doc, feedback, repo] = inPerson
+    ? await Promise.all([
+        actingAdmin(dir.users, session),
+        dir.route(page.docId),
+        dir.config.get("feedback"),
+        accessMode ? dir.deploys.repo().catch(() => null) : Promise.resolve(null),
+      ])
+    : [false, null, false, null];
+  const slug = repo ? githubRepo(repo) : null;
   const role = inPerson && doc ? await dir.access(whoOf(session), doc) : null;
   const rest = file ? pageAddress(file) : "";
   const here = rest ? `${page.address}/${rest.split("/").map(encodeURIComponent).join("/")}` : page.address;
   return siteHeader({
     clone: link(`/new?from=${page.docId}`, session),
     edit: roleMay(role, "edit") ? withEdit(link(here, session)) : null,
-    account: accountOf(session, admin, feedback),
+    account: accountOf(session, admin, feedback, {
+      pastedTokens: !accessMode,
+      ...(slug ? { bridgeInstall: bridgeInstallUrl(url.origin, slug) } : {}),
+    }),
     here: url.pathname + url.search,
     doc: page.docId,
   });

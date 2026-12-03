@@ -10,8 +10,8 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { BRIDGE_BUNDLE, BRIDGE_LATEST } from "../../shared/bridge-install.ts";
-import { ergaHome, normalizeOrigin } from "./auth.ts";
+import { BRIDGE_BUNDLE, BRIDGE_LATEST, bridgeAssetUrl } from "../../shared/bridge-install.ts";
+import { ergaHome } from "./auth.ts";
 
 /** Current bridge version stamped into the bundle at build time (or "dev" when run from source). */
 export const BRIDGE_VERSION: string =
@@ -92,29 +92,39 @@ export function bridgeDir(home = ergaHome()): string {
 
 const originPath = (home: string) => join(bridgeDir(home), "origin");
 
-/** The one server this install updates from (~/.erga/bridge/origin, which the installer writes); null: not installed. */
+/** Normalizes a pinned update source (a GitHub Releases download base URL or a server origin) with no trailing slash or query. */
+export function normalizeUpdateSource(raw: string): string {
+  const u = new URL(raw);
+  const path = u.pathname.replace(/\/+$/, "");
+  return path && path != "/" ? `${u.origin}${path}` : u.origin;
+}
+
+/** The one release source this install updates from (~/.erga/bridge/origin, which the installer writes); null: not installed. */
 export function readPinnedOrigin(home = ergaHome()): string | null {
   try {
-    return normalizeOrigin(readFileSync(originPath(home), "utf8").trim());
+    return normalizeUpdateSource(readFileSync(originPath(home), "utf8").trim());
   } catch {
     return null;
   }
 }
 
-/** Records the server this install updates from, as the installer does. */
-export function writePinnedOrigin(origin: string, home = ergaHome()): void {
+/** Records the release source this install updates from, as the installer does. */
+export function writePinnedOrigin(source: string, home = ergaHome()): void {
   mkdirSync(bridgeDir(home), { recursive: true, mode: 0o700 });
-  writeFileSync(originPath(home), `${normalizeOrigin(origin)}\n`);
+  writeFileSync(originPath(home), `${normalizeUpdateSource(source)}\n`);
 }
 
 const isLocalHost = (host: string) => host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]";
 
-/** `path` on the pinned server. Refuses a server that is not HTTPS, except this machine's own (development, tests). */
+/** `path` on the pinned release source. Refuses non-HTTPS sources, except localhost (development, tests). */
 export function pinnedUrl(pinnedOrigin: string, path: string): string {
-  const pinned = new URL(pinnedOrigin);
+  const clean = normalizeUpdateSource(pinnedOrigin);
+  const pinned = new URL(clean);
   if (pinned.protocol != "https:" && !isLocalHost(pinned.hostname)) {
     throw new Error(`Refusing non-HTTPS update origin "${pinned.origin}".`);
   }
+  if (path == BRIDGE_LATEST) return bridgeAssetUrl(clean, "latest.json");
+  if (path == BRIDGE_BUNDLE) return bridgeAssetUrl(clean, "bridge.js");
   return pinned.origin + path;
 }
 

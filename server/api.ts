@@ -23,9 +23,11 @@ import { allTools, jsonSchemaOf, runTool, toolsFor, type Tool } from "../agents/
 import { addFile, type Caller, cleanFilePath, guideFor, OperationError } from "./operations/index.ts";
 import { keyedOp } from "./documents/index.ts";
 import type { ToolContent } from "../contracts/tools/index.ts";
-import { authOps, type Grant } from "./identity/index.ts";
+import { authOps, type Grant, isAccessMode } from "./identity/index.ts";
 import { Base64 } from "effect/encoding";
 import { RESOURCE } from "../gate/core.ts";
+import { bridgeInstallUrl } from "../shared/bridge-install.ts";
+import { githubRepo } from "../shared/release-run.ts";
 
 /** Who calls a tool here: the person signed in (their session, or an agent's token), the platform, and the server's origin. */
 type ToolContext = Caller & { readonly session: Session; readonly platform: Platform; readonly origin: string };
@@ -360,14 +362,14 @@ const rpc = Effect.fnUntraced(function* (raw: unknown, ctx: ToolContext) {
 });
 
 /** /llms.txt: where a cold agent discovers how to connect (local bridge, remote MCP, or HTTP API). */
-const llmsTxt = (origin: string) => `# Erga
+const llmsTxt = (origin: string, installUrl: string, pastedTokens: boolean) => `# Erga
 
 Erga is a multiplayer HTML page editor. Pick how to connect:
 
 ## 1. Local bridge (recommended with shell access)
 Keeps a live copy of a document's files on disk. Edit it: each save syncs.
 Install if \`erga-bridge\` is missing:
-  curl -fsSL ${origin}/bridge/install.sh | sh
+  curl -fsSL ${installUrl} | sh
 Mount it (prints the folder, "dir"):
   erga-bridge open <document-url>
 With an agent in Erga's chat pane:
@@ -377,10 +379,14 @@ Stdio MCP tools: \`erga-bridge mcp\`
 
 ## 2. Remote MCP (no shell, no copy)
 Streamable HTTP: ${origin}/mcp
-Signs in via browser OAuth; its instructions and tools tell you the rest.
+Signs in via browser OAuth; its instructions and tools tell you the rest.${
+  pastedTokens
+    ? `
 
 ## 3. HTTP API (Bearer token)
-GET ${origin}/api/tools lists tools; POST ${origin}/api/tools/<name> runs one with JSON.
+GET ${origin}/api/tools lists tools; POST ${origin}/api/tools/<name> runs one with JSON.`
+    : ""
+}
 `;
 
 // ---------------------------------------------------------------- the routes
@@ -392,9 +398,16 @@ export const ROUTES: readonly RouteRow<(a: Asked, params: Record<string, string>
     method: "GET",
     path: "/llms.txt",
     run: ({ origin }) =>
-      Effect.succeed(
-        HttpServerResponse.text(llmsTxt(origin), { contentType: "text/markdown; charset=utf-8", headers: { "Cache-Control": "no-cache" } })
-      ),
+      Effect.gen(function* () {
+        const p = yield* currentPlatform;
+        const accessMode = isAccessMode(p.signIn);
+        const repo = accessMode ? yield* call(() => p.directory.deploys.repo().catch(() => null)) : null;
+        const installUrl = bridgeInstallUrl(origin, repo ? githubRepo(repo) : null);
+        return HttpServerResponse.text(llmsTxt(origin, installUrl, !accessMode), {
+          contentType: "text/markdown; charset=utf-8",
+          headers: { "Cache-Control": "no-cache" },
+        });
+      }),
     action: "A few lines that point an agent to the MCP server (/mcp) and /api/tools",
     domain: "none",
     exempt: "a fixed pointer for agents, not a person's action",

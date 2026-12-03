@@ -7,6 +7,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
+import { DEVICE_DONE } from "../../gate/core.ts";
 
 export interface StoredToken {
   origin: string;
@@ -16,6 +18,10 @@ export interface StoredToken {
   refreshToken?: string;
   /** Epoch milliseconds when accessToken expires. */
   expiresAt: number;
+  /** OAuth token endpoint recorded at sign-in (Cloudflare Access's team endpoint, or Erga's /oauth/token). */
+  tokenEndpoint?: string;
+  /** Sign-in mode used when this token was minted ("device" on standard Erga, "access" behind Cloudflare Access). */
+  authKind?: "device" | "access";
 }
 
 interface AuthFile {
@@ -122,6 +128,28 @@ interface OAuthMeta {
   registration_endpoint: string;
 }
 
+export type AuthServer =
+  | ({ kind: "device" } & OAuthMeta)
+  | {
+      kind: "access";
+      issuer: string;
+      authorization_endpoint: string;
+      token_endpoint: string;
+      registration_endpoint: string;
+      resource: string;
+    };
+
+export interface PendingAccessLoopback {
+  origin: string;
+  clientName: string;
+  clientId: string;
+  authUrl: string;
+  redirectUri: string;
+  expiresAt: number;
+  wait(): Promise<StoredToken>;
+  close(): void;
+}
+
 export interface PendingDeviceAuth {
   origin: string;
   clientName: string;
@@ -173,49 +201,124 @@ export class LoginCancelledError extends Error {
   }
 }
 
-async function discover(origin: string, fetchFn: Fetch = globalThis.fetch, strict = false): Promise<OAuthMeta> {
-  const fallback: OAuthMeta = {
+/** Extracts RFC 9728 `resource_metadata="..."` from a 401 WWW-Authenticate header, if present. */
+function resourceMetadataUrl(res: Response, origin: string): string {
+  const hdr = res.headers.get("www-authenticate") ?? "";
+  const m = /resource_metadata="([^"]+)"/i.exec(hdr);
+  return m?.[1] || `${origin}/.well-known/oauth-protected-resource`;
+}
+
+/**
+ * Discovers how `origin` signs in outside apps:
+ * - Standard Erga host (RFC 8628 device flow): `/.well-known/oauth-authorization-server` exposes `device_authorization_endpoint`.
+ * - Behind Cloudflare Access (Managed OAuth PKCE): either `/.well-known/oauth-authorization-server` directly returns Access's
+ *   AS metadata (no `device_authorization_endpoint`), or returns 401 pointing via RFC 9728 `resource_metadata` to the team AS.
+ */
+export async function discoverAuth(origin: string, fetchFn: Fetch = globalThis.fetch, strict = false): Promise<AuthServer> {
+  const fallback: AuthServer = {
+    kind: "device",
     authorization_endpoint: `${origin}/oauth/authorize`,
     device_authorization_endpoint: `${origin}/oauth/device_authorization`,
     token_endpoint: `${origin}/oauth/token`,
     registration_endpoint: `${origin}/oauth/register`,
   };
+  const resolveAccessFromAs = async (asOrigin: string, resource: string): Promise<Extract<AuthServer, { kind: "access" }> | null> => {
+    const cleanAs = asOrigin.replace(/\/+$/, "");
+    const ar = await fetchFn(`${cleanAs}/.well-known/oauth-authorization-server`, { signal: AbortSignal.timeout(8_000) });
+    if (!ar.ok) return null;
+    const aj = (await ar.json().catch(() => null)) as {
+      issuer?: string;
+      authorization_endpoint?: string;
+      token_endpoint?: string;
+      registration_endpoint?: string;
+    } | null;
+    if (!aj?.authorization_endpoint || !aj.token_endpoint || !aj.registration_endpoint) return null;
+    return {
+      kind: "access",
+      issuer: aj.issuer ?? cleanAs,
+      authorization_endpoint: aj.authorization_endpoint,
+      token_endpoint: aj.token_endpoint,
+      registration_endpoint: aj.registration_endpoint,
+      resource,
+    };
+  };
   try {
-    const r = await fetchFn(`${origin}/.well-known/oauth-authorization-server`, { signal: AbortSignal.timeout(8_000) });
+    const r = await fetchFn(`${origin}/.well-known/oauth-authorization-server`, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (r.status == 401) {
+      const prUrl = resourceMetadataUrl(r, origin);
+      const pr = await fetchFn(prUrl, { signal: AbortSignal.timeout(8_000) });
+      if (pr.ok) {
+        const pj = (await pr.json().catch(() => null)) as { resource?: string; authorization_servers?: string[] } | null;
+        const asOrigin = pj?.authorization_servers?.[0];
+        if (asOrigin) {
+          const found = await resolveAccessFromAs(asOrigin, origin);
+          if (found) return found;
+        }
+      }
+      if (strict) throw new Error(`${origin} has no sign-in for apps (it answered ${r.status}). Is it an Erga server?`);
+      return fallback;
+    }
     if (!r.ok) {
       if (strict) throw new Error(`${origin} has no sign-in for apps (it answered ${r.status}). Is it an Erga server?`);
       return fallback;
     }
-    const j = (await r.json().catch(() => null)) as Partial<OAuthMeta> | null;
-    if (strict && (!j?.device_authorization_endpoint || !j.token_endpoint))
-      throw new Error(`${origin} has no sign-in for apps (it answered ${r.status}). Is it an Erga server?`);
-    return {
-      authorization_endpoint: j?.authorization_endpoint ?? fallback.authorization_endpoint,
-      device_authorization_endpoint: j?.device_authorization_endpoint ?? fallback.device_authorization_endpoint,
-      token_endpoint: j?.token_endpoint ?? fallback.token_endpoint,
-      registration_endpoint: j?.registration_endpoint ?? fallback.registration_endpoint,
-    };
+    const j = (await r.json().catch(() => null)) as (Partial<OAuthMeta> & { issuer?: string }) | null;
+    if (j?.device_authorization_endpoint) {
+      return {
+        kind: "device",
+        authorization_endpoint: j.authorization_endpoint ?? fallback.authorization_endpoint,
+        device_authorization_endpoint: j.device_authorization_endpoint,
+        token_endpoint: j.token_endpoint ?? fallback.token_endpoint,
+        registration_endpoint: j.registration_endpoint ?? fallback.registration_endpoint,
+      };
+    }
+    if (j?.authorization_endpoint && j.token_endpoint && j.registration_endpoint) {
+      return {
+        kind: "access",
+        issuer: j.issuer ?? new URL(j.authorization_endpoint).origin,
+        authorization_endpoint: j.authorization_endpoint,
+        token_endpoint: j.token_endpoint,
+        registration_endpoint: j.registration_endpoint,
+        resource: origin,
+      };
+    }
+    if (strict) throw new Error(`${origin} has no sign-in for apps (it answered ${r.status}). Is it an Erga server?`);
+    return fallback;
   } catch (e) {
     if (strict) throw e;
     return fallback;
   }
 }
 
-/** Trades a refresh token at `origin`'s token endpoint. Returns `{ status, tokens }` (tokens null when rejected). */
+async function discover(origin: string, fetchFn: Fetch = globalThis.fetch, strict = false): Promise<OAuthMeta> {
+  const found = await discoverAuth(origin, fetchFn, strict);
+  if (found.kind == "device") return found;
+  return {
+    authorization_endpoint: found.authorization_endpoint,
+    device_authorization_endpoint: `${origin}/oauth/device_authorization`,
+    token_endpoint: found.token_endpoint,
+    registration_endpoint: found.registration_endpoint,
+  };
+}
+
+/** Trades a refresh token at `origin`'s (or Access's) token endpoint. Returns `{ status, tokens }` (tokens null when rejected). */
 export async function oauthRefresh(
   origin: string,
   clientId: string,
   refreshToken: string,
-  opts: { fetch?: Fetch; strictDiscovery?: boolean } = {}
+  opts: { fetch?: Fetch; strictDiscovery?: boolean; tokenEndpoint?: string } = {}
 ): Promise<{ status: number; tokens: OAuthTokens | null }> {
   const fetchFn = opts.fetch ?? globalThis.fetch;
-  const meta = await discover(origin, fetchFn, opts.strictDiscovery);
+  const endpoint = opts.tokenEndpoint ?? (await discoverAuth(origin, fetchFn, opts.strictDiscovery)).token_endpoint;
   const body = new URLSearchParams({
     grant_type: "refresh_token",
     refresh_token: refreshToken,
     client_id: clientId,
   });
-  const r = await fetchFn(meta.token_endpoint, {
+  const r = await fetchFn(endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: body.toString(),
@@ -235,9 +338,12 @@ export async function oauthRefresh(
   };
 }
 
-async function refresh(entry: StoredToken): Promise<StoredToken | null> {
+async function refresh(entry: StoredToken, fetchFn?: Fetch): Promise<StoredToken | null> {
   if (!entry.refreshToken) return null;
-  const res = await oauthRefresh(entry.origin, entry.clientId, entry.refreshToken).catch(() => null);
+  const res = await oauthRefresh(entry.origin, entry.clientId, entry.refreshToken, {
+    fetch: fetchFn,
+    tokenEndpoint: entry.tokenEndpoint,
+  }).catch(() => null);
   if (!res?.tokens) return null;
   const updated: StoredToken = {
     ...entry,
@@ -423,17 +529,298 @@ export async function oauthDevice(
   }
 }
 
-/** Runs Erga's device-code sign-in, opening the browser when available, printing the URL and code, and saving the grant. */
+/** Dynamically registers a public PKCE client at Cloudflare Access's registration endpoint (RFC 7591). */
+export async function registerAccessClient(
+  meta: Extract<AuthServer, { kind: "access" }>,
+  clientName: string,
+  redirectUri: string,
+  fetchFn: Fetch = globalThis.fetch
+): Promise<string> {
+  const res = await fetchFn(meta.registration_endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      client_name: clientName,
+      redirect_uris: [redirectUri],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) throw new Error(`Client registration failed (${res.status}): ${await res.text()}`);
+  const data = (await res.json().catch(() => null)) as { client_id?: string } | null;
+  if (!data?.client_id) throw new Error("Client registration returned no client_id.");
+  return data.client_id;
+}
+
+/** Exchanges an Access OAuth authorization code + local PKCE verifier for short-lived access + refresh tokens. */
+export async function exchangeAccessCode(
+  origin: string,
+  clientName: string,
+  meta: Extract<AuthServer, { kind: "access" }>,
+  params: { clientId: string; redirectUri: string; code: string; verifier: string },
+  opts: { fetch?: Fetch; save?: boolean } = {}
+): Promise<StoredToken> {
+  const fetchFn = opts.fetch ?? globalThis.fetch;
+  const tokBody = new URLSearchParams({
+    grant_type: "authorization_code",
+    code: params.code,
+    redirect_uri: params.redirectUri,
+    client_id: params.clientId,
+    code_verifier: params.verifier,
+  });
+  const tokRes = await fetchFn(meta.token_endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: tokBody.toString(),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!tokRes.ok) throw new Error(`Token exchange failed (${tokRes.status}): ${await tokRes.text()}`);
+  const tok = (await tokRes.json().catch(() => null)) as { access_token?: string; refresh_token?: string; expires_in?: number } | null;
+  if (!tok?.access_token) throw new Error("Token exchange returned no access_token.");
+  const entry: StoredToken = {
+    origin,
+    clientName,
+    clientId: params.clientId,
+    accessToken: tok.access_token,
+    refreshToken: tok.refresh_token,
+    expiresAt: Date.now() + Math.max(60, (tok.expires_in ?? 900) - 30) * 1000,
+    tokenEndpoint: meta.token_endpoint,
+    authKind: "access",
+  };
+  if (opts.save !== false) saveToken(entry);
+  return entry;
+}
+
+const loopbackPage = (title: string, message: string) =>
+  new Response(
+    `<!doctype html><meta charset="utf-8"><title>${title} · Erga</title><style>body{font:15px/1.5 system-ui,-apple-system,sans-serif;max-width:460px;margin:12vh auto;padding:0 20px;color:#1c1c1f}h1{font-size:20px;margin:0 0 8px}p{margin:0;color:#555}</style><h1>${title}</h1><p>${message}</p>`,
+    { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } }
+  );
+
+/**
+ * Starts a local Cloudflare Access Managed OAuth PKCE sign-in using a short-lived 127.0.0.1 callback server
+ * (`idleTimeout: 30`, 10 s fetch timeouts). Only used for hosts behind Cloudflare Access on local machines.
+ */
+export async function startAccessLoopback(
+  rawOrigin: string,
+  clientName: string,
+  meta: Extract<AuthServer, { kind: "access" }>,
+  opts: { fetch?: Fetch; timeoutMs?: number; save?: boolean; signal?: AbortSignal; handleSignals?: boolean } = {}
+): Promise<PendingAccessLoopback> {
+  const origin = normalizeOrigin(rawOrigin);
+  const fetchFn = opts.fetch ?? globalThis.fetch;
+  const timeoutMs = opts.timeoutMs ?? 600_000;
+  const verifier = b64url(randomBytes(32));
+  const challenge = b64url(createHash("sha256").update(verifier).digest());
+  const state = b64url(randomBytes(24));
+
+  let resolveWait!: (t: StoredToken) => void;
+  let rejectWait!: (e: Error) => void;
+  const waitPromise = new Promise<StoredToken>((res, rej) => {
+    resolveWait = res;
+    rejectWait = rej;
+  });
+  // Guard against unhandled rejection if close()/deny fires before wait() attaches a handler.
+  waitPromise.catch(() => {});
+  let done = false;
+  let clientId = "";
+  let redirectUri = "";
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const cleanup = (force = false) => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    opts.signal?.removeEventListener("abort", onAbort);
+    process.off("SIGINT", onSigInt);
+    try {
+      server.stop(force);
+    } catch {
+      /* already stopped */
+    }
+  };
+  const finishOk = (token: StoredToken) => {
+    if (done) return;
+    done = true;
+    cleanup(false);
+    resolveWait(token);
+  };
+  const finishErr = (err: Error, force = false) => {
+    if (done) return;
+    done = true;
+    cleanup(force);
+    rejectWait(err);
+  };
+  const onAbort = () => finishErr(opts.signal?.reason instanceof Error ? opts.signal.reason : new LoginCancelledError(), true);
+  const onSigInt = () => finishErr(new LoginCancelledError(), true);
+
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    idleTimeout: 30,
+    async fetch(req) {
+      const u = new URL(req.url);
+      if (u.pathname != "/callback") return new Response("Not found", { status: 404 });
+      if (done) return loopbackPage("Already handled", "You can close this tab.");
+      const gotState = u.searchParams.get("state") ?? "";
+      if (gotState != state) return new Response("Invalid state", { status: 400 });
+      const err = u.searchParams.get("error");
+      if (err) {
+        finishErr(new Error("Denied on the page: not signed in."));
+        return loopbackPage("Denied", `${clientName} was not signed in. You can close this tab.`);
+      }
+      const code = u.searchParams.get("code")?.trim();
+      if (!code) return new Response("Missing code", { status: 400 });
+      try {
+        const entry = await exchangeAccessCode(
+          origin,
+          clientName,
+          meta,
+          { clientId, redirectUri, code, verifier },
+          { fetch: fetchFn, save: opts.save }
+        );
+        finishOk(entry);
+        return loopbackPage("Connected", `${clientName} is signed in. You can close this tab.`);
+      } catch (e) {
+        const error = e instanceof Error ? e : new Error(String(e));
+        finishErr(error);
+        return loopbackPage("Sign-in failed", `${error.message}. Run erga-bridge login to try again.`);
+      }
+    },
+  });
+
+  try {
+    redirectUri = `http://127.0.0.1:${server.port}/callback`;
+    clientId = await registerAccessClient(meta, clientName, redirectUri, fetchFn);
+  } catch (e) {
+    cleanup();
+    throw e;
+  }
+
+  const expiresAt = Date.now() + timeoutMs;
+  timer = setTimeout(() => finishErr(new Error("Sign-in timed out."), true), timeoutMs);
+  if (opts.signal?.aborted) onAbort();
+  else opts.signal?.addEventListener("abort", onAbort, { once: true });
+  if (opts.handleSignals) process.once("SIGINT", onSigInt);
+
+  const authUrl = `${meta.authorization_endpoint}?${new URLSearchParams({
+    response_type: "code",
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    code_challenge: challenge,
+    code_challenge_method: "S256",
+    state,
+    resource: meta.resource,
+  }).toString()}`;
+
+  return {
+    origin,
+    clientName,
+    clientId,
+    authUrl,
+    redirectUri,
+    expiresAt,
+    wait: () => waitPromise,
+    close: () => finishErr(new LoginCancelledError(), true),
+  };
+}
+
+function promptLine(prompt: string, signal?: AbortSignal): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const rl = createInterface({ input: process.stdin, output: process.stderr });
+    const onAbort = () => {
+      rl.close();
+      reject(signal?.reason instanceof Error ? signal.reason : new LoginCancelledError());
+    };
+    if (signal?.aborted) return onAbort();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    rl.question(prompt, (answer) => {
+      signal?.removeEventListener("abort", onAbort);
+      rl.close();
+      resolve(answer.trim());
+    });
+  });
+}
+
+/**
+ * Remote Cloudflare Access PKCE sign-in: redirects browser to `${origin}/oauth/device/done` after Access's consent
+ * screen, then exchanges the pasted one-time code with the local PKCE verifier (which never leaves this machine).
+ */
+export async function oauthAccessRemote(
+  rawOrigin: string,
+  clientName: string,
+  meta: Extract<AuthServer, { kind: "access" }>,
+  opts: {
+    fetch?: Fetch;
+    save?: boolean;
+    signal?: AbortSignal;
+    handleSignals?: boolean;
+    show: (url: string) => void | Promise<void>;
+    readCode?: (signal: AbortSignal) => Promise<string>;
+  }
+): Promise<StoredToken> {
+  const origin = normalizeOrigin(rawOrigin);
+  const fetchFn = opts.fetch ?? globalThis.fetch;
+  const redirectUri = `${origin}${DEVICE_DONE}`;
+  const verifier = b64url(randomBytes(32));
+  const challenge = b64url(createHash("sha256").update(verifier).digest());
+  const state = b64url(randomBytes(24));
+  const clientId = await registerAccessClient(meta, clientName, redirectUri, fetchFn);
+  const authUrl = `${meta.authorization_endpoint}?${new URLSearchParams({
+    response_type: "code",
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    code_challenge: challenge,
+    code_challenge_method: "S256",
+    state,
+    resource: meta.resource,
+  }).toString()}`;
+
+  await opts.show(authUrl);
+
+  const ac = new AbortController();
+  const onAbort = () => ac.abort(opts.signal?.reason ?? new LoginCancelledError());
+  const onSigInt = () => ac.abort(new LoginCancelledError());
+  if (opts.signal?.aborted) onAbort();
+  else opts.signal?.addEventListener("abort", onAbort, { once: true });
+  if (opts.handleSignals) process.once("SIGINT", onSigInt);
+
+  try {
+    const code = (
+      opts.readCode ? await opts.readCode(ac.signal) : await promptLine("Paste the code shown in your browser: ", ac.signal)
+    ).trim();
+    if (!code) throw new Error("No authorization code entered.");
+    return await exchangeAccessCode(
+      origin,
+      clientName,
+      meta,
+      { clientId, redirectUri, code, verifier },
+      { fetch: fetchFn, save: opts.save }
+    );
+  } finally {
+    opts.signal?.removeEventListener("abort", onAbort);
+    process.off("SIGINT", onSigInt);
+  }
+}
+
+/**
+ * Signs in to `rawOrigin`:
+ * - Behind Cloudflare Access: Managed OAuth PKCE (local 127.0.0.1 callback on desktops; /oauth/device/done code paste on remote machines).
+ * - Outside Access: RFC 8628 device-code sign-in, unchanged.
+ */
 export async function login(
   rawOrigin: string,
   clientName: string,
   opts: {
     open?: boolean;
+    remote?: boolean;
     timeoutMs?: number;
     pollMs?: number;
     log?: (line: string) => void;
     fetch?: Fetch;
     openBrowser?: (url: string) => void | Promise<void>;
+    readCode?: (signal: AbortSignal) => Promise<string>;
     handleSignals?: boolean;
     env?: Record<string, string | undefined>;
     platform?: NodeJS.Platform;
@@ -441,8 +828,33 @@ export async function login(
 ): Promise<StoredToken> {
   const origin = normalizeOrigin(rawOrigin);
   const log = opts.log ?? ((s) => console.error(s));
-  const willOpen = shouldOpenBrowser({ open: opts.open, env: opts.env, platform: opts.platform });
+  const remote = opts.remote === true || isRemoteSession(opts.env, opts.platform);
+  const willOpen = !remote && shouldOpenBrowser({ open: opts.open, env: opts.env, platform: opts.platform });
   const browser = opts.openBrowser ?? openBrowser;
+  const auth = await discoverAuth(origin, opts.fetch);
+
+  if (auth.kind == "access") {
+    if (remote) {
+      return oauthAccessRemote(origin, clientName, auth, {
+        fetch: opts.fetch,
+        handleSignals: opts.handleSignals ?? true,
+        readCode: opts.readCode,
+        show: async (url) => {
+          log(
+            `Open this URL in your browser to sign in to ${origin}:\n  ${url}\nApprove access, then paste the one-time code shown on the page.`
+          );
+        },
+      });
+    }
+    const pending = await startAccessLoopback(origin, clientName, auth, {
+      fetch: opts.fetch,
+      timeoutMs: opts.timeoutMs,
+      handleSignals: opts.handleSignals ?? true,
+    });
+    log(`${willOpen ? "Opening browser to sign in" : "Open this URL to sign in"} to ${origin}:\n  ${pending.authUrl}`);
+    if (willOpen) await browser(pending.authUrl);
+    return await pending.wait();
+  }
 
   return oauthDevice(origin, clientName, {
     fetch: opts.fetch,
@@ -478,31 +890,35 @@ export async function getAccessToken(
   return loggedIn.accessToken;
 }
 
-/** Authenticated fetch against Erga with one automatic refresh retry on 401. */
+/** Authenticated fetch against Erga with automatic refresh retry (and fresh login on persistent 401 when interactive). */
 export async function ergaFetch(
   rawOrigin: string,
   clientName: string,
   path: string,
   init: RequestInit = {},
-  opts: { interactive?: boolean; log?: (line: string) => void } = {}
+  opts: { interactive?: boolean; log?: (line: string) => void; fetch?: Fetch } = {}
 ): Promise<Response> {
+  const fetchFn = opts.fetch ?? globalThis.fetch;
   const origin = normalizeOrigin(rawOrigin);
   const token = await getAccessToken(origin, clientName, opts);
   if (!token) throw new Error(`Not signed in to ${origin}. Run erga-bridge login or erga-bridge open.`);
   const go = (bearer: string) => {
     const headers = new Headers(init.headers);
     headers.set("Authorization", `Bearer ${bearer}`);
-    return fetch(`${origin}${path}`, { ...init, headers });
+    if (!headers.has("User-Agent")) headers.set("User-Agent", "erga-bridge");
+    return fetchFn(`${origin}${path}`, { ...init, headers });
   };
   let res = await go(token);
   if (res.status == 401 && !process.env.ERGA_TOKEN) {
     const cached = cachedToken(origin, clientName);
-    const refreshed = cached ? await refresh(cached) : null;
+    const refreshed = cached ? await refresh(cached, fetchFn) : null;
     if (refreshed) res = await go(refreshed.accessToken);
-    else if (opts.interactive) {
+    if (res.status == 401) {
       clearToken(origin, clientName);
-      const fresh = await login(origin, clientName, { log: opts.log });
-      res = await go(fresh.accessToken);
+      if (opts.interactive) {
+        const fresh = await login(origin, clientName, { log: opts.log, fetch: fetchFn });
+        res = await go(fresh.accessToken);
+      }
     }
   }
   return res;

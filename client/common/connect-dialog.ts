@@ -58,9 +58,9 @@ const lasts = (hours: number) => HOURS.find(([h]) => h == hours)?.[1] ?? `${hour
 /** A document's own address, of the address of one of its pages: /<owner>/<slug> (or /d/<id>). */
 const documentOf = (address: string) => address.split("/").slice(0, 3).join("/");
 
-/** The bridge's prompt: its installer on the server at `origin`, then the agent connected to the document at `address` (null: to Erga). */
-export const bridgePrompt = (origin: string, address: string | null) =>
-  `Connect to ${address ? "this Erga document" : "Erga"} with the Erga Bridge:\ncurl -fsSL ${origin}/bridge/install.sh | sh\nerga-bridge connect ${
+/** The bridge's prompt: its installer (`installUrl`, or `${origin}/bridge/install.sh`), then the agent connected to the document at `address` (null: to Erga). */
+export const bridgePrompt = (origin: string, address: string | null, installUrl?: string) =>
+  `Connect to ${address ? "this Erga document" : "Erga"} with the Erga Bridge:\ncurl -fsSL ${installUrl || `${origin}/bridge/install.sh`} | sh\nerga-bridge connect ${
     address ? `${origin}${documentOf(address)}` : `--server ${origin}`
   }`;
 
@@ -84,6 +84,10 @@ export interface ConnectDialogOptions {
   address(): string;
   /** The token's way: someone signed in, on the app's own origin. */
   tokens: boolean;
+  /** False behind Cloudflare Access, where pasted Erga tokens are hidden. */
+  pastedTokens?: boolean;
+  /** Installer URL for erga-bridge (GitHub Releases when set, else `${origin}/bridge/install.sh`). */
+  bridgeInstall?: string;
   /** The admin pages: the token is for admin access. */
   admin?: boolean;
 }
@@ -183,6 +187,8 @@ export function mountConnectDialog(o: ConnectDialogOptions) {
     `<div class="detail" id="way-${id}" hidden><div class="prompt"><span class="label">Paste this into your agent</span><pre></pre><div class="foot">${foot}<button type="button" class="copy">Copy</button></div></div>` +
     `<p class="status" role="status" aria-live="polite"></p></div></section>`;
 
+  const showTokenWay = o.pastedTokens !== false;
+  const ways: readonly Way[] = showTokenWay ? ["bridge", "mcp", "token"] : ["bridge", "mcp"];
   const host = document.createElement("erga-connect");
   // The page's own style can't hide it.
   host.style.setProperty("display", "contents", "important");
@@ -198,35 +204,37 @@ export function mountConnectDialog(o: ConnectDialogOptions) {
       `<span class="wait" role="status" hidden><i></i>Waiting for your agent…</span>`
     ) +
     way("mcp", "Connect via MCP", "Add Erga's stateless MCP server to any agent.") +
-    way(
-      "token",
-      "Connect via token",
-      o.tokens ? tokenText[scope()] : "Sign in to make a token.",
-      `<label>Expires <select name="hours" aria-label="How long the token lasts">${HOURS.map(([h, l]) => `<option value="${h}">${l}</option>`).join("")}</select></label>`
-    ) +
+    (showTokenWay
+      ? way(
+          "token",
+          "Connect via token",
+          o.tokens ? tokenText[scope()] : "Sign in to make a token.",
+          `<label>Expires <select name="hours" aria-label="How long the token lasts">${HOURS.map(([h, l]) => `<option value="${h}">${l}</option>`).join("")}</select></label>`
+        )
+      : "") +
     `</div></div></dialog>`;
   const dialog = root.querySelector("dialog")!;
   const part = <T extends HTMLElement = HTMLElement>(id: Way, sel: string) => root.querySelector<T>(`[data-way="${id}"] ${sel}`)!;
-  if (!o.tokens) part("token", ".head").setAttribute("aria-disabled", "true");
+  if (showTokenWay && !o.tokens) part("token", ".head").setAttribute("aria-disabled", "true");
   (document.body ?? document.documentElement).append(host);
 
   let state = CONNECT_CLOSED;
   /** The prompt of `id` as it shows: the token's has the place of its token, which Copy makes. */
   const shown = (id: Way) =>
     id == "bridge"
-      ? bridgePrompt(origin, doc() ? o.address() : null)
+      ? bridgePrompt(origin, doc() ? o.address() : null, o.bridgeInstall)
       : id == "mcp"
         ? agentPrompt(o.address(), origin)
         : tokenPrompt({ origin, address: o.address(), token: "<a new token>", scope: scope(), hours: state.hours });
   function render() {
-    for (const id of ["bridge", "mcp", "token"] as const) {
+    for (const id of ways) {
       const open = state.open == id;
       part(id, ".head").setAttribute("aria-expanded", String(open));
       part(id, ".detail").hidden = !open;
       part(id, ".head").parentElement!.classList.toggle("open", open);
       if (open) part(id, "pre").textContent = shown(id);
     }
-    part<HTMLSelectElement>("token", "select").value = String(state.hours);
+    if (showTokenWay) part<HTMLSelectElement>("token", "select").value = String(state.hours);
     // (The panel says when the agent connects: no panel, no wait.)
     part("bridge", ".wait").hidden = !state.waiting || !document.getElementById("agent");
   }
@@ -293,21 +301,22 @@ export function mountConnectDialog(o: ConnectDialogOptions) {
     if (e.target == dialog) dialog.close();
   });
   dialog.addEventListener("close", () => {
-    for (const id of ["bridge", "mcp", "token"] as const) say(id, "");
+    for (const id of ways) say(id, "");
     apply({ t: "closed" });
   });
   // Its keys are its own: not the page's.
   dialog.addEventListener("keydown", (e) => e.stopPropagation());
-  for (const id of ["bridge", "mcp", "token"] as const) {
+  for (const id of ways) {
     part(id, ".head").addEventListener("click", () => {
       if (id == "token" && !o.tokens) return;
       apply({ t: "way", way: id });
     });
     part(id, ".copy").addEventListener("click", () => void copy(id));
   }
-  part<HTMLSelectElement>("token", "select").addEventListener("change", (e) =>
-    apply({ t: "hours", hours: Number((e.target as HTMLSelectElement).value) })
-  );
+  if (showTokenWay)
+    part<HTMLSelectElement>("token", "select").addEventListener("change", (e) =>
+      apply({ t: "hours", hours: Number((e.target as HTMLSelectElement).value) })
+    );
 
   o.button.setAttribute("aria-haspopup", "dialog");
   o.button.addEventListener("click", open);

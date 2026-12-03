@@ -140,6 +140,8 @@ export interface Seen {
    * Null: the pages are on the shared address, or the instance does not run.
    */
   pagesAddress: { record: boolean; route: boolean; taken: string | null } | null;
+  /** Cloudflare Access: Audience tag of an existing Access application for the host, if found before deploy. */
+  accessAud?: string | null;
 }
 
 export const nothingSeen: Seen = {
@@ -229,30 +231,29 @@ export const OPTION_NAMES: Record<TextAnswer, string> = {
 };
 
 /**
- * What a person does in Cloudflare Zero Trust before single sign-on with Cloudflare Access, in its order: the
- * application's Audience tag is there only when the application is in front of the address.
+ * How single sign-on with Cloudflare Access works in setup: setup configures Managed OAuth on the host's Access
+ * application and its Bypass application (ACCESS_OPEN) automatically, preserving existing identity providers and
+ * allow policies.
  */
 export const accessSteps = (host: string) =>
-  `in Cloudflare Zero Trust, in this order: 1. Add a self-hosted Access application for ${host}, with the policy that lets your people in. It may go in front of a server that runs: people pass Access first, then sign in as before. 2. Add a second Access application for these paths of ${host}, with one policy (Bypass, Everyone): ${ACCESS_OPEN.join(", ")}. They carry no Access sign-in (agents use them), and Erga checks its own tokens there. 3. Copy the Audience tag (AUD) of the first application: it is --aud. The team's name, the part before .cloudflareaccess.com, is --team.`;
+  `in Cloudflare Zero Trust: pass --team <name> (the part before .cloudflareaccess.com), and optionally --aud <tag> if you already created the Access application for ${host}. Setup enables Managed OAuth on the ${host} application and configures the Bypass application for ${ACCESS_OPEN.join(", ")} automatically while preserving your identity providers and allow policies.`;
 
 /** Each option that the answers still need, with what it is for. */
 export function missing(a: Answers): string[] {
   const aws = a.where == "aws";
   const need: string[] = [];
   if (!a.where) need.push("--host cloudflare or --host aws: where Erga runs.");
-  // Single sign-on on Cloudflare: Cloudflare Access in front (the team and the application's tag), or an issuer.
+  // Single sign-on on Cloudflare: Cloudflare Access in front (--team, optional --aud), or an issuer.
   const access = viaAccess(a),
     issuer = sso(a) && (aws || !!(a.issuer || a.client));
   if (sso(a) && !aws && !access && !issuer)
     need.push(
-      "--team <name> and --aud <tag>: the Cloudflare Zero Trust team and the Access application's Audience tag (Cloudflare Access signs people in); or --issuer <URL> and --client <ID>: the organization's own sign-in (OpenID Connect)."
+      "--team <name> (and optionally --aud <tag>): Cloudflare Access in front of Erga; or --issuer <URL> and --client <ID>: the organization's own sign-in (OpenID Connect)."
     );
   if (access && issuer)
     need.push("--team and --aud (Cloudflare Access), or --issuer and --client (the organization's own sign-in): not both.");
   if (access && !issuer && !a.team) need.push("--team <name>: the Cloudflare Zero Trust team, the part before .cloudflareaccess.com.");
-  if (access && !issuer && !a.aud) need.push("--aud <tag>: the Access application's Audience tag.");
-  // The tag is there only when the application is: the order of the person's steps, for the agent to say.
-  if (sso(a) && !aws && !issuer && !(a.team && a.aud)) need.push(`For --team and --aud: ${accessSteps(a.host)}`);
+  if (sso(a) && !aws && !issuer && !a.team) need.push(`For Cloudflare Access: ${accessSteps(a.host)}`);
   if (issuer && !access && !a.issuer) need.push("--issuer <URL>: the issuer URL of the organization's sign-in (OpenID Connect).");
   if (issuer && !access && !a.client) need.push("--client <ID>: Erga's client ID at the organization's sign-in.");
   if (a.signInDays && !(sso(a) && aws))
@@ -291,6 +292,7 @@ function filled(a: Answers, s: Seen): Partial<Answers> {
     const named = a.account && s.choices.find((c) => c.id != a.account && c.name.toLowerCase() == a.account.toLowerCase());
     if (named) fill.account = named.id;
     else if (!a.account && s.choices.length == 1) fill.account = s.choices[0].id;
+    if (viaAccess(a) && !a.aud && s.accessAud) fill.aud = s.accessAud;
   }
   // An instance with an admin is what it is: an option that the run left out is as the instance's entry has it.
   if (a.where == "cloudflare" && s.admin && s.vars) {
@@ -699,7 +701,7 @@ export function moveText(a: Answers, s: Seen, o: { worker: string; again: string
       }${had ? "" : ". GitHub and Google sign-in stop"}`,
       ...(viaAccess(a)
         ? [
-            `• before I deploy, the Access application must be in front of ${a.host}: with none, or with a wrong Audience tag, nobody comes in until a run again with the right one. The steps, ${accessSteps(a.host)}`,
+            `• Cloudflare Access: I will enable Managed OAuth on the ${a.host} Access application and configure the Bypass application for ${ACCESS_OPEN.join(", ")} (preserving your identity providers and allow policies)`,
           ]
         : [])
     );
@@ -744,7 +746,7 @@ export function planText(a: Answers, s: Seen): string[] {
         a.where == "aws"
           ? `• your organization's sign-in, at the gate in front of Erga (${secret})${a.signInDays ? `; a sign-in lasts ${a.signInDays} days` : ""}`
           : viaAccess(a)
-            ? `• your organization's sign-in, with Cloudflare Access in front of ${a.host} (the team ${a.team}): Erga takes only a request with Access's proof for your application. You need a second Access application for these paths of ${a.host}, with one policy (Bypass, everyone): ${ACCESS_OPEN.join(", ")}. They carry no Access sign-in, and Erga checks its own tokens there`
+            ? `• your organization's sign-in, with Cloudflare Access in front of ${a.host} (the team ${a.team}): Erga takes only a request with Access's proof for your application. Setup enables Managed OAuth on ${a.host} and configures the Bypass application for ${ACCESS_OPEN.join(", ")} automatically while keeping your identity providers and allow policies`
             : `• your organization's sign-in, at ${a.issuer} (${secret}): Erga's gate, inside its Worker, lets in only who signs in there. Nothing else is in front of the Worker`
       }. When the server runs, ${opens}: you sign in with your organization's sign-in, and you become the admin`;
   const tracks = `• it tracks ${a.branch} of ${a.repo}: a deploy gives it that branch's newest commit`;

@@ -15,7 +15,7 @@
 // account's deployer asks after each deploy, through its binding to the Worker (never through Access). With an issuer
 // the report is so anyone's to read, as on a server where anyone may come in: the release's name and its checks.
 
-import { type Access, accessOf } from "./access.ts";
+import { type Access, accessOf, type AccessProof } from "./access.ts";
 import type { Answer, Config, Identity } from "./core.ts";
 import { oidcExchange } from "./oidc.ts";
 
@@ -27,8 +27,8 @@ export interface Sso {
   idp: Config["idp"];
   /** The callback's network call: who signed in with the code; null: the issuer refused, or there is no issuer. */
   exchange(x: Extract<Answer, { do: "exchange" }>): Promise<Identity | null>;
-  /** Behind Access: the person of a request's proof, checked. */
-  access?(request: Request): Promise<(Identity & { e: number }) | null>;
+  /** Behind Access: the person (or OAuth agent) of a request's proof, checked. */
+  access?(request: Request): Promise<AccessProof | null>;
 }
 
 const TEAM = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;

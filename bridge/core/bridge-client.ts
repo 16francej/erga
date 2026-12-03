@@ -111,7 +111,7 @@ export class ErgaBridgeClient {
       };
 
       const ws = new (WebSocket as unknown as new (url: string, opts: { headers: Record<string, string> }) => WebSocket)(wsUrl, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { Authorization: `Bearer ${token}`, "User-Agent": `erga-bridge/${this.opts.version ?? BRIDGE_VERSION}` },
       });
       this.ws = ws;
 

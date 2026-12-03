@@ -26,9 +26,10 @@ import type { Fetch } from "../deployer/http";
 import type { AutoMode } from "../deployer/tags";
 import { SSO } from "../../shared/sign-in";
 import { type Account, lacksText, type Seen } from "./flow";
+import { ensureAccessApps } from "../hosts/cloudflare/access";
 import { installDeployer, removeDeployer } from "../hosts/cloudflare/deployer";
 import { ensurePagesAddress, pagesAddressOf, type PagesTarget, runWith } from "../hosts/cloudflare/pipeline";
-import { type Answers, type Endpoints, firstRows, type Keep, movedEntry, setupEntry } from "./plan";
+import { type Answers, type Endpoints, firstRows, type Keep, movedEntry, setupEntry, viaAccess } from "./plan";
 import { loadSecrets, saveSecrets, SSO_SECRET } from "./store";
 
 export interface First {
@@ -103,9 +104,16 @@ export function secretsFor(dir: string, a: Answers, held: string[]): Record<stri
 /** The first deploy, then the first rows. The result: the commit it deployed. */
 export async function firstDeploy(o: First): Promise<string> {
   const print = o.print ?? console.log;
-  const a = o.answers;
-  const entry = entryOf(writeEntry(o), a.host) as CloudflareEntry;
+  let a = o.answers;
   const cf = new Cloudflare(o.token, o.net);
+  if (viaAccess(a)) {
+    const access = await ensureAccessApps(cf, a.account, { host: a.host, team: a.team, aud: a.aud || undefined, print });
+    a = { ...a, team: access.team, aud: access.aud };
+    if (access.needsAllowPolicy) {
+      print(`NOTE: add an Allow policy to ${a.host} in Cloudflare Zero Trust so your people can sign in.`);
+    }
+  }
+  const entry = entryOf(writeEntry({ ...o, answers: a }), a.host) as CloudflareEntry;
   const acc = `/accounts/${entry.account}`;
   const sha = await deployInstance({
     dir: o.dir,
@@ -246,7 +254,20 @@ export async function moveDeploy(
   const had = entryOf(config, o.answers.host);
   if (!had || "aws" in had) throw new Error(`${o.answers.host} has no entry on Cloudflare in .erga/config.json.`);
   const reach = { cf: new Cloudflare(o.token, o.net) };
-  const moved = movedEntry(had, o.answers, o.change, { github: o.github, oidc: o.oidc });
+  let answers = o.answers;
+  if (viaAccess(answers) && o.change.vars.includes("SSO")) {
+    const access = await ensureAccessApps(reach.cf, had.account, {
+      host: answers.host,
+      team: answers.team,
+      aud: answers.aud || undefined,
+      print: o.print ?? console.log,
+    });
+    answers = { ...answers, team: access.team, aud: access.aud };
+    if (access.needsAllowPolicy) {
+      (o.print ?? console.log)(`NOTE: add an Allow policy to ${answers.host} in Cloudflare Zero Trust so your people can sign in.`);
+    }
+  }
+  const moved = movedEntry(had, answers, o.change, { github: o.github, oidc: o.oidc });
   if (o.change.pages && moved.pages.kind == "zone") await ensurePagesAddress(reach.cf, { ...entryTarget(moved), pages: moved.pages });
   const sql = await sqlOf(had, reach);
   const spec = (await specOn(sql)) ?? specOf(had, await heldSecrets(had, reach));

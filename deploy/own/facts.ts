@@ -213,5 +213,17 @@ export async function observe(a: Answers, dir = DIR, connect = cloudflare): Prom
     }
   }
   seen.app = issuer && (!!loadSecrets(dir)[a.host]?.[SSO_SECRET] || seen.held.includes(SSO_SECRET));
+  if (viaAccess(a) && !a.aud) {
+    const apps =
+      (await cf
+        .call<Array<{ aud?: string; type?: string; domain?: string; self_hosted_domains?: string[] }>>(
+          "GET",
+          `${acc}/access/apps?per_page=200`,
+          "list Cloudflare Access applications"
+        )
+        .catch(() => [])) ?? [];
+    const found = apps.find((x) => x.type == "self_hosted" && (x.domain == a.host || x.self_hosted_domains?.includes(a.host)));
+    if (found?.aud) seen.accessAud = found.aud;
+  }
   return seen;
 }

@@ -396,11 +396,24 @@ describe("behind Cloudflare Access", () => {
   const withProof = (jwt: string | null, url = `https://${SHELL}/documents`, headers: Record<string, string> = {}) =>
     new Request(url, { headers: { "sec-fetch-dest": "document", ...(jwt ? { "cf-access-jwt-assertion": jwt } : {}), ...headers } });
 
-  test("the proof counts when the team signed it, for this application, before its end", async () => {
+  test("the proof counts when the team signed it, for this application, before its end, and extracts oauth.client_id when present", async () => {
     expect(await accessOf(withProof(await proof()), ACCESS, certs)).toMatchObject({
       p: "access",
       sub: "sub-ada",
       email: "ada@example.com",
+    });
+    expect((await accessOf(withProof(await proof()), ACCESS, certs))?.oauthClient).toBeUndefined();
+    expect(
+      await accessOf(
+        withProof(await proof({ oauth: { client_id: "cf-oauth-1", client_redirect_uri: "http://127.0.0.1/cb" } })),
+        ACCESS,
+        certs
+      )
+    ).toMatchObject({
+      p: "access",
+      sub: "sub-ada",
+      email: "ada@example.com",
+      oauthClient: "cf-oauth-1",
     });
     expect(await accessOf(withProof(null), ACCESS, certs)).toBeNull();
     expect(await accessOf(withProof(await proof({ aud: ["another-app"] })), ACCESS, certs)).toBeNull();
@@ -453,19 +466,9 @@ describe("behind Cloudflare Access", () => {
     const before = upstream.seen.length;
     expect((await handle(withProof(null), mount)).status).toBe(401);
     expect((await handle(withProof(await proof({}, { key: other.privateKey })), mount)).status).toBe(401);
-    // Each path that Access lets through: the gate's own answer, by its own values, and nothing of Erga.
+    // Only /_edge/vouch is bypassed behind Access; every OAuth, MCP, llms.txt and bridge route requires Access's proof.
     const open = async (path: string, init: RequestInit = {}) => (await handle(new Request(`https://${SHELL}${path}`, init), mount)).status;
-    expect(ACCESS_OPEN).toEqual([
-      "/_edge/vouch",
-      "/.well-known/oauth-protected-resource",
-      "/.well-known/oauth-authorization-server",
-      "/oauth/token",
-      "/oauth/register",
-      "/oauth/device_authorization",
-      "/mcp",
-      "/llms.txt",
-      "/bridge",
-    ]);
+    expect(ACCESS_OPEN).toEqual(["/_edge/vouch"]);
     const form = {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -477,18 +480,17 @@ describe("behind Cloudflare Access", () => {
       await open("/.well-known/oauth-authorization-server"),
       await open("/oauth/token", form),
       await open("/oauth/register", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }),
-      await open("/oauth/device_authorization"),
+      await open("/oauth/device_authorization", { method: "POST" }),
       await open("/mcp", { method: "POST" }),
       await open("/mcp", { method: "POST", headers: { authorization: "Bearer a.forged.token" } }),
-      await open("/llms.txt", { headers: { authorization: "Bearer a.forged.token" } }),
-    ]).toEqual([401, 200, 200, 400, 400, 401, 401, 401, 401]);
+      await open("/llms.txt"),
+      await open("/bridge/install.sh"),
+    ]).toEqual([401, 401, 401, 401, 401, 401, 401, 401, 401, 401]);
     expect(upstream.seen.length).toBe(before);
-    // POST /oauth/device_authorization and GET /llms.txt + /bridge/* pass through as nobody so cold agents can discover and install the bridge.
-    expect((await whoOf(await handle(new Request(`https://${SHELL}/oauth/device_authorization`, { method: "POST" }), mount))).who).toEqual({
-      kind: "none",
-    });
-    expect((await whoOf(await handle(new Request(`https://${SHELL}/llms.txt`), mount))).who).toEqual({ kind: "none" });
-    expect((await whoOf(await handle(new Request(`https://${SHELL}/bridge/install.sh`), mount))).who).toEqual({ kind: "none" });
+    // An Access OAuth agent JWT (carrying oauth.client_id) reaches Erga as Caller.kind == "agent" with c = client_id.
+    const agentJwt = await proof({ name: "Ada", oauth: { client_id: "cf-agent-42" } });
+    const agentSaid = await whoOf(await handle(withProof(agentJwt, `https://${SHELL}/mcp`), mount));
+    expect(agentSaid.who).toEqual({ kind: "agent", p: "access", sub: "sub-ada", g: "", c: "cf-agent-42" });
   });
 });
 

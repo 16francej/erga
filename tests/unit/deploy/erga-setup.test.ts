@@ -331,12 +331,26 @@ test("single sign-on on Cloudflare: the gate's setting and the client's secret g
   // The release runs with the answers' sign-in: the next step is the setup page.
   seen = await observe(answers, dir, connect);
   expect([seen.live?.signIn, seen.app]).toEqual(["ok", true]);
-  // With Cloudflare Access in front instead (a run again with other answers): the setting changes, and setup deploys again.
+  // With Cloudflare Access in front instead (a run again with other answers): the setting changes, and setup configures Access + deploys again.
+  mock.state.accessApps = [
+    {
+      id: "app-sso-main",
+      name: SSO,
+      type: "self_hosted",
+      domain: SSO,
+      self_hosted_domains: [SSO],
+      aud: "f".repeat(64),
+      allowed_idps: ["idp-1"],
+      policies: [{ id: "pol-1", decision: "allow", reusable: true, precedence: 1 }],
+    },
+  ];
   const access = { ...answers, issuer: "", client: "", team: "acme", aud: "f".repeat(64) };
   seen = await observe(access, dir, connect);
   expect(seen.live?.signIn).toEqual({ bad: "the deployed single sign-on (SSO) is not the one that the answers name: deploy again" });
   await firstDeploy({ dir, answers: access, seen, net: mock.fetch, token, print: () => {} });
   expect(JSON.parse(bindingsOf(mock.state, WORKER).SSO.text!)).toEqual({ access: { team: "acme", aud: "f".repeat(64) } });
+  expect(mock.state.accessApps.find((a) => a.id == "app-sso-main")?.oauth_configuration?.enabled).toBe(true);
+  expect(mock.state.accessApps.some((a) => a.domain == `${SSO}/_edge/vouch`)).toBe(true);
   expect((await observe(access, dir, connect)).live?.signIn).toBe("ok");
 }, 120_000);
 
@@ -569,6 +583,18 @@ test("a move whose deploy fails puts the entry and the instance's spec back; a m
   const entry = () => readConfig(dir).instances.find((e) => e.host == HOST)!;
   const spec = async () => specOn(await sqlOf(entry(), { cf }));
   const [hadEntry, hadSpec] = [entry(), await spec()];
+  mock.state.accessApps = [
+    {
+      id: "app-move-main",
+      name: HOST,
+      type: "self_hosted",
+      domain: HOST,
+      self_hosted_domains: [HOST],
+      aud: "f".repeat(64),
+      allowed_idps: ["idp-1"],
+      policies: [{ id: "pol-1", decision: "allow", reusable: true, precedence: 1 }],
+    },
+  ];
   const answers = { ...f.answers, signIn: "sso" as const, team: "acme", aud: "f".repeat(64), pages: "ada-pages.net" };
   const change = { vars: ["SSO", "SERVER_DEFAULTS"], pages: "ada-pages.net" };
   // The Worker's upload fails: the spec had the change already (the deploy writes it before it builds).
@@ -686,7 +712,7 @@ test("the command itself, on an instance with an admin: it moves to single sign-
     expect(plan.map((l) => l.split(/: |\. /)[0])).toEqual([
       `${MOVES} runs, with an admin`,
       "• sign-in",
-      `• before I deploy, the Access application must be in front of ${MOVES}`,
+      "• Cloudflare Access",
       "• the documents' pages",
       "• the settings' defaults",
       "• its 3 accounts",

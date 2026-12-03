@@ -88,6 +88,7 @@ export const DOCUMENT_TOOL_SPECS = {
       server: Schema.optionalKey(Schema.String),
       via: Schema.optionalKey(Schema.String),
       adminPower: Schema.Boolean,
+      pastedTokens: Schema.optionalKey(Schema.Boolean),
       token: Schema.optionalKey(TokenSummary),
       tokens: Schema.optionalKey(Schema.Array(ListedToken)),
       moreTokens: Schema.optionalKey(Schema.Number),

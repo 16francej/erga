@@ -163,11 +163,11 @@ test("GitHub runs one workflow, the release: main and verify only, no test, no s
   const text = readFileSync(new URL("release.yml", dir), "utf8");
   const flow = Bun.YAML.parse(text) as Flow;
   expect(flow.on).toEqual({ push: { branches: ["main", "verify"], tags: ["v*.*.*"] } });
-  // It builds and publishes, and no more. Only publish may write, and only packages: it runs nothing of the repository's.
+  // It builds and publishes, and no more. Only publish may write (packages for OCI release, contents for GitHub Release bridge-latest): it runs nothing of the repository's.
   expect(flow.permissions).toEqual({});
   expect(Object.fromEntries(Object.entries(flow.jobs).map(([name, job]) => [name, job.permissions]))).toEqual({
     build: { contents: "read" },
-    publish: { packages: "write" },
+    publish: { packages: "write", contents: "write" },
   });
   expect(flow.jobs.publish.needs).toEqual(["build"]);
   const steps = Object.values(flow.jobs).flatMap((job) => job.steps);

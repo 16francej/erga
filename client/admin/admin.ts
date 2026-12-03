@@ -215,6 +215,16 @@ window.ergaAdmin = {
 // Mount persistent shell controls once, then the initial section.
 adminSidebar();
 const shareButton = document.getElementById("btn-share");
-if (shareButton) mountConnectDialog({ button: shareButton, root: document, address: () => location.pathname, tokens: true, admin: true });
+const adminAccount = document.querySelector<HTMLElement>(".erga-account");
+if (shareButton)
+  mountConnectDialog({
+    button: shareButton,
+    root: document,
+    address: () => location.pathname,
+    tokens: true,
+    pastedTokens: adminAccount?.dataset.ergaPastedTokens != "0",
+    ...(adminAccount?.dataset.ergaBridgeInstall ? { bridgeInstall: adminAccount.dataset.ergaBridgeInstall } : {}),
+    admin: true,
+  });
 window.ergaView = newView();
 mountSection(main);

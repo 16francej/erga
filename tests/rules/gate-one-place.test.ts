@@ -51,12 +51,9 @@ test("no code outside gate/ names a path of the gate's, Access's proof, or a hea
   expect(found).toEqual([]);
 });
 
-test("the gate's lists are whole: each path that Access must let through is one that the gate answers by its own values", () => {
-  // The agents' paths with a form, and the two fixed documents, are open with no proof; so is the vouch (its proof
-  // is the member cookie) and /mcp (its proof is the agent's token). A new path of the gate's that carries no Access
-  // proof goes into ACCESS_OPEN, or Access stops it: tests/unit/gate/gate-mounts.test.ts asks each one behind Access.
-  for (const path of PATTERNS.forms) expect(ACCESS_OPEN).toContain(path);
-  expect(ACCESS_OPEN.filter((p) => p.startsWith("/.well-known/oauth-")).length).toBe(2);
-  expect(ACCESS_OPEN).toContain("/_edge/vouch");
-  expect(ACCESS_OPEN).toContain("/mcp");
+test("the gate's lists are whole: behind Access only /_edge/vouch is bypassed", () => {
+  // Behind Cloudflare Access, Access itself handles agent OAuth metadata, registration, authorization, tokens, and
+  // edge validation for /mcp and /api/*. Only /_edge/vouch needs a Bypass rule (loaded in cross-origin document
+  // iframes where browsers send no Lax CF_Authorization cookie; the gate checks its own signed __Host-member cookie).
+  expect(ACCESS_OPEN).toEqual(["/_edge/vouch"]);
 });

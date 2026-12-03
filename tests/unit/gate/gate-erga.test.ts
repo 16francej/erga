@@ -318,24 +318,46 @@ test("the gate inside, behind Cloudflare Access: Access's proof is the sign-in; 
   // The deployer asks the server's health through its binding to the Worker, past Access and with no proof: the gate
   // lets that one address through, as nobody (the server in memory has no such route: its own 404).
   expect((await behind(null)(new Request(`${ORIGIN}/api/health`))).status).toBe(404);
-  // An agent has no Access sign-in: its token, which the gate signed for her, opens /mcp, a path that Access lets through.
+  // Pasted API tokens are disabled behind Cloudflare Access: agents authenticate via Cloudflare Access Managed OAuth.
   const made = await b.go(`${ORIGIN}/tokens/new`, {
     method: "POST",
     dest: "empty",
     headers: JSON_POST,
     body: JSON.stringify({ label: "Script", scope: "documents" }),
   });
-  const mcp = (bearer: string | null) =>
-    behind(null)(
+  expect(made.status).toBe(403);
+  const agentJwt = await proof({ sub: "sub-ada", email: "ada@example.com", name: "Ada Lovelace", oauth: { client_id: "cf-client-1" } });
+  const mcp = (jwt: string | null, bearer?: string) =>
+    behind(jwt)(
       new Request(`${ORIGIN}/mcp`, {
         method: "POST",
-        headers: { ...(bearer ? { authorization: `Bearer ${bearer}` } : {}), "content-type": "application/json" },
+        headers: {
+          ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
+          "content-type": "application/json",
+          "user-agent": "erga-bridge/0.1.0",
+        },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "documents", arguments: { op: "whoami" } } }),
       })
     );
-  expect([(await mcp(made.headers.get("x-erga-token"))).status, (await mcp(null)).status, (await mcp("a.forged.token")).status]).toEqual([
-    200, 401, 401,
-  ]);
+  const firstAgent = await mcp(agentJwt);
+  expect(firstAgent.status).toBe(200);
+  const firstPayload = JSON.parse(((await firstAgent.json()) as { result: { content: { text: string }[] } }).result.content[0].text);
+  expect(firstPayload).toMatchObject({
+    login: "ada",
+    pastedTokens: false,
+    token: { label: "Erga Bridge", scope: "documents" },
+  });
+  expect([(await mcp(null)).status, (await mcp(null, "a.forged.token")).status]).toEqual([401, 401]);
+  // Revoking the Access agent's grant stops it immediately, and reusing the revoked client_id stays 401 (never recreated).
+  const revoked = await b.go(`${ORIGIN}/api/tools/revoke`, {
+    method: "POST",
+    dest: "empty",
+    headers: JSON_POST,
+    body: JSON.stringify({ token: firstPayload.token.id }),
+  });
+  expect(revoked.status).toBe(200);
+  expect((await mcp(agentJwt)).status).toBe(401);
+  expect((await mcp(agentJwt)).status).toBe(401);
   // Sign-out: the gate's cookies end, and the page goes on to Access's own sign-out, which ends Access's sign-in.
   const out = await b.go(`${ORIGIN}/auth/logout`, { method: "POST", headers: { origin: ORIGIN } });
   expect([out.status, b.cookie("__Host-member", SHELL), /"to":"([^"]+)"/.exec(await out.text())![1]]).toEqual([

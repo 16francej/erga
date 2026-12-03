@@ -441,17 +441,22 @@ export async function ergaChecks(run: Run, report: Report): Promise<void> {
   const reached: string[] = [];
   const pastAccess: string[] = [];
   const statuses = new Map<number, number>();
-  // Behind Access, Access itself intercepts every shell path not in ACCESS_OPEN (including /api/health over public HTTPS).
-  // With OIDC inside Cloudflare's Worker, /api/health goes on as nobody for the deployer; on all SSO settings, the
-  // open agent/bridge discovery routes on the shell go on as nobody (gate/core.ts).
-  const allowedOpen = (r: (typeof all)[number]) => r.at == "the shell" && shellOpen(r.method, r.path, !!cloud && !access);
+  // Behind Access, Access itself intercepts every shell path not in ACCESS_OPEN (including /mcp, /api/health, and
+  // /bridge/*), answering 302 (browsers) or 401/200 metadata (Managed OAuth). With OIDC inside Cloudflare's Worker,
+  // /api/health and the open agent/bridge discovery routes on the shell go on as nobody (gate/core.ts).
+  const allowedOpen = (r: (typeof all)[number]) => r.at == "the shell" && !access && shellOpen(r.method, r.path, !!cloud);
   const accessPrefix = access ? `https://${run.access!.team}.cloudflareaccess.com/` : "";
   for (let i = 0; i < all.length; i += 16)
     await Promise.all(
       all.slice(i, i + 16).map(async (r) => {
         const a = await probe(r.method, r.url);
         statuses.set(a.status, (statuses.get(a.status) ?? 0) + 1);
-        const byAccess = access && r.at == "the shell" && a.status == 302 && a.location.startsWith(accessPrefix);
+        const byAccess =
+          access &&
+          r.at == "the shell" &&
+          ((a.status == 302 && a.location.startsWith(accessPrefix)) ||
+            (a.status == 401 && !a.erga) ||
+            (a.status == 200 && !a.erga && r.path.startsWith("/.well-known/oauth-")));
         if (access && r.at == "the shell" && !byAccess && (!a.erga || allowedOpen(r))) pastAccess.push(r.path);
         const wentToErga = a.erga && !byAccess;
         if (allowedOpen(r) ? !wentToErga : wentToErga || !a.status) reached.push(`${a.status} ${r.method} ${r.path} on ${r.at}`);
@@ -468,7 +473,7 @@ export async function ergaChecks(run: Run, report: Report): Promise<void> {
     const past = [...new Set(pastAccess)].sort();
     const want = shellPaths.filter(openAt).sort();
     report.add(
-      "Access lets through with no proof exactly the paths in ACCESS_OPEN (vouch, agents' metadata/token/device, MCP, llms.txt, bridge)",
+      "Access lets through with no proof only the paths in ACCESS_OPEN (/_edge/vouch)",
       past.join() == want.join(),
       past.join() == want.join()
         ? `${past.length} of ${shellPaths.length} paths pass Access: ${past.join(", ")}`

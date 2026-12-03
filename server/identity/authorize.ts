@@ -22,6 +22,7 @@ import { call, ctx, Field, form, html, NO_STORE, type Route, text } from "../htt
 import { appPage, inlineScript, inlineStyle, pageBars, signInFirst } from "../pages/index.ts";
 import { asking } from "./caller.ts";
 import { GRANT_DAYS, ScopeError } from "./grants.ts";
+import { isAccessMode } from "./mode.ts";
 import { makerOf } from "./tokens-page.ts";
 
 const ApproveForm = Schema.Struct({ answer: Field, scope: Field });
@@ -50,7 +51,7 @@ export function formatCountdown(ms: number): string {
 
 export const isBridgeClient = (clientId: string, label: string) => label == "Erga Bridge" || /^Erga-Bridge(?:\.|$)/i.test(clientId);
 
-const cmdBox = (cmd: string) =>
+export const cmdBox = (cmd: string) =>
   `<div class="cmd-box"><code>${esc(cmd)}</code><button type="button" class="copy-cmd" data-cmd="${esc(cmd)}">${COPY_ICON}<span>Copy</span></button></div>`;
 
 export const timedOutCard = (label: string, bridge: boolean) =>
@@ -70,6 +71,7 @@ export const alreadyUsedCard = (label: string, outcome: "approved" | "denied", b
 /** /oauth/authorize: the person lets an agent's app act for them, or not. */
 export const authorize: Route = Effect.gen(function* () {
   const { request, platform, url } = yield* ctx;
+  if (isAccessMode(platform.signIn)) return text("Not found", 404, NO_STORE);
   const post = request.method == "POST";
   if (!post && request.method != "GET" && request.method != "HEAD") return text("GET or POST.", 405, { Allow: "GET, POST" });
   // Only this site's own page may approve or deny.

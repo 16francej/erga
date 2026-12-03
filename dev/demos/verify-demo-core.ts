@@ -290,8 +290,12 @@ async function runGateOracle(hop: HopStep, combo: Readonly<Record<string, string
     hop.authHeader == "agent" ||
     (hop.authHeader != "none" && !fromBrowser && (hop.from == "sbridge" || hop.wire == "bridge" || hop.wire == "yjs") && holds.has("smcp0"))
   ) {
-    const tok = await seal(GATE_PORT, EDGE_KEY, "a", { p: "google", sub: "ada", g: "g7" }, exp);
-    headers.authorization = `Bearer ${tok}`;
+    if (mode == "access") {
+      accessIdentity = { p: "access", sub: "ada", email: "ada@example.com", name: "Ada", e: exp, oauthClient: "cf-client-1" };
+    } else {
+      const tok = await seal(GATE_PORT, EDGE_KEY, "a", { p: "google", sub: "ada", g: "g7" }, exp);
+      headers.authorization = `Bearer ${tok}`;
+    }
   }
 
   const req: GateReq = {

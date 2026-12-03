@@ -16,11 +16,14 @@ export function mountBars(root: Document | ShadowRoot, on: HTMLElement) {
   });
   // (Every page has it.)
   const share = bar.querySelector<HTMLElement>(".erga-agent-share");
+  const acc = root.querySelector<HTMLElement>(".erga-account");
   if (share)
     mountConnectDialog({
       button: share,
       root,
       address: () => document.querySelector<HTMLMetaElement>('meta[name="erga-address"]')?.content ?? location.pathname,
-      tokens: root.querySelector<HTMLElement>(".erga-account")?.dataset.ergaAccount == "in",
+      tokens: acc?.dataset.ergaAccount == "in",
+      pastedTokens: acc?.dataset.ergaPastedTokens != "0",
+      ...(acc?.dataset.ergaBridgeInstall ? { bridgeInstall: acc.dataset.ergaBridgeInstall } : {}),
     });
 }
