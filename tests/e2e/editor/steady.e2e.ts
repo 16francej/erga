@@ -672,18 +672,25 @@ journey("files dropped and pasted on a page in a folder", () => {
     await clickBadge(ed, "cancel");
     await expect.poll(() => ed.source()).toBe(before);
     await expect.poll(async () => [(await ed.alerts()).view, await pendingParts(ed)]).toEqual(["none", []]);
-    // Undo, after another drop.
+    // Undo, after another drop. (The server takes the file's write back when the test lets it.)
+    const back = await hold(ed.page, { url: /\/api\/tools\/rm$/, method: "POST", body: "undone.png" });
     await drop(ed, "p.tail", 13, [onDisk("undone.png")], "top");
     await expect.poll(() => ed.source()).toContain("images/undone.png");
     await ed.page.keyboard.press("ControlOrMeta+z");
     await expect.poll(() => ed.source()).toBe(before);
     await expect.poll(() => pendingParts(ed)).toEqual([]);
+    // The file tree shows what the server says: the file is on its way while its write waits there, and no more once
+    // the write is taken back. (Before: a write that Undo came before waited on for 15 minutes. And the tree did not
+    // hear the server's word: it showed what its last reading met, by chance the file that was taken back.)
+    await expect.poll(() => back.waiting()).toBe(1);
+    const onItsWay = () =>
+      ed.page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".et-row.pending")].map((r) => r.dataset.path));
+    await expect.poll(onItsWay).toContain("images/undone.png");
+    await back.end();
     await go();
     expect(await files()).not.toEqual(expect.arrayContaining(["images/slow.png"]));
     expect(await files()).not.toEqual(expect.arrayContaining(["images/undone.png"]));
-    // Nor is one on its way in the file tree. (Before: when Undo came before the server's answer to the file's write,
-    // the write waited on, and undone.png stayed in the tree, pale, for 15 minutes.)
-    await expect.poll(() => ed.page.evaluate(() => document.querySelectorAll(".et-row.pending").length)).toBe(0);
+    await expect.poll(onItsWay).toEqual([]);
     await ed.eval(`delete window.__ergaTimescale`);
     expected(tab);
   });

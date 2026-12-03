@@ -398,6 +398,9 @@ export function mountUploads(shell: Shell) {
       others = files;
       shell.page.uploadsOf(files);
       agents(was);
+      // (The file tree shows them too. Before: it did not hear this, and showed what its last reading met: a file
+      // that was taken back stayed there, on its way, and an agent's file had no row until another change.)
+      window.dispatchEvent(new Event("erga-uploads"));
     },
     /**
      * Whether the document's file at `path`, which the page couldn't load, is on its way: "yes" (the page will show it
