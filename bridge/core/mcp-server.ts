@@ -7,7 +7,7 @@
 
 import { homedir } from "node:os";
 import { cachedToken, defaultOrigin, ergaFetch, getAccessToken, normalizeOrigin } from "./auth.ts";
-import { daemonRpc, daemonSocketPath, LOCAL_COPY_RULES } from "./daemon-io.ts";
+import { daemonRpc, daemonSocketPath, LOCAL_COPY_RULES, withoutHcTerminalIdentity } from "./daemon-io.ts";
 
 interface JsonRpcReq {
   jsonrpc?: string;
@@ -94,7 +94,7 @@ export async function runMcpServer(opts: McpServerOptions): Promise<void> {
     if (alive?.ok) return;
     const child = Bun.spawn([opts.selfCmd.command, ...opts.selfCmd.prefix, "daemon", "--server", origin], {
       cwd: safeCwd(),
-      env: { ...process.env, ERGA_BUN_BIN: process.execPath },
+      env: withoutHcTerminalIdentity(process.env, { ERGA_BUN_BIN: process.execPath }),
       stdin: "ignore",
       stdout: "ignore",
       stderr: "ignore",

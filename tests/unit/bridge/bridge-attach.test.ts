@@ -8,7 +8,7 @@
 //   daemon restart never respawning ACP duplicates, and CLI --help / refusal exit code 1.
 
 import { expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as Y from "yjs";
 import {
@@ -23,10 +23,18 @@ import {
   sanitizeAttachForDisk,
   type AttachTarget,
 } from "../../../bridge/attach/detect.ts";
-import { createAttachedHandle, INITIAL_WAITER_STATE, waiterStep, type AttachIO } from "../../../bridge/attach/driver.ts";
+import {
+  createAttachedHandle,
+  defaultAttachIO,
+  hcSendEnv,
+  INITIAL_WAITER_STATE,
+  waiterStep,
+  type AttachIO,
+} from "../../../bridge/attach/driver.ts";
 import { INITIAL_MIRROR_STATE, mirrorStep, type MirrorState } from "../../../bridge/attach/transcript.ts";
 import { saveToken } from "../../../bridge/core/auth.ts";
 import { ErgaDaemon } from "../../../bridge/core/daemon.ts";
+import { HC_TERMINAL_IDENTITY_VARS, withoutHcTerminalIdentity } from "../../../bridge/core/daemon-io.ts";
 import type { AgentDriver } from "../../../bridge/drivers/stdio.ts";
 import { encodeStart } from "../../../contracts/room/socket.ts";
 import { Decoder, Encoder, readSyncMessage, writeSyncStep1 } from "../../../contracts/room/yjs.ts";
@@ -723,4 +731,84 @@ test("CLI --help lists --label and --new, and connect refuses mismatched agent c
   const parsed = JSON.parse(refOut) as { ok: boolean; error: string };
   expect(parsed.ok).toBe(false);
   expect(parsed.error).toContain("--new");
+});
+
+test("hcSendEnv and defaultAttachIO.sendHc strip inherited hc terminal identity while keeping HC_TERMINAL_SOCKET", async () => {
+  const base = {
+    PATH: "/usr/bin:/bin",
+    HC_TERMINAL_ID: "t1",
+    HC_SCOPE: "scope-t1",
+    OSC7577_TOKEN: "tok-t1",
+    HC_TERMINAL_SOCKET: "/tmp/inherited.sock",
+    HC_SESSION: "custom",
+  };
+  const cleaned = hcSendEnv(base);
+  for (const key of HC_TERMINAL_IDENTITY_VARS) expect(key in cleaned).toBe(false);
+  expect(cleaned.HC_TERMINAL_SOCKET).toBe("/tmp/inherited.sock");
+  expect(cleaned.HC_SESSION).toBe("custom");
+
+  const overridden = hcSendEnv(base, "/tmp/target.sock");
+  for (const key of HC_TERMINAL_IDENTITY_VARS) expect(key in overridden).toBe(false);
+  expect(overridden.HC_TERMINAL_SOCKET).toBe("/tmp/target.sock");
+
+  const daemonEnv = withoutHcTerminalIdentity(base, { ERGA_BUN_BIN: "/bin/bun" });
+  for (const key of HC_TERMINAL_IDENTITY_VARS) expect(key in daemonEnv).toBe(false);
+  expect(daemonEnv.ERGA_BUN_BIN).toBe("/bin/bun");
+
+  // Subprocess check: even when process.env holds t1's terminal identity, `hc send` never receives it.
+  const root = mkdtempSync("/tmp/erga-hc-send-env-");
+  const outFile = join(root, "capture.json");
+  const fakeHc = join(root, "hc");
+  writeFileSync(
+    fakeHc,
+    `#!${process.execPath}\n` +
+      `import { writeFileSync } from "node:fs";\n` +
+      `writeFileSync(${JSON.stringify(outFile)}, JSON.stringify({\n` +
+      `  argv: process.argv.slice(2),\n` +
+      `  hasId: "HC_TERMINAL_ID" in process.env,\n` +
+      `  hasScope: "HC_SCOPE" in process.env,\n` +
+      `  hasOsc: "OSC7577_TOKEN" in process.env,\n` +
+      `  socket: process.env.HC_TERMINAL_SOCKET ?? null,\n` +
+      `}));\n`
+  );
+  chmodSync(fakeHc, 0o755);
+
+  const saved = {
+    PATH: process.env.PATH,
+    HC_TERMINAL_ID: process.env.HC_TERMINAL_ID,
+    HC_SCOPE: process.env.HC_SCOPE,
+    OSC7577_TOKEN: process.env.OSC7577_TOKEN,
+    HC_TERMINAL_SOCKET: process.env.HC_TERMINAL_SOCKET,
+  };
+  try {
+    process.env.PATH = `${root}:${saved.PATH ?? ""}`;
+    process.env.HC_TERMINAL_ID = "t1";
+    process.env.HC_SCOPE = "scope-t1";
+    process.env.OSC7577_TOKEN = "tok-t1";
+    process.env.HC_TERMINAL_SOCKET = "/tmp/inherited.sock";
+
+    await defaultAttachIO.sendHc("t2", "[erga-pane] hi there", "/tmp/target.sock");
+    expect(JSON.parse(readFileSync(outFile, "utf8"))).toEqual({
+      argv: ["send", "t2", "[erga-pane] hi there"],
+      hasId: false,
+      hasScope: false,
+      hasOsc: false,
+      socket: "/tmp/target.sock",
+    });
+
+    await defaultAttachIO.sendHc("t2", "[erga-pane] second");
+    expect(JSON.parse(readFileSync(outFile, "utf8"))).toEqual({
+      argv: ["send", "t2", "[erga-pane] second"],
+      hasId: false,
+      hasScope: false,
+      hasOsc: false,
+      socket: "/tmp/inherited.sock",
+    });
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    rmSync(root, { recursive: true, force: true });
+  }
 });

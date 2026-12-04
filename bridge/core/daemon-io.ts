@@ -36,6 +36,33 @@ A file you delete there is deleted for everyone: delete only what your user asks
 export const localCopyNote = (m: { title: string; url: string; dir: string }) =>
   `Erga document "${m.title}" (${m.url}) has a live copy on this disk: ${m.dir}\n${LOCAL_COPY_RULES}`;
 
+/**
+ * Environment variables that identify a specific `hc` (herdr-core) terminal.
+ * Stripped when spawning the bridge daemon or invoking `hc send` so the daemon
+ * never claims to be the terminal that started it (which makes `hc` tag pane
+ * messages as `<hc from="t1">`) and is not tied to that terminal's cleanup scope.
+ */
+export const HC_TERMINAL_IDENTITY_VARS = ["HC_TERMINAL_ID", "HC_SCOPE", "OSC7577_TOKEN"] as const;
+
+/** Returns a copy of `baseEnv` without inherited `hc` terminal identity, plus any `overrides`. */
+export function withoutHcTerminalIdentity(
+  baseEnv: Readonly<Record<string, string | undefined>>,
+  overrides?: Readonly<Record<string, string | undefined>>
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(baseEnv)) {
+    if (v !== undefined) out[k] = v;
+  }
+  for (const key of HC_TERMINAL_IDENTITY_VARS) delete out[key];
+  if (overrides) {
+    for (const [k, v] of Object.entries(overrides)) {
+      if (v === undefined) delete out[k];
+      else out[k] = v;
+    }
+  }
+  return out;
+}
+
 /** Single local Unix socket for the Erga bridge daemon (mode 0600). */
 export function daemonSocketPath(home = ergaHome()): string {
   return join(stateDir(home), "bridge.sock");

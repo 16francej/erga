@@ -11,7 +11,7 @@
 // - Detach (`close()`): stops tailer + liveness poller + wakes any waiter with
 //   `detached`, NEVER kills the running terminal process.
 
-import { isPidAlive } from "../core/daemon-io.ts";
+import { isPidAlive, withoutHcTerminalIdentity } from "../core/daemon-io.ts";
 import { attachmentNote, DriverEvents, type AgentHandle, type LocalAttachment } from "../drivers/stdio.ts";
 import { probeHcTerminal, resolveTranscriptPath, type AttachTarget, type HcTerminalInfo } from "./detect.ts";
 import { INITIAL_MIRROR_STATE, mirrorStep, TranscriptTailer, type MirrorState } from "./transcript.ts";
@@ -91,10 +91,15 @@ export interface AttachIO {
   isPidAlive(pid: number): boolean;
 }
 
-async function runCliSend(cmd: string[], cwd: string, env?: Record<string, string | undefined>): Promise<void> {
+/** Environment for `hc send`: strips inherited terminal identity so `hc` never labels pane messages `<hc from="...">`. */
+export function hcSendEnv(baseEnv: Readonly<Record<string, string | undefined>> = process.env, hcSocket?: string): Record<string, string> {
+  return withoutHcTerminalIdentity(baseEnv, hcSocket ? { HC_TERMINAL_SOCKET: hcSocket } : undefined);
+}
+
+async function runCliSend(cmd: string[], cwd: string, env: Record<string, string>): Promise<void> {
   const proc = Bun.spawn(cmd, {
     cwd,
-    env: env ? { ...process.env, ...env } : process.env,
+    env,
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
@@ -132,22 +137,26 @@ export async function checkLiveAntigravityState(
 
 export const defaultAttachIO: AttachIO = {
   async sendHc(terminalId, text, hcSocket) {
-    await runCliSend(["hc", "send", terminalId, text], process.cwd(), hcSocket ? { HC_TERMINAL_SOCKET: hcSocket } : undefined);
+    await runCliSend(["hc", "send", terminalId, text], process.cwd(), hcSendEnv(process.env, hcSocket));
   },
   async sendAntigravity(target, text) {
     const bin = target.agyBin || process.env.AGY_BIN || "agy";
     if (!target.lsAddress || !target.csrfToken) throw new Error("Missing Antigravity LS address or CSRF token.");
-    await runCliSend([bin, "agentapi", "send-message", "--title", "Erga pane", target.sessionId, text], target.cwd, {
-      ANTIGRAVITY_LS_ADDRESS: target.lsAddress,
-      ANTIGRAVITY_CSRF_TOKEN: target.csrfToken,
-    });
+    await runCliSend(
+      [bin, "agentapi", "send-message", "--title", "Erga pane", target.sessionId, text],
+      target.cwd,
+      withoutHcTerminalIdentity(process.env, {
+        ANTIGRAVITY_LS_ADDRESS: target.lsAddress,
+        ANTIGRAVITY_CSRF_TOKEN: target.csrfToken,
+      })
+    );
   },
   async sendCodex(target, text) {
     const bin = process.env.CODEX_BIN || "codex";
     await runCliSend(
       [bin, "queue", "--thread", target.sessionId, "--message", text],
       target.cwd,
-      target.codexHome ? { CODEX_HOME: target.codexHome } : undefined
+      withoutHcTerminalIdentity(process.env, target.codexHome ? { CODEX_HOME: target.codexHome } : undefined)
     );
   },
   probeHc: (terminalId, hcSocket) => probeHcTerminal(terminalId, { hcSocket }),

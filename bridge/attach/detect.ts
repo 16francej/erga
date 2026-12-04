@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { withoutHcTerminalIdentity } from "../core/daemon-io.ts";
 
 export type AttachedAgentKind = "claude-code" | "antigravity" | "codex";
 export type AttachDelivery = "hc" | "antigravity" | "codex" | "waiter";
@@ -280,7 +281,7 @@ export async function probeHcTerminal(
   const bin = opts.hcBin || "hc";
   try {
     const proc = Bun.spawn([bin, "get", "--json", terminalId], {
-      env: opts.hcSocket ? { ...process.env, HC_TERMINAL_SOCKET: opts.hcSocket } : process.env,
+      env: withoutHcTerminalIdentity(process.env, opts.hcSocket ? { HC_TERMINAL_SOCKET: opts.hcSocket } : undefined),
       stdin: "ignore",
       stdout: "pipe",
       stderr: "ignore",

@@ -23,7 +23,7 @@ import { resolveConnectAttach, runAttachCommand } from "../attach/cli-ops.ts";
 import { detectAgents } from "../drivers/presets.ts";
 import { defaultOrigin, ergaHome, login, LoginCancelledError, normalizeOrigin } from "./auth.ts";
 import { ErgaDaemon } from "./daemon.ts";
-import { daemonRpc, daemonSocketPath, isPidAlive, parseDocumentRef, readDaemonLock } from "./daemon-io.ts";
+import { daemonRpc, daemonSocketPath, isPidAlive, parseDocumentRef, readDaemonLock, withoutHcTerminalIdentity } from "./daemon-io.ts";
 import { runMcpServer } from "./mcp-server.ts";
 import { BRIDGE_VERSION, bridgeDir, downloadAndSwap, fetchUpdateManifest, readPinnedOrigin } from "./updater.ts";
 
@@ -120,7 +120,7 @@ async function stopRunningDaemon(prevPid?: number, timeoutMs = 5_000): Promise<b
 async function spawnDaemon(cmd: { command: string; prefix: string[] }, server: string, timeoutMs = 8_000): Promise<DaemonStatus> {
   const child = Bun.spawn([cmd.command, ...cmd.prefix, "daemon", "--server", server], {
     cwd: process.cwd(),
-    env: { ...process.env, ERGA_BUN_BIN: process.execPath },
+    env: withoutHcTerminalIdentity(process.env, { ERGA_BUN_BIN: process.execPath }),
     stdin: "ignore",
     stdout: "ignore",
     stderr: "ignore",
@@ -264,7 +264,7 @@ A file you delete there is deleted for everyone. What changes while the bridge i
             const nextCmd = installedCommand() ?? self;
             const child = Bun.spawn([nextCmd.command, ...nextCmd.prefix, "daemon", "--server", server], {
               cwd: process.cwd(),
-              env: { ...process.env, ERGA_BUN_BIN: process.execPath },
+              env: withoutHcTerminalIdentity(process.env, { ERGA_BUN_BIN: process.execPath }),
               stdin: "ignore",
               stdout: "ignore",
               stderr: "ignore",
