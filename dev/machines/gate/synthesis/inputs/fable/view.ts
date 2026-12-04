@@ -10,7 +10,7 @@
 //   from      the table does not read it
 
 import { rowsFor } from "../../../../check.ts";
-import type { After, Cookie, Gives, Request, Sent, Signed, Situation } from "../../vocabulary.ts";
+import type { After, Cookie, Gives, Request, Sent, Signed, Situation } from "../vocabulary.ts";
 import type { Answer, View } from "../view.ts";
 import { AFTER, GATE, type Rule, SIGNED } from "./table.ts";
 

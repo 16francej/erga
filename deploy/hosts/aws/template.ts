@@ -43,6 +43,8 @@ export interface Oidc {
   issuer: string;
   authorize: string;
   token: string;
+  /** Its own sign-out (end_session_endpoint), where it publishes one: a sign-out goes on to it (gate/core.ts, Idp.end). */
+  end?: string;
   clientId: string;
 }
 

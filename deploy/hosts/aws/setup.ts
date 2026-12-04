@@ -64,7 +64,13 @@ export async function discoverOidc(issuer: string, net: Fetch = fetch): Promise<
     return v;
   };
   if (d.issuer != issuer) throw new Error(`${url} is the document of another issuer (${String(d.issuer)}).`);
-  return { issuer, authorize: https("authorization_endpoint"), token: https("token_endpoint") };
+  const end = d.end_session_endpoint;
+  return {
+    issuer,
+    authorize: https("authorization_endpoint"),
+    token: https("token_endpoint"),
+    ...(typeof end == "string" && end.startsWith("https://") ? { end } : {}),
+  };
 }
 
 /**

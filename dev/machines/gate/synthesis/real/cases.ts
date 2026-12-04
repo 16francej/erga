@@ -7,9 +7,9 @@
 // marked "(added)": a case that the suite does not have.
 
 import { ASK, CALLER, type Config, FORM as FORM_HEADER, FRONT, GATE_COOKIES, TOKEN } from "../../../../../gate/core.ts";
-import { NONCE } from "../../../../../gate/http.ts";
+import { NONCE, OUT } from "../../../../../gate/http.ts";
 import { codeForm, post, refreshForm, type Tokens } from "../checks.ts";
-import { ADA, APP, sha, WHOLE } from "../situations.ts";
+import { ADA, APP, ISSUER_END, sha, WHOLE } from "../situations.ts";
 import type { Setup } from "../vocabulary.ts";
 import { configOf } from "../situations.ts";
 import { IDP, trailOf, type Visit, World, type WorldOptions, wait } from "../world.ts";
@@ -262,6 +262,30 @@ const JOURNEYS: Case[] = [
       const out = await b.go(`${x.w.origin()}/auth/sign-out`, { method: "POST", from: appPage(x.w), body: "", follow: false });
       if (out.status != 200) return short(out);
       return ends(await enter(b, x.w), "person");
+    },
+  },
+  {
+    id: "journey:sign-out-stays",
+    title: "Members only: a sign-out ends on a page that starts no sign-in, and the next sign-in asks which account",
+    bugs: ["sign-out-back-in"],
+    on: members,
+    run: async (x) => {
+      const w = x.w;
+      const b = await signedIn(x);
+      const out = await b.go(`${w.origin()}/auth/sign-out`, { method: "POST", from: appPage(w), body: "", follow: false });
+      if (out.status != 200) return short(out);
+      const far = w.m.site == "cross";
+      // Erga's page: its frame on the documents' site, then its tab goes the gate's last steps.
+      if (far) await b.go(w.accept("/_edge/sign-out"), { frame: appPage(w), follow: false });
+      const end = await b.go(far ? w.accept("/_edge/sign-out") : `${w.origin()}/auth/signed-out?end`, { from: appPage(w) });
+      const at = new URL(end.url).pathname;
+      // Behind Access the last page is Access's own sign-out.
+      if (w.m.idp == "access") return !end.looped && end.status == 200 && at == "/cdn-cgi/access/logout" ? "" : short(end);
+      if (ends(end, "none") || at != "/auth/signed-out") return short(end);
+      if (!end.steps.some((s) => s.url.startsWith(`${ISSUER_END}?`))) return `${short(end)}: not by the provider's own sign-out`;
+      const start = await b.go(`${w.origin()}/_edge/sign-in?next=/documents`, { follow: false });
+      const prompt = new URL(start.next ?? w.origin()).searchParams.get("prompt");
+      return prompt == "select_account" ? "" : "the next sign-in does not ask the provider which account";
     },
   },
   {
@@ -535,7 +559,13 @@ const PROPERTIES: Case[] = [
       await b.go(`${w.origin()}/auth/sign-out`, { method: "POST", from: appPage(w), body: "", follow: false });
       // Erga's signed-out page holds the frame that ends the documents' cookies.
       if (w.m.site == "cross") await b.go(w.accept("/_edge/sign-out"), { frame: appPage(w), follow: false });
+      // Then, members only, the page's tab goes the gate's last steps: the documents' site at the top (the cookies
+      // that a document's own tab keeps), and on to the page where a sign-out ends.
+      if (!w.m.open)
+        await b.go(w.m.site == "cross" ? w.accept("/_edge/sign-out") : `${w.origin()}/auth/signed-out?end`, { from: appPage(w) });
+      // (The mark that the browser signed out names nobody: it stays, for the next sign-in.)
       const names = own(w.c);
+      names.delete(OUT(w.c));
       const left = (await b.jar())
         .filter((k) => names.has(k.name))
         .map(

@@ -38,7 +38,7 @@
 //              words are its own names for an answer (not-found, hop, ignore-ask), with no shared word: left out
 
 import { rowsFor } from "../../../../check.ts";
-import type { After, Cookie, Gives, Request, Sent, Signed, Situation } from "../../vocabulary.ts";
+import type { After, Cookie, Gives, Request, Sent, Signed, Situation } from "../vocabulary.ts";
 import type { Answer, View } from "../view.ts";
 import {
   GATE,

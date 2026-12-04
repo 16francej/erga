@@ -7,7 +7,7 @@
 //   gap       the table models the situation's kind of thing and no row fits
 //   outside   the situation has a value that the table has no word for (a deployment, a method, a proof, a phase), so
 //             the table says nothing of it
-import type { Gives, Situation } from "../vocabulary.ts";
+import type { Gives, Situation } from "./vocabulary.ts";
 
 export type Answer = { row: string; gives: Gives } | { none: "gap" | "outside"; why: string };
 export type View = (s: Situation) => Answer;

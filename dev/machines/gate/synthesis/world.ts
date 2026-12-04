@@ -11,7 +11,8 @@
 //              front).
 //   the list   the gate's deny list is Erga's directory where the gate is inside Erga and only members come in
 //              (server/identity/mount.ts). Nothing writes CloudFront's store, and an open deployment has no list.
-//   provider   sends the browser back to the callback with a code, or with an error.
+//   provider   sends the browser back to the callback with a code, or with an error. Its own sign-out (/logout) sends
+//              the browser back where the request says.
 //   Access     in front of the shell's host: lets through only a request with its own sign-in, except the paths that
 //              the deploy opens (core.ts, ACCESS_OPEN). (A model of a service that is not ours.)
 //
@@ -161,6 +162,8 @@ export class World {
     if (sub != null && this.removed.has(sub)) return answer(401, caller.kind == "person" ? "out" : undefined);
     if (caller.kind == "member" && this.removed.has(caller.sub)) return answer(403);
     if (url.pathname == "/auth/sign-out") return answer(200, "out");
+    // The page where a sign-out ends: on the tab's way there (?end), by the provider's own sign-out first.
+    if (url.pathname == "/auth/signed-out" && request.method == "GET") return answer(200, url.searchParams.has("end") ? "end" : undefined);
     if (request.method != "POST" || caller.kind != "person") return answer(200);
     if (this.o.ergaChecksOrigin !== false && request.headers.get("origin") != url.origin) return answer(403);
     const body = await request.text();
@@ -205,6 +208,9 @@ export class World {
 
   /** The provider's sign-in page: straight back to the callback. */
   provider(url: URL): Response {
+    // Its own sign-out (end_session_endpoint): back to the address that the request names.
+    if (url.pathname == "/logout")
+      return new Response(null, { status: 302, headers: { location: url.searchParams.get("post_logout_redirect_uri") ?? this.origin() } });
     const back = new URL(url.searchParams.get("redirect_uri") ?? `${this.origin()}/_edge/callback`);
     back.searchParams.set("state", url.searchParams.get("state") ?? "");
     if (this.slow) wait(this.slow);
@@ -230,6 +236,11 @@ function accessFront(request: Request, url: URL): Request | Response {
   const cookie = /(?:^|;\s*)CF_Authorization=([^;]*)/.exec(headers.get("cookie") ?? "")?.[1];
   const bearer = /^Bearer\s+(access-\S+)$/.exec(headers.get("authorization") ?? "")?.[1];
   const proof = cookie == "ada" ? "ada" : bearer == "access-agent-token" ? "ada-agent" : null;
+  // Access's own sign-out, which Cloudflare answers before the gate: its sign-in in this browser ends.
+  if (url.pathname == "/cdn-cgi/access/logout")
+    return new Response("Access: signed out.", {
+      headers: { "set-cookie": `${ACCESS_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax` },
+    });
   if (proof) headers.set("cf-access-jwt-assertion", proof);
   else if (!ACCESS_OPEN.includes(url.pathname)) {
     // No sign-in at Access: a page signs in there and comes back; anything else is refused before the gate.

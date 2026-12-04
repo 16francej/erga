@@ -27,7 +27,7 @@
 //             "token" name what the gate does, not a word that a client reads, and are left out
 
 import { rowsFor } from "../../../../check.ts";
-import type { After, Asked, Cookie, Gives, Request, Route, Sent, Signed, Situation } from "../../vocabulary.ts";
+import type { After, Asked, Cookie, Gives, Request, Route, Sent, Signed, Situation } from "../vocabulary.ts";
 import type { Answer, View } from "../view.ts";
 import {
   AFTER_ROWS,

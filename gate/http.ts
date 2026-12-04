@@ -83,6 +83,8 @@ export const isContent = (host: string, c: Config) => host.endsWith(`.${c.conten
 const host = (c: Config, n: string) => (c.https ? "__Host-" : "") + n + (c.tag != null ? c.tag : "");
 export const SHELL = (c: Config) => host(c, "erga");
 export const STATE = (c: Config) => host(c, "signin");
+/** This browser signed out: the next sign-in asks the provider which account (`signIn`). It names nobody. */
+export const OUT = (c: Config) => host(c, "out");
 /** The member cookie's name on the shell: the content domain's own (same site), or the copy only the vouch reads. */
 export const SHELL_MEMBER = (c: Config) => (sameSite(c) ? MEMBER(c) : host(c, "vouch"));
 export const MEMBER = (c: Config) => `member${c.tag != null ? c.tag : ""}`;
@@ -91,7 +93,7 @@ export const NONCE = (c: Config) => `nonce${c.tag != null ? c.tag : ""}`;
 const ACCESS_COOKIES = ["CF_Authorization", "CF_AppSession", "CF_Binding"];
 /** Every cookie of the gate's, and behind Access, Access's: a mount drops them from what goes on to Erga. */
 export const GATE_COOKIES = (c: Config) => {
-  const out = [SHELL(c), STATE(c), host(c, "vouch"), MEMBER(c), NONCE(c)];
+  const out = [SHELL(c), STATE(c), OUT(c), host(c, "vouch"), MEMBER(c), NONCE(c)];
   return c.idp == "access" ? out.concat(ACCESS_COOKIES) : out;
 };
 
@@ -193,13 +195,10 @@ export const hop = (c: Config, url: string, cookies?: string[]) =>
 export const unsupported = (c: Config, status: number) =>
   respond(
     status,
-    `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>This browser can't open the document</title>` +
-      `<style>body{font:16px/1.5 system-ui,sans-serif;max-width:34em;margin:12vh auto;padding:0 1em;background:#fff;color:#222}h1{font-size:1.25em}</style>` +
-      `<h1>This browser can't open documents on this server</h1>` +
-      `<p>Use one of these browsers:</p>` +
-      `<ul><li>Chrome or Edge, version 114 or later</li><li>Firefox, version 103 or later</li>` +
-      `<li>Safari 26.2 or later, on macOS 26.2 or later</li>` +
-      `<li>Any browser on an iPhone or iPad with iOS or iPadOS 26.2 or later</li></ul>` +
+    `<!doctype html><meta name="viewport" content="width=device-width"><title>Erga</title>` +
+      `<style>body{font:1em/1.5 system-ui;max-width:34em;margin:12vh auto;padding:0 1em}</style>` +
+      `<h3>This browser can't open documents on this server</h3>` +
+      `<p>Use Chrome or Edge 114 or later, Firefox 103 or later, Safari 26.2 or later on macOS 26.2 or later, or any browser on an iPhone or iPad with iOS or iPadOS 26.2 or later.</p>` +
       `<p>If your browser is one of these, it blocks cookies. Allow cookies for this site, then open the document again.</p>`,
     { "content-type": "text/html; charset=utf-8", "content-security-policy": `${framedBy(c)}; style-src 'unsafe-inline'` }
   );

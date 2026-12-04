@@ -38,7 +38,7 @@
 //   do.says                 only the words that a client reads are kept, as the wire says them. The others ("ok",
 //                           "not-found", "unauthorized", "denied", "noop" and so on) say the status again: left out.
 import { rowsFor } from "../../../../check.ts";
-import type { After, Asked, Gives, Request, Route, Sent, Setup, Signed, Situation } from "../../vocabulary.ts";
+import type { After, Asked, Gives, Request, Route, Sent, Setup, Signed, Situation } from "../vocabulary.ts";
 import type { Answer, View } from "../view.ts";
 import {
   GATE,

@@ -14,7 +14,7 @@
 // What the table has no word for is "outside" (OUTSIDE below), never a guess.
 
 import { rowsFor } from "../../../../check.ts";
-import type { After, Cookie, Gives, Request, Sent, Setup, Signed } from "../../vocabulary.ts";
+import type { After, Cookie, Gives, Request, Sent, Setup, Signed } from "../vocabulary.ts";
 import type { Answer, View } from "../view.ts";
 import { type Ask, type Carry, type Do, GATE, type GateRow, type Place, type To } from "./table.ts";
 

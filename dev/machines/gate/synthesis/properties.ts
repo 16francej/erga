@@ -3,7 +3,7 @@
 
 import { accessOf } from "../../../../gate/access.ts";
 import { type Config, GATE_COOKIES, GATE_HEADERS } from "../../../../gate/core.ts";
-import { NONCE } from "../../../../gate/http.ts";
+import { NONCE, OUT } from "../../../../gate/http.ts";
 import { oidcExchange } from "../../../../gate/oidc.ts";
 import {
   agentTokens,
@@ -403,7 +403,12 @@ async function signOut() {
     await b.go(`${w.origin()}/auth/sign-out`, { method: "POST", from: appPage(w), body: "", follow: false });
     // Erga's signed-out page holds the frame that ends the documents' cookies.
     if (m.site == "cross") await b.go(w.accept("/_edge/sign-out"), { frame: appPage(w), follow: false });
+    // Then, members only, the page's tab goes the gate's last steps: the documents' site at the top (the cookies
+    // that a document's own tab keeps), and on to the page where a sign-out ends.
+    if (!m.open) await b.go(m.site == "cross" ? w.accept("/_edge/sign-out") : `${w.origin()}/auth/signed-out?end`, { from: appPage(w) });
+    // (The mark that the browser signed out names nobody: it stays, for the next sign-in.)
     const names = own(w.c);
+    names.delete(OUT(w.c));
     const left = b.jar
       .filter((k) => names.has(k.name) && k.ends > Date.now())
       .map(

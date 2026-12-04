@@ -59,7 +59,8 @@ async function setUp() {
     };
     return Response.json({ id_token: `${b64({ alg: "RS256" })}.${b64({ ...claims, name: "Ada Lovelace" })}.sig` });
   }) as typeof fetch;
-  const s = await serverWith(ssoOf(JSON.stringify({ oidc: IDP }), "idp-secret", issuer));
+  // (The issuer publishes a sign-out of its own: the deploy's setting names it, `end`.)
+  const s = await serverWith(ssoOf(JSON.stringify({ oidc: { ...IDP, end: `${ISSUER}/logout` } }), "idp-secret", issuer));
   const gate = (request: Request) => s.fetch(request.url, request);
   /** The addresses the browser reached that are not the gate's: the issuer's sign-in page, and the agent's app. */
   const outside: URL[] = [];
@@ -95,6 +96,7 @@ test("the gate inside, with an issuer: one sign-in, then documents open on both 
   // from her address at once, and her list shows.
   await b.go(`${ORIGIN}/documents`);
   expect(outside.at(-1)!.origin + outside.at(-1)!.pathname).toBe(IDP.authorize);
+  expect(outside.at(-1)!.searchParams.get("prompt")).toBeNull();
   const list = await b.go(`${ORIGIN}/_edge/callback?code=ada&state=${outside.at(-1)!.searchParams.get("state")}`);
   expect([list.status, b.trail.slice(-5)]).toEqual([
     200,
@@ -229,15 +231,40 @@ test("the gate inside, with an issuer: one sign-in, then documents open on both 
   const out = await b.go(`${ORIGIN}/auth/logout`, { method: "POST", headers: { origin: ORIGIN } });
   expect([out.status, out.headers.get("x-erga-gate")]).toEqual([200, null]);
   expect([b.cookie("__Host-erga", SHELL), b.cookie("__Host-vouch", SHELL)]).toEqual([undefined, undefined]);
-  const gateOut = /"gate":"([^"]+)"/.exec(await out.text())![1];
+  const signingOut = await out.text();
+  const gateOut = /"gate":"([^"]+)"/.exec(signingOut)![1];
   expect(gateOut).toBe(`https://accept.${CONTENT}/_edge/sign-out`);
   expect(b.cookie("member", CONTENT)).toBeDefined();
   await b.go(gateOut, { frame: true });
   expect(b.cookie("member", CONTENT)).toBeUndefined();
-  // Signed out: her list goes to the organization's sign-in again, and a document's page opens for nobody.
+  // Then the page's tab goes on: by the documents' site (a document's own tab keeps a cookie there too), then by the
+  // organization's own sign-out, with the address to come back to. Never to a page of the app: the organization's
+  // session would sign her in again at once.
+  const to = /"to":"([^"]+)"/.exec(signingOut)![1];
+  expect(to).toBe(gateOut);
+  b.trail.length = 0;
+  await b.go(to);
+  expect(b.trail).toEqual([`accept.${CONTENT}/_edge/sign-out`, `${SHELL}/auth/signed-out`, "idp.example.com/logout"]);
+  expect(Object.fromEntries(outside.at(-1)!.searchParams)).toEqual({
+    client_id: "client-1",
+    post_logout_redirect_uri: `${ORIGIN}/auth/signed-out`,
+  });
+  // The organization sends her back to the page that says so, which needs no sign-in.
+  const ended = await b.go(`${ORIGIN}/auth/signed-out`);
+  expect([ended.status, b.trail.at(-1), (await ended.text()).includes("<h1>You signed out</h1>")]).toEqual([
+    200,
+    `${SHELL}/auth/signed-out`,
+    true,
+  ]);
+  // Signed out: her list goes to the organization's sign-in again, which asks her which account this time; and a
+  // document's page opens for nobody.
   const before = outside.length;
   await b.go(`${ORIGIN}/documents`);
-  expect([outside.length, outside.at(-1)!.host]).toEqual([before + 1, "idp.example.com"]);
+  expect([outside.length, outside.at(-1)!.host, outside.at(-1)!.searchParams.get("prompt")]).toEqual([
+    before + 1,
+    "idp.example.com",
+    "select_account",
+  ]);
   expect((await gate(new Request(frame, { headers: { "sec-fetch-dest": "empty" } }))).status).toBe(401);
   // The agent's pasted token is not the browser's sign-in: it works until it ends or she revokes it.
   expect((await mcp(pasted)).status).toBe(200);
@@ -246,7 +273,12 @@ test("the gate inside, with an issuer: one sign-in, then documents open on both 
   // A page has the gate end the cookies (a redirect to itself that asks); any other request gets its refusal only,
   // since CloudFront's response function never sees an answer of 400 or more (admit.ts, signedOut).
   const ends = (r: Response) => r.headers.getSetCookie().map((c) => c.split("; ").slice(0, 3).join("; "));
-  const ENDED = ["__Host-erga=; Path=/; Max-Age=0", "__Host-vouch=; Path=/; Max-Age=0", "__Host-signin=; Path=/; Max-Age=0"];
+  const ENDED = [
+    "__Host-erga=; Path=/; Max-Age=0",
+    "__Host-vouch=; Path=/; Max-Age=0",
+    "__Host-signin=; Path=/; Max-Age=0",
+    "__Host-out=1; Path=/; Max-Age=2592000",
+  ];
   const stale = await gate(
     new Request(`${ORIGIN}/api/tools/whoami`, { method: "POST", headers: { ...JSON_POST, cookie: copied }, body: "{}" })
   );
@@ -364,13 +396,21 @@ test("the gate inside, behind Cloudflare Access: Access's proof is the sign-in; 
   expect(revoked.status).toBe(200);
   expect((await mcp(agentJwt)).status).toBe(401);
   expect((await mcp(agentJwt)).status).toBe(401);
-  // Sign-out: the gate's cookies end, and the page goes on to Access's own sign-out, which ends Access's sign-in.
+  // Sign-out: the gate's cookies end, and the page's tab goes by the documents' site to where a sign-out ends. There
+  // the gate sends it to Access's own sign-out, which ends Access's sign-in: last, since each step before it is
+  // behind Access.
   const out = await b.go(`${ORIGIN}/auth/logout`, { method: "POST", headers: { origin: ORIGIN } });
-  expect([out.status, b.cookie("__Host-vouch", SHELL), /"to":"([^"]+)"/.exec(await out.text())![1]]).toEqual([
+  const to = /"to":"([^"]+)"/.exec(await out.text())![1];
+  expect([out.status, b.cookie("__Host-vouch", SHELL), b.cookie("__Host-out", SHELL), to]).toEqual([
     200,
     undefined,
-    "/cdn-cgi/access/logout",
+    undefined,
+    `https://accept.${CONTENT}/_edge/sign-out`,
   ]);
+  b.trail.length = 0;
+  await b.go(to);
+  // (Cloudflare answers that address, before the server: what this server says of it is not the test's.)
+  expect(b.trail.slice(0, 3)).toEqual([`accept.${CONTENT}/_edge/sign-out`, `${SHELL}/auth/signed-out`, `${SHELL}/cdn-cgi/access/logout`]);
 });
 
 // Regression: behind Cloudflare Access, once erga-sw.js was registered, top-level navigations sent Sec-Fetch-Dest: empty

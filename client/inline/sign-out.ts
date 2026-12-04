@@ -3,8 +3,8 @@
 // that the editor used (shared/browser/offline.ts), in a frame of that origin's /erga-clear (they wait at most a few
 // seconds). Then, where the documents are on another site, it loads the gate's sign-out there in a hidden frame
 // (`gate`: gate/core.ts, the accept host), which ends that site's cookie in this site's partition: after the frames
-// above, which need it. Last it goes on to `to`: behind Cloudflare Access that is Access's own sign-out, which ends the
-// sign-in that this page and its frames came with (gate/core.ts, signOutAt). It also deletes this tab's copy of the
+// above, which need it. Last it goes on to `to`: where the gate signs people in, the gate's last steps (gate/core.ts,
+// sign-out's order), which end at a page that needs no sign-in. It also deletes this tab's copy of the
 // agent's panel (client/agent/person-agent.ts keeps it for the tab's next page), the messages half typed to the agent,
 // and the quick search's record of the person's documents (client/common/quick-search.ts).
 

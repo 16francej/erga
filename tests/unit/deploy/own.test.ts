@@ -319,6 +319,9 @@ test("a new server's settings and first rows: invited users only; single sign-on
   expect(JSON.parse(ssoSetting(run(oidc, CF2).answers, endpoints)!)).toEqual({
     oidc: { issuer: "https://idp.example.com", ...endpoints, client: "c1" },
   });
+  // The issuer's own sign-out, where it publishes one: in the setting, for the gate (gate/sso.ts).
+  const end = "https://idp.example.com/logout";
+  expect(JSON.parse(ssoSetting(run(oidc, CF2).answers, { ...endpoints, end })!).oidc.end).toBe(end);
   expect(planText(oidc, seen(CF2)).join("\n")).toContain("Nothing else is in front of the Worker");
   // One of the two, and each one whole.
   const need = (...more: string[]) =>

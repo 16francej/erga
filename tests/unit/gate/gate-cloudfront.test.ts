@@ -601,6 +601,48 @@ describe("on CloudFront: the four functions as built, and the Lambda", () => {
     expect(out.cookies["__Host-vouch"].attributes).toContain("Max-Age=0");
   });
 
+  test("sign-out: the mark and the next sign-in's question, the tab's steps, and the issuer's own sign-out from the response function alone", async () => {
+    const { done } = await signIn();
+    const shell = { "__Host-erga": done.cookies["__Host-erga"].value };
+    const answered = (e: ReturnType<typeof event>, ask: string, f = fn.response) =>
+      f({ ...e, response: { statusCode: 200, headers: { [ASK]: { value: ask } }, cookies: {} } });
+    // Erga's answer asks "out": the cookies end, and the browser keeps the mark that it signed out.
+    const out = await answered(event(`https://${SHELL}/auth/logout`, { method: "POST", cookies: shell }), "out");
+    expect(out.cookies["__Host-out"]).toEqual({ value: "1", attributes: "Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax" });
+    expect(out.cookies["__Host-erga"].attributes).toContain("Max-Age=0");
+    // The tab at the documents' site: its cookies end there, and it goes on to the sign-out's end.
+    const tab = await viewer(event(`https://accept.${CONTENT}/_edge/sign-out`));
+    expect([tab.statusCode, tab.headers.location.value]).toEqual([302, `https://${SHELL}/auth/signed-out?end`]);
+    expect(Object.keys(tab.cookies)).toEqual(["member", "nonce"]);
+    for (const name of ["member", "nonce"]) expect(tab.cookies[name].attributes).toContain("Max-Age=0");
+    // The sign-out's end goes on to Erga with nobody; any other page of the app starts a sign-in.
+    const at = event(`https://${SHELL}/auth/signed-out?end`);
+    const onward = await viewer(at);
+    expect([onward.statusCode, callerIn(onward)]).toEqual([undefined, { kind: "none" }]);
+    expect((await viewer(event(`https://${SHELL}/auth/logout`))).statusCode).toBe(302);
+    // An issuer with no sign-out of its own: Erga's page is the answer.
+    const page = await answered(event(`https://${SHELL}/auth/signed-out?end`), "end");
+    expect([page.statusCode, page.headers.location, page.headers[ASK]]).toEqual([200, undefined, undefined]);
+    // One that publishes it: the response function sends the tab there, and back to the page.
+    const END = "https://idp.example.com/logout";
+    const withEnd = {
+      ...settings,
+      idp: { sso: { authorize: IDP.authorize, client: IDP.client, scope: "openid email profile", end: END } },
+    };
+    const ended = await answered(event(`https://${SHELL}/auth/signed-out?end`), "end", await load("response", withEnd, "response-end"));
+    expect([ended.statusCode, ended.headers.location.value]).toEqual([
+      302,
+      `${END}?client_id=${IDP.client}&post_logout_redirect_uri=${encodeURIComponent(`https://${SHELL}/auth/signed-out`)}`,
+    ]);
+    // (Only that function's code carries the address: the others have no room for it.)
+    for (const part of PARTS) expect((await buildFunction(part, withEnd)).includes(END)).toBe(part == "response");
+    // The next sign-in asks the issuer which account, and a sign-in ends the mark.
+    const prompt = async (cookies: Record<string, string>) =>
+      new URL((await viewer(event(`https://${SHELL}/_edge/sign-in`, { cookies }))).headers.location.value).searchParams.get("prompt");
+    expect([await prompt({}), await prompt({ "__Host-out": "1" })]).toEqual([null, "select_account"]);
+    expect(done.cookies["__Host-out"]).toEqual({ value: "", attributes: "Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax" });
+  });
+
   test("a document's answer asks the gate nothing", async () => {
     const out = await fn.response({
       ...event(PAGE, { dest: "iframe" }),

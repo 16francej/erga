@@ -4,7 +4,7 @@
 // (a code, a token, sign-out). The gate itself is tested in tests/gate-*.test.ts.
 
 import { expect, test } from "bun:test";
-import { ASK, type Caller, FRONT, signOutAt } from "../../../gate/core.ts";
+import { ASK, type Caller, FRONT } from "../../../gate/core.ts";
 import { HttpServerResponse } from "effect/http";
 import { toWeb } from "../../../server/http.ts";
 import { forwarded } from "../../../server/documents/index.ts";
@@ -233,8 +233,25 @@ test("the server asks the gate: sign-out, a token to paste, and MCP's code, each
   // Sign-out: the answer asks the gate to end its cookies, and every sign-in of hers made until now is nobody's.
   const out = await ask("/auth/logout", ADA, { method: "POST", headers: { Origin: ORIGIN } });
   expect([out.status, out.headers.get(ASK), kept(out)]).toEqual([200, "out", "no-store"]);
-  // The page goes on to the home page, after its frames.
-  expect(/"to":"([^"]+)"/.exec(await out.text())![1]).toBe("/");
+  // After its frames the page's tab goes the gate's last steps (gate/core.ts, sign-out's order), not to a page of the
+  // app: that would sign her in again at once.
+  expect(/"to":"([^"]+)"/.exec(await out.text())![1]).toBe("https://accept.localhost/_edge/sign-out");
+  // They end at the page that says so, which the gate lets through for nobody. On the way there (?end) the answer
+  // asks the gate to go by the provider's own sign-out first; the page has the way back in.
+  const NOBODY: Caller = { kind: "none" };
+  const onTheWay = await ask("/auth/signed-out?end", NOBODY);
+  expect([onTheWay.status, onTheWay.headers.get(ASK), kept(onTheWay)]).toEqual([200, "end", "no-store"]);
+  const ended = await ask("/auth/signed-out", NOBODY);
+  expect([ended.status, ended.headers.get(ASK), kept(ended)]).toEqual([200, null, "no-store"]);
+  const said = await ended.text();
+  expect(said).toContain("<h1>You signed out</h1>");
+  expect(said).toContain('<a href="/">Sign in again</a>');
+  // (Its look is its own: where only members come in, the gate gives nobody the app's stylesheet or its typeface.)
+  expect(said).not.toMatch(/<link|url\(/);
+  // Someone who is signed in did not sign out: on to the app.
+  const later2 = person("sub-ada", "ada@example.com", "Ada", Date.now() + 1);
+  const there = await ask("/auth/signed-out", later2);
+  expect([there.status, there.headers.get("location"), there.headers.get(ASK)]).toEqual([302, "/", null]);
   // The server asks the gate to end the cookies of a sign-in from before it (another browser of hers, a copy).
   const old = await ask("/documents", ADA);
   expect([old.status, old.headers.get(ASK), kept(old)]).toEqual([302, "out", "no-store"]);
@@ -254,19 +271,27 @@ test("sign-out behind Cloudflare Access: the gate's cookies, the documents' site
   const out = await ask("/auth/logout", ada, { method: "POST", headers: { Origin: ORIGIN } });
   // First the answer asks the gate to end its cookies.
   expect([out.status, out.headers.get(ASK)]).toEqual([200, "out"]);
-  // Then the page: its hidden frame on the documents' site, and last Access's own sign-out, on the app's host. Without
-  // it Access's proof comes with the next page, and she is signed in again.
+  // Then the page: its hidden frame on the documents' site, then its tab there too, and on to where a sign-out ends,
+  // where the gate sends the tab to Access's own sign-out (tests/unit/gate/gate-sign-out.test.ts). Without it Access's
+  // proof comes with the next page, and she is signed in again.
   const page = await out.text();
   const config = JSON.parse(/\{"to":[^<]*?\}/.exec(page)![0]) as { to: string; gate: string | null };
-  expect(config.to).toBe("/cdn-cgi/access/logout");
   expect(config.gate).toMatch(/^https:\/\/accept\.[^/]+\/_edge\/sign-out$/);
-  expect(signOutAt(ada)).toBe("/cdn-cgi/access/logout");
-  // Any other sign-in ends with the gate's cookies: nowhere more to go. An agent's token is no sign-in of a browser.
-  expect([signOutAt(ADA), signOutAt({ kind: "none" }), signOutAt({ kind: "agent", p: "access", sub: "sub-ada", g: "g" })]).toEqual([
-    null,
-    null,
-    null,
-  ]);
+  expect<string | null>(config.to).toBe(config.gate);
+});
+
+test("with a custom domain, the sign-out's tab goes by the domain's sign-out, and from the last one to the gate's last steps", async () => {
+  const { s, ask } = await front();
+  Object.assign(s.platform.deploy, { domains: ["site.test"], app: "erga.example" });
+  await ask("/auth/sso", ADA);
+  const out = await ask("/auth/logout", ADA, { method: "POST", headers: { Origin: ORIGIN } });
+  expect(/"to":"([^"]+)"/.exec(await out.text())![1]).toBe("https://site.test/_erga/sign-out");
+  // The domain's own cookie ends, and the tab goes on: not to a page of the app, which would sign the person in again.
+  const hop = await s.fetch("https://site.test/_erga/sign-out", {
+    redirect: "manual",
+    headers: { [FRONT]: KEY, ...calling({ kind: "none" }) },
+  });
+  expect([hop.status, hop.headers.get("location")]).toEqual([302, "https://accept.localhost/_edge/sign-out"]);
 });
 
 test("someone the gate lets through who may not join here: one page, which names how they signed in and no other way", async () => {

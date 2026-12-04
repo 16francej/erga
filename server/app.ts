@@ -91,6 +91,7 @@ import {
   refusedAgent,
   setupRoute,
   signedOut,
+  signedOutPage,
   signOut,
   ssoSignIn,
   SSO_PATH,
@@ -213,6 +214,7 @@ export const ROUTES: readonly RouteRow<Route>[] = [
     ...SIGN,
   },
   { method: "POST", path: "/auth/logout", run: signOut, action: "Sign out", ...SIGN },
+  { method: "GET", path: "/auth/signed-out", run: signedOutPage, action: "Read that you signed out (where a sign-out ends)", ...SIGN },
   // Whether a username is free, with ?check=: {ok} or {problem}.
   { method: "GET", path: "/auth/username", run: usernameStep, action: "A new account's first sign-in: choose a username", ...SIGN },
   // username: makes the account, signs in, goes on to `next`.

@@ -5,8 +5,10 @@
 //                                                      each person in. The gate reads Access's proof (access.ts),
 //                                                      and has no sign-in, callback, state or client secret
 //   {"oidc": {"issuer", "authorize", "token",          an OIDC issuer (the organization's own). The gate runs the
-//             "client"}}                               sign-in, and trades its code (oidc.ts) with the client's
-//                                                      secret, which is a secret of the Worker
+//             "client", "end"?}}                       sign-in, and trades its code (oidc.ts) with the client's
+//                                                      secret, which is a secret of the Worker. "end": the issuer's
+//                                                      own sign-out (end_session_endpoint), where it publishes one:
+//                                                      a sign-out here goes on to it (core.ts, Idp.end)
 //
 // Trap: with an issuer, nothing is in front of Erga's Worker: the gate, its first call, is the only check. With
 // Access, Access keeps outsiders off the shell's host, and the gate still checks every request: Access's proof on the
@@ -54,12 +56,13 @@ export function ssoOf(value: string, secret: string, ask: typeof fetch = fetch):
     const a: Access = { team: access.team, aud: access.aud };
     return { idp: "access", exchange: async () => null, access: (request) => accessOf(request, a, ask) };
   }
-  const { issuer, authorize, token, client } = oidc!;
+  const { issuer, authorize, token, client, end } = oidc!;
   if (!https(issuer) || !https(authorize) || !https(token) || typeof client != "string" || !client)
     throw new Error('SSO\'s "oidc" needs "issuer", "authorize" and "token" (each https://...), and "client".');
+  if (end != null && !https(end)) throw new Error('SSO\'s "oidc" has an "end" that is no https://... address (the issuer\'s sign-out).');
   if (!secret) throw new Error("SSO names an OIDC issuer, and the Worker has no SSO_CLIENT_SECRET: the client's secret at the issuer.");
   return {
-    idp: { [ISSUER]: { authorize, client, scope: "openid email profile" } },
+    idp: { [ISSUER]: { authorize, client, scope: "openid email profile", ...(end ? { end } : {}) } },
     exchange: (x) => (x.idp == ISSUER ? oidcExchange(ISSUER, { issuer, token, client, secret }, x, ask) : Promise.resolve(null)),
   };
 }

@@ -4,7 +4,7 @@
 export { actingAdmin, refusedAgent, sessionOf, signedOut, viewRequest } from "./admit.ts";
 export { handOff, SIGNED_OUT, WARM_PATH } from "./caller.ts";
 export { gated } from "./mount.ts";
-export { chooseSignIn, signOut, ssoSignIn, SSO_PATH, startSignIn } from "./sign-in.ts";
+export { chooseSignIn, signedOutPage, signOut, ssoSignIn, SSO_PATH, startSignIn } from "./sign-in.ts";
 export { devSignIn, usernameStep } from "./accounts.ts";
 export { setupRoute, TOKEN_FIELD, tokenSteps } from "./setup.ts";
 export { isAccessMode, providersOf, type SignIn, signInOf } from "./mode.ts";

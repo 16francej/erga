@@ -120,7 +120,7 @@ export async function observe(a: Answers, dir = DIR, connect = cloudflare): Prom
   const issuer = sso(a) && !viaAccess(a) && !!a.issuer;
   if (issuer)
     seen.oidc = await (await import("../hosts/aws/setup")).discoverOidc(a.issuer, c.net).then(
-      ({ authorize, token }) => ({ authorize, token }),
+      ({ authorize, token, end }) => ({ authorize, token, ...(end ? { end } : {}) }),
       (e: Error) => ({ why: e.message })
     );
   const oidc = seen.oidc && "authorize" in seen.oidc ? seen.oidc : null;

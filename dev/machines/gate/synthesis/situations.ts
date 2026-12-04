@@ -24,11 +24,12 @@ import {
   type Port,
   type Req,
   SIGN_IN,
+  SIGNED_OUT_AT,
   signedIn,
   TOKEN,
 } from "../../../../gate/core.ts";
 import { accessCaller } from "../../../../gate/access.ts";
-import { MEMBER, NONCE, SHELL, SHELL_MEMBER, STATE } from "../../../../gate/http.ts";
+import { MEMBER, NONCE, OUT, SHELL, SHELL_MEMBER, STATE } from "../../../../gate/http.ts";
 import {
   type After,
   type Asked,
@@ -49,6 +50,8 @@ export const NOW = 1_800_000_000_000;
 export const now = NOW / 1000;
 export const ADA: Identity = { p: "sso", sub: "sub-ada", email: "ada@example.com", name: "Ada" };
 export const ISSUER = "https://idp.example.com/authorize";
+/** The provider's own sign-out (its end_session_endpoint). */
+export const ISSUER_END = "https://idp.example.com/logout";
 export const CUSTOM = "www.example.org";
 export const APP = "http://localhost:7777/callback";
 export const CLIENT = "Claude-Code.x1y2z3";
@@ -133,13 +136,15 @@ export const modeKey = (m: Setup) => `${m.open ? "open" : "sso"}-${m.idp}-${m.si
 /** A deployment's settings, as a deploy gives them. Open: two providers and Erga's page of them. With the health report. */
 export function configOf(m: Setup): Config {
   const one = { authorize: ISSUER, client: "client-1", scope: "openid email profile" };
+  // (Members only: the one provider publishes its own sign-out. Open: two providers, so the gate knows none to end.)
+  const only = { ...one, end: ISSUER_END };
   return {
     key: KEY,
     shell: "erga.example.com",
     content: m.site == "same" ? "pages.erga.example.com" : "pages.example.net",
     https: true,
     open: m.open,
-    idp: m.idp == "access" ? "access" : m.open ? { github: one, google: one } : { sso: one },
+    idp: m.idp == "access" ? "access" : m.open ? { github: one, google: one } : { sso: only },
     ...(m.open ? { chooser: "/auth/sign-in" } : {}),
     oauth: true,
     sites: [CUSTOM],
@@ -235,16 +240,18 @@ export function* signedSituations(m: Setup): Generator<Signed> {
 }
 
 export function* afterSituations(m: Setup): Generator<After> {
+  // (Only that page's answer asks "end"; the request is one address, so never /oauth/authorize too.)
   for (const host of ["shell", "other"] as const)
-    for (const ask of ["none", "out", "code", "deny", "token", "bad"] as const)
+    for (const ask of ["none", "out", "end", "code", "deny", "token", "bad"] as const)
       for (const who of ["none", "member", "person", "agent"] as const)
         for (const method of ["GET", "POST"] as const)
           for (const authorize of [false, true])
-            for (const grant of [false, true])
-              for (const end of [false, true])
-                for (const from of FROMS)
-                  for (const denied of who == "person" || who == "agent" ? [false, true] : [false])
-                    yield { ...m, phase: "after", host, ask, who, method, authorize, grant, end, from, denied };
+            for (const ended of ask == "end" && !authorize ? [false, true] : [false])
+              for (const grant of [false, true])
+                for (const end of [false, true])
+                  for (const from of FROMS)
+                    for (const denied of who == "person" || who == "agent" ? [false, true] : [false])
+                      yield { ...m, phase: "after", host, ask, who, method, authorize, ended, grant, end, from, denied };
 }
 
 export function* situations(m: Setup): Generator<Situation> {
@@ -571,6 +578,7 @@ export function concreteAfter(s: After, nth = 0): { q: Req; c: Config; p: Port; 
   const until = s.end ? String(now + 3600) : [String(now - 1), "soon", ""][nth % 3];
   const ask = {
     out: "out",
+    end: "end",
     code: `code ${g}`,
     deny: nth % 2 ? "deny" : `deny ${g}`,
     token: `token ${g} ${until}`,
@@ -581,8 +589,8 @@ export function concreteAfter(s: After, nth = 0): { q: Req; c: Config; p: Port; 
   const q: Req = {
     method: s.method,
     host,
-    path: s.authorize || nth % 2 ? "/oauth/authorize" : "/settings/tokens",
-    query: s.authorize ? WHOLE : nth % 2 ? { ...WHOLE, redirect_uri: "https://evil.example.org/" } : {},
+    path: s.ended ? SIGNED_OUT_AT : s.authorize || nth % 2 ? "/oauth/authorize" : "/settings/tokens",
+    query: s.ended ? { end: "" } : s.authorize ? WHOLE : nth % 2 ? { ...WHOLE, redirect_uri: "https://evil.example.org/" } : {},
     headers: fromHeaders(s.from, host, c, nth),
     cookies: {},
     id: "req-1",
@@ -727,7 +735,7 @@ function formOf(q: Req, at: number, route: Route): Asked["form"] {
 
 // ---------------------------------------------------------------- a real answer, in the shared words
 
-const COOKIE_ORDER: Cookie[] = ["shell", "member", "sign-in", "nonce", "mark"];
+const COOKIE_ORDER: Cookie[] = ["shell", "member", "sign-in", "out", "nonce", "mark"];
 const SENT_ORDER: Sent[] = ["ticket", "code", "token", "refresh"];
 const ordered = <T>(order: T[], list: Iterable<T>) => order.filter((x) => [...list].includes(x));
 /** Where a hand-off's page goes on to (gate/http.ts, hop). */
@@ -750,13 +758,16 @@ export function cookieOf(line: string, c: Config, host: string, at: number, prob
     names = ended ? ["nonce", "mark"] : opened(value, at)?.kind == "mark" ? ["mark"] : opened(value, at)?.kind == "nonce" ? ["nonce"] : [];
   else if (name == SHELL(c)) names = ["shell"];
   else if (name == STATE(c)) names = ["sign-in"];
+  else if (name == OUT(c)) names = ["out"];
   else if (name == MEMBER(c) || name == SHELL_MEMBER(c)) names = ["member"];
   else names = [];
   if (!names.length) problems.push(`${name}: no cookie of the gate's`);
-  if (!ended && name != NONCE(c) && opened(value, at)?.kind != names[0]) problems.push(`${name}: its value does not open as "${names[0]}"`);
+  // (The mark of a sign-out names nobody and proves nothing: a plain "1".)
+  if (name == OUT(c) ? !ended && value != "1" : !ended && name != NONCE(c) && opened(value, at)?.kind != names[0])
+    problems.push(`${name}: its value does not open as "${names[0]}"`);
   const want = name == NONCE(c) || (name == MEMBER(c) && !onShell) ? c.content : name == MEMBER(c) && near ? c.shell : undefined;
   if (domain != want) problems.push(`${name}: Domain=${domain}, not ${want}`);
-  if ((name == SHELL(c) || name == STATE(c)) && !onShell) problems.push(`${name}: set off the shell`);
+  if ((name == SHELL(c) || name == STATE(c) || name == OUT(c)) && !onShell) problems.push(`${name}: set off the shell`);
   return names.map((n) => ({ name: n, ends: ended }));
 }
 
@@ -798,7 +809,9 @@ export function givesOf(
     const u = new URL(to, `https://${q.host}`);
     for (const v of u.searchParams.values()) found(v);
     const idp = typeof c.idp == "object" ? Object.values(c.idp)[0].authorize : "";
-    if (to.startsWith("/")) goes = u.pathname == SIGN_IN || u.pathname == c.chooser ? "sign-in" : to == "/" ? "home" : "return";
+    if (to == "/cdn-cgi/access/logout" || to.startsWith(`${ISSUER_END}?`)) goes = "out";
+    else if (u.host == c.shell && u.pathname == SIGNED_OUT_AT) goes = "ended";
+    else if (to.startsWith("/")) goes = u.pathname == SIGN_IN || u.pathname == c.chooser ? "sign-in" : to == "/" ? "home" : "return";
     else if (u.host == c.shell && u.pathname == SIGN_IN) goes = "sign-in";
     else if (idp && to.startsWith(`${idp}?`)) goes = "idp";
     else if (u.host == c.shell && u.pathname == "/_edge/vouch") goes = "vouch";

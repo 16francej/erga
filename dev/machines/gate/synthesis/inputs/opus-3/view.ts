@@ -33,7 +33,7 @@
 // Trap: the view reads the rows only. It never asks the gate, and it does not read a row's prose.
 
 import { rowsFor } from "../../../../check.ts";
-import type { After, Cookie, Gives, Request, Signed } from "../../vocabulary.ts";
+import type { After, Cookie, Gives, Request, Signed } from "../vocabulary.ts";
 import type { Answer, View } from "../view.ts";
 import { type Carry, type Config, GATE, type GateRow, type Req } from "./table.ts";
 

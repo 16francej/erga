@@ -187,7 +187,7 @@ test("each end of a sign-in ends its state cookie: an identity that is not the s
   // Sign-out ends a sign-in that was under way, with the shell's cookies.
   const ada: Caller = { kind: "person", ...ADA, i: NOW, e: now + 3600 };
   const out = await afterAs(req(`${SHELL}/auth/logout`, { method: "POST" }), sso, port, "out", ada);
-  expect(Object.keys(set(out!.cookies))).toEqual(["__Host-erga", "__Host-vouch", "__Host-signin"]);
+  expect(Object.keys(set(out!.cookies))).toEqual(["__Host-erga", "__Host-vouch", "__Host-signin", "__Host-out"]);
   expect(set(out!.cookies)["__Host-signin"].attrs).toEqual(ENDS_STATE);
   // (And a member's browser still gets its ticket at the vouch: the sign-in's changes leave the hand-off as it was.)
   const vouch = `${SHELL}/_edge/vouch?back=${encodeURIComponent(PAGE)}&n=${"n".repeat(43)}`;

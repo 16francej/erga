@@ -32,7 +32,7 @@
 // What no row reads, so no answer depends on it: `from` (the table's `on.origin` is in no row) and `framed` (the
 // table has no word for it; a framed page is a `page`).
 import { rowsFor } from "../../../../check.ts";
-import type { After, Cookie, Gives, Request, Route, Sent, Setup, Signed } from "../../vocabulary.ts";
+import type { After, Cookie, Gives, Request, Route, Sent, Setup, Signed } from "../vocabulary.ts";
 import type { Answer, View } from "../view.ts";
 import { type Credential, GATE_ROWS, type GateEvent, type GateRoute, type GateRow, type GateSetup, type GateState } from "./table.ts";
 

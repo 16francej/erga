@@ -54,7 +54,10 @@ test("sign-out ends every sign-in of the person: a copied cookie and another dev
   // The gate ends this browser's cookies (Erga asked it to: the header that asks never leaves the server). The
   // documents share this site here (<id>.localhost under localhost), so their cookie ended with it.
   expect([cookieIn(answer, "erga"), cookieIn(answer, "member")]).toEqual(["erga=", "member="]);
-  expect(await answer.text()).toContain('"gate":null');
+  // Anyone may come in here: the page's tab goes home after it (no page of the app signs anyone in by itself).
+  const page = await answer.text();
+  expect(page).toContain('"gate":null');
+  expect(page).toContain('"to":"/"');
   expect(answer.headers.get("x-erga-gate")).toBeNull();
   expect([await who(copied), await who(phone)]).toEqual([null, null]);
   expect(await who(other)).toBe(bo);

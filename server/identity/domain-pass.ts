@@ -21,6 +21,7 @@ import { safeNext } from "../pages/index.ts";
 import type { Platform, Session } from "../platform.ts";
 import { call, ctx, redirect, text } from "../http.ts";
 import { sessionOf } from "./admit.ts";
+import { signedOutAt } from "./caller.ts";
 import * as Schema from "effect/Schema";
 import { signed } from "../signed.ts";
 import { cookies, withCookie } from "./cookies.ts";
@@ -43,8 +44,9 @@ function onHost(url: URL, host: string, path: string): string {
   return to.toString();
 }
 
-/** Where sign-out on the Erga domain goes on to: the first custom domain's sign-out, which ends its cookie too; or `/`. */
-export const afterSignOut = (p: Platform, url: URL) => (p.deploy.domains.length ? onHost(url, p.deploy.domains[0], DOMAIN_SIGN_OUT) : "/");
+/** Where sign-out on the Erga domain goes on to: the first custom domain's sign-out, which ends its cookie too; or where a sign-out ends (signedOutAt). */
+export const afterSignOut = (p: Platform, url: URL) =>
+  p.deploy.domains.length ? onHost(url, p.deploy.domains[0], DOMAIN_SIGN_OUT) : signedOutAt(p, url);
 
 /** A pass from the Erga domain to a custom domain (a minute), and that domain's cookie (30 days): who signed in (server/signed.ts). */
 const Login = Schema.Struct({ login: Schema.String, domain: Schema.String });
@@ -93,9 +95,10 @@ export const domainSignIn = Effect.gen(function* () {
     return redirect(onHost(url, p.deploy.app, to), 302, { "Cache-Control": "no-store" });
   }
   if (url.pathname == DOMAIN_SIGN_OUT) {
-    // On to the next custom domain's sign-out; after the last, the Erga domain.
+    // On to the next custom domain's sign-out; after the last, the Erga domain: where a sign-out ends there.
     const after = p.deploy.domains[p.deploy.domains.indexOf(domain) + 1];
-    const to = after ? onHost(url, after, DOMAIN_SIGN_OUT) : p.deploy.app ? onHost(url, p.deploy.app, "/") : "/";
+    const app = p.deploy.app ? new URL(onHost(url, p.deploy.app, "/")) : null;
+    const to = after ? onHost(url, after, DOMAIN_SIGN_OUT) : app ? new URL(signedOutAt(p, app), app).toString() : "/";
     return withCookie(redirect(to, 302, { "Cache-Control": "no-store" }), request, VISITOR, "", 0);
   }
   if (url.pathname == "/_erga/pass") {

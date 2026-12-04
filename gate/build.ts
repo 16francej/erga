@@ -6,7 +6,7 @@
 
 import { join } from "node:path";
 import { parseAst } from "vite";
-import type { Config } from "./core.ts";
+import type { Config, Idp } from "./core.ts";
 import type { Oidc } from "./oidc.ts";
 
 /** CloudFront's limit on a function's code. */
@@ -104,17 +104,28 @@ const build = async (
 export const PARTS = ["edge", "agents", "request", "response"] as const;
 export type Part = (typeof PARTS)[number];
 
+const withoutEnd = (idp: Record<string, Idp>) =>
+  Object.fromEntries(Object.entries(idp).map(([name, i]) => [name, { ...i, end: undefined }]));
+
 /**
  * One CloudFront Function's code for a deploy's settings (the key is not among them: it is in the KeyValueStore).
  * `module`: with its export kept, for the tests to load; CloudFront takes none, and calls `handler` by its name.
  */
 export async function buildFunction(part: Part, config: Omit<Config, "key">, module = false): Promise<string> {
+  // (Only the response function reads an issuer's sign-out address, `after`: the others have no room to carry it.)
+  const settings = part == "response" || typeof config.idp != "object" ? config : { ...config, idp: withoutEnd(config.idp) };
   // Trap: syntax minification stays off — Bun's syntax minifier synthesizes destructuring and moves awaits into call arguments.
-  const built = await build(`mounts/aws/cloudfront-${part}.ts`, { GATE_CONFIG: JSON.stringify(config) }, ["crypto", "cloudfront"], "node", {
-    whitespace: true,
-    identifiers: true,
-    syntax: false,
-  });
+  const built = await build(
+    `mounts/aws/cloudfront-${part}.ts`,
+    { GATE_CONFIG: JSON.stringify(settings) },
+    ["crypto", "cloudfront"],
+    "node",
+    {
+      whitespace: true,
+      identifiers: true,
+      syntax: false,
+    }
+  );
   const name = /export\s*\{[^}]*?([\w$]+) as handler[^}]*\};?\s*$/.exec(built)?.[1];
   if (!name) throw new Error("The build has no handler.");
   const code = module ? built : built.replace(/export\s*\{[^}]*\};?\s*$/, `function handler(e){return ${name}(e)}`);

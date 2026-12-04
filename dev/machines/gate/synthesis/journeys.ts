@@ -17,7 +17,7 @@ import {
   tabDoc,
   worldOf,
 } from "./checks.ts";
-import { ADA } from "./situations.ts";
+import { ADA, ISSUER_END } from "./situations.ts";
 import type { Setup } from "./vocabulary.ts";
 import { Browser, trailOf, type Visit, wait, type World, type WorldOptions } from "./world.ts";
 
@@ -111,6 +111,24 @@ const signOutAndBack: Journey = async (w) => {
   if (out.status != 200) return short(out);
   // The next sign-in ends.
   return ends(await enter(b), "person");
+};
+/** Members only: after a sign-out the tab ends on a page that starts no sign-in, and the next sign-in asks which account. */
+const signOutStays: Journey = async (w) => {
+  const b = await signedIn(w);
+  const out = await b.go(`${w.origin()}/auth/sign-out`, { method: "POST", from: appPage(w), body: "", follow: false });
+  if (out.status != 200) return short(out);
+  const cross = w.m.site == "cross";
+  // Erga's page: its frame on the documents' site, then its tab goes the gate's last steps.
+  if (cross) await b.go(w.accept("/_edge/sign-out"), { frame: appPage(w), follow: false });
+  const end = await b.go(cross ? w.accept("/_edge/sign-out") : `${w.origin()}/auth/signed-out?end`, { from: appPage(w) });
+  const at = new URL(end.url).pathname;
+  // Behind Access the last page is Access's own sign-out.
+  if (w.m.idp == "access") return !end.looped && end.status == 200 && at == "/cdn-cgi/access/logout" ? "" : short(end);
+  if (ends(end, "none") || at != "/auth/signed-out") return short(end);
+  if (!end.steps.some((s) => s.url.startsWith(`${ISSUER_END}?`))) return `${short(end)}: not by the provider's own sign-out`;
+  const start = await b.go(`${w.origin()}/_edge/sign-in?next=/documents`, { follow: false });
+  const prompt = new URL(start.next ?? w.origin()).searchParams.get("prompt");
+  return prompt == "select_account" ? "" : "the next sign-in does not ask the provider which account";
 };
 const afterAMonth: Journey = async (w) => {
   const b = await signedIn(w);
@@ -226,6 +244,13 @@ export const JOURNEYS: Check[] = [
     title: "A person signs out, then opens the app again",
     why: "R8, R13",
     run: () => each(signOutAndBack),
+  },
+  {
+    id: "sign-out-stays",
+    kind: "journey",
+    title: "Members only: a sign-out ends on a page that starts no sign-in, and the next sign-in asks which account",
+    why: "R13",
+    run: () => each(signOutStays, (m) => !m.open),
   },
   {
     id: "after-a-month",

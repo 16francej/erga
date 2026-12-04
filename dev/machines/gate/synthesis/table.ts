@@ -71,9 +71,9 @@ function share(shared: Pick<Rule, "for" | "at" | "on">, rows: readonly Rule[]): 
 /** The gate's own paths (/_edge/...). */
 const OWN = ["sign-in", "callback", "vouch", "accept", "sign-out", "edge"] as const;
 /** Every other path. */
-const REST = ["health", "metadata", "register", "token", "authorize", "device", "device-page", "public", "app"] as const;
+const REST = ["health", "metadata", "register", "token", "authorize", "device", "device-page", "public", "signed-out", "app"] as const;
 /** Erga's paths where a caller must show who it is (the gate's own sign-in). */
-const GUARDED = ["health", "authorize", "device", "device-page", "public", "app"] as const;
+const GUARDED = ["health", "authorize", "device", "device-page", "public", "signed-out", "app"] as const;
 /** The pages where a person approves an agent's app. */
 const APPROVAL = ["authorize", "device-page"] as const;
 /** The methods that change something. */
@@ -267,6 +267,16 @@ const APP = share({ for: { idp: "oidc" }, on: { host: "shell", route: GUARDED } 
     sure: "sure",
   },
   {
+    id: "shell.signed-out",
+    for: { open: false },
+    on: { route: "signed-out", method: "GET" },
+    do: { forward: "none" },
+    intent:
+      "Members only, no proof, the page where a sign-out ends: on as nobody. Erga's page there says that the person signed out; any other page would start a sign-in at once, and the provider would sign the same person in again.",
+    req: ["R13"],
+    sure: "likely",
+  },
+  {
     id: "shell.nobody",
     for: { open: true },
     do: { forward: "none" },
@@ -310,6 +320,15 @@ const ACCESS = share({ for: { idp: "access" }, on: { host: "shell", route: REST 
     intent: "Access's proof for an app of a person whom an admin removed: refuse.",
     req: ["R4", "R12"],
     sure: "sure",
+  },
+  {
+    id: "access.signed-out",
+    on: { route: "signed-out", method: "GET" },
+    do: { status: 302, goes: "out" },
+    intent:
+      "Behind Access, the page where a sign-out ends: to Access's own sign-out, whoever asks. It is last: each step before it is behind Access. Without it the next page comes with Access's proof again, and the person is signed in.",
+    req: ["R13"],
+    sure: "likely",
   },
   {
     id: "access.elsewhere",
@@ -785,6 +804,16 @@ const SIGN_OUT = share({ for: { site: "cross" }, on: { host: "accept", route: "s
     sure: "sure",
   },
   {
+    id: "sign-out.tab",
+    on: { page: true, framed: false },
+    to: { ends: ["member", "nonce", "mark"] },
+    do: { status: 302, goes: "ended" },
+    intent:
+      "Members only, a tab (a sign-out's step after the frame): end the cookies that a document's own tab keeps under the documents' site, which no frame of the app's reaches, and go on to the page where a sign-out ends. Anyone may: it only takes access away.",
+    req: ["R13"],
+    sure: "likely",
+  },
+  {
     id: "sign-out.member",
     at: { member: true },
     to: { ends: ["member", "nonce", "mark"] },
@@ -893,7 +922,7 @@ export const SIGNED: readonly Rule<SignedState, SignedEvent>[] = [
     for: { idp: "oidc" },
     at: { signing: true },
     on: { identity: "good" },
-    to: { sets: ["shell", "member"], ends: ["sign-in"] },
+    to: { sets: ["shell", "member"], ends: ["sign-in", "out"] },
     do: { status: 302, goes: "return" },
     intent:
       "The platform traded the code, on the request that proved this browser started the sign-in: set the shell cookie (who they are) and the member cookie, end the state, and go where they were going.",
@@ -931,7 +960,7 @@ export const SIGNED: readonly Rule<SignedState, SignedEvent>[] = [
 // ---------------------------------------------------------------- after(): what Erga's answer asks
 
 type AfterState = Pick<After, "who" | "denied">;
-type AfterEvent = Pick<After, "host" | "ask" | "method" | "authorize" | "grant" | "end" | "from">;
+type AfterEvent = Pick<After, "host" | "ask" | "method" | "authorize" | "ended" | "grant" | "end" | "from">;
 
 export const AFTER: readonly Rule<AfterState, AfterEvent>[] = [
   {
@@ -949,12 +978,40 @@ export const AFTER: readonly Rule<AfterState, AfterEvent>[] = [
     sure: "sure",
   },
   {
-    id: "after.out",
+    id: "after.out.access",
+    for: { idp: "access" },
     on: { ask: "out" },
     to: { ends: ["shell", "member", "sign-in"] },
-    intent: "Sign-out: the shell's cookies end, a sign-in that was under way too. Anyone may ask: it only takes access away.",
+    intent: "Sign-out behind Access: the gate's cookies end. Anyone may ask: it only takes access away.",
     req: ["R13"],
     sure: "likely",
+  },
+  {
+    id: "after.out",
+    on: { ask: "out" },
+    to: { sets: ["out"], ends: ["shell", "member", "sign-in"] },
+    intent:
+      "Sign-out: the shell's cookies end, a sign-in that was under way too, and the browser keeps a mark that it signed out (it names nobody): the next sign-in asks the provider which account. Anyone may ask: it only takes access away.",
+    req: ["R13"],
+    sure: "likely",
+  },
+  {
+    id: "after.end",
+    for: { open: false, idp: "oidc" },
+    on: { ask: "end", method: "GET", ended: true },
+    do: { status: 302, goes: "out" },
+    intent:
+      "The sign-out's tab comes to the page where a sign-out ends, and Erga's answer asks for the provider's own sign-out: on to it (the one provider publishes one), which sends the tab back to the page. Erga knows when; only the gate knows the address.",
+    req: ["R13"],
+    sure: "likely",
+  },
+  {
+    id: "after.end.none",
+    on: { ask: "end" },
+    intent:
+      "No provider's sign-out to go to (several providers, or Access, whose own sign-out the gate sends the tab to), or not that page: Erga's answer passes as it is.",
+    req: ["R13"],
+    sure: "sure",
   },
   {
     id: "after.not-a-person",

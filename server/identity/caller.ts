@@ -11,7 +11,18 @@
 // before the app, and a new server's first ones come before its database has a table (worker/dev.ts,
 // /__erga/migrate): a read on every path stops them all.
 
-import { ASK, CALLBACK, type Caller, type Config, HEALTH, type Identity, SIGN_IN, signInCookies } from "../../gate/core.ts";
+import {
+  ASK,
+  CALLBACK,
+  type Caller,
+  type Config,
+  HEALTH,
+  type Identity,
+  SIGN_IN,
+  SIGN_OUT,
+  SIGNED_OUT_AT,
+  signInCookies,
+} from "../../gate/core.ts";
 import { webPort } from "../../gate/port.ts";
 import { readCaller } from "../../gate/mounts/web.ts";
 import { HttpServerResponse } from "effect/http";
@@ -129,6 +140,17 @@ export function acceptOrigin(platform: Pick<Platform, "pagesDomain" | "pagesShar
   const content = contentDomain(platform, url);
   if (platform.pagesShared?.(url) || `.${content}`.endsWith(`.${url.host}`)) return null;
   return `${url.protocol}//accept.${content}`;
+}
+
+/**
+ * Where a sign-out's tab goes after the Erga domain's page and each custom domain's sign-out. Where the gate signs
+ * people in: the gate's last steps (gate/core.ts, sign-out's order), which end at the page that says so. A page of
+ * the app would sign the person in again at once. Where anyone may come in: home. `url`: an address of the app's host.
+ */
+export function signedOutAt(platform: Pick<Platform, "pagesDomain" | "pagesShared" | "signIn">, url: URL): string {
+  if (platform.signIn.mode != "gate") return "/";
+  const accept = acceptOrigin(platform, url);
+  return accept ? `${accept}${SIGN_OUT}` : `${SIGNED_OUT_AT}?end`;
 }
 
 /** A page of the documents' site that shows nothing: the app's pages frame it, hidden (handOff). */

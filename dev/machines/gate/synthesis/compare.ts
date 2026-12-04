@@ -20,19 +20,26 @@ import { view as opus2 } from "./inputs/opus-2/view.ts";
 import { view as opus3 } from "./inputs/opus-3/view.ts";
 import { view as opus4 } from "./inputs/opus-4/view.ts";
 import type { View } from "./inputs/view.ts";
+import { older as inOlderWords } from "./inputs/vocabulary.ts";
 import { ask, MODES, modeKey, situations } from "./situations.ts";
 import { decision, type Gives, type Situation, whole } from "./vocabulary.ts";
 
-export const INPUTS: Record<string, View> = {
-  "opus-1": opus1,
-  "opus-2": opus2,
-  "opus-3": opus3,
-  "opus-4": opus4,
-  "neon-1": neon1,
-  "neon-2": neon2,
-  "neon-3": neon3,
-  "neon-4": neon4,
-  fable,
+/** A view reads the vocabulary of its time (inputs/vocabulary.ts). */
+type Asks = (s: Situation) => ReturnType<View>;
+const older =
+  (view: View): Asks =>
+  (s) =>
+    view(inOlderWords(s));
+export const INPUTS: Record<string, Asks> = {
+  "opus-1": older(opus1),
+  "opus-2": older(opus2),
+  "opus-3": older(opus3),
+  "opus-4": older(opus4),
+  "neon-1": older(neon1),
+  "neon-2": older(neon2),
+  "neon-3": older(neon3),
+  "neon-4": older(neon4),
+  fable: older(fable),
 };
 export const NAMES = Object.keys(INPUTS);
 
@@ -80,7 +87,7 @@ const fieldsOf = (s: Situation): Record<string, string> =>
       .map(([k, v]) => [k, String(v)])
   );
 
-export async function compare(inputs: Record<string, View> = INPUTS): Promise<Comparison> {
+export async function compare(inputs: Record<string, Asks> = INPUTS): Promise<Comparison> {
   const names = Object.keys(inputs);
   const out: Comparison = {
     situations: 0,

@@ -31,6 +31,7 @@ export type Route =
   | "device"
   | "device-page"
   | "public"
+  | "signed-out"
   | "app"
   | "sign-in"
   | "callback"
@@ -60,6 +61,8 @@ export const ROUTES: Record<Route, readonly string[]> = {
   "device-page": ["/oauth/device", "/oauth/device/done"],
   /** Files for everyone: the agents' manual and the bridge's installer. */
   public: ["/llms.txt", "/bridge/install.sh", "/bridge/latest.json", "/bridge/bridge.js"],
+  /** Erga's page where a sign-out ends, which says so. */
+  "signed-out": ["/auth/signed-out"],
   /** Every other path: the app, its API, MCP. */
   app: ["/documents", "/api/tools/x", "/mcp", "/", "/.well-known/oauth-x"],
   "sign-in": ["/_edge/sign-in"],
@@ -157,11 +160,13 @@ export type After = Setup & {
   /** The caller that the gate found for the request. */
   who: "none" | "member" | "person" | "agent";
   host: "shell" | "other";
-  /** What the answer asks. "bad": anything that is none of the four. */
-  ask: "none" | "out" | "code" | "deny" | "token" | "bad";
+  /** What the answer asks. "bad": anything that is none of the five. */
+  ask: "none" | "out" | "end" | "code" | "deny" | "token" | "bad";
   method: "GET" | "POST";
   /** The request is /oauth/authorize with an authorization request that holds (`query` good). */
   authorize: boolean;
+  /** The request is for the page where a sign-out ends (the route "signed-out"). */
+  ended: boolean;
   /** The grant's ID is well formed (code, token), and the token's end is after now. */
   grant: boolean;
   end: boolean;
@@ -173,7 +178,7 @@ export type After = Setup & {
 export type Situation = Request | Signed | After;
 
 /** A cookie's name in a row. */
-export type Cookie = "shell" | "member" | "sign-in" | "nonce" | "mark";
+export type Cookie = "shell" | "member" | "sign-in" | "out" | "nonce" | "mark";
 /** A signed value that an answer sends in its body or in the next address. */
 export type Sent = "ticket" | "code" | "token" | "refresh";
 
@@ -188,9 +193,10 @@ export interface Gives {
   /**
    * Where the client goes next (a 302, or a hand-off's page). idp: the provider. sign-in: the gate's sign-in or the
    * chooser, to come back. return: where the sign-in started. home: the start page. vouch, accept: the hand-off's
-   * steps. back: the document. client: the agent's redirect.
+   * steps. back: the document. client: the agent's redirect. ended: the page where a sign-out ends. out: the
+   * provider's own sign-out (Access's, or an issuer's end_session_endpoint).
    */
-  goes?: "idp" | "sign-in" | "return" | "home" | "vouch" | "accept" | "back" | "client";
+  goes?: "idp" | "sign-in" | "return" | "home" | "vouch" | "accept" | "back" | "client" | "ended" | "out";
   sets?: Cookie[];
   ends?: Cookie[];
   sends?: Sent[];
@@ -198,7 +204,7 @@ export interface Gives {
   says?: string;
 }
 
-const COOKIES: Cookie[] = ["shell", "member", "sign-in", "nonce", "mark"];
+const COOKIES: Cookie[] = ["shell", "member", "sign-in", "out", "nonce", "mark"];
 const SENT: Sent[] = ["ticket", "code", "token", "refresh"];
 const inOrder = <T>(order: T[], list: T[] | undefined) => order.filter((x) => (list ?? []).includes(x));
 

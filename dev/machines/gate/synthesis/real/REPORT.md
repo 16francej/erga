@@ -30,4 +30,11 @@ Run again on 2026-12-04 on `gate-fix-sign-in` (the page for a provider's no, a d
 - The second run: the probes are as before (144 agree, 54 differ, no probe's answer changed). 618 case runs in Chromium (5,851 requests): 618 verdicts agree with the model, 0 differ. (5 case runs fewer than before: the slow sign-in now comes to its real wait in more deployments, and the run does the wait only in the Worker with third-party cookies allowed.)
 - The provider's no ends on the page after 4 requests, where Chromium went round to `ERR_TOO_MANY_REDIRECTS` after 20. A document's link in a tab with no cookies ends at the document in all six members-only deployments (Access as a model). After a real wait of 130 seconds at the provider the document opens, in the four members-only deployments in the Worker. Two tabs (one after the other in one browser) both end signed in.
 
-Not run: real Access, a real CloudFront edge, Firefox and WebKit, a frame in a frame, two tabs at the same instant, a provider that refuses frames, and the journey that needs 91 days.
+Run again on 2026-12-04 on `gate-fix-sign-out` (the sign-out's tab at the documents' site, the page where a sign-out ends, the provider's own sign-out, `prompt=select_account` at the next sign-in), same Chromium, one full run:
+
+- The probes are as before: 144 agree, 54 differ.
+- 630 case runs in Chromium (6,001 requests): 630 verdicts agree with the model, 0 differ. (12 more than before: the new journey `sign-out-stays`, in the six members-only deployments, with third-party cookies allowed and blocked.)
+- After a sign-out, Chromium holds no cookie of the gate's but the mark that it signed out, in all ten deployments and both cookie settings: the member cookie and the nonce that a document's own tab kept under the documents' site end at the tab's step there (they stayed before, where documents are on another site).
+- The sign-out's tab ends on the page where a sign-out ends, as nobody, by the provider's own sign-out (the suite's provider sends it back), in the Worker and on CloudFront; behind Access (a model) it ends at Access's own sign-out. The next sign-in's address carries `prompt=select_account`.
+
+Not run: a real provider's end_session_endpoint, real Access, a real CloudFront edge, Firefox and WebKit, a frame in a frame, two tabs at the same instant, a provider that refuses frames, and the journey that needs 91 days.

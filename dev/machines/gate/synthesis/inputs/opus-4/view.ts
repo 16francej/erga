@@ -24,7 +24,7 @@
 //               nonce -> the nonce and the mark (the table: "one cookie"). The sent "client" has no shared word.
 
 import { rowsFor } from "../../../../check.ts";
-import type { After, Asked, Cookie, Gives, Request, Sent, Signed, Situation } from "../../vocabulary.ts";
+import type { After, Asked, Cookie, Gives, Request, Sent, Signed, Situation } from "../vocabulary.ts";
 import type { Answer, View } from "../view.ts";
 import { type Carried, GATE, type GateRow, type Request as On, type Setup } from "./table.ts";
 

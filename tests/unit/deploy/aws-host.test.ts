@@ -297,6 +297,19 @@ test("the gate's code is built for the instance: its hosts and its issuer in the
   // A sign-in lasts 30 days, or the days that the deploy says (--sign-in-days): in the code of the function that signs.
   expect(built.functions.response).toContain("hours:720");
   expect(gateSettings(domains, oidc, 7).hours).toBe(7 * 24);
+  // The issuer's own sign-out, where its document names one: the gate's to know, and only the function that sends a
+  // sign-out's tab there carries it.
+  const end = "https://sign-in.example.com/logout";
+  expect(gateSettings(domains, { ...oidc, end }).idp).toEqual({
+    sso: {
+      authorize: oidc.authorize,
+      client: "client-1",
+      scope: "openid email profile",
+      end,
+    },
+  });
+  const ended = await gateCode("erga-example-com", domains, { ...oidc, end }, "us-east-1");
+  for (const part of GATE_PARTS) expect(ended.functions[part].includes(end)).toBe(part == "response");
   expect((await gateCode("erga-example-com", domains, oidc, "us-east-1", 7)).functions.response).toContain("hours:168");
   // The Lambda: a script that CloudFormation takes inline, with where the client's secret is, and the token endpoint.
   expect(built.lambda.length).toBeLessThanOrEqual(INLINE_MAX);
@@ -406,6 +419,11 @@ test("the sign-in's endpoints come from its issuer; setup's check of the sign-in
     "https token_endpoint"
   );
   await expect(discoverOidc("https://none.example.com", issuer(document))).rejects.toThrow("didn't answer");
+  // The issuer's own sign-out (end_session_endpoint), where its document names one over https: else none.
+  const end = "https://sign-in.example.com/logout";
+  expect(await discoverOidc(oidc.issuer, issuer({ ...document, end_session_endpoint: end }))).toEqual({ ...endpoints, end });
+  for (const bad of ["http://sign-in.example.com/logout", "", 7])
+    expect(await discoverOidc(oidc.issuer, issuer({ ...document, end_session_endpoint: bad }))).toEqual(endpoints);
 
   // The settings that the release runs with must be the answers' sign-in. On AWS the gate's values are in its own
   // code, in the stacks: the server's settings name no sign-in.

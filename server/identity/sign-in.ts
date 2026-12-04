@@ -12,8 +12,10 @@
 //                                    gate signs them in only if this gives a person
 //   /auth/sso[?next=]                a gate in front signed them in already: their account, or the username step
 //   /auth/logout                     signs out (another site's link to it asks first): the answer asks the gate to
-//                                    end its cookies, and the page deletes the editor's offline copies in this browser;
-//                                    behind Cloudflare Access it then goes on to Access's own sign-out
+//                                    end its cookies, and the page deletes the editor's offline copies in this browser.
+//                                    Where the gate signs people in, the tab then goes the gate's last steps
+//                                    (gate/core.ts, sign-out's order), to:
+//   /auth/signed-out                 the page that says so, which the gate lets through with no sign-in
 //
 // A provider's app is the deploy's (Platform.signIn.apps), or the one an admin set on /admin/auth (settings.ts). New
 // values set there while the app in use works wait for a test sign-in, and an admin's sign-in that works puts them in
@@ -21,10 +23,10 @@
 // providers are on; one that's off signs in only admins (a test).
 
 import * as Effect from "effect/Effect";
-import { type Answer, SIGN_IN, SIGN_OUT, signOutAt } from "../../gate/core.ts";
+import { type Answer, SIGN_IN, SIGN_OUT } from "../../gate/core.ts";
 import { esc } from "../../shared/html.ts";
 import { PROVIDER_CSS, providerButtons, SSO } from "../../shared/sign-in.ts";
-import { call, ctx, redirect, type Route } from "../http.ts";
+import { call, ctx, html, NO_STORE, redirect, type Route } from "../http.ts";
 import { confirmAction, fromThisSite, inlineScript, notFound, page, safeNext } from "../pages/index.ts";
 import type { Platform } from "../platform.ts";
 import { devSignedIn, ended, vouchedSignIn } from "./accounts.ts";
@@ -202,14 +204,32 @@ export const signOut: Route = Effect.gen(function* () {
   if (session && who.kind == "person") yield* call(() => platform.directory.users.endSessions(session.login, Math.max(Date.now(), who.i)));
   // A page, not a redirect: it deletes the editor's offline copies in this browser first, then goes on (client/inline/sign-out.ts).
   // Where the documents are on another site, the page loads the gate's sign-out there too, in a hidden frame. Then it
-  // goes on: behind Cloudflare Access to Access's own sign-out, which ends Access's sign-in (gate/core.ts, signOutAt:
-  // last, since this page and its frames need that sign-in); else to the custom domains' sign-out, or home.
+  // goes on: to the custom domains' sign-out, then to where a sign-out ends (caller.ts, signedOutAt).
   const accept = acceptOrigin(platform, url);
-  const to = signOutAt(who) ?? afterSignOut(platform, url);
+  const to = afterSignOut(platform, url);
   const out = asking(
     page("Signing out", `<p>Signing out…</p>${inlineScript("sign-out", { to, gate: accept && `${accept}${SIGN_OUT}` })}`, 200),
     "out"
   );
   // Locally someone is always signed in (the dev login), unless the browser signs out: then nobody, as on a deployed instance.
   return platform.dev(url) ? withCookie(out, request, SIGNED_OUT, "1", 30 * DAY) : out;
+});
+
+/**
+ * /auth/signed-out: where a sign-out ends, where the gate signs people in (it lets this address through with no
+ * sign-in: gate/core.ts, SIGNED_OUT_AT). With ?end (the sign-out's tab on its way here) the answer asks the gate to
+ * go by the provider's own sign-out first, where it has one. The page loads nothing: the gate gives nobody the app's
+ * stylesheet there.
+ */
+export const signedOutPage: Route = Effect.gen(function* () {
+  const { request, url } = yield* ctx;
+  if (callerOf(request).kind == "person") return redirect("/", 302, NO_STORE);
+  const out = html(
+    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Signed out · Erga</title>` +
+      `<style>:root{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;max-width:34em;margin:12vh auto;padding:0 1em}h1{font-size:1.5em}</style>` +
+      `<h1>You signed out</h1><p><a href="/">Sign in again</a></p></html>`,
+    200,
+    NO_STORE
+  );
+  return url.searchParams.has("end") ? asking(out, "end") : out;
 });

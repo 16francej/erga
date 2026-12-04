@@ -43,7 +43,9 @@ export const gateSettings = (d: NonNullable<AwsShape["domains"]>, oidc: Oidc, da
   content: d.pages,
   https: true,
   open: false,
-  idp: { [IDP]: { authorize: oidc.authorize, client: oidc.clientId, scope: "openid email profile" } },
+  idp: {
+    [IDP]: { authorize: oidc.authorize, client: oidc.clientId, scope: "openid email profile", ...(oidc.end ? { end: oidc.end } : {}) },
+  },
   oauth: true,
   hours: days * 24,
 });

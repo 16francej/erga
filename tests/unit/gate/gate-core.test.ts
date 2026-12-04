@@ -599,9 +599,9 @@ describe("content on another site: the hand-off", () => {
     expect(a.headers["cache-control"]).toBe("no-store");
     expect(a.body).toContain("This browser can't open documents on this server");
     for (const needs of [
-      "Chrome or Edge, version 114",
-      "Firefox, version 103",
-      "Safari 26.2 or later, on macOS 26.2",
+      "Chrome or Edge 114 or later",
+      "Firefox 103 or later",
+      "Safari 26.2 or later on macOS 26.2 or later",
       "iOS or iPadOS 26.2",
     ])
       expect(a.body).toContain(needs);
@@ -823,8 +823,8 @@ describe("this machine (no HTTPS)", () => {
   });
 
   test("the gate names every cookie of its own, for a mount to drop", () => {
-    expect(GATE_COOKIES(sso)).toEqual(["__Host-erga", "__Host-signin", "__Host-vouch", "member", "nonce"]);
-    expect(GATE_COOKIES(access).slice(5)).toEqual(["CF_Authorization", "CF_AppSession", "CF_Binding"]);
-    expect(GATE_COOKIES(dev)).toEqual(["erga_4712", "signin_4712", "vouch_4712", "member_4712", "nonce_4712"]);
+    expect(GATE_COOKIES(sso)).toEqual(["__Host-erga", "__Host-signin", "__Host-out", "__Host-vouch", "member", "nonce"]);
+    expect(GATE_COOKIES(access).slice(6)).toEqual(["CF_Authorization", "CF_AppSession", "CF_Binding"]);
+    expect(GATE_COOKIES(dev)).toEqual(["erga_4712", "signin_4712", "out_4712", "vouch_4712", "member_4712", "nonce_4712"]);
   });
 });

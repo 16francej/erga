@@ -56,18 +56,6 @@ export const BUGS: Bug[] = [
       "Accepted on 4 December 2026 (AWS only: a published site or a document can serve no file at those three paths). The fix does not fit: with the rest of the gate in it, the agents' function is 14,152 bytes of CloudFront's 10,240. gate/core.ts says so at PATTERNS.",
   },
   {
-    id: "sign-out-partition",
-    severity: "low",
-    title: "Sign-out leaves the documents' cookie that a tab's hand-off set",
-    what: "A document opened in a tab of its own gets its member cookie kept under the documents' own site. The sign-out frame runs under the app's site, so it ends only the cookie kept there. The other stays until it ends by itself.",
-    repro:
-      "sso-oidc-cross or sso-access-cross: signed in, open a document in a tab, sign out (Erga's answer and the accept host's frame): the browser still holds `member` and `nonce` under the documents' site.",
-    where: "gate/core.ts: accept() sign-out; the cookies' Partitioned attribute",
-    fix: "At sign-out, send the tab through the accept host's sign-out address at the top level too (a redirect and back), or keep no member cookie for a tab's hand-off.",
-    found: { "neon-2": "Q6" },
-    by: ["property:sign-out~-cross"],
-  },
-  {
     id: "claims",
     severity: "low",
     title: "A proof that is not valid yet is taken, and an ID token for several audiences needs no authorized party",
@@ -368,6 +356,24 @@ export const FIXED: Fixed[] = [
     found: { "neon-1": "F3" },
     by: ["journey:next-own"],
   },
+  {
+    id: "sign-out-partition",
+    severity: "low",
+    title: "Sign-out leaves the documents' cookie that a tab's hand-off set",
+    how: "Members only: after its frame, the sign-out page's tab goes to the accept host's sign-out at the top level, which ends the cookies kept under the documents' own site, and on to the page where a sign-out ends.",
+    branch: "gate-fix-sign-out",
+    found: { "neon-2": "Q6" },
+    by: ["property:sign-out~-cross"],
+  },
+  {
+    id: "sign-out-back-in",
+    severity: "question",
+    title: "A sign-out under the gate's own sign-in signs the person straight back in",
+    how: "Decided (the question `sign-out`): a sign-out ends on Erga's page \"You signed out\", which the gate lets through with no proof. Where the one provider publishes an end_session_endpoint the tab goes by it; behind Access, by Access's own sign-out. The next sign-in in that browser sends prompt=select_account.",
+    branch: "gate-fix-sign-out",
+    found: { "opus-2": "F3" },
+    by: ["journey:sign-out-stays"],
+  },
 ];
 
 export interface Verdict {
@@ -454,12 +460,6 @@ export const VERDICTS: Verdict[] = [
     title: "The gate's own addresses answer other methods with 404, not 405",
     verdict: "by design",
     why: "For another method the address is not there. 6 of 9 tables say 404, and the three others do not read the method.",
-  },
-  {
-    agents: { "opus-2": "F3" },
-    title: "A sign-out under the gate's own sign-in signs the person straight back in",
-    verdict: "by design",
-    why: "The provider still knows the browser. Ending the provider's session is the provider's sign-out (OIDC RP-initiated logout), which is a feature to ask for, not a fault of the gate. Question `sign-out`.",
   },
   {
     agents: { "opus-2": "note", "opus-3": "note", "opus-4": "note" },

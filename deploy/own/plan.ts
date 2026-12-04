@@ -243,6 +243,8 @@ export const defaultsOf = (a: Pick<Answers, "signIn">) => ({
 export interface Endpoints {
   authorize: string;
   token: string;
+  /** The issuer's own sign-out, where it publishes one. */
+  end?: string;
 }
 
 /**
@@ -253,7 +255,10 @@ export interface Endpoints {
 export function ssoSetting(a: Answers, oidc?: Endpoints | null): string | null {
   if (!sso(a) || a.where == "aws") return null;
   if (viaAccess(a)) return JSON.stringify({ access: { team: a.team, aud: a.aud } });
-  return JSON.stringify({ oidc: { issuer: a.issuer, authorize: oidc?.authorize ?? "", token: oidc?.token ?? "", client: a.client } });
+  const end = oidc?.end ? { end: oidc.end } : {};
+  return JSON.stringify({
+    oidc: { issuer: a.issuer, authorize: oidc?.authorize ?? "", token: oidc?.token ?? "", client: a.client, ...end },
+  });
 }
 
 /** The names of the plain settings that varsOf gives: what the answers decide in an entry. */

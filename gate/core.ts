@@ -127,6 +127,7 @@ import {
   NOBODY,
   NONCE,
   onContent,
+  OUT,
   open,
   parseForm,
   respond,
@@ -171,6 +172,8 @@ export interface Idp {
   scope: string;
   /** More query values for the authorization endpoint. */
   more?: Record<string, string>;
+  /** Its sign-out (end_session_endpoint), where it publishes one: a sign-out here goes on to it (`after`, "end"). */
+  end?: string;
 }
 
 export interface Config {
@@ -278,6 +281,11 @@ const ACCEPT = "/_edge/accept";
 export const SIGN_OUT = "/_edge/sign-out";
 /** The server's health report (Config.health). */
 export const HEALTH = "/api/health";
+/**
+ * Where a sign-out ends: Erga's page that says so, which goes on with no proof (`pass`). With `?end` Erga's answer
+ * asks "end" (`after`): the provider's own sign-out first, where there is one, and back to this address.
+ */
+export const SIGNED_OUT_AT = "/auth/signed-out";
 
 /**
  * The paths of each part, as patterns, for a mount that runs the parts apart (CloudFront: a behavior each). `edge`: the
@@ -385,6 +393,12 @@ export async function pass(q: Req, c: Config, p: Port): Promise<Answer> {
     return asked(q, c) ? forward(who) : respond(400, "This authorization request isn't valid.");
   }
   if (ergaOauth && q.method == "GET" && /^\/(llms\.txt|bridge\/(install\.sh|latest\.json|bridge\.js))$/.test(q.path)) return forward(who);
+  // Where a sign-out ends: Erga's page, for nobody too. Behind Access, Access's own sign-out is last (it ends Access's
+  // sign-in in this browser: without it the next page comes with Access's proof again).
+  if (q.method == "GET" && q.path == SIGNED_OUT_AT) {
+    if (c.idp == "access") return to("/cdn-cgi/access/logout");
+    if (who.kind == "none") return forward(who);
+  }
   if (who.kind == "none" && !c.open) return isPage(q) ? toSignIn(q, c) : unauthorized(c);
   const m = await lacksMember(q, c, p, who);
   return forward(who, m);
@@ -524,14 +538,16 @@ export async function edge(q: Req, c: Config, p: Port): Promise<Answer | null> {
     // mark with it (else the next sign-in's first frame gets a 401 while the mark lasts). Only for a browser that has
     // the member cookie (where anyone may come in, there is no proof to ask for).
     if (q.path == SIGN_OUT) {
+      const ends = [cookie(c, MEMBER(c), "", 0, "None", c.content), cookie(c, NONCE(c), "", 0, "None", c.content)];
+      // A tab (sign-out's last step but one): the cookies that a document's own tab keeps end here, under the
+      // documents' site, and the tab goes on to where a sign-out ends. Anyone may: it only takes access away.
+      if (!c.open && !framed(q) && isPage(q)) return to(`${scheme(c)}${c.shell}${SIGNED_OUT_AT}?end`, ends);
       let ok = c.open;
       if (!ok) {
         const m = await memberOf(q.cookies[MEMBER(c)], c, p, now);
         ok = !!m;
       }
-      return ok
-        ? respond(200, "", {}, [cookie(c, MEMBER(c), "", 0, "None", c.content), cookie(c, NONCE(c), "", 0, "None", c.content)])
-        : respond(401, "Sign in first.");
+      return ok ? respond(200, "", {}, ends) : respond(401, "Sign in first.");
     }
   } else if (q.host == c.shell && q.path == VOUCH && !sameSite(c)) return await vouch(q, c, p, now);
   else if (shell && q.path == SIGN_IN) return await signIn(q, c, p, now);
@@ -571,6 +587,8 @@ async function signIn(q: Req, c: Config, p: Port, now: number): Promise<Answer> 
       code_challenge: challenge,
       code_challenge_method: "S256",
     },
+    // After a sign-out the provider asks which account: its own session would sign the same person in at once.
+    q.cookies[OUT(c)] ? { prompt: "select_account" } : {},
     idp.more != null ? idp.more : {}
   );
   const at = withQuery(idp.authorize, params);
@@ -638,7 +656,7 @@ export async function signedIn(q: Req, c: Config, p: Port, id: Identity, next?: 
   const isGone = await gone(p, id);
   if (isGone) return respond(403, GONE, {}, [endState(c)]);
   const cookies = await signInCookies(q.now, c, p, id);
-  return to(nextOf(next != null ? next : st.x, c), cookies.concat([endState(c)]));
+  return to(nextOf(next != null ? next : st.x, c), cookies.concat([endState(c), cookie(c, OUT(c), "", 0, "Lax")]));
 }
 
 /**
@@ -706,20 +724,20 @@ async function accept(q: Req, c: Config, p: Port, now: number): Promise<Answer> 
 
 // ---------------------------------------------------------------- what follows a request
 
-/**
- * Behind Access, where a browser goes last when it signs out: Access's own sign-out, on the shell's host (Cloudflare
- * answers it, before the gate). It ends Access's sign-in in this browser. Without it the next page of the shell still
- * comes with Access's proof, and the person is signed in again. Null: any other sign-in, which "out" ends (`after`).
- *
- * Sign-out's order, which the page that asks "out" keeps (Erga's: server/identity/sign-in.ts):
- *
- *   1. the page's answer asks "out": the gate's cookies on the shell end
- *   2. the page's hidden frame on the accept host: the content's member cookie ends (the frame needs that cookie)
- *   3. the page goes on to this address: Access's sign-in ends
- *
- * Access's sign-out is last: the page itself is behind Access, and so is each thing that it loads from the shell.
- */
-export const signOutAt = (who: Caller): string | null => (who.kind == "person" && who.p == "access" ? "/cdn-cgi/access/logout" : null);
+// Sign-out's order, where only members come in. The page that asks "out" keeps it (Erga's: server/identity/sign-in.ts):
+//
+//   1. the page's answer asks "out": the gate's cookies on the shell end, and the mark that this browser signed out
+//      is set (`OUT`: the next sign-in asks the provider which account)
+//   2. the page's hidden frame on the accept host: the content's member cookie ends, in the shell's partition (the
+//      frame needs that cookie)
+//   3. the page's tab goes to the accept host's sign-out: the member cookie that a document's own tab keeps ends,
+//      under the documents' site. (Documents on the shell's site: no step 2 or 3.)
+//   4. the tab comes to SIGNED_OUT_AT with `?end`, where Erga's answer asks "end": on to the provider's own sign-out,
+//      where it has one (Idp.end), which comes back to SIGNED_OUT_AT. Behind Access `pass` sends the tab to Access's
+//      own sign-out there instead, on the shell's host (Cloudflare answers it, before the gate): last, since each
+//      step before it is behind Access.
+//   5. SIGNED_OUT_AT: Erga's page that says so, which goes on with no proof. A page of the app would sign the person
+//      in again at once.
 
 /**
  * What Erga's answer asks of the gate (the header x-erga-gate), on the shell: Erga authorizes, and only the gate signs.
@@ -728,13 +746,15 @@ export const signOutAt = (who: Caller): string | null => (who.kind == "person" &
  *   code <grant>           POST /oauth/authorize, approved: 302 back to the app with a code for the grant
  *   deny                   POST /oauth/authorize, refused: 302 back to the app with access_denied
  *   token <grant> <end>    a person's POST: an agent token for the grant, until `end` (seconds), in x-erga-token
- *   out                    sign-out: the shell's cookies end (behind Access, Access's sign-in ends after it:
- *                          `signOutAt`). Erga asks it too for a request whose sign-in is from
- *                          before its person's last sign-out: the gate keeps no state, and takes that cookie for good
- *                          until its end, so Erga refuses it (the cookie's `i`) and has the browser's cookies end
+ *   out                    sign-out: the shell's cookies end (the steps after it: above). Erga asks it too for a
+ *                          request whose sign-in is from before its person's last sign-out: the gate keeps no state,
+ *                          and takes that cookie for good until its end, so Erga refuses it (the cookie's `i`) and
+ *                          has the browser's cookies end
+ *   end                    the tab of a sign-out, at SIGNED_OUT_AT: 302 to the provider's own sign-out, where the one
+ *                          provider has one (Idp.end), which sends the tab back to SIGNED_OUT_AT. Else nothing
  *
- * Each needs a person here in a browser (never an agent: an agent makes no token), on the shell. `who`: the caller
- * the gate found for this request.
+ * The first three need a person here in a browser (never an agent: an agent makes no token), on the shell. `who`: the
+ * caller the gate found for this request.
  */
 export async function after(
   q: Req,
@@ -752,8 +772,22 @@ export async function after(
   if (verb == "out")
     return {
       headers: {},
-      cookies: [cookie(c, SHELL(c), "", 0, "Lax"), endMember(c), endState(c)],
+      cookies: [cookie(c, SHELL(c), "", 0, "Lax"), endMember(c), endState(c)].concat(
+        c.idp == "access" ? [] : [cookie(c, OUT(c), "1", 30 * 24 * HOUR, "Lax")]
+      ),
     };
+  if (verb == "end") {
+    const idps = c.idp == "access" ? {} : c.idp;
+    const names = Object.keys(idps);
+    const end = names.length == 1 ? idps[names[0]].end : undefined;
+    if (!end || q.method != "GET" || q.path != SIGNED_OUT_AT) return null;
+    const back = `${scheme(c)}${c.shell}${SIGNED_OUT_AT}`;
+    return {
+      status: 302,
+      headers: { location: withQuery(end, { client_id: idps[names[0]].client, post_logout_redirect_uri: back }) },
+      cookies: [],
+    };
+  }
   // (And only for the shell's own page: a credential is never made for another origin's request.)
   if (who.kind != "person" || q.method != "POST" || c.idp == "access" || elsewhere(q, c)) return null;
   // A removed person makes no credential.

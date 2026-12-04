@@ -25,7 +25,7 @@
 //
 // Where the table has no word for a value, the answer is "outside" (WHY), never a guess.
 
-import type { After, Asked, Cookie, Gives, Request, Sent, Signed, Situation } from "../../vocabulary.ts";
+import type { After, Asked, Cookie, Gives, Request, Sent, Signed, Situation } from "../vocabulary.ts";
 import type { Answer, View } from "../view.ts";
 import { type GateRow, type Req, type Route, rowsOf, SETUPS, type Setup, type Shows, type Who } from "./table.ts";
 

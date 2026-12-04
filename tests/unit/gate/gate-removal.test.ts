@@ -115,6 +115,7 @@ test("a removed person signs in to nothing: the callback's end says so and sets 
   // Bea, at the same list, signs in.
   expect(Object.keys(set(responded(await signedIn(q, sso, denying, BEA)).cookies)).sort()).toEqual([
     "__Host-erga",
+    "__Host-out",
     "__Host-signin",
     "__Host-vouch",
   ]);

@@ -59,6 +59,11 @@ do not choose for the user.
        callback: `https://<address>/_edge/callback`). The issuer must give
        the `email` claim, with `email_verified`. The user types the
        client's secret on a page that opens.
+       Where the issuer has a sign-out of its own (its discovery document
+       names an `end_session_endpoint`), Erga's sign-out goes on to it. The
+       user allows `https://<address>/auth/signed-out` for the client there
+       as its address after sign-out (post-logout redirect URI): setup
+       can't. Without it, a sign-out ends on the issuer's own page.
 5. **Which domain holds the documents' pages?** A second domain, not the
    app's domain and not a subdomain of it: a document's scripts must not
    share the app's site or its cookies. Each document gets a subdomain of

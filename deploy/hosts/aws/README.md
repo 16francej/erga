@@ -188,5 +188,9 @@ That run used an earlier deploy script, Caddy and temporary names, with the same
   load; a reload fixes it.
 - An admin of the account can still change the key's policy or the bucket's.
 - With the gate in front: not deployed to a real account from this code yet. The four functions and the Lambda ran
-  on a real distribution (2026-11-18, the verify suite's own stack then), with a Worker as the origin. Erga's
-  sign-out doesn't end the organization's sign-in at its issuer.
+  on a real distribution (2026-11-18, the verify suite's own stack then), with a Worker as the origin.
+- Erga's sign-out ends the organization's sign-in at its issuer only where the issuer's discovery document names an
+  `end_session_endpoint` (setup reads it, and the response function carries it). An admin allows
+  `https://<address>/auth/signed-out` for Erga's client at the issuer, as its post-logout redirect URI: without it,
+  a sign-out ends on the issuer's own page. With no such endpoint the issuer's own session stays. Either way, the
+  next sign-in in that browser asks the issuer which account (`prompt=select_account`).

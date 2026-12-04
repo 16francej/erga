@@ -24,6 +24,8 @@ function erga() {
     const ask = url.searchParams.get("ask");
     if (ask) headers.set(ASK, ask);
     if (url.pathname == "/oauth/authorize" && request.method == "POST") headers.set(ASK, "code grant1");
+    // (As Erga's page at a sign-out's end does: server/identity/sign-in.ts.)
+    if (url.pathname == "/auth/signed-out" && url.searchParams.has("end")) headers.set(ASK, "end");
     return new Response(
       JSON.stringify({ who, cookie: request.headers.get("cookie"), authorization: request.headers.get("authorization") }),
       { headers }
@@ -417,6 +419,57 @@ describe("the gate inside a Worker, with the organization's sign-in: an OIDC iss
     expect(b.trail.length).toBe(1);
   });
 
+  test("a sign-out's tab: the documents' site ends its cookies, the issuer's own sign-out follows, and the last page needs no sign-in", async () => {
+    const END = "https://idp.example.com/logout";
+    const upstream = erga();
+    const mount = inside(upstream, issuer(), { oidc: { ...OIDC.oidc, end: END } });
+    const b = browser((r) => handle(r, mount));
+    await signIn(b);
+    // A document in its own tab: the member cookie under the documents' site, which no frame of the shell's reads.
+    expect((await b.go(PAGE)).status).toBe(200);
+    await b.go(`https://${SHELL}/auth/logout?ask=out`, { method: "POST" });
+    expect(b.cookie("__Host-out", SHELL)?.value).toBe("1");
+    b.trail.length = 0;
+    const asked: string[] = [];
+    const answer = await handle(new Request(`https://${SHELL}/auth/signed-out?end`, { headers: { "sec-fetch-dest": "document" } }), {
+      ...mount,
+      upstream: async (r) => (asked.push(r.url), upstream.fetch(r)),
+    });
+    // The gate knows the issuer's address; Erga, which asked, hears none of it.
+    expect([answer.status, answer.headers.get(ASK), asked]).toEqual([302, null, [`https://${SHELL}/auth/signed-out?end`]]);
+    const to = new URL(answer.headers.get("location")!);
+    expect(`${to.origin}${to.pathname}`).toBe(END);
+    expect(Object.fromEntries(to.searchParams)).toEqual({
+      client_id: "client-1",
+      post_logout_redirect_uri: `https://${SHELL}/auth/signed-out`,
+    });
+    // The tab: the documents' site, then the sign-out's end, then the issuer (not the gate's to answer: a 404 here).
+    await b.go(`https://accept.${CONTENT}/_edge/sign-out`);
+    expect(b.trail).toEqual([`accept.${CONTENT}/_edge/sign-out`, `${SHELL}/auth/signed-out`, "idp.example.com/logout"]);
+    expect([b.cookie("member", `x.${CONTENT}`), b.cookie("nonce", `x.${CONTENT}`)]).toEqual([undefined, undefined]);
+    // The issuer sends the tab back: Erga's page, with nobody, and no sign-in starts.
+    b.trail.length = 0;
+    const last = await b.go(`https://${SHELL}/auth/signed-out`);
+    const said = await whoOf(last);
+    // (The mark that this browser signed out is the gate's: Erga hears no cookie of it.)
+    expect([last.status, said.who, said.cookie, b.trail]).toEqual([200, { kind: "none" }, null, [`${SHELL}/auth/signed-out`]]);
+    // The document's tab is closed to this browser now, and the next sign-in asks the issuer which account.
+    b.trail.length = 0;
+    await b.go(PAGE);
+    expect(b.trail.at(-1)).toBe("idp.example.com/authorize");
+    const start = await handle(
+      new Request(`https://${SHELL}/_edge/sign-in`, { headers: { "sec-fetch-dest": "document", cookie: "__Host-out=1" } }),
+      mount
+    );
+    expect(new URL(start.headers.get("location")!).searchParams.get("prompt")).toBe("select_account");
+    await signIn(b);
+    expect(b.cookie("__Host-out", SHELL)).toBeUndefined();
+    // An issuer with no sign-out of its own: the page is the end.
+    const plain = setUp();
+    const page = await plain.b.go(`https://${SHELL}/auth/signed-out?end`);
+    expect([page.status, page.headers.get(ASK), plain.b.trail]).toEqual([200, null, [`${SHELL}/auth/signed-out`]]);
+  });
+
   test("the deploy's values are checked: values that name no sign-in throw", () => {
     const good = JSON.stringify(OIDC);
     expect(ssoOf(good, "idp-secret").idp).toEqual({ sso: { authorize: IDP.authorize, client: "client-1", scope: "openid email profile" } });
@@ -425,6 +478,13 @@ describe("the gate inside a Worker, with the organization's sign-in: an OIDC iss
     for (const part of ["issuer", "authorize", "token", "client"])
       expect(() => ssoOf(JSON.stringify({ oidc: { ...OIDC.oidc, [part]: "" } }), "s")).toThrow('"oidc"');
     expect(() => ssoOf(JSON.stringify({ oidc: { ...OIDC.oidc, token: "http://idp.example.com/token" } }), "s")).toThrow('"oidc"');
+    // The issuer's own sign-out, where it publishes one: https too, and the gate's to know.
+    const end = "https://idp.example.com/logout";
+    expect(ssoOf(JSON.stringify({ oidc: { ...OIDC.oidc, end } }), "s").idp).toEqual({
+      sso: { authorize: IDP.authorize, client: "client-1", scope: "openid email profile", end },
+    });
+    for (const bad of ["http://idp.example.com/logout", "/logout", 7])
+      expect(() => ssoOf(JSON.stringify({ oidc: { ...OIDC.oidc, end: bad } }), "s")).toThrow('"end"');
     // Access needs the team and the application's tag; one sign-in, never both, never none.
     const access = { team: "team1", aud: "a".repeat(64) };
     expect(ssoOf(JSON.stringify({ access }), "").idp).toBe("access");
