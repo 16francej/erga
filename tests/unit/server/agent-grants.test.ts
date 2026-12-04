@@ -333,7 +333,7 @@ test("MCP's sign-in: the 401 names the gate's metadata; the person approves on E
   const page = await s.fetch(ask.at, { headers: { ...PAGE, Cookie: cookie } });
   expect(page.status).toBe(200);
   const html = await page.text();
-  expect(html).toContain("<b>claude code</b> wants to act for you");
+  expect(html).toContain("An app that calls itself <b>claude code</b> wants to act for you");
   expect(html).toContain("the app, on this computer");
   // Someone who is no admin is not offered admin power.
   expect(html).not.toContain('name="scope" value="admin"');
@@ -505,11 +505,11 @@ test("MCP's sign-in: Deny sends the person back with access_denied and makes no 
   };
   expect(await scopeOf({})).toBe("documents");
   expect(await scopeOf({ scope: "admin" })).toBe("admin");
-  // An agent can't approve for its person: the gate lets only a person's browser reach the page.
+  // An agent can't approve for its person: the gate lets only a person's browser reach the page, and refuses an agent.
   const token = (await mint(s, null, { label: "Agent", scope: "admin" })).token;
   expect(
     (await s.fetch(ask.at, { ...formOf({ answer: "approve" }), headers: { Authorization: `Bearer ${token}`, Origin: ROOT } })).status
-  ).toBe(401);
+  ).toBe(403);
 });
 
 test("a token to paste: made on the page, shown in the answer's header one time; an agent lists the tokens a page at a time and revokes one by its id", async () => {
@@ -635,7 +635,7 @@ test("device-code sign-in for remote agents: start, approve in any browser, poll
   });
   expect(verifyPage.status).toBe(200);
   const html = await verifyPage.text();
-  expect(html).toContain("<b>Antigravity</b> wants to act for you");
+  expect(html).toContain("An app that calls itself <b>Antigravity</b> wants to act for you");
   expect(html).toContain(started.user_code);
   expect(html).toContain("Closes in");
   expect(html).toContain('id="handoff-left"');

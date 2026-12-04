@@ -162,7 +162,11 @@ journey("a person approves an agent, and keeps their keys and tokens in Settings
       // A page where the person grants access has no agent: it can't see or act on the approval.
       expect(await page.locator("#agent, .agent-fab").count()).toBe(0);
       const card = await page.evaluate(() => document.querySelector(".approve")?.textContent ?? "");
-      for (const part of ["Claude Code wants to act for you: reading and editing your documents.", "the app, on this computer", "30 days"])
+      for (const part of [
+        "An app that calls itself Claude Code wants to act for you: reading and editing your documents.",
+        "the app, on this computer",
+        "30 days",
+      ])
         expect(card).toContain(part);
       // Documents only is the default: one click on Approve never gives admin power.
       expect(await page.getByLabel(/Documents only/).isChecked()).toBe(true);

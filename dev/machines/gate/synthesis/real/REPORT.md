@@ -37,4 +37,9 @@ Run again on 2026-12-04 on `gate-fix-sign-out` (the sign-out's tab at the docume
 - After a sign-out, Chromium holds no cookie of the gate's but the mark that it signed out, in all ten deployments and both cookie settings: the member cookie and the nonce that a document's own tab kept under the documents' site end at the tab's step there (they stayed before, where documents are on another site).
 - The sign-out's tab ends on the page where a sign-out ends, as nobody, by the provider's own sign-out (the suite's provider sends it back), in the Worker and on CloudFront; behind Access (a model) it ends at Access's own sign-out. The next sign-in's address carries `prompt=select_account`.
 
+Run again on 2026-12-04 on `gate-fix-small` (the approval's answer names its issuer, the 403 for an agent's token on the approval pages, the 405s, the stricter claims), same Chromium, one full run (591 seconds):
+
+- The probes are as before: 144 agree, 54 differ.
+- 630 case runs in Chromium (5,989 requests): 630 verdicts agree with the model, 0 differ.
+
 Not run: a real provider's end_session_endpoint, real Access, a real CloudFront edge, Firefox and WebKit, a frame in a frame, two tabs at the same instant, a provider that refuses frames, and the journey that needs 91 days.

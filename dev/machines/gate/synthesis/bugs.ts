@@ -56,18 +56,6 @@ export const BUGS: Bug[] = [
       "Accepted on 4 December 2026 (AWS only: a published site or a document can serve no file at those three paths). The fix does not fit: with the rest of the gate in it, the agents' function is 14,152 bytes of CloudFront's 10,240. gate/core.ts says so at PATTERNS.",
   },
   {
-    id: "claims",
-    severity: "low",
-    title: "A proof that is not valid yet is taken, and an ID token for several audiences needs no authorized party",
-    what: "accessOf() and oidcExchange() check iss, aud, exp and sub, and not nbf (RFC 7519 4.1.5). oidcExchange() takes an ID token with two audiences and no azp, and one whose azp is another client (OIDC Core 3.1.3.7, 4 and 5). 4 of 16 wrong claims were accepted.",
-    repro:
-      "Give oidcExchange an ID token with nbf an hour from now, or aud [ours, another] and no azp; give accessOf a signed proof with nbf an hour from now: each returns the identity.",
-    where: "gate/oidc.ts; gate/access.ts",
-    fix: "Refuse a token whose nbf is after now, and an ID token with several audiences unless azp is this client.",
-    found: { "neon-1": "F7", "neon-2": "CF-10", "neon-3": "CF7", "neon-4": "F10" },
-    by: ["property:claims"],
-  },
-  {
     id: "code-twice",
     severity: "low",
     title: "An approval's code can be traded twice in its 60 seconds",
@@ -77,41 +65,8 @@ export const BUGS: Bug[] = [
     fix: "Accept it (PKCE covers the threat) and say so in the code, or have Erga's grant remember the exchange (the token already carries `x`) and refuse the second.",
     found: { "opus-2": "nit", "opus-3": "Q5" },
     by: ["property:codes~a code, a second time"],
-  },
-  {
-    id: "agent-on-approval",
-    severity: "low",
-    title: "An agent's token on the approval pages is passed on, or sent to sign in",
-    what: "With an agent's bearer token, /oauth/device and /oauth/device/done go on to Erga as the agent, and a tab's /oauth/authorize is sent to the sign-in. after() gives an agent nothing, and Erga's pages refuse it, so no approval was got. The gate should refuse here itself: an agent never approves an agent.",
-    repro: "Any OIDC deployment: GET /oauth/device with Authorization: Bearer <agent token>: Erga hears the agent.",
-    where: "gate/core.ts: pass(), agents()",
-    fix: "Answer 403 for an agent's token on /oauth/authorize, /oauth/device and /oauth/device/done.",
-    found: { "opus-1": "F5", "opus-2": "note", "neon-1": "F8", "neon-2": "CF-9", "neon-3": "CF6", "neon-4": "F12" },
-    by: ["conform:approval.agent", "attacker:agent.approves"],
-  },
-  {
-    id: "methods",
-    severity: "nit",
-    title: "Methods: the metadata answers POST and DELETE with 200, /oauth/authorize takes PUT and DELETE, HEAD /api/health is refused",
-    what: "metadata() does not read the method; /oauth/authorize goes on to Erga as the person for any method; the health check passes for GET only, so HEAD gets the app's rules (401).",
-    repro:
-      "DELETE /.well-known/oauth-authorization-server: 200. DELETE /oauth/authorize?<a whole request> as a person: on to Erga. HEAD /api/health with no proof, members only: 401.",
-    where: "gate/core.ts: metadata(), pass(), the health branch",
-    fix: "405 for the methods that these addresses do not take; let HEAD pass where GET does.",
-    found: { "neon-1": "F8", "neon-2": "CF-10", "neon-3": "CF8", "neon-4": "F11" },
-    by: ["conform:metadata.method", "conform:authorize.method", "conform:health"],
-  },
-  {
-    id: "issuer-param",
-    severity: "nit",
-    title: "No issuer in the callbacks (RFC 9207)",
-    what: "The gate takes a callback that names another issuer in `iss`, and its own answer to an agent's app carries no `iss`. This matters to a client of several providers (the mix-up attack, RFC 9700 4.4); an open deployment has two. Neither side says today that it supports the parameter.",
-    repro:
-      "Any OIDC deployment: finish a sign-in with &iss=https://evil.example.org in the callback: signed in. Approve an app: the redirect has code and state, no iss.",
-    where: "gate/core.ts: callback(), after()",
-    fix: "Add `iss` to the approval's redirect and to the metadata; refuse a callback whose `iss` is there and is not the provider's.",
-    found: { "neon-2": "CF-10", "neon-3": "CF8", "neon-4": "F10, F11" },
-    by: ["property:issuer", "property:codes~names its issuer"],
+    accepted:
+      "It stays (4 December 2026). The gate keeps no state, so its token endpoint can't refuse a code's second trade. Erga does what RFC 6749 4.1.2 asks next: a grant is one exchange's, and a token of the code's second exchange is refused and ends the grant for both (server/identity/grants.ts; tests/unit/server/agent-grants.test.ts). gate/agents.ts says so at token().",
   },
   {
     id: "client-id",
@@ -124,6 +79,8 @@ export const BUGS: Bug[] = [
     found: { "neon-1": "F10", "neon-2": "Q5", "neon-3": "CF8" },
     by: ["attacker:client.unregistered"],
     question: "client-id",
+    accepted:
+      'It stays, by decision 6 (4 December 2026). gate/agents.ts says at register() that the name is the app\'s own claim, and the approval pages say "An app that calls itself <name>".',
   },
 ];
 
@@ -370,6 +327,42 @@ export const FIXED: Fixed[] = [
     branch: "gate-fix-hosts",
     found: { "opus-2": "F5", "opus-3": "F8", "neon-1": "Q7", "neon-2": "Q3", "neon-3": "CF9" },
     by: ["conform:other.none", "attacker:client.host"],
+  },
+  {
+    id: "claims",
+    severity: "low",
+    title: "A proof that is not valid yet is taken, and an ID token for several audiences needs no authorized party",
+    how: "oidcExchange() and accessOf() refuse a token whose nbf is more than a minute ahead; oidcExchange() refuses an ID token for several audiences unless azp is this client, and one whose azp is another client.",
+    branch: "gate-fix-small",
+    found: { "neon-1": "F7", "neon-2": "CF-10", "neon-3": "CF7", "neon-4": "F10" },
+    by: ["property:claims"],
+  },
+  {
+    id: "agent-on-approval",
+    severity: "low",
+    title: "An agent's token on the approval pages is passed on, or sent to sign in",
+    how: "pass() answers 403 to an agent's token on /oauth/authorize, /oauth/device and /oauth/device/done.",
+    branch: "gate-fix-small",
+    found: { "opus-1": "F5", "opus-2": "note", "neon-1": "F8", "neon-2": "CF-9", "neon-3": "CF6", "neon-4": "F12" },
+    by: ["conform:approval.agent", "attacker:agent.approves"],
+  },
+  {
+    id: "methods",
+    severity: "nit",
+    title: "Methods: the metadata answers POST and DELETE with 200, /oauth/authorize takes PUT and DELETE, HEAD /api/health is refused",
+    how: "metadata() answers 405 to all but GET, HEAD and OPTIONS; /oauth/authorize answers 405 to all but GET, HEAD and POST; the health report passes for HEAD as for GET.",
+    branch: "gate-fix-small",
+    found: { "neon-1": "F8", "neon-2": "CF-10", "neon-3": "CF8", "neon-4": "F11" },
+    by: ["conform:metadata.method", "conform:authorize.method", "conform:health"],
+  },
+  {
+    id: "issuer-param",
+    severity: "nit",
+    title: "No issuer in the callbacks (RFC 9207)",
+    how: "The approval's answer to the app carries `iss` (the code's and the refusal's), and the metadata says so. A callback's `iss` goes on to the trade: oidcExchange() trades nothing for another issuer's name, and Erga trades nothing for another name than Google's in Google's callback. GitHub publishes no issuer's name, so its callback's `iss` is not read.",
+    branch: "gate-fix-small",
+    found: { "neon-2": "CF-10", "neon-3": "CF8", "neon-4": "F10, F11" },
+    by: ["property:issuer", "property:codes~names its issuer"],
   },
 ];
 

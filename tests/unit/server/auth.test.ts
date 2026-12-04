@@ -399,7 +399,9 @@ test("a GitHub sign-in from start to the gate's cookie, against the pretend GitH
       .getSetCookie()
       .map((c) => c.split(";")[0])
       .join("; ");
-    const done = await visit(back, cookie);
+    // (GitHub publishes no issuer's name, so an `iss` in its callback is not read: if GitHub starts to send one, of
+    // whatever name, its sign-in goes on. Google's is checked: tests/unit/server/google-sign-in.test.ts.)
+    const done = await visit(`${back}&iss=${encodeURIComponent("https://github.com/login/oauth")}`, cookie);
     expect([done.status, done.headers.get("location")]).toEqual([302, "/documents"]);
     expect(done.headers.getSetCookie().join("\n")).toContain("__Host-erga=s.");
     // The sign-in lasts the admins' setting (sign_in_days): 30 days until one sets it, and the member cookie with it.

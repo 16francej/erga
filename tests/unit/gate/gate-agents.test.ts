@@ -129,7 +129,7 @@ describe("MCP's authorization server", () => {
     expect(forwarded(await gate(req(url, { cookie: s }), sso, port)).kind).toBe("person");
     // An agent approves nothing.
     const t = await seal(port, KEY, "a", { p: "sso", sub: "sub-ada", g: "g1" }, now + 60);
-    expect(responded(await gate(req(url, { bearer: t }), sso, port)).status).toBe(401);
+    expect(responded(await gate(req(url, { bearer: t }), sso, port)).status).toBe(403);
   });
 
   test("authorize refuses a request that isn't whole, before Erga sees it", async () => {
@@ -203,7 +203,9 @@ describe("MCP's authorization server", () => {
     });
     const q = req(await authorize(sso), { method: "POST", cookie: { "__Host-erga": await shellCookie(sso) } });
     const no = await after(q, sso, port, "deny");
-    expect(no!.headers.location).toBe("http://localhost:8123/callback?error=access_denied&state=st-1");
+    expect(no!.headers.location).toBe(
+      `http://localhost:8123/callback?error=access_denied&state=st-1&iss=${encodeURIComponent("https://erga.example.com")}`
+    );
   });
 
   test("a code is made only for a person's POST of a whole request on the shell", async () => {
@@ -343,6 +345,77 @@ describe("MCP's authorization server", () => {
     const denied = { ...port, denied: () => true };
     const a = await gate(req("https://erga.example.com/oauth/token", { method: "POST", form: form({ ...CODE, code }) }), sso, denied);
     expect(responded(a).status).toBe(400);
+  });
+
+  test("an agent's token on the pages where a person approves an agent is refused: an agent never approves an agent", async () => {
+    const bearer = await seal(port, KEY, "a", { p: "sso", sub: "sub-ada", g: "g1" }, now + 60);
+    const whole = await authorize(sso);
+    for (const [url, method] of [
+      [whole, "GET"],
+      [whole, "POST"],
+      ["https://erga.example.com/oauth/device", "GET"],
+      ["https://erga.example.com/oauth/device?user_code=ABCD-EFGH", "POST"],
+      ["https://erga.example.com/oauth/device/done?code=c", "GET"],
+    ])
+      for (const dest of ["document", "empty"]) {
+        const a = responded(await gate(req(url, { method, dest, bearer }), sso, port));
+        expect([url, method, a.status, a.body]).toEqual([url, method, 403, "Not for an agent."]);
+      }
+    // The agent's own addresses go on as before, and a person's approval pages too.
+    expect(forwarded(await gate(req("https://erga.example.com/mcp", { method: "POST", bearer }), sso, port)).kind).toBe("agent");
+    const cookie = { "__Host-erga": await shellCookie(sso) };
+    for (const url of [whole, "https://erga.example.com/oauth/device", "https://erga.example.com/oauth/device/done"])
+      expect(forwarded(await gate(req(url, { dest: "document", cookie }), sso, port)).kind).toBe("person");
+    // A device's start and poll name nobody, whatever comes with them.
+    expect(forwarded(await gate(req(`https://erga.example.com${DEVICE_AUTH}`, { method: "POST", bearer }), sso, port)).kind).toBe("none");
+  });
+
+  test("methods: the metadata is read only, the approval page takes GET and POST, and the health report passes for HEAD too", async () => {
+    const status = async (url: string, method: string, o: Parameters<typeof req>[1] = {}) =>
+      responded(await gate(req(url, { method, ...o }), sso, port)).status;
+    for (const path of [
+      "/.well-known/oauth-authorization-server",
+      "/.well-known/oauth-protected-resource",
+      "/.well-known/oauth-protected-resource/mcp",
+    ]) {
+      const at = `https://erga.example.com${path}`;
+      expect([path, await status(at, "GET"), await status(at, "HEAD"), await status(at, "OPTIONS")]).toEqual([path, 200, 200, 200]);
+      expect([path, await status(at, "POST"), await status(at, "DELETE"), await status(at, "PUT")]).toEqual([path, 405, 405, 405]);
+    }
+    // The approval page: any other method does nothing, for a person and for nobody.
+    const whole = await authorize(sso);
+    const cookie = { "__Host-erga": await shellCookie(sso) };
+    for (const method of ["DELETE", "PUT", "PATCH", "OPTIONS"]) {
+      expect([method, await status(whole, method, { cookie, site: "same-origin" })]).toEqual([method, 405]);
+      expect([method, await status(whole, method, { dest: "document" })]).toEqual([method, 405]);
+    }
+    for (const method of ["GET", "HEAD", "POST"])
+      expect(forwarded(await gate(req(whole, { method, cookie, site: "same-origin" }), sso, port)).kind).toBe("person");
+    // The health report (Config.health) is nobody's for GET and HEAD, whatever comes with the request.
+    const health = { ...sso, health: "/api/health" };
+    for (const method of ["GET", "HEAD"])
+      expect(forwarded(await gate(req("https://erga.example.com/api/health", { method, cookie }), health, port))).toEqual({ kind: "none" });
+    expect(responded(await gate(req("https://erga.example.com/api/health", { method: "POST" }), health, port)).status).toBe(401);
+  });
+
+  test("the issuer's name (RFC 9207): the metadata says the approval's answer carries it, and the code's and the refusal's do", async () => {
+    const server = JSON.parse(
+      responded(await gate(req("https://erga.example.com/.well-known/oauth-authorization-server"), sso, port)).body
+    );
+    expect([server.issuer, server.authorization_response_iss_parameter_supported]).toEqual(["https://erga.example.com", true]);
+    const { q } = await approved();
+    for (const ask of ["code grant1", "deny"]) {
+      const back = new URL((await after(q, sso, port, ask))!.headers.location);
+      expect([ask, back.searchParams.get("iss"), back.searchParams.get("state")]).toEqual([ask, server.issuer, "st-1"]);
+    }
+    // With no state of the app's, too.
+    const bare = req((await authorize(sso)).replace("&state=st-1", ""), {
+      method: "POST",
+      cookie: { "__Host-erga": await shellCookie(sso) },
+    });
+    expect(new URL((await after(bare, sso, port, "deny"))!.headers.location).search).toBe(
+      `?error=access_denied&iss=${encodeURIComponent("https://erga.example.com")}`
+    );
   });
 
   test("off (the strict choice): no metadata, no authorize, no token endpoint; a token is made on the page", async () => {

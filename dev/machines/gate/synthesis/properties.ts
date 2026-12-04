@@ -314,13 +314,17 @@ async function claims() {
   return outcomeOf(cases, "every wrong claim was refused");
 }
 
-/** RFC 9207: a callback that names another issuer than the sign-in's provider is refused (the mix-up attack, RFC 9700 4.4). */
+/**
+ * RFC 9207: a callback that names another issuer than the sign-in's provider is refused (the mix-up attack, RFC 9700
+ * 4.4), where the provider has an issuer's name: the organization's issuer, and Google where anyone may come in.
+ * (GitHub publishes none, and its callback's `iss` is not read: decided on 4 December 2026.)
+ */
 async function issuerOfCallback() {
   const cases: [string, string][] = [];
   for (const [m, o] of DEPLOYED.filter(([m]) => m.idp == "oidc")) {
     const w = await worldOf(m, o);
     const b = new Browser(w);
-    const start = await b.go(`${w.origin()}/_edge/sign-in?${m.open ? "idp=github&" : ""}next=/documents`, { follow: false });
+    const start = await b.go(`${w.origin()}/_edge/sign-in?${m.open ? "idp=google&" : ""}next=/documents`, { follow: false });
     const state = new URL(start.next!).searchParams.get("state")!;
     const back = await b.go(
       `${w.origin()}/_edge/callback?${new URLSearchParams({ state, code: "good", iss: "https://evil.example.org" })}`

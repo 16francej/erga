@@ -133,6 +133,12 @@ export const startSignIn = (provider: Provider): Route =>
   });
 
 /**
+ * The issuer's name of each provider that has one (RFC 9207, the callback's `iss`). GitHub publishes none: an `iss` in
+ * its callback is not read, so that its sign-in goes on if GitHub starts to send one.
+ */
+const ISSUERS: Partial<Record<Provider, string>> = { google: "https://accounts.google.com" };
+
+/**
  * The gate's callback, for its one network call: the provider's code, traded for who they are, then the steps every
  * sign-in ends with (accounts.ts). The gate signs them in only when this gives a person; any other answer is a page.
  */
@@ -143,6 +149,10 @@ export const exchange = (x: Extract<Answer, { do: "exchange" }>) =>
     const mode = platform.signIn;
     if (!provider || mode.mode != "oauth") return notFound();
     const p = PROVIDERS[provider];
+    // A callback that names its issuer names this provider's, where Erga knows that name: another's is a mix-up of
+    // two providers' answers (RFC 9700 4.4), and nothing is traded.
+    const issuer = ISSUERS[provider];
+    if (x.iss != null && issuer != null && x.iss != issuer) return signInFailed(`${p.label}: the callback named another issuer`);
     const origin = mode.origins[provider];
     const testing = x.x == "pending";
     const app = yield* call(() => signInApp(platform, testing ? "pending" : "active", provider));

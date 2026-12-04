@@ -151,8 +151,7 @@ export const SETTLED: Settlement[] = [
     why: "R11 and AGENTS.md rule 1: an agent never makes a token, also not with approval. The six that pass it on rely on Erga's page to refuse; six reports list it all the same.",
     req: ["R11"],
     sure: "likely",
-    main: "differs",
-    bug: "agent-on-approval",
+    main: "agrees",
   },
   {
     theme: "other-host",
@@ -238,8 +237,7 @@ export const SETTLED: Settlement[] = [
     why: "R17: the deploy's check must pass whatever a proxy adds to it, and the report is nobody's. The code agrees for GET. HEAD is the same read with no body (RFC 9110 9.3.2), so it passes too: there the code differs.",
     req: ["R17"],
     sure: "sure",
-    main: "differs",
-    bug: "methods",
+    main: "agrees",
   },
   {
     theme: "methods",
@@ -253,8 +251,7 @@ export const SETTLED: Settlement[] = [
     why: "RFC 9110 15.5.6 (R15). The Opus tables do not read the method on these addresses. neon-1 and neon-3 also refuse OPTIONS on the metadata; a web app's preflight needs it (Fetch), so the table lets it pass.",
     req: ["R15"],
     sure: "sure",
-    main: "differs",
-    bug: "methods",
+    main: "agrees",
   },
   {
     theme: "device",

@@ -243,6 +243,15 @@ test("a sign-in from start to session, by the sub; someone unknown is refused; G
   expect(ok.status).toBe(302);
   expect(ok.headers.get("location")).toBe("/documents");
   expect(ok.headers.get("set-cookie")).toContain("__Host-erga=s.");
+  // A callback that names an issuer names Google's (RFC 9207): another's is a mix-up, and nothing is traded.
+  const named = async (iss: string) => {
+    const start = await startAt(platform, "/auth/google?next=/documents");
+    const back = (await google.fetch(new Request(start.headers.get("location")!))).headers.get("location")!;
+    return visit(platform, `${back}&iss=${encodeURIComponent(iss)}`, { cookie: cookieOf(start) });
+  };
+  const mixed = await named("https://evil.example.org");
+  expect([mixed.status, (mixed.headers.get("set-cookie") ?? "").includes("__Host-erga=s.")]).toEqual([400, false]);
+  expect((await named("https://accounts.google.com")).status).toBe(302);
   // Her email changes at Google: the sub still signs her in.
   google.state.user = { ...ADA, email: "ada@new.example.com" };
   expect((await signInWithGoogle(platform)).status).toBe(302);

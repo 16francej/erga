@@ -73,6 +73,11 @@ export async function agents(q: Req, c: Config, p: Port): Promise<Answer | null>
  * `asked` takes anyway (this computer's, a known app's, or the deploy's list). A client ID proves nothing, as before: authorize
  * checks the redirect again, the code binds it with the client and the PKCE challenge. The client ID carries the app's
  * own name (client_name, readable: "Claude-Code.x1y2z3"), the label of its approval page and its grant in Settings.
+ *
+ * The name is the app's own claim: anyone may register any name, and `asked` takes a client ID that was never given
+ * out here. A client ID that the gate signed would prove no more (the same app could register the same name), so the
+ * approval page says "An app that calls itself <name>" (server/identity/authorize.ts), and the redirect's rule is
+ * what keeps the code from another place.
  */
 async function register(q: Req, c: Config, p: Port, now: number): Promise<Answer> {
   const cors = {
@@ -139,29 +144,33 @@ export const clientLabel = (clientId: string) =>
 function metadata(q: Req, c: Config): Answer | null {
   const origin = `${scheme(c)}${c.shell}`;
   const cache = { "cache-control": "public, max-age=3600" };
-  if (q.path == RESOURCE || q.path == `${RESOURCE}/mcp`)
+  const resource = q.path == RESOURCE || q.path == `${RESOURCE}/mcp`;
+  if (!resource && q.path != SERVER) return null;
+  // Read, never written.
+  if (!/^(GET|HEAD|OPTIONS)$/.test(q.method)) return respond(405, "GET only");
+  if (resource)
     return json(
       200,
       { resource: `${origin}/mcp`, authorization_servers: [origin], bearer_methods_supported: ["header"], resource_name: "Erga" },
       cache
     );
-  if (q.path == SERVER)
-    return json(
-      200,
-      {
-        issuer: origin,
-        authorization_endpoint: `${origin}/oauth/authorize`,
-        device_authorization_endpoint: `${origin}${DEVICE_AUTH}`,
-        token_endpoint: `${origin}${TOKEN_PATH}`,
-        registration_endpoint: `${origin}${REGISTER}`,
-        response_types_supported: ["code"],
-        grant_types_supported: ["authorization_code", "refresh_token"],
-        token_endpoint_auth_methods_supported: ["none"],
-        code_challenge_methods_supported: ["S256"],
-      },
-      cache
-    );
-  return null;
+  return json(
+    200,
+    {
+      issuer: origin,
+      authorization_endpoint: `${origin}/oauth/authorize`,
+      device_authorization_endpoint: `${origin}${DEVICE_AUTH}`,
+      token_endpoint: `${origin}${TOKEN_PATH}`,
+      registration_endpoint: `${origin}${REGISTER}`,
+      response_types_supported: ["code"],
+      grant_types_supported: ["authorization_code", "refresh_token"],
+      token_endpoint_auth_methods_supported: ["none"],
+      code_challenge_methods_supported: ["S256"],
+      // The approval's answer names this issuer (RFC 9207; core.ts, `after`).
+      authorization_response_iss_parameter_supported: true,
+    },
+    cache
+  );
 }
 
 interface Grant {

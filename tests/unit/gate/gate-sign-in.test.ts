@@ -72,6 +72,13 @@ test("two tabs sign in at once: the second joins the first's sign-in, and the ta
   // The first tab comes back: its callback finds its state in the cookie that the second tab set.
   const first = await gate(callback(`code=c1&state=${one.state}`, { "__Host-signin": two.cookie }), sso, port);
   expect(first).toMatchObject({ do: "exchange", code: "c1", verifier: one.sealed.v });
+  // The issuer that a callback names goes on to the trade, which refuses another's than its own (gate/oidc.ts).
+  const named = await gate(
+    callback(`code=c1&state=${one.state}&iss=https%3A%2F%2Fidp.example.com`, { "__Host-signin": two.cookie }),
+    sso,
+    port
+  );
+  expect(named).toMatchObject({ do: "exchange", code: "c1", iss: "https://idp.example.com" });
   // The second comes back when the sign-in has ended (no state cookie) and the browser is signed in: on to the site.
   const last = responded(await gate(callback(`code=c2&state=${one.state}`, { "__Host-erga": await shellCookie(sso) }), sso, port));
   expect([last.status, last.headers.location, last.cookies]).toEqual([302, "/", []]);

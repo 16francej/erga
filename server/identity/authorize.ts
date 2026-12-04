@@ -147,7 +147,7 @@ export const authorize: Route = Effect.gen(function* () {
     remainingMs != null
       ? `<template id="handoff-expired">${timedOutCard(label, bridge)}</template>${inlineScript("authorize", { remainingMs })}`
       : "";
-  const card = `<section class="card approve"><h2><b>${esc(label)}</b> wants to act for you: reading and editing your documents.</h2>
+  const card = `<section class="card approve"><h2>An app that calls itself <b>${esc(label)}</b> wants to act for you: reading and editing your documents.</h2>
 <dl class="grant">${admin ? "" : `<dt>Scope</dt><dd class="scope-documents">All my documents</dd>`}<dt>Expires</dt><dd>${GRANT_DAYS} days from now</dd>${countdownRow}</dl>
 <p>Approve only if you just added Erga to this app. Approve sends you back to <b>${esc(whereBack(redirectUri))}</b>. You can revoke it at any time in Settings (the menu at your picture).</p>
 <form method="post" action="${esc(url.pathname + url.search)}">${choice}<div class="buttons"><button class="new" name="answer" value="approve">Approve</button><button class="deny" name="answer" value="deny">Deny</button></div></form></section>${countdownTail}`;

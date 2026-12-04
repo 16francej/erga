@@ -153,7 +153,7 @@ test("the gate inside, with an issuer: one sign-in, then documents open on both 
   const verifier = b64(crypto.getRandomValues(new Uint8Array(32)).join(""));
   const challenge = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))).toString("base64url");
   const ask = `${ORIGIN}/oauth/authorize?${new URLSearchParams({ response_type: "code", client_id: "claude-code", redirect_uri: APP, code_challenge: challenge, code_challenge_method: "S256", state: "s-1" })}`;
-  expect(await (await b.go(ask)).text()).toContain("<b>claude code</b> wants to act for you");
+  expect(await (await b.go(ask)).text()).toContain("An app that calls itself <b>claude code</b> wants to act for you");
   await b.go(ask, { method: "POST", headers: FORM_POST, body: "answer=approve" });
   const back = outside.at(-1)!;
   expect([back.origin + back.pathname, back.searchParams.get("state")]).toEqual([APP, "s-1"]);

@@ -179,9 +179,11 @@ export class World {
       config: () => this.c,
       port: this.port,
       exchange: async (x) => {
-        // Members only: the gate's own exchange (gate/sso.ts). Open: Erga's own entry for the provider.
+        // Members only: the gate's own exchange (gate/sso.ts). Open: Erga's own entry for the provider, which trades
+        // nothing for a callback that names another issuer than Google's, and does not read the name in GitHub's
+        // (GitHub publishes none: server/identity/sign-in.ts).
         const identity: Identity | null = this.m.open
-          ? x.code == "good"
+          ? x.code == "good" && (x.idp != "google" || x.iss == null || x.iss == "https://accounts.google.com")
             ? { ...ADA, p: x.idp }
             : null
           : await oidcExchange("sso", { ...IDP, secret: "idp-secret" }, x, this.issuer);

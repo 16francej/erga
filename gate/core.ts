@@ -205,8 +205,8 @@ export interface Config {
   /** Local development: a suffix of every cookie's name (one server for each port). */
   tag?: string;
   /**
-   * The path of the server's health report (HEALTH), where the deploy's own check has no other way to it: a GET of it
-   * goes on as nobody, with no proof. Only the gate inside a Worker names it: the account's deployer asks the report
+   * The path of the server's health report (HEALTH), where the deploy's own check has no other way to it: a GET (or a
+   * HEAD) of it goes on as nobody, with no proof. Only the gate inside a Worker names it: the account's deployer asks the report
    * after each deploy, through its binding to the Worker, and that request passes the gate as every other does. The
    * report names the release and its checks, and nothing of a person or a document. A gate in front names none: there
    * the machine asks itself.
@@ -260,8 +260,11 @@ export type Answer =
    * with no member cookie, and gets one (`gate` makes it; on CloudFront, the response function).
    */
   | { do: "forward"; caller: Caller; cookies: string[]; m?: boolean }
-  /** The callback: the mount trades the code at the issuer, then calls `signedIn`. `x`: what `signIn`'s caller put. */
-  | { do: "exchange"; idp: string; code: string; verifier: string; redirect: string; next: string; x: string }
+  /**
+   * The callback: the mount trades the code at the issuer, then calls `signedIn`. `x`: what `signIn`'s caller put.
+   * `iss`: the issuer that the callback named, if it named one (RFC 9207): the trade refuses another's than its own.
+   */
+  | { do: "exchange"; idp: string; code: string; verifier: string; redirect: string; next: string; x: string; iss?: string }
   /** /oauth/token and /oauth/register: the mount copies the body into x-erga-form, and asks again. */
   | { do: "body" };
 
@@ -380,7 +383,7 @@ export async function pass(q: Req, c: Config, p: Port): Promise<Answer> {
   // where anyone may come in (Erga would build addresses from a host name that a stranger chose).
   if (q.host != c.shell) return c.sites && c.sites.includes(q.host) ? forward(NOBODY) : respond(404, "Not found");
   // The health report (Config.health): nobody's, whatever came with the request.
-  if (c.health && q.method == "GET" && q.path == c.health) return forward(NOBODY);
+  if (c.health && (q.method == "GET" || q.method == "HEAD") && q.path == c.health) return forward(NOBODY);
   const who = await callerOf(q, c, p, now);
   // A removed person's browser: its cookies end with the refusal, so that nothing of the sign-in is left.
   if (who == "gone") return respond(401, GONE, {}, c.idp == "access" ? [endMember(c)] : [cookie(c, SHELL(c), "", 0, "Lax"), endMember(c)]);
@@ -392,7 +395,11 @@ export async function pass(q: Req, c: Config, p: Port): Promise<Answer> {
   if (ergaOauth && q.method == "POST" && (q.path == DEVICE_AUTH || q.path == DEVICE_POLL)) return forward(NOBODY);
   // A person's cookie goes with a request from any page of the shell's site: a document's script there is not them.
   if (who.kind == "person" && elsewhere(q, c)) return respond(403, "Only this site's own pages may do this.");
+  // The pages where a person approves an agent: an agent never approves an agent.
+  if (ergaOauth && who.kind == "agent" && /^\/oauth\/(authorize|device(\/done)?)$/.test(q.path)) return respond(403, "Not for an agent.");
   if (ergaOauth && q.path == "/oauth/authorize") {
+    // The approval page is read and answered: no other method does anything there.
+    if (!/^(GET|HEAD|POST)$/.test(q.method)) return respond(405, "GET or POST only");
     if (who.kind != "person") return isPage(q) ? toSignIn(q, c) : unauthorized(c);
     return asked(q, c) ? forward(who) : respond(400, "This authorization request isn't valid.");
   }
@@ -639,6 +646,7 @@ async function callback(q: Req, c: Config, p: Port, now: number): Promise<Answer
     redirect: `${scheme(c)}${c.shell}${CALLBACK}`,
     next: st.x,
     x: st.t,
+    iss: q.query.iss,
   };
 }
 
@@ -799,9 +807,13 @@ export async function after(
   if (isGone) return null;
   const days = now + (c.grantDays != null ? c.grantDays : 30) * 24 * HOUR;
   const a = c.oauth && q.path == "/oauth/authorize" ? asked(q, c) : null;
+  // The answer to the app names its issuer, this server (RFC 9207), as the metadata says it does.
   const back = (o: Record<string, string>) => ({
     status: 302,
-    headers: Object.assign({ location: withQuery(a!.redirect, a!.state ? Object.assign({}, o, { state: a!.state }) : o) }, NO_STORE),
+    headers: Object.assign(
+      { location: withQuery(a!.redirect, Object.assign(o, a!.state ? { state: a!.state } : {}, { iss: `${scheme(c)}${c.shell}` })) },
+      NO_STORE
+    ),
     cookies: [],
   });
   if (verb == "deny" && a) return back({ error: "access_denied" });

@@ -56,8 +56,12 @@ do not choose for the user.
        Bypass, everyone. The dry run lists those paths.
      - Cloudflare with no Access, or AWS (`--issuer <URL> --client <ID>`):
        the OpenID Connect issuer URL, and Erga's client ID there (its
-       callback: `https://<address>/_edge/callback`). The issuer must give
-       the `email` claim, with `email_verified`. The user types the
+       callback: `https://<address>/_edge/callback`). The issuer should
+       give the `email` claim with `email_verified`: Erga takes a person's
+       address only with the issuer's word that it verified it. A person
+       whose token has no such word still signs in, by the issuer's
+       subject alone and with no address, so Erga does not match them to
+       a person whom an admin added by address. The user types the
        client's secret on a page that opens.
        Where the issuer has a sign-out of its own (its discovery document
        names an `end_session_endpoint`), Erga's sign-out goes on to it. The

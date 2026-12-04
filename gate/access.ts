@@ -14,6 +14,7 @@
 
 import { type Caller, type Config, type Identity, type Req, SIGN_IN_DAYS } from "./core.ts";
 import { HOUR, NOBODY } from "./http.ts";
+import { CLOCK_SKEW_MS } from "./oidc.ts";
 
 export interface Access {
   /** The Zero Trust team's name: its keys are at https://<team>.cloudflareaccess.com. */
@@ -73,6 +74,8 @@ export async function accessOf(request: Request, o: Access, ask: typeof fetch = 
     const aud = Array.isArray(c.aud) ? c.aud : [c.aud];
     if (c.iss !== `https://${o.team}.cloudflareaccess.com` || !aud.includes(o.aud)) return null;
     if (typeof c.exp != "number" || c.exp * 1000 <= now || typeof c.sub != "string" || !c.sub) return null;
+    // Not valid yet (RFC 7519 4.1.5).
+    if (typeof c.nbf == "number" && c.nbf * 1000 > now + CLOCK_SKEW_MS) return null;
     const email = typeof c.email == "string" ? c.email : "";
     const oauthClient =
       c.oauth && typeof c.oauth == "object" && typeof c.oauth.client_id == "string" ? c.oauth.client_id.trim().slice(0, 200) : "";

@@ -631,7 +631,7 @@ export async function agentChecks(run: Run, report: Report, ada: Jar): Promise<v
     "Agents: /oauth/authorize shows ada Erga's approval page, with the app's own name; with no sign-in, the gate's sign-in",
     approval.status == 200 &&
       ergas(approval) &&
-      approval.text.includes(`<b>${client}</b> wants to act for you`) &&
+      approval.text.includes(`An app that calls itself <b>${client}</b> wants to act for you`) &&
       cold.status == 302 &&
       !ergas(cold),
     `signed in: ${approval.status} from ${ergas(approval) ? "Erga" : "the gate"}; with no sign-in: ${cold.status} ${(cold.headers.get("location") ?? "").slice(0, 40)}`

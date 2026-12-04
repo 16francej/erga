@@ -543,6 +543,34 @@ describe("the code exchange with an OIDC issuer", () => {
     expect(await emailWith({ email_verified: true })).toBe("x@example.com");
     expect(await emailWith({ email_verified: "true" })).toBe("x@example.com");
   });
+  test("refused: a token that is not valid yet, and one for several audiences that names no authorized party, or another client", async () => {
+    const ada = { sub: "sub-ada", email: "ada@example.com" };
+    const soon = Math.floor(Date.now() / 1000);
+    // Not valid for another hour (RFC 7519 4.1.5). The issuer's clock may be a little ahead of this server's.
+    expect(await oidcExchange("sso", oidc, X, withToken({ ...ada, nbf: soon + 3600 }))).toBeNull();
+    expect(await oidcExchange("sso", oidc, X, withToken({ ...ada, nbf: soon + 30 }))).toMatchObject({ sub: "sub-ada" });
+    expect(await oidcExchange("sso", oidc, X, withToken({ ...ada, nbf: soon - 30 }))).toMatchObject({ sub: "sub-ada" });
+    // Several audiences: the authorized party is this client (OpenID Connect Core 3.1.3.7, 4 and 5).
+    const both = [IDP.client, "another-client"];
+    expect(await oidcExchange("sso", oidc, X, withToken({ ...ada, aud: both }))).toBeNull();
+    expect(await oidcExchange("sso", oidc, X, withToken({ ...ada, aud: both, azp: "another-client" }))).toBeNull();
+    expect(await oidcExchange("sso", oidc, X, withToken({ ...ada, azp: "another-client" }))).toBeNull();
+    expect(await oidcExchange("sso", oidc, X, withToken({ ...ada, aud: both, azp: IDP.client }))).toMatchObject({ sub: "sub-ada" });
+    expect(await oidcExchange("sso", oidc, X, withToken({ ...ada, azp: IDP.client }))).toMatchObject({ sub: "sub-ada" });
+  });
+
+  test("a callback that names another issuer is a mix-up: nothing is traded; this issuer's name, or none, is traded", async () => {
+    let asked = 0;
+    const counting = (async (...args: Parameters<typeof fetch>) => {
+      asked++;
+      return issuer()(...args);
+    }) as typeof fetch;
+    expect(await oidcExchange("sso", oidc, { ...X, iss: "https://evil.example.org" }, counting)).toBeNull();
+    expect(asked).toBe(0);
+    expect(await oidcExchange("sso", oidc, { ...X, iss: IDP.issuer }, counting)).toMatchObject({ sub: "sub-ada" });
+    expect(await oidcExchange("sso", oidc, X, counting)).toMatchObject({ sub: "sub-ada" });
+    expect(asked).toBe(2);
+  });
 });
 
 describe("behind Cloudflare Access", () => {
@@ -610,6 +638,11 @@ describe("behind Cloudflare Access", () => {
     expect(await accessOf(withProof(await proof({}, { alg: "none" })), ACCESS, certs)).toBeNull();
     expect(await accessOf(withProof(await proof({}, { kid: "unknown" })), ACCESS, certs)).toBeNull();
     expect(await accessOf(withProof(await proof({ sub: "" })), ACCESS, certs)).toBeNull();
+    // Not valid for another hour (RFC 7519 4.1.5); Access's own `nbf` is the time it signed.
+    expect(await accessOf(withProof(await proof({ nbf: Math.floor(Date.now() / 1000) + 3600 })), ACCESS, certs)).toBeNull();
+    expect(await accessOf(withProof(await proof({ nbf: Math.floor(Date.now() / 1000) - 5 })), ACCESS, certs)).toMatchObject({
+      sub: "sub-ada",
+    });
     const [h, b] = (await proof()).split(".");
     expect(await accessOf(withProof(`${h}.${b}.`), ACCESS, certs)).toBeNull();
     expect(await accessOf(withProof("junk"), ACCESS, certs)).toBeNull();
