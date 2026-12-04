@@ -84,6 +84,36 @@ describe("on CloudFront: the four functions as built, and the Lambda", () => {
   };
   const callerIn = (request: Record<string, any>): Caller => JSON.parse(Buffer.from(request.headers[CALLER].value, "base64url").toString());
 
+  /**
+   * A POST to the agents' function, as the distribution carries it: the function; if it sends the request on, the
+   * Lambda with the body, whose call comes to the function again. `lost`: the form's header is lost on the way back.
+   */
+  async function posted(path: string, body: string | undefined, headers: Record<string, string> = {}, lost = false) {
+    const first = await fn.agents(event(`https://${SHELL}${path}`, { method: "POST", dest: "empty", headers }));
+    if (first.statusCode) return { status: String(first.statusCode), body: first.body.data as string, headers: {}, asked: 0, first };
+    let asked = 0;
+    const again = (async (url: string, init: RequestInit) => {
+      asked++;
+      // (A real request: a header's value with a line break throws here, as in the Lambda's runtime.)
+      const sent = [...new Request(url, init).headers].filter(([name, value]) => value && !(lost && name == "x-erga-form"));
+      const e = event(url, { method: "POST", dest: "empty", headers: Object.fromEntries(sent) });
+      const answer = await fn.agents(e);
+      if (answer == e.request) throw new Error("The function sent the request on to the Lambda again: a loop.");
+      // (The function's answer comes back through the distribution, with CloudFront's own headers beside it.)
+      const out = Object.fromEntries(Object.entries(answer.headers as Record<string, { value: string }>).map(([k, v]) => [k, v.value]));
+      return new Response(answer.body.data, { status: answer.statusCode, headers: { ...out, "x-cache": "Miss from cloudfront" } });
+    }) as unknown as typeof fetch;
+    // (The distribution passes the Lambda one header of the request: deploy/hosts/aws/template.ts, GateOriginPolicy.)
+    const sentOn = first.headers["x-erga-exchange"] ? { "x-erga-exchange": [first.headers["x-erga-exchange"]] } : {};
+    const request = {
+      method: "POST",
+      uri: path,
+      headers: sentOn,
+      ...(body != null ? { body: { data: Buffer.from(body).toString("base64"), encoding: "base64" } } : {}),
+    };
+    return { ...(await lambda({ Records: [{ cf: { request } }] }, null, { fetch: again })), asked, first };
+  }
+
   /** A whole sign-in: the request function, the Lambda, the response function. The cookies it set. */
   async function signIn() {
     const start = await viewer(event(`https://${SHELL}/_edge/sign-in?next=/documents`));
@@ -173,12 +203,15 @@ describe("on CloudFront: the four functions as built, and the Lambda", () => {
       o
     );
     expect(refused.headers["x-erga-identity"]).toBeUndefined();
+    // (As a Worker's gate answers a sign-in that did not work: a 400.)
+    expect([refused.status, refused.body]).toEqual(["400", "Sign-in didn't work. Try again."]);
     const other = await lambda(
       { Records: [{ cf: { request: { method: "GET", uri: "/documents", headers: { "x-erga-exchange": [{ value: x }] } } } }] },
       null,
       o
     );
     expect(other.headers["x-erga-identity"]).toBeUndefined();
+    expect(other.status).toBe("404");
     expect(await buildLambda({ shell: SHELL, region: "us-east-1", idp: {} })).not.toContain(KEY);
   });
 
@@ -292,8 +325,6 @@ describe("on CloudFront: the four functions as built, and the Lambda", () => {
     const code = new URL(signed.headers.location.value).searchParams.get("code")!;
     expect(code).toMatch(/^c\./);
     // The token endpoint: no body at the function, so on to the Lambda, which sends the body here again in a header.
-    const tokenPost = event(`https://${SHELL}/oauth/token`, { method: "POST", dest: "empty" });
-    expect(await fn.agents(tokenPost)).toBe(tokenPost.request);
     const form = new URLSearchParams({
       grant_type: "authorization_code",
       client_id: "claude-code",
@@ -301,30 +332,8 @@ describe("on CloudFront: the four functions as built, and the Lambda", () => {
       code_verifier: verifier,
       code,
     }).toString();
-    const again = (async (url: string, init: RequestInit) => {
-      const answer = await fn.agents(event(url, { method: "POST", dest: "empty", headers: Object.fromEntries(new Headers(init.headers)) }));
-      // (The function's answer comes back through the distribution, with CloudFront's own headers beside it.)
-      const headers = Object.fromEntries(Object.entries(answer.headers as Record<string, { value: string }>).map(([k, v]) => [k, v.value]));
-      return new Response(answer.body.data, { status: answer.statusCode, headers: { ...headers, "x-cache": "Miss from cloudfront" } });
-    }) as unknown as typeof fetch;
-    const answer = await lambda(
-      {
-        Records: [
-          {
-            cf: {
-              request: {
-                method: "POST",
-                uri: "/oauth/token",
-                headers: {},
-                body: { data: Buffer.from(form).toString("base64"), encoding: "base64" },
-              },
-            },
-          },
-        ],
-      },
-      null,
-      { fetch: again }
-    );
+    const answer = await posted("/oauth/token", form, { "content-type": "application/x-www-form-urlencoded" });
+    expect(answer.asked).toBe(1);
     expect(answer.status).toBe("200");
     // The function's answer goes back as it is: a page of any origin may read it (CORS), and no cache keeps it.
     expect(answer.headers).toEqual({
@@ -380,23 +389,95 @@ describe("on CloudFront: the four functions as built, and the Lambda", () => {
     expect(await open(port, KEY, "a", token, Date.now() / 1000)).toMatchObject({ sub: "sub-ada", g: "grant9" });
   });
 
-  test("the token endpoint's POST with no body ends at the function: the Lambda's header is never empty", async () => {
-    let asked = 0;
-    // A header with no value may be lost on the way: this pretends that it is. Then the function hears no body yet.
-    const again = (async (url: string, init: RequestInit) => {
-      asked++;
-      const headers = Object.fromEntries([...new Headers(init.headers)].filter(([, value]) => value.trim()));
-      const e = event(url, { method: "POST", dest: "empty", headers });
-      const answer = await fn.agents(e);
-      if (answer == e.request) throw new Error("The function sent the request on to the Lambda again: a loop.");
-      return new Response(answer.body.data, { status: answer.statusCode });
-    }) as unknown as typeof fetch;
-    for (const body of [undefined, { data: "", encoding: "text" }, { data: Buffer.from(" ").toString("base64"), encoding: "base64" }]) {
-      const request = { method: "POST", uri: "/oauth/token", headers: {}, ...(body ? { body } : {}) };
-      const answer = await lambda({ Records: [{ cf: { request } }] }, null, { fetch: again });
-      expect([answer.status, JSON.parse(answer.body!)]).toEqual(["400", { error: "unsupported_grant_type" }]);
+  test("the token endpoint's POST with no body ends at the function: with the pass, a lost form is an empty one", async () => {
+    const form = { "content-type": "application/x-www-form-urlencoded" };
+    // A header with no value may be lost on the way (`lost` pretends that it is). The function still hears a body.
+    for (const body of [undefined, "", " "])
+      for (const lost of [false, true]) {
+        const answer = await posted("/oauth/token", body, form, lost);
+        expect([answer.status, JSON.parse(answer.body!), answer.asked]).toEqual(["400", { error: "unsupported_grant_type" }, 1]);
+      }
+  });
+
+  test("a registration's JSON on several lines registers: the body goes to the function in base64url", async () => {
+    const client = { client_name: "Claude Code (erga) é", redirect_uris: ["http://localhost:51234/callback"] };
+    for (const body of [JSON.stringify(client), JSON.stringify(client, null, 2), `${JSON.stringify(client)}\r\n`]) {
+      const answer = await posted("/oauth/register", body, { "content-type": "application/json" });
+      expect(answer.status).toBe("201");
+      expect(JSON.parse(answer.body!)).toMatchObject({ client_name: client.client_name, redirect_uris: client.redirect_uris });
     }
-    expect(asked).toBe(3);
+  });
+
+  test("a body counts as in a Worker: a form or JSON only, 8 KB at most, and never a header that a client wrote", async () => {
+    const client = { client_name: "Claude Code", redirect_uris: ["http://localhost:51234/callback"] };
+    const json = { "content-type": "application/json" };
+    const none = async (path: string, body: string, headers: Record<string, string>) => {
+      const answer = await posted(path, body, headers);
+      return [answer.status, JSON.parse(answer.body!).error];
+    };
+    expect(await none("/oauth/register", JSON.stringify(client), { "content-type": "text/plain" })).toEqual([
+      "400",
+      "invalid_client_metadata",
+    ]);
+    expect(await none("/oauth/register", JSON.stringify(client), {})).toEqual(["400", "invalid_client_metadata"]);
+    expect(await none("/oauth/register", JSON.stringify({ ...client, more: "x".repeat(9000) }), json)).toEqual([
+      "400",
+      "invalid_client_metadata",
+    ]);
+    const refresh = "grant_type=refresh_token&refresh_token=r.x.y&client_id=claude-code";
+    expect(await none("/oauth/token", refresh, { "content-type": "text/plain" })).toEqual(["400", "unsupported_grant_type"]);
+    expect(
+      await none("/oauth/token", `${refresh}&more=${"x".repeat(9000)}`, { "content-type": "application/x-www-form-urlencoded" })
+    ).toEqual(["400", "unsupported_grant_type"]);
+    // A client's own header under the form's name, with a pass of its own making or with none: the function reads
+    // neither, and sends the request on for its body without them.
+    for (const pass of [
+      undefined,
+      "f.e30.forged",
+      await seal(port, "another key, of 32 characters or more", "f", {}, Date.now() / 1000 + 60),
+    ]) {
+      const own = {
+        ...json,
+        "x-erga-form": Buffer.from(JSON.stringify(client)).toString("base64url"),
+        ...(pass ? { "x-erga-exchange": pass } : {}),
+      };
+      const answer = await posted("/oauth/register", "", own);
+      expect(answer.asked).toBe(1);
+      expect(answer.first.headers["x-erga-form"]).toBeUndefined();
+      expect(answer.first.headers["x-erga-exchange"].value).not.toBe(pass);
+      expect([answer.status, JSON.parse(answer.body!).error]).toEqual(["400", "invalid_client_metadata"]);
+      const plain = await posted("/oauth/register", "", { ...own, "x-erga-form": JSON.stringify(client) });
+      expect([plain.asked, plain.status]).toEqual([1, "400"]);
+    }
+  });
+
+  test("no header of the gate's own goes on as a client wrote it", async () => {
+    const { done } = await signIn();
+    const names = ["caller", "gate", "form", "token", "front", "wire", "exchange", "identity"].map((n) => `x-erga-${n}`);
+    const headers = Object.fromEntries(names.map((n) => [n, "written-by-the-client"]));
+    const cookies = { "__Host-erga": done.cookies["__Host-erga"].value };
+    for (const e of [
+      event(`https://${SHELL}/documents`, { cookies, headers }),
+      event(`https://${SHELL}/oauth/token`, { method: "POST", dest: "empty", headers: { ...headers, "content-type": "application/json" } }),
+    ]) {
+      const on = await viewer(e);
+      expect(on.statusCode).toBeUndefined();
+      expect(names.filter((n) => on.headers[n] && on.headers[n].value == "written-by-the-client")).toEqual([]);
+    }
+  });
+
+  test("a signed-in person's next page sets no member cookie again; a page that came with none gets one", async () => {
+    const { done } = await signIn();
+    const shell = { "__Host-erga": done.cookies["__Host-erga"].value };
+    // The response function's event has the request as the request function left it: without the gate's cookies.
+    const page = async (cookies: Record<string, string>) => {
+      const e = event(`https://${SHELL}/documents`, { cookies });
+      const on = await viewer(e);
+      expect(on.cookies["__Host-erga"]).toBeUndefined();
+      return fn.response({ context: e.context, request: on, response: { statusCode: 200, headers: {}, cookies: {} } });
+    };
+    expect((await page({ ...shell, "__Host-member": done.cookies["__Host-member"].value })).cookies).toEqual({});
+    expect(Object.keys((await page(shell)).cookies)).toEqual(["__Host-member"]);
   });
 
   test("a person's page with no member cookie gets one again: the response function sets the cookie that the core asks for", async () => {

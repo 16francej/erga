@@ -47,11 +47,9 @@ describe("MCP's authorization server", () => {
     const at = "https://erga.example.com/oauth/register";
     const asks = (form: unknown, id = "req-1") =>
       gate(req(at, { method: "POST", form: typeof form == "string" ? form : JSON.stringify(form), id }), sso, port);
-    // No body yet: the mount reads it, and asks again (on AWS, the Lambda; its header starts with "&").
+    // No body yet: the mount reads it, and asks again (on AWS, through the Lambda).
     expect(await gate(req(at, { method: "POST" }), sso, port)).toEqual({ do: "body" });
-    const ok = responded(
-      await asks(`&${JSON.stringify({ client_name: "Claude Code", redirect_uris: ["http://localhost:51234/callback"] })}`)
-    );
+    const ok = responded(await asks({ client_name: "Claude Code", redirect_uris: ["http://localhost:51234/callback"] }));
     expect(ok.status).toBe(201);
     const made = JSON.parse(ok.body);
     expect(made).toMatchObject({

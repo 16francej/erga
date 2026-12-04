@@ -123,6 +123,13 @@ export function parseForm(text: string): Record<string, string> {
   return out;
 }
 
+/**
+ * The body of /oauth/token (a form) or /oauth/register (JSON, RFC 7591) as the gate reads it, from the body that a
+ * mount read: one of another kind (`typed`: its Content-Type is one of the two), and one over 8 KB, is no body.
+ */
+export const typed = (type: string | null | undefined) => /^application\/(x-www-form-urlencoded|json)\b/i.test(type != null ? type : "");
+export const formOf = (ok: boolean, body: string) => (ok && body.length <= 8192 ? body : "");
+
 /** A path of this site to go to next: never another site's address. */
 export const local = (next: string | undefined) => (next && /^\/(?![/\\])[\x21-\x7e]*$/.test(next) && !next.includes("\\") ? next : "/");
 

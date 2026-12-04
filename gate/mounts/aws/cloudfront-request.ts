@@ -1,8 +1,8 @@
 // The gate's CloudFront Function on the viewer request of every behavior but the gate's own paths and the agents'
 // (cloudfront.ts).
 
-import { CALLER, GATE_COOKIES, pass, seal } from "../../core.ts";
-import { type CfEvent, type CfRequest, type CfResponse, config, port, reqOf, responseOf, scrub, WIRE } from "./cloudfront.ts";
+import { CALLER, GATE_COOKIES, pass, seal, WIRE } from "../../core.ts";
+import { type CfEvent, type CfRequest, type CfResponse, config, port, reqOf, responseOf, scrub } from "./cloudfront.ts";
 
 export async function handler(event: CfEvent): Promise<CfRequest | CfResponse> {
   const c = await config();
@@ -16,8 +16,9 @@ export async function handler(event: CfEvent): Promise<CfRequest | CfResponse> {
   for (let i = 0; i < drop.length; i++) delete r.cookies[drop[i]];
   if (/^Bearer\s/i.test(q.headers.authorization || "")) delete r.headers.authorization;
   r.headers[CALLER] = { value: port.enc(JSON.stringify(a.caller)) };
-  // The same caller, sealed, for the response function (cloudfront.ts, WIRE): for this request only, so a minute.
-  const wire = await seal(port, c.key, "w", { c: a.caller }, Math.floor(q.now / 1000) + 60);
+  // The same caller, sealed, for the response function (cloudfront.ts, `scrub`): for this request only, so a minute.
+  // `m`: the core has a member cookie for this page, which came with none.
+  const wire = await seal(port, c.key, "w", { c: a.caller, m: a.cookies.length }, Math.floor(q.now / 1000) + 60);
   r.headers[WIRE] = { value: wire };
   // The host the viewer asked for, which Erga's server behind CloudFront (celld) takes for its own: written here on
   // every request, over whatever came in.

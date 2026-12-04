@@ -7,8 +7,10 @@
 //   - a request that a function passes goes to the origin: for /_edge/*, /oauth/token and /oauth/register that is the
 //     Lambda (an origin request), for every other path Erga;
 //   - the viewer-response function runs on the Lambda's response and on Erga's, and its event's request is the
-//     request as the viewer-request function left it (gate/mounts/aws/cloudfront.ts, the Trap at WIRE: seen on a
-//     real distribution);
+//     request as the viewer-request function left it (gate/mounts/aws/cloudfront.ts, the Trap at `scrub`: seen on
+//     a real distribution);
+//   - the Lambda gets one header of the request, x-erga-exchange, and no cookie or query (deploy/hosts/aws/template.ts,
+//     GateOriginPolicy);
 //   - the Lambda's call back to the shell is a new viewer request.
 // The key and the deny list are the functions' KeyValueStore. Nothing in the repository writes a deny key.
 
@@ -16,7 +18,7 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildFunction, buildLambda, type Part, PARTS } from "../../../../gate/build.ts";
-import { type Config, FRONT, PATTERNS } from "../../../../gate/core.ts";
+import { type Config, EXCHANGE, FRONT, PATTERNS } from "../../../../gate/core.ts";
 import { KEY } from "./situations.ts";
 import { IDP, type World } from "./world.ts";
 
@@ -167,7 +169,7 @@ export async function distribution(world: World): Promise<(request: Request) => 
       // The Lambda, as the origin request. Its call back to the shell is a real fetch's: a header's value with a line
       // break is refused there (the Fetch standard), which `new Request` does here.
       const headers: Record<string, { value: string }[]> = {};
-      for (const [k, v] of Object.entries(first.headers)) headers[k] = [{ value: v.value }];
+      if (first.headers[EXCHANGE]) headers[EXCHANGE] = [{ value: first.headers[EXCHANGE].value }];
       const got = await lambda(
         {
           Records: [

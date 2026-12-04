@@ -1,7 +1,7 @@
 // The gate's CloudFront Function on the viewer request of /_edge/* (cloudfront.ts): the gate's own paths.
 
-import { edge } from "../../core.ts";
-import { type CfEvent, type CfRequest, type CfResponse, config, EXCHANGE, port, reqOf, responseOf, scrub } from "./cloudfront.ts";
+import { EXCHANGE, edge } from "../../core.ts";
+import { type CfEvent, type CfRequest, type CfResponse, config, port, reqOf, responseOf, scrub } from "./cloudfront.ts";
 
 export async function handler(event: CfEvent): Promise<CfRequest | CfResponse> {
   const c = await config();

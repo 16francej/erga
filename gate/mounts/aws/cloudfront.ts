@@ -6,8 +6,10 @@
 //
 //   edge       /_edge/*: the gate's own paths (`edge`): the sign-in's start and callback, and the hand-off's steps. The
 //              callback goes on to Lambda@Edge (lambda.ts) with what to trade (x-erga-exchange).
-//   agents     /.well-known/oauth-* and /oauth/token (`agents`): fixed JSON, and the token endpoint. Its POST goes on
-//              to the Lambda for its body, which sends it here again in x-erga-form.
+//   agents     /.well-known/oauth-*, /oauth/token and /oauth/register (`agents`): fixed JSON, and the two that take a
+//              body. Their POST goes on to the Lambda for its body, with a pass that the function signs
+//              (x-erga-exchange); the Lambda sends the body here again (x-erga-form) with the pass. The function
+//              reads a body only with its pass.
 //   request    every other behavior (`pass`). Its own response, or the request on to the origin with the caller's
 //              header and without the gate's cookies and tokens. It writes x-forwarded-host too (a behavior has one
 //              viewer-request function, and Erga's server reads its own host from it). It can't write the scheme:
@@ -34,14 +36,10 @@
 import crypto from "crypto";
 // @ts-expect-error The CloudFront Functions runtime's module.
 import cf from "cloudfront";
-import { type Answer, ASK, CALLER, type Config, FORM, type Port, type Req } from "../../core.ts";
+import { type Answer, type Config, GATE_HEADERS, type Port, type Req } from "../../core.ts";
 
 /** The deploy's settings (all but the key), put here by the build. */
 declare const GATE_CONFIG: Omit<Config, "key">;
-
-/** The Lambda's two headers: what to trade (to it), and who signed in (from it). */
-export const EXCHANGE = "x-erga-exchange";
-export const IDENTITY = "x-erga-identity";
 
 interface Value {
   value: string;
@@ -110,7 +108,6 @@ export const reqOf = (event: CfEvent): Req => {
       "sec-fetch-dest": header("sec-fetch-dest"),
       "sec-fetch-mode": header("sec-fetch-mode"),
       accept: header("accept"),
-      [FORM]: header(FORM),
     },
     cookies,
     id: event.context.requestId,
@@ -129,18 +126,19 @@ export const setCookies = (to: Record<string, Value>, lines: string[]) => {
 };
 
 /**
- * The caller as the request function found it, sealed under the edge key (kind "w"), for the response function.
+ * A request that goes on (to Erga, or to the Lambda), without any header of the gate's own that came with it
+ * (core.ts, GATE_HEADERS): the function then writes its own.
+ *
+ * The wire (core.ts, WIRE) is the caller as the request function found it, sealed under the edge key (kind "w"), for
+ * the response function; `m`: the request's page needs a member cookie (the core's `memberFor`).
  * Trap: the viewer-response event has the request as the viewer-request function left it (seen on a real
  * distribution, 2026-11-19: the gate's cookies, which that function deletes, were gone there). So the response
- * function can't find the caller in the cookies again, and must not trust a header a viewer could write: it takes
- * this one only, and only with a good seal. The request function always writes it over whatever came in (scrub).
+ * function can't find the caller, or the member cookie, in the cookies again, and must not trust a header a viewer
+ * could write: it takes this one only, and only with a good seal. The request function always writes it over whatever
+ * came in.
  */
-export const WIRE = "x-erga-wire";
-
-const SCRUB_HEADERS = [CALLER, WIRE, EXCHANGE, IDENTITY, ASK];
-
 export const scrub = (r: CfRequest): CfRequest => {
-  for (let i = 0; i < SCRUB_HEADERS.length; i++) delete r.headers[SCRUB_HEADERS[i]];
+  for (let i = 0; i < GATE_HEADERS.length; i++) delete r.headers[GATE_HEADERS[i]];
   return r;
 };
 

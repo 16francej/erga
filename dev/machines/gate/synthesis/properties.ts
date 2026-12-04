@@ -2,7 +2,7 @@
 // (table.ts, REQUIREMENTS) or an RFC's rule, and tries each deployment and each variant it can make (checks.ts).
 
 import { accessOf } from "../../../../gate/access.ts";
-import { ASK, CALLER, type Config, FORM, FRONT, GATE_COOKIES, TOKEN } from "../../../../gate/core.ts";
+import { type Config, GATE_COOKIES, GATE_HEADERS } from "../../../../gate/core.ts";
 import { NONCE } from "../../../../gate/http.ts";
 import { oidcExchange } from "../../../../gate/oidc.ts";
 import {
@@ -27,9 +27,6 @@ import { Browser, IDP, wait } from "./world.ts";
 
 const EVIL = "https://evil.example.org/";
 const ROOT = new URL("../../../../", import.meta.url).pathname;
-// The CloudFront mount's own header names (gate/mounts/aws/cloudfront.ts: WIRE, EXCHANGE, IDENTITY). That file imports
-// the functions' runtime, so its names can't be imported here.
-const [WIRE, EXCHANGE, IDENTITY] = ["x-erga-wire", "x-erga-exchange", "x-erga-identity"];
 /** The gate's own cookies. (Access's cookie is Access's: its sign-out ends it, at /cdn-cgi/access/logout.) */
 const own = (c: Config) => new Set(GATE_COOKIES(c).filter((n) => n != "CF_Authorization"));
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
@@ -224,7 +221,7 @@ const modeKeyOf = (name: string) => name.replace(/ on CloudFront.*/, "");
  */
 async function ergaHearsOnlyTheGate() {
   const cases: [string, string][] = [];
-  const names = [CALLER, ASK, FORM, TOKEN, FRONT, WIRE, EXCHANGE, IDENTITY];
+  const names = GATE_HEADERS;
   const forged = Object.fromEntries(names.map((n) => [n, "written-by-the-client"]));
   for (const [m, o] of DEPLOYED) {
     const w = await worldOf(m, o);

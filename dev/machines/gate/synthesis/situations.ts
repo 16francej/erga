@@ -487,7 +487,7 @@ export function concrete(s: Request, nth = 0): { q: Req; c: Config; p: Port } {
       turn
     );
   if (s.form == "type?") headers[FORM] = pick(["grant_type=password&username=ada", "", "&", "not a form"], turn);
-  if (s.form == "client") headers[FORM] = pick([client(), `&${client()}`, client({ token_endpoint_auth_method: "none" })], turn);
+  if (s.form == "client") headers[FORM] = pick([client(), client({ token_endpoint_auth_method: "none" })], turn);
   if (s.form == "client?")
     headers[FORM] = pick(
       [
@@ -497,6 +497,7 @@ export function concrete(s: Request, nth = 0): { q: Req; c: Config; p: Port } {
         "{}",
         "",
         "not json",
+        `&${client()}`,
       ],
       turn
     );
@@ -682,10 +683,11 @@ export function readBack(q: Req, c: Config, was: Request): Request {
 function formOf(q: Req, at: number, route: Route): Asked["form"] {
   const body = q.headers[FORM];
   if (body == null || q.method != "POST") return "none";
+  // (A form reads a first "&" as a field with no name: nothing. JSON does not.)
   const text = body.replace(/^&/, "");
   if (route == "register") {
     try {
-      const m = JSON.parse(text);
+      const m = JSON.parse(body);
       const uris: unknown[] = m && Array.isArray(m.redirect_uris) ? m.redirect_uris : [];
       const ok =
         uris.length > 0 &&

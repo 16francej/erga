@@ -104,6 +104,20 @@ describe("the gate inside a Worker, with the organization's sign-in: an OIDC iss
     expect((await handle(new Request(`https://${SHELL}/x`, { headers: { [CALLER]: forged } }), mount)).status).toBe(401);
   });
 
+  test("no header of the gate's own goes on to Erga as a client wrote it", async () => {
+    const { b, mount, upstream } = setUp();
+    await signIn(b);
+    const names = ["caller", "gate", "form", "token", "front", "wire", "exchange", "identity"].map((n) => `x-erga-${n}`);
+    const headers = Object.fromEntries(names.map((n) => [n, "written-by-the-client"]));
+    await handle(
+      new Request(`https://${SHELL}/x`, { headers: { ...headers, cookie: `__Host-erga=${b.cookie("__Host-erga", SHELL)!.value}` } }),
+      mount
+    );
+    const got = upstream.seen.at(-1)!.headers;
+    expect(names.filter((n) => got.get(n) == "written-by-the-client")).toEqual([]);
+    expect(readCaller(upstream.seen.at(-1)!, port)).toMatchObject({ kind: "person", sub: "sub-ada" });
+  });
+
   test("a sign-in the issuer refuses signs nobody in", async () => {
     const { b, upstream } = setUp();
     const answer = await signIn(b, "bad");

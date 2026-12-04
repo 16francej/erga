@@ -23,15 +23,17 @@ import {
   type Config,
   FORM,
   FRONT,
+  formOf,
   front,
   gate,
   GATE_COOKIES,
+  GATE_HEADERS,
   type Identity,
   parseForm,
   type Port,
   type Req,
   signedIn,
-  TOKEN,
+  typed,
 } from "../core.ts";
 
 /**
@@ -111,19 +113,14 @@ export function readCaller(request: Request, port: Port): Caller {
   }
 }
 
-/** The most of /oauth/token's or /oauth/register's body that the gate reads. */
-const FORM_MAX = 8192;
-
 /** The gate's answer to a request, or Erga's behind it. */
 export async function handle(request: Request, m: Mount): Promise<Response> {
   const c = await m.config(request);
   const q = await reqOf(request, m);
   let a = await gate(q, c, m.port);
   if (a.do == "body") {
-    // The token endpoint takes a form, registration JSON (RFC 7591): any other body is none.
-    const type = request.headers.get("content-type") ?? "";
-    const body = /^application\/(x-www-form-urlencoded|json)\b/i.test(type) ? await request.text() : "";
-    q.headers[FORM] = body.length > FORM_MAX ? "" : body;
+    const ok = typed(request.headers.get("content-type"));
+    q.headers[FORM] = formOf(ok, ok ? await request.text() : "");
     a = await gate(q, c, m.port);
   }
   if (a.do == "exchange") {
@@ -140,7 +137,7 @@ export async function handle(request: Request, m: Mount): Promise<Response> {
   if (kept.length) headers.set("cookie", kept.map((s) => s.trim()).join("; "));
   else headers.delete("cookie");
   if (/^Bearer\s/i.test(headers.get("authorization") ?? "")) headers.delete("authorization");
-  for (const h of [ASK, FORM, TOKEN, FRONT, "cf-access-jwt-assertion"]) headers.delete(h);
+  for (const h of [...GATE_HEADERS, "cf-access-jwt-assertion"]) headers.delete(h);
   headers.set(CALLER, writeCaller(a.caller, m.port));
   const answer = await m.upstream(new Request(request, { headers }));
   const ask = answer.headers.get(ASK);

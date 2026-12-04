@@ -8,15 +8,21 @@
 //                     function reads, checks against the sign-in's state, and signs.
 //   /oauth/token,     the POST's body, sent again to the same address in the header x-erga-form, where the function
 //   /oauth/register   decides; the function's answer goes back as it is (its status, its body, and the headers the
-//                     core set: CORS's among them).
+//                     core set: CORS's among them). The body goes as the core's `formOf` reads it (8 KB at most,
+//                     as in a Worker; the function let only a form or JSON come this far), in base64url: a header's
+//                     value holds no line break, and JSON has them. With it goes the pass that the function put on
+//                     the request (x-erga-exchange): the function reads a body only with its own pass, never a
+//                     client's header (cloudfront-agents.ts).
 //
-// Trap: the header's value is never empty (`FORM_START`). The function sends a POST with no such header here, for
-// its body; a header with no value may be lost on the way, and then an empty body would go around between the two
-// with no end.
+// The distribution passes this function one header of the request, x-erga-exchange (deploy/hosts/aws/template.ts,
+// GateOriginPolicy), and no cookie or query.
+//
+// The form's header is 10,923 characters at most. CloudFront's documentation gives no limit for one header, and
+// 32,768 bytes for a request without its body (not tested on a distribution).
 //
 // The client secret is in Systems Manager (the parameter GATE_LAMBDA.secret names), read once for each instance.
 
-import type { Answer, Identity } from "../../core.ts";
+import { type Answer, EXCHANGE, FORM, formOf, IDENTITY, type Identity } from "../../core.ts";
 import { type Oidc, oidcExchange } from "../../oidc.ts";
 
 /** The deploy's settings, put here by the build: the issuers by name, and where each one's client secret is. */
@@ -62,12 +68,9 @@ const secretOf = (name: string): Promise<string> => {
  */
 const KEPT = ["cache-control", "content-type", "referrer-policy", "x-content-type-options", "access-control-allow-origin"];
 
-/** What the form's header starts with, so that it is never empty (see the top). A form reads it as a field with no name: nothing. */
-const FORM_START = "&";
-
 const b64 = (text: string) => Buffer.from(text).toString("base64url");
-const said = (body: string, headers: Record<string, Header[]> = {}): LambdaResponse => ({
-  status: "200",
+const said = (status: number, body: string, headers: Record<string, Header[]> = {}): LambdaResponse => ({
+  status: String(status),
   headers: { "cache-control": [{ value: "no-store" }], "content-type": [{ value: "text/plain; charset=utf-8" }], ...headers },
   body,
 });
@@ -87,7 +90,7 @@ export async function handler(
       : "";
     const answer = await ask(`https://${GATE_LAMBDA.shell}${request.uri}`, {
       method: "POST",
-      headers: { "x-erga-form": FORM_START + body.slice(0, 8192) },
+      headers: { [FORM]: b64(formOf(true, body)), [EXCHANGE]: request.headers[EXCHANGE]?.[0]?.value ?? "" },
     });
     const headers: Record<string, Header[]> = {};
     for (const name of KEPT) {
@@ -96,12 +99,14 @@ export async function handler(
     }
     return { status: String(answer.status), headers, body: await answer.text() };
   }
-  const wrote = request.headers["x-erga-exchange"]?.[0]?.value;
-  if (request.uri != "/_edge/callback" || !wrote) return said("Not found");
+  const wrote = request.headers[EXCHANGE]?.[0]?.value;
+  if (request.uri != "/_edge/callback" || !wrote) return said(404, "Not found");
   const x = JSON.parse(Buffer.from(wrote, "base64url").toString()) as Extract<Answer, { do: "exchange" }>;
   const idp = Object.prototype.hasOwnProperty.call(GATE_LAMBDA.idp, x.idp) ? GATE_LAMBDA.idp[x.idp] : null;
   const identity: Identity | null = idp
     ? await oidcExchange(x.idp, { ...idp, secret: await (o.secret ?? secretOf)(idp.secret) }, x, ask)
     : null;
-  return identity ? said("", { "x-erga-identity": [{ value: b64(JSON.stringify(identity)) }] }) : said("Sign-in didn't work. Try again.");
+  return identity
+    ? said(200, "", { [IDENTITY]: [{ value: b64(JSON.stringify(identity)) }] })
+    : said(400, "Sign-in didn't work. Try again.");
 }

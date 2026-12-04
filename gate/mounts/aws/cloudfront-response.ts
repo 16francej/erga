@@ -1,8 +1,8 @@
 // The gate's CloudFront Function on the viewer response of every behavior (cloudfront.ts): it signs, and it sets the
 // cookies that the core asks a mount to add to Erga's answer.
 
-import { after, ASK, type Caller, callerOf, type Identity, isPage, memberFor, open, signedIn } from "../../core.ts";
-import { type CfEvent, type CfResponse, config, IDENTITY, port, reqOf, setCookies, WIRE } from "./cloudfront.ts";
+import { after, ASK, type Caller, callerOf, IDENTITY, type Identity, isPage, memberFor, open, signedIn, WIRE } from "../../core.ts";
+import { type CfEvent, type CfResponse, config, port, reqOf, setCookies } from "./cloudfront.ts";
 
 export async function handler(event: CfEvent): Promise<CfResponse> {
   const out = event.response!;
@@ -21,19 +21,20 @@ export async function handler(event: CfEvent): Promise<CfResponse> {
     const a = await signedIn(q, c, port, JSON.parse(port.dec(identity) || "{}") as Identity);
     if (a.do == "respond") change = a;
   } else {
-    // The caller as the request function found it, under its seal (cloudfront.ts, WIRE); else from the request's own
-    // proof. Never from a header without the seal: a viewer writes any header.
+    // The caller as the request function found it, under its seal (cloudfront.ts, `scrub`); else from the request's
+    // own proof. Never from a header without the seal: a viewer writes any header.
     const sealed = event.request.headers[WIRE] && event.request.headers[WIRE].value;
-    let wire: { c: Caller; e: number } | null = null;
-    if (sealed) wire = await open<{ c: Caller }>(port, c.key, "w", sealed, Math.floor(q.now / 1000));
+    let wire: { c: Caller; m?: number; e: number } | null = null;
+    if (sealed) wire = await open<{ c: Caller; m?: number }>(port, c.key, "w", sealed, Math.floor(q.now / 1000));
     let who: Caller | "bad" | "gone";
     if (wire) who = wire.c;
     else who = await callerOf(q, c, port);
     if (who != "bad" && who != "gone") {
       change = await after(q, c, port, ask, who);
       // A person's page that came with no member cookie gets one, as the request function's `pass` found (it can set
-      // none: its answer is the request). An answer that signs out sets none of the gate's cookies: it only ends them.
-      if (ask != "out") cookies = await memberFor(q, c, port, who);
+      // none: its answer is the request; and it says so on the wire, `m`: the cookies it read are gone from this
+      // event). An answer that signs out sets none of the gate's cookies: it only ends them.
+      if (ask != "out" && (!wire || wire.m)) cookies = await memberFor(q, c, port, who);
     }
   }
   if (change) {

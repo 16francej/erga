@@ -40,6 +40,7 @@ test("the checks that hold, hold", async () => {
     "property:removal.fed",
     "property:removal.cookies",
     "property:ticket.leaked",
+    "property:erga-hears",
     "property:redirects",
     "attacker:doc.cookies",
     "attacker:doc.post",

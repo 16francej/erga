@@ -9,7 +9,7 @@
 // Every decision about who may pass is in this folder, and most of them in this file. The two that need the network
 // are beside it: the check of Cloudflare Access's proof (access.ts) and the sign-in's code exchange (oidc.ts). A mount
 // (gate/mounts/) decides nothing: it turns its platform's request into a `Req`, does what an answer asks, calls those
-// two, and reads /oauth/token's body into a header. No other folder holds a list of open paths or a check of a
+// two, and reads /oauth/token's body into a header (`formOf`). No other folder holds a list of open paths or a check of a
 // sign-in (tests/rules/gate-one-place.test.ts).
 //
 // The configuration decides what runs, never a second design:
@@ -97,6 +97,7 @@ import {
   acceptHost,
   cookie,
   each,
+  formOf,
   forward,
   front,
   GATE_COOKIES,
@@ -121,11 +122,12 @@ import {
   SHELL_MEMBER,
   STATE,
   to,
+  typed,
   unsupported,
   withQuery,
 } from "./http.ts";
 
-export { acceptHost, front, GATE_COOKIES, isPage, open, parseForm, sameSite, seal };
+export { acceptHost, formOf, front, GATE_COOKIES, isPage, open, parseForm, sameSite, seal, typed };
 
 /** The gate's tools, from where it runs. Each text result is base64url. */
 export interface Port {
@@ -280,6 +282,19 @@ export const ACCESS_OPEN = [VOUCH, HEALTH];
 
 /** The header a gate in front proves itself to Erga with: the key that the deploy gave both. Never from outside. */
 export const FRONT = "x-erga-front";
+/**
+ * The headers between the parts of a gate in front (gate/mounts/aws): the caller, sealed, for the response function;
+ * what a function gives the Lambda (the callback: what to trade; a body's address: a pass, which comes back with the
+ * body); and who the Lambda says signed in. The distribution passes the Lambda only EXCHANGE (deploy/hosts/aws).
+ */
+export const WIRE = "x-erga-wire";
+export const EXCHANGE = "x-erga-exchange";
+export const IDENTITY = "x-erga-identity";
+/**
+ * Every header of the gate's own. A mount drops each of them from a request that goes on, whoever wrote it, and
+ * then writes its own: no part of the gate, and not Erga, reads one that a client sent.
+ */
+export const GATE_HEADERS = [CALLER, ASK, FORM, TOKEN, FRONT, WIRE, EXCHANGE, IDENTITY];
 
 const HOUR = 3600;
 /**
@@ -716,8 +731,7 @@ async function register(q: Req, c: Config, p: Port, now: number): Promise<Answer
   const bad = (error_description: string) => json(400, { error: "invalid_client_metadata", error_description });
   let m: { redirect_uris?: unknown; client_name?: unknown; token_endpoint_auth_method?: unknown } | null = null;
   try {
-    // (A mount may start the header with "&", which keeps it from being empty: gate/mounts/aws/lambda.ts.)
-    m = JSON.parse(body.replace(/^&/, ""));
+    m = JSON.parse(body);
   } catch (_e) {}
   const uris = m && Array.isArray(m.redirect_uris) ? m.redirect_uris : null;
   if (!uris || !uris.length || uris.length > 10) return bad("redirect_uris: one to ten addresses");

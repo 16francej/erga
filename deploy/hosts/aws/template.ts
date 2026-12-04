@@ -20,7 +20,7 @@
 // The structure follows the answers (the way out, the domains); the sizes and the machine image are the template's
 // parameters, with defaults, which the user may change in the file.
 
-import { FRONT, PATTERNS } from "../../../gate/core.ts";
+import { EXCHANGE, FRONT, PATTERNS } from "../../../gate/core.ts";
 
 /** The answers that shape an instance's stacks. */
 export interface AwsShape {
@@ -431,14 +431,14 @@ export function stackTemplate(s: AwsShape): Json {
     },
     ...(s.edge.kind == "gate"
       ? {
-          // What the behaviors with the Lambda pass it: only what the request function wrote for it (the callback's
-          // code, gate/mounts/aws/cloudfront.ts EXCHANGE); the token endpoint's form is the request's body.
+          // What the behaviors with the Lambda pass it: only what the viewer-request function wrote for it (gate/core.ts,
+          // EXCHANGE: the callback's code, or a body's pass); the token endpoint's form is the request's body.
           GateOriginPolicy: {
             Type: "AWS::CloudFront::OriginRequestPolicy",
             Properties: {
               OriginRequestPolicyConfig: {
                 Name: `${s.stack}-gate`,
-                HeadersConfig: { HeaderBehavior: "whitelist", Headers: ["x-erga-exchange"] },
+                HeadersConfig: { HeaderBehavior: "whitelist", Headers: [EXCHANGE] },
                 CookiesConfig: { CookieBehavior: "none" },
                 QueryStringsConfig: { QueryStringBehavior: "none" },
               },
