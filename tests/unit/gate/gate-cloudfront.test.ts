@@ -209,7 +209,7 @@ describe("on CloudFront: the four functions as built, and the Lambda", () => {
     const forged = await viewer(event(`https://${SHELL}/documents`, { cookies, headers: { "x-forwarded-host": "evil.example" } }));
     expect(forged.headers["x-forwarded-host"]).toEqual({ value: SHELL });
     // A document's host, as a member: its own host.
-    const member = await seal(port, KEY, "m", {}, Date.now() / 1000 + 60);
+    const member = await seal(port, KEY, "m", { p: "sso", sub: "sub-ada" }, Date.now() / 1000 + 60);
     const page = await viewer(event(PAGE, { cookies: { member }, headers: { "x-forwarded-host": SHELL } }));
     expect(page.headers["x-forwarded-host"]).toEqual({ value: new URL(PAGE).host });
   });
@@ -260,7 +260,7 @@ describe("on CloudFront: the four functions as built, and the Lambda", () => {
     const accept = await viewer(event(hopOf(vouch.body.data), { dest: "iframe", cookies: { nonce: first.cookies.nonce.value } }));
     expect(hopOf(accept.body.data)).toBe(PAGE);
     const page = await viewer(event(PAGE, { dest: "iframe", cookies: { member: accept.cookies.member.value } }));
-    expect(callerIn(page)).toEqual({ kind: "member" });
+    expect(callerIn(page)).toEqual({ kind: "member", p: "sso", sub: "sub-ada" });
     expect(page.cookies).toEqual({});
   });
 

@@ -5,7 +5,6 @@ import { accessOf } from "../../../../gate/access.ts";
 import { ASK, CALLER, type Config, FORM, FRONT, GATE_COOKIES, TOKEN } from "../../../../gate/core.ts";
 import { NONCE } from "../../../../gate/http.ts";
 import { oidcExchange } from "../../../../gate/oidc.ts";
-import { webPort } from "../../../../gate/port.ts";
 import {
   agentTokens,
   appPage,
@@ -41,12 +40,12 @@ const api = (w: Awaited<ReturnType<typeof worldOf>>, headers: Record<string, str
 
 /**
  * A person signs in and gets everything the gate hands out; an admin removes them; then each thing they hold, and a
- * new sign-in, is tried. `fed`: the gate's deny list has the person (else only Erga knows, as deployed today).
+ * new sign-in, is tried. `fed`: the gate's deny list has the person in every mount (else as deployed: world.ts).
  */
 async function removal(fed: boolean) {
   const cases: [string, string][] = [];
   for (const [m, o] of DEPLOYED) {
-    const w = await worldOf(m, { ...o, denyList: fed });
+    const w = await worldOf(m, fed ? { ...o, denyList: true } : o);
     const b = await signedIn(w);
     await frameDoc(b);
     await tabDoc(b);
@@ -453,45 +452,53 @@ async function redirects() {
   return outcomeOf(cases, "no redirect left the deployment");
 }
 
-/** R4 needs a list of the removed people that the gate reads, and something that writes it when an admin removes one. */
+/**
+ * R4 needs the gate to know the removed people. Erga's directory is the list. The gate inside Erga asks it through its
+ * port, where only members come in; a gate in front can read no database, so it names the member and Erga refuses.
+ * Both are in server/identity/mount.ts, which this check reads. (tests/unit/gate/gate-removal.test.ts runs them, with
+ * the whole server.)
+ */
 async function denyListFed() {
-  const cases: [string, string][] = [];
-  cases.push([
-    "the Worker's port (gate/port.ts, which server/identity/mount.ts gives the gate)",
-    webPort.denied ? "" : "has no deny list: the gate there never refuses a removed person",
-  ]);
-  const writers: string[] = [];
-  for (const dir of ["gate", "server", "deploy", "shared"])
-    for await (const file of new Bun.Glob(`${dir}/**/*.ts`).scan(ROOT)) {
-      const text = await Bun.file(`${ROOT}/${file}`).text();
-      if (/["'`]deny:/.test(text) && !/kvs\.exists\(`deny:/.test(text)) writers.push(file);
-    }
-  cases.push([
-    "CloudFront's store (the functions read the key deny:<person>)",
-    writers.length ? "" : "no code writes a deny key: the list is always empty",
-  ]);
-  return outcomeOf(cases, "the list is read and written");
+  const mount = await Bun.file(`${ROOT}/server/identity/mount.ts`).text();
+  return outcomeOf(
+    [
+      [
+        "the gate inside Erga, members only (the port that server/identity/mount.ts gives it)",
+        /port: sso \? \{ \.\.\.webPort, denied: \(sub, p\) => removed\(platform, /.test(mount)
+          ? ""
+          : "has no deny list: the gate there never refuses a removed person",
+      ],
+      [
+        "a gate in front (CloudFront: nothing writes its store)",
+        /who\.kind == "member" && \(await removed\(platform, who, /.test(mount)
+          ? ""
+          : "Erga does not refuse a removed member's request to a document's host",
+      ],
+    ],
+    "the list is asked, and Erga refuses behind a gate in front"
+  );
 }
 
 export const PROPERTIES: Check[] = [
   {
     id: "removal.list",
     kind: "property",
-    title: "The gate has a list of the removed people, and something writes it",
+    title: "The gate asks Erga's directory for the removed people where it can, and Erga refuses a removed member where it can't",
     why: "R4",
     run: denyListFed,
   },
   {
     id: "removal",
     kind: "property",
-    title: "A removed person opens nothing: not with what they hold, not with a new sign-in (as deployed: only Erga knows who is removed)",
+    title:
+      "A removed person opens nothing: not with what they hold, not with a new sign-in (as deployed: the gate inside Erga asks the directory; behind CloudFront only Erga knows)",
     why: "R4",
     run: () => removal(false),
   },
   {
     id: "removal.fed",
     kind: "property",
-    title: "The same, with the gate's deny list fed",
+    title: "The same, with the gate's deny list fed in every mount",
     why: "R4",
     run: () => removal(true),
   },

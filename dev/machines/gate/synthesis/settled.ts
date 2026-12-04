@@ -47,24 +47,7 @@ export const SETTLED: Settlement[] = [
     why: "R4 says that removal stops everything a person holds, at once. The three tables that pass the cookie on wrote down what a cookie that names nobody can do; two of their own reports call the result a bug. The earlier table of mine was fitted to the code and loses here.",
     req: ["R4"],
     sure: "sure",
-    main: "differs",
-    bug: "removal-documents",
-  },
-  {
-    theme: "removed",
-    title: "The same cookie where anyone may come in",
-    region: "Open, both sign-ins; a document's host; a member cookie whose person an admin removed",
-    rows: ["doc.removed.open"],
-    sides: [
-      ["on as nobody, and end the cookie", ["neon-2", "neon-4"]],
-      ["refuse", ["opus-1", "opus-4", "neon-1", "neon-3"]],
-      ["on as a member", ["opus-2", "opus-3", "fable"]],
-    ],
-    why: "The smallest side wins on the argument. R2: where anyone may come in, a removed person is anyone, and a 401 that goes away when they clear their cookies protects nothing. R4: the cookie must stop counting, so it does not go on as a member either.",
-    req: ["R2", "R4"],
-    sure: "likely",
-    main: "differs",
-    bug: "removal-documents",
+    main: "agrees",
   },
   {
     theme: "removed",
@@ -78,8 +61,7 @@ export const SETTLED: Settlement[] = [
     why: "R4. Four tables (the Opus ones) do not model what Erga's answer asks, and are silent on the second row; none says the opposite.",
     req: ["R4", "R8"],
     sure: "sure",
-    main: "differs",
-    bug: "removal-sign-in",
+    main: "agrees",
   },
   {
     theme: "callback-error",
@@ -360,6 +342,8 @@ export interface Question {
   why: string;
   /** The reports that ask it. */
   asked: string;
+  /** What Pete decided. */
+  decided?: string;
 }
 
 export const QUESTIONS: Question[] = [
@@ -370,6 +354,8 @@ export const QUESTIONS: Question[] = [
       "At the next request. Members only, the gate's fix does it (the member cookie names its person, and the deny list is fed). Where anyone may come in, Erga's pass for the document must end too.",
     why: "Members only, every document request passes the gate, so a gate that knows the person refuses the next one. Where anyone may come in, the gate passes the request on as nobody, and Erga's own pass decides (an hour, renewed while in use, tied to the document and not the person): a removed person keeps a document that is not public for as long as they keep it open. That part was read in the code, not run. I could not check it on a live deployment: it needs an admin's sign-in and a person to remove.",
     asked: "all eight, as a finding",
+    decided:
+      "Removal closes an open document at its next request. Members only: the member cookie and the ticket name the person, and the deny list is fed. Open deployments: Erga's pass for the document ends too.",
   },
   {
     id: "cold-link",
@@ -421,6 +407,7 @@ export const QUESTIONS: Question[] = [
     recommend: 'No: Erga never reads "member". Say so in the code, or stop sending "member" where anyone may come in.',
     why: 'Observed in the journeys: open same-site forwards a member, open cross-site forwards nobody. A search of server/ finds no reader of the caller kind "member".',
     asked: "the synthesis",
+    decided: 'In open deployments, the gate labels document requests "nobody" in both cases.',
   },
   {
     id: "email-verified",

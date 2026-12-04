@@ -281,10 +281,10 @@ async function runGateOracle(hop: HopStep, combo: Readonly<Record<string, string
     }
   }
   if (fromBrowser && (holds.has("sframe0") || (same && holds.has("sshell2")))) {
-    cookies["member"] = [await seal(GATE_PORT, EDGE_KEY, "m", {}, exp)];
+    cookies["member"] = [await seal(GATE_PORT, EDGE_KEY, "m", { p: mode == "access" ? "access" : "google", sub: "ada" }, exp)];
   }
   if (fromBrowser && !same && holds.has("sshell2")) {
-    cookies["__Host-member"] = [await seal(GATE_PORT, EDGE_KEY, "m", {}, exp)];
+    cookies["__Host-member"] = [await seal(GATE_PORT, EDGE_KEY, "m", { p: mode == "access" ? "access" : "google", sub: "ada" }, exp)];
   }
   if (
     hop.authHeader == "agent" ||

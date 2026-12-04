@@ -388,7 +388,11 @@ describe("content on another site: the hand-off", () => {
 
   test("a member's browser goes on, as a member; every other cookie value does not", async () => {
     const m = await memberCookie(sso);
-    expect(await gate(req(PAGE, { cookie: { member: m } }), sso, port)).toEqual({ do: "forward", caller: { kind: "member" }, cookies: [] });
+    expect(await gate(req(PAGE, { cookie: { member: m } }), sso, port)).toEqual({
+      do: "forward",
+      caller: { kind: "member", p: ADA.p, sub: ADA.sub },
+      cookies: [],
+    });
     expect(forwarded(await gate(req(PAGE, { cookie: { member: ["x", m] } }), sso, port)).kind).toBe("member");
     for (const bad of [forged(m), await memberCookie(sso, now), await memberCookie({ ...sso, key: "k2" }), await shellCookie(sso), "1"])
       expect(responded(await gate(req(PAGE, { cookie: { member: bad }, dest: "empty" }), sso, port)).status).toBe(401);
@@ -454,6 +458,8 @@ describe("content on another site: the hand-off", () => {
     expect<unknown>(await open(port, KEY, "t", at.searchParams.get("ticket")!, now)).toEqual({
       n: await port.sha256(nonce),
       m: now + 9 * 3600,
+      p: ADA.p,
+      sub: ADA.sub,
       e: now + 60,
     });
     expect(a.cookies).toEqual([]);
@@ -615,9 +621,16 @@ describe("content on another site: the hand-off", () => {
     );
   });
 
-  test("a browser that drops the member cookie sees the same page, not a loop; its script's request gets a 401", async () => {
+  /** What a browser reads that ended the hand-off and has no member cookie: plain text, and no way on. */
+  const dropped = (a: Respond) => {
+    expect([a.status, a.cookies, a.headers["content-type"]]).toEqual([401, [], "text/plain; charset=utf-8"]);
+    expect(a.body).toContain("This browser can't open documents on this server");
+    expect(a.body).toContain("Allow cookies for this site");
+  };
+
+  test("a browser that drops the member cookie reads why, not a loop; its script's request gets a 401", async () => {
     const mark = await seal(port, KEY, "d", {}, now + 20);
-    unsupported(responded(await gate(req(PAGE, { dest: "iframe", cookie: { nonce: mark } }), sso, port)), 401);
+    dropped(responded(await gate(req(PAGE, { dest: "iframe", cookie: { nonce: mark } }), sso, port)));
     const a = responded(await gate(req(`${PAGE}file.txt`, { dest: "empty", cookie: { nonce: mark } }), sso, port));
     expect([a.status, a.headers["content-type"]]).toEqual([401, "text/plain; charset=utf-8"]);
   });
@@ -633,7 +646,7 @@ describe("content on another site: the hand-off", () => {
     }
     // Beside a planted cookie, the gate's own mark still counts.
     const both = { nonce: ["done", await seal(port, KEY, "d", {}, now + 20)] };
-    unsupported(responded(await gate(req(PAGE, { dest: "iframe", cookie: both }), sso, port)), 401);
+    dropped(responded(await gate(req(PAGE, { dest: "iframe", cookie: both }), sso, port)));
   });
 
   test("sign-out's frame on the accept host ends the content domain's member cookie, for a member's browser only", async () => {

@@ -4,7 +4,7 @@
 // its checks join the held list of synthesis.test.ts, and tests/unit/gate/ gets the regression test.
 //
 //   bun test dev/machines/gate/synthesis/bugs.test.ts                       every bug: all known failures
-//   bun test dev/machines/gate/synthesis/bugs.test.ts -t removal-documents  one
+//   bun test dev/machines/gate/synthesis/bugs.test.ts -t ticket-replay      one
 //
 // It is not part of `bun run test` (tests/).
 

@@ -12,6 +12,12 @@
 //                     any other request gets nothing, so the caller's header can't come from anyone else. The key
 //                     goes no further than this check: the app hears the request without it.
 //
+// Removal (gate/core.ts): the gate asks a deny list for each person that a cookie, a ticket or a token names. Erga's
+// directory is that list (admit.ts, `removed`). Where only members come in and the gate is inside, the gate's port
+// asks it here. Where anyone may come in, the gate has no list: a removed person is anyone there, and Erga refuses
+// them as a person itself (admit.ts). A gate in front can't ask (a CloudFront Function reads no database): it names
+// the member of each request to a document's host, and this file refuses a removed one.
+//
 // Local development has no issuer, so this file is one (`dev`): each request with no sign-in of its own comes in as
 // the person a tab names (?user=Ada, carried along in its links), else as the dev login, unless the browser signed
 // out (the server's own browser comes so: worker/render.ts). The cookie it adds is a real one, made as a sign-in
@@ -24,7 +30,8 @@ import { type Exchanged, fromFront, handle, type Mount, parseCookies } from "../
 import { webPort } from "../../gate/port.ts";
 import { runOn, toWeb } from "../http.ts";
 import type { Platform } from "../platform.ts";
-import { DEV, gateConfig, SIGNED_OUT, signInCookiesFor } from "./caller.ts";
+import { removed } from "./admit.ts";
+import { callerOf, DEV, gateConfig, SIGNED_OUT, signInCookiesFor } from "./caller.ts";
 import { cookieName } from "./cookies.ts";
 import { exchange, signInFailed } from "./sign-in.ts";
 
@@ -59,12 +66,22 @@ export async function gated(platform: Platform, request: Request, erga: (request
   const signIn = platform.signIn;
   if (signIn.mode == "gate" && signIn.at == "front") {
     const through = fromFront(request, signIn.key);
-    return through ? erga(through) : new Response(null, { status: 403, headers: { "cache-control": "no-store" } });
+    if (!through) return new Response(null, { status: 403, headers: { "cache-control": "no-store" } });
+    // A removed member's request to a document's host: nothing of the document. (The answer asks the gate for
+    // nothing: with the cookie gone the hand-off would start again, and the gate in front would pass it again.)
+    const who = callerOf(through);
+    if (who.kind == "member" && (await removed(platform, who, new URL(through.url))))
+      return new Response("Your access to this server was removed. Ask one of its admins.", {
+        status: 403,
+        headers: { "cache-control": "no-store", "content-type": "text/plain; charset=utf-8" },
+      });
+    return erga(through);
   }
   const sso = signIn.mode == "gate" ? signIn.sso : null;
   const mount: Mount = {
     config: (r) => gateConfig(platform, new URL(r.url)),
-    port: webPort,
+    // The deny list, where only members come in: Erga's directory.
+    port: sso ? { ...webPort, denied: (sub, p) => removed(platform, { p, sub }, new URL(request.url)) } : webPort,
     exchange: sso
       ? // The organization's issuer: the gate's own exchange. Who signed in, or the page that says it didn't work.
         async (x): Promise<Exchanged> => {

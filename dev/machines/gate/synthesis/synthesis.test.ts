@@ -8,7 +8,7 @@
 
 import { expect, test } from "bun:test";
 import { agreement } from "./agreement.ts";
-import { AGENTS, accounted, BUGS, partsOf, REPORTED, VERDICTS } from "./bugs.ts";
+import { AGENTS, accounted, BUGS, FIXED, partsOf, REPORTED, VERDICTS } from "./bugs.ts";
 import { NAMES } from "./compare.ts";
 import { QUESTIONS, SETTLED } from "./settled.ts";
 import { CHECKS, detected, suite, unaccounted } from "./suite.ts";
@@ -35,6 +35,10 @@ test("the checks that hold, hold", async () => {
   const s = await suite();
   const held = CHECKS.filter((c) => s.checks[`${c.kind}:${c.id}`].ok).map((c) => `${c.kind}:${c.id}`);
   expect(held).toEqual([
+    "property:removal.list",
+    "property:removal",
+    "property:removal.fed",
+    "property:removal.cookies",
     "property:ticket.leaked",
     "property:redirects",
     "attacker:doc.cookies",
@@ -68,6 +72,14 @@ test("every numbered finding of the eight reports is a bug that the suite shows,
   );
   expect(unseen).toEqual([]);
   for (const v of VERDICTS) expect(v.why.length).toBeGreaterThan(20);
+}, 120_000);
+
+test("a bug that a fix closed stays closed: the suite shows none of what showed it", async () => {
+  const s = await suite();
+  // (Part of a check may still fail for another bug: only the fixed bug's own part must be gone.)
+  const back = FIXED.flatMap((b) => b.by.filter((by) => partsOf(by).kind != "pages" && detected(by, s)).map((by) => `${b.id}: ${by}`));
+  expect(back).toEqual([]);
+  expect(FIXED.filter((b) => BUGS.some((x) => x.id == b.id)).map((b) => b.id)).toEqual([]);
 }, 120_000);
 
 test("the lists name each other rightly", () => {

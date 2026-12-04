@@ -362,9 +362,15 @@ export function concrete(s: Request, nth = 0): { q: Req; c: Config; p: Port } {
   else if (turn % 3 == 2) access = proof;
 
   // The member cookie that this host reads; on the shell, the documents' own name is no member cookie (another site).
-  const member = sealed("member", {}, end);
+  // (A member cookie that names nobody is none: the gate made such ones before it named the member.)
+  const mine = { p: who.p, sub: who.sub };
+  const member = sealed("member", mine, end);
   const slot = s.host == "shell" ? SHELL_MEMBER(c) : MEMBER(c);
-  cookies[slot] = s.member ? pick([[member], ["x", member]], turn) : noValue(member, t(3), sealed("member", {}, now - 1));
+  cookies[slot] = s.member
+    ? pick([[member], ["x", member], [sealed("member", {}, end), member]], turn)
+    : t(3) % 5 == 4
+      ? [sealed("member", {}, end)]
+      : noValue(member, t(3), sealed("member", mine, now - 1));
   if (s.host == "shell" && s.site == "cross" && !s.member && turn % 2) cookies[MEMBER(c)] = [member];
 
   if (s.nonce == "nonce") cookies[NONCE(c)] = pick([[NONCE_VALUE], ["x", NONCE_VALUE], [NONCE_VALUE, sealed("mark", {}, now - 1)]], turn);
@@ -409,7 +415,7 @@ export function concrete(s: Request, nth = 0): { q: Req; c: Config; p: Port } {
           )
     );
   if (s.route == "accept") {
-    const ticket = (n: string, e = now + 60, m = end) => sealed("ticket", { n: sha(n), m }, e);
+    const ticket = (n: string, e = now + 60, m = end, whose: object = mine) => sealed("ticket", { n: sha(n), m, ...whose }, e);
     if (s.query == "good") Object.assign(query, { ticket: ticket(NONCE_VALUE), back: doc });
     else if (s.query == "other") Object.assign(query, { ticket: ticket(OTHER_NONCE), back: doc });
     else
@@ -420,6 +426,7 @@ export function concrete(s: Request, nth = 0): { q: Req; c: Config; p: Port } {
             { ticket: ticket(NONCE_VALUE, now - 1), back: doc },
             { ticket: ticket(NONCE_VALUE, now + 60, now - 1), back: doc },
             { ticket: ticket(NONCE_VALUE), back: `https://${c.shell}/` },
+            { ticket: ticket(NONCE_VALUE, now + 60, end, {}), back: doc },
             { back: doc },
             { ticket: sealed("member", {}, end), back: doc },
           ],
@@ -542,7 +549,9 @@ export const callerOf = (who: After["who"], m: Setup): Caller => {
     ? { kind: "person", ...person, i: NOW, e: now + 3600 }
     : who == "agent"
       ? { kind: "agent", p: person.p, sub: person.sub, g: "g7" }
-      : { kind: who };
+      : who == "member"
+        ? { kind: "member", p: person.p, sub: person.sub }
+        : { kind: who };
 };
 
 /** A request and Erga's answer to it, for `after`. */
@@ -579,7 +588,11 @@ const isPageOf = (q: Req) =>
   (/^(document|iframe|frame)$/.test(q.headers["sec-fetch-dest"] ?? "") ||
     q.headers["sec-fetch-mode"] == "navigate" ||
     (q.headers["sec-fetch-dest"] == "empty" && (q.headers.accept ?? "").includes("text/html")));
-const holds = (kind: Name, values: string[] | undefined, at: number) => (values ?? []).some((v) => opened(v, at)?.kind == kind);
+const holds = (kind: Name, values: string[] | undefined, at: number) =>
+  (values ?? []).some((v) => {
+    const o = opened(v, at);
+    return o?.kind == kind && (kind != "member" || !!o.claims.sub);
+  });
 export const routeOf = (path: string): Route =>
   ROUTE_NAMES.find((r) => ROUTES[r].includes(path)) ?? (path.startsWith("/_edge/") ? "edge" : "app");
 
@@ -615,7 +628,7 @@ export function readBack(q: Req, c: Config, was: Request): Request {
   if (route == "vouch") query = onDoc(q.query.back) && /^[A-Za-z0-9_-]{43}$/.test(q.query.n ?? "") ? "good" : "bad";
   if (route == "accept") {
     const t = opened(q.query.ticket, at);
-    if (t?.kind != "ticket" || !onDoc(q.query.back) || !((t.claims.m as number) > at)) query = "bad";
+    if (t?.kind != "ticket" || !t.claims.sub || !onDoc(q.query.back) || !((t.claims.m as number) > at)) query = "bad";
     else query = t.claims.n == sha(NONCE_VALUE) ? "good" : "other";
   }
   if (route == "authorize") {

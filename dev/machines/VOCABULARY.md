@@ -8,7 +8,7 @@ The shared words for the gate's rows (the `Row` shape in shared/machine.ts). Eve
 | for | idp | Who signs people in. "oidc": the gate, with an identity provider. "access": Cloudflare Access, in front of the gate. |
 | for | site | Where documents are served. "same": under Erga's own domain. "cross": on another site, which needs the hand-off (nonce, vouch, ticket, accept). |
 | at | person | The request has a valid shell cookie: a signed-in person. |
-| at | member | The request has a valid member cookie. It says "a member is here" and names nobody. |
+| at | member | The request has a valid member cookie. It says "a member is here", and whose it is (their issuer and subject). |
 | at | bearer | The agent token in the request's header: "none", "good" or "bad". |
 | at | denied | The person was removed from Erga and is on the deny list. |
 | at | nonce | A short-lived cookie of the hand-off: "none", a "nonce", or the "mark" that the hand-off just finished. |

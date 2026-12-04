@@ -244,7 +244,7 @@ const questions = QUESTIONS.map(
   (q) => `<article class="card" id="q-${q.id}">
 <h3>${t(q.question)}</h3>
 <p><b>I recommend:</b> ${t(q.recommend)}</p>
-<p>${t(q.why)}</p>
+<p>${t(q.why)}</p>${q.decided ? `\n<p><b>Pete decided:</b> ${t(q.decided)}</p>` : ""}
 <p class="meta">Asked by: ${e(q.asked)}</p>
 </article>`
 ).join("\n");

@@ -18,14 +18,6 @@ import { decision, whole } from "./vocabulary.ts";
 
 /** The rows where main does something else, and the bug or the question that says why. */
 export const DIFFERENCES: Record<string, string> = {
-  "doc.removed": "removal-documents",
-  "doc.removed.open": "removal-documents",
-  "vouch.removed": "removal-documents",
-  "accept.removed": "removal-documents",
-  "signed.removed": "removal-sign-in",
-  "after.removed": "removal-sign-in",
-  "person.removed": "removal-cookies",
-  "access.removed": "removal-cookies",
   "callback.refused": "provider-no-loop",
   "doc.near.sign-in": "cold-link-same-site",
   "vouch.sign-in": "cold-link-access",

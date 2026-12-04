@@ -1,4 +1,5 @@
-// The bugs that the synthesized suite finds in the gate on main, and the eight reports' findings against them.
+// The bugs that the synthesized suite finds in the gate on main, and the eight reports' findings against them. A bug
+// that a fix closed moves to FIXED.
 //
 // A bug names the checks that show it (`by`). A check is general (conform.ts, properties.ts, attackers.ts, parity.ts,
 // journeys.ts): none was written for a bug. bugs.test.ts has one test for each bug, which fails while the bug is there;
@@ -34,66 +35,6 @@ export interface Bug {
 }
 
 export const BUGS: Bug[] = [
-  {
-    id: "removal-documents",
-    severity: "high",
-    title: "A removed person's browser still passes the gate to the documents",
-    what: "The member cookie and the hand-off's ticket name nobody (the cookie seals {}), so the gate can't tell whose they are. After an admin removes a person, their browser passes the gate on every document host as a member until the cookie ends (the sign-in's 30 to 90 days), the shell still vouches for it, and the accept host still takes its ticket. This holds with the deny list fed, in the Worker and on CloudFront, for both sign-ins. What Erga then serves is up to its own pass for the document (server/documents/pages-origin.ts): a pass lasts an hour, is renewed while the page is in use, names the document and not the person, and a new one comes only from the app, where Erga refuses a removed person. So a removed person keeps the documents that they have open, and gets no new one. That part is read in the code, not run here: the suite's Erga is a stub.",
-    repro:
-      "Sign in, open a document in the app's frame and in a tab. Remove the person (the deny list has them). Open the document again: the gate sends the request on as a member. 21,888 situations at the document hosts, 1,440 at the vouch, 288 at accept.",
-    where: "gate/core.ts: member() seals {}; content(), vouch() and accept() never call p.denied; the ticket seals {n, m}",
-    fix: "Seal the person's subject in the member cookie and the ticket, and refuse a denied one in content(), vouch() and accept(), ending the cookie.",
-    found: {
-      "opus-1": "F1",
-      "opus-2": "F1",
-      "opus-3": "F2",
-      "opus-4": "F1",
-      "neon-1": "F1",
-      "neon-2": "CF-1",
-      "neon-3": "CF1",
-      "neon-4": "F1",
-    },
-    by: [
-      "conform:doc.removed",
-      "conform:doc.removed.open",
-      "conform:vouch.removed",
-      "conform:accept.removed",
-      "property:removal.fed",
-      "property:removal",
-    ],
-  },
-  {
-    id: "removal-list",
-    severity: "medium",
-    title: "The gate's deny list is never fed: the Worker has none, and nothing writes CloudFront's",
-    what: "Port.denied is the gate's only way to know that a person was removed. The Worker's port has no `denied`, and no code writes a `deny:` key to CloudFront's store, which is the only place that reads one. So as deployed the gate refuses no removed person anywhere. On the shell Erga refuses them itself on each request (server/identity/admit.ts); the documents are the bug above.",
-    repro: "Read gate/port.ts (webPort has no `denied`); search gate/, server/, deploy/ and shared/ for a writer of `deny:` (none).",
-    where: "gate/port.ts; server/identity/mount.ts; gate/mounts/aws/cloudfront.ts:77",
-    fix: "Make the operation that removes a person write the gate's deny list (a KV key in each mount), and give the Worker's port a `denied` that reads it.",
-    found: { "opus-1": "F2", "opus-3": "F10", "neon-1": "F1", "neon-3": "CF5", "neon-4": "F9" },
-    by: ["property:removal.list"],
-  },
-  {
-    id: "removal-sign-in",
-    severity: "medium",
-    title: "A removed person can sign in again, and the gate still signs their approvals",
-    what: "signedIn() does not ask the deny list: a removed person whom the provider still knows gets a new shell cookie and a new member cookie. With documents on another site, that member cookie then gets a ticket and a documents' cookie without one request to Erga. after() does not ask it either: it signs a code or a token for a removed person if Erga's answer asks (Erga refuses them first today).",
-    repro:
-      "Deny list fed. Remove the person. In a browser with no cookies, open the app: the callback sets __Host-erga and the member cookie. Open a document: the hand-off ends as a member (sso-oidc-cross, the Worker and CloudFront).",
-    where: "gate/core.ts: signedIn(), after()",
-    fix: "signedIn() refuses a denied identity with a page that says so and ends the state cookie; after() gives nothing for a denied caller.",
-    found: {
-      "opus-1": "F1",
-      "opus-2": "F1",
-      "opus-3": "F2",
-      "opus-4": "F1",
-      "neon-1": "F1",
-      "neon-2": "CF-1",
-      "neon-3": "CF1",
-      "neon-4": "F2, F9",
-    },
-    by: ["conform:signed.removed", "conform:after.removed", "property:removal.fed~sso-oidc-cross"],
-  },
   {
     id: "provider-no-loop",
     severity: "medium",
@@ -164,17 +105,6 @@ export const BUGS: Bug[] = [
     fix: "Drop x-erga-form from every viewer request, and make the Lambda apply the Worker's two rules (form or JSON only, 8 KB at most, else an empty form).",
     found: { "neon-1": "F5", "neon-2": "CF-4", "neon-3": "CF5", "neon-4": "F4" },
     by: ["parity:mounts~a body's kind", "property:erga-hears~CloudFront"],
-  },
-  {
-    id: "removal-cookies",
-    severity: "low",
-    title: "A refused removed person keeps their cookies",
-    what: "Where the gate does refuse a removed person (the shell cookie, Access's proof), it answers a bare 401 and ends no cookie: the browser sends them again on every request.",
-    repro: "Deny list fed. Sign in, remove the person, open the app: 401, and the browser still holds __Host-erga and the member cookies.",
-    where: "gate/core.ts: callerOf() and its callers",
-    fix: "End the shell and member cookies in the 401 for a denied person.",
-    found: { "opus-2": "F6", "opus-3": "F7", "neon-1": "F1", "neon-4": "F9" },
-    by: ["conform:person.removed", "conform:access.removed", "property:removal.cookies"],
   },
   {
     id: "cold-link-same-site",
@@ -406,6 +336,80 @@ export const BUGS: Bug[] = [
 ];
 
 /** A finding of a report that is no bug, with the reason; or that today's merges changed. */
+/**
+ * A bug that a fix closed. It left BUGS, its rows left DIFFERENCES (conform.ts), and the checks that showed it hold
+ * now: synthesis.test.ts fails if one of them breaks again. Its regression test is in tests/unit/gate/.
+ */
+export interface Fixed extends Pick<Bug, "id" | "severity" | "title" | "found" | "by"> {
+  /** What the fix does, and the branch that has it. */
+  how: string;
+  branch: string;
+}
+
+export const FIXED: Fixed[] = [
+  {
+    id: "removal-documents",
+    severity: "high",
+    title: "A removed person's browser still passes the gate to the documents",
+    how: "The member cookie and the ticket name their person; the documents' hosts, the vouch and the accept ask the deny list, and end the cookie. Behind a gate in front, Erga refuses a removed member.",
+    branch: "gate-fix-removal",
+    found: {
+      "opus-1": "F1",
+      "opus-2": "F1",
+      "opus-3": "F2",
+      "opus-4": "F1",
+      "neon-1": "F1",
+      "neon-2": "CF-1",
+      "neon-3": "CF1",
+      "neon-4": "F1",
+    },
+    by: [
+      "conform:doc.removed",
+      "conform:doc.removed.open",
+      "conform:vouch.removed",
+      "conform:accept.removed",
+      "property:removal.fed",
+      "property:removal",
+    ],
+  },
+  {
+    id: "removal-list",
+    severity: "medium",
+    title: "The gate's deny list is never fed: the Worker has none, and nothing writes CloudFront's",
+    how: "Inside Erga with the organization's sign-in, the gate's port asks Erga's directory (server/identity/mount.ts). A gate in front has no list: it names the member, and Erga refuses a removed one.",
+    branch: "gate-fix-removal",
+    found: { "opus-1": "F2", "opus-3": "F10", "neon-1": "F1", "neon-3": "CF5", "neon-4": "F9" },
+    by: ["property:removal.list"],
+  },
+  {
+    id: "removal-sign-in",
+    severity: "medium",
+    title: "A removed person can sign in again, and the gate still signs their approvals",
+    how: "signedIn() answers a removed person a 403 that says so and sets no cookie; after() signs nothing for them.",
+    branch: "gate-fix-removal",
+    found: {
+      "opus-1": "F1",
+      "opus-2": "F1",
+      "opus-3": "F2",
+      "opus-4": "F1",
+      "neon-1": "F1",
+      "neon-2": "CF-1",
+      "neon-3": "CF1",
+      "neon-4": "F2, F9",
+    },
+    by: ["conform:signed.removed", "conform:after.removed", "property:removal.fed~sso-oidc-cross"],
+  },
+  {
+    id: "removal-cookies",
+    severity: "low",
+    title: "A refused removed person keeps their cookies",
+    how: "The refusal of a removed person ends the shell cookie and the member cookie (behind Access, the member cookie).",
+    branch: "gate-fix-removal",
+    found: { "opus-2": "F6", "opus-3": "F7", "neon-1": "F1", "neon-4": "F9" },
+    by: ["conform:person.removed", "conform:access.removed", "property:removal.cookies"],
+  },
+];
+
 export interface Verdict {
   agents: Partial<Record<Agent, string>>;
   title: string;
@@ -529,7 +533,11 @@ export const REPORTED: Record<Agent, string[]> = {
 };
 /** The findings of a report that the list accounts for. */
 export const accounted = (agent: Agent): Set<string> =>
-  new Set([...BUGS.map((b) => b.found[agent]), ...VERDICTS.map((v) => v.agents[agent])].flatMap((x) => (x ? x.split(", ") : [])));
+  new Set(
+    [...BUGS.map((b) => b.found[agent]), ...FIXED.map((b) => b.found[agent]), ...VERDICTS.map((v) => v.agents[agent])].flatMap((x) =>
+      x ? x.split(", ") : []
+    )
+  );
 
 /** A `by` entry, in parts. */
 export const partsOf = (by: string) => {

@@ -86,6 +86,16 @@ async function accountOf(platform: Platform, who: { p: string; sub: string }, ur
   return (await platform.directory.identities.find(providerFor(platform, who), who.sub))?.login ?? null;
 }
 
+/**
+ * Whether an admin removed the person of a sign-in: they have an account here, and it may not sign in now (its own
+ * role, its groups and Anyone's level give it nothing). Someone with no account yet is not removed: their first
+ * sign-in makes one. This is the gate's deny list (gate/core.ts, Removal; mount.ts gives it to the gate).
+ */
+export async function removed(platform: Platform, who: { p: string; sub: string }, url: URL): Promise<boolean> {
+  const login = await accountOf(platform, who, url);
+  return login != null && !(await platform.directory.users.allowed(login));
+}
+
 async function person(platform: Platform, request: Request, who: Extract<Caller, { kind: "person" }>, url: URL): Promise<Session | null> {
   const dev = platform.dev(url);
   const login = await accountOf(platform, who, url);

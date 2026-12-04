@@ -2,8 +2,8 @@
 
 import type { DemoScene, DemoStep } from "./demo-spec.ts";
 
-/** A browser of the content domain has no member cookie only where anyone may come in and the content is on another site. */
-const noMember = (c: Readonly<Record<string, string>>) => c.mode == "oauth" && c.site == "other";
+/** Where anyone may come in, a document's request is nobody's to the gate, with a member cookie or without (gate/core.ts, content). */
+const noMember = (c: Readonly<Record<string, string>>) => c.mode == "oauth";
 
 /** The document's page asks the room, from its own origin, with its edit key: as a member's browser, or as nobody. */
 const fromPage = (method: "GET" | "WS", path: string, label: string): DemoStep => {

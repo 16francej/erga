@@ -74,6 +74,7 @@ export const port: Port = {
   sha256: (text) => crypto.createHash("sha256").update(text).digest("base64url"),
   enc: (text) => Buffer.from(text).toString("base64url"),
   dec: (text) => Buffer.from(text, "base64url").toString(),
+  // (No code writes a `deny:` key today: Erga refuses a removed person behind this gate. See core.ts, Removal.)
   denied: (sub) => kvs.exists(`deny:${sub}`),
 };
 

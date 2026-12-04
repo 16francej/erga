@@ -288,7 +288,9 @@ test("documents on another site: the list of documents runs the gate's hand-off 
   // (The app at erga.example, and the documents under localhost: two sites.)
   expect(await (await ask("/documents", ADA)).text()).toContain('<iframe hidden src="https://warm.localhost/erga-warm" title=""></iframe>');
   // The frame's page, once the gate's hand-off let it through: nothing, and no document's host is needed for it.
-  const warm = await s.fetch("https://warm.localhost/erga-warm", { headers: { [FRONT]: KEY, ...calling({ kind: "member" }) } });
+  const warm = await s.fetch("https://warm.localhost/erga-warm", {
+    headers: { [FRONT]: KEY, ...calling({ kind: "member", p: "corp-oidc", sub: "sub-ada" }) },
+  });
   expect([warm.status, await warm.text()]).toEqual([200, ""]);
   const at = (await ask("/new", ADA)).headers.get("location")!;
   const editor = await ask(at, ADA);
@@ -313,7 +315,7 @@ test("documents on another site behind the gate: a document's page asks for no s
     const frame = /<meta name="erga-pages" content="([^"]+)"/.exec(editor)![1];
     const pass = /<meta name="erga-pass" content="([^"]+)"/.exec(editor)![1];
     const page = await fetcher(`${frame}index.html?erga-pass=${encodeURIComponent(pass)}`, {
-      headers: { ...calling({ kind: "member" }), "sec-fetch-dest": "iframe" },
+      headers: { ...calling({ kind: "member", p: "corp-oidc", sub: "sub-ada" }), "sec-fetch-dest": "iframe" },
     });
     return /"worker":(true|false)/.exec(await page.text())?.[1];
   };

@@ -446,21 +446,31 @@ const SIGN_IN = share({ for: { idp: "oidc" }, on: { host: "shell" } }, [
 const DOCUMENT = [
   ...share({ on: { host: "content", route: REST } }, [
     {
-      id: "doc.removed.open",
+      id: "doc.open",
       for: { open: true },
-      at: { member: true, denied: true },
-      to: { ends: ["member"] },
       do: { forward: "none" },
-      intent: "Where anyone may come in, a removed person is anyone: the member cookie ends, and the request goes on as nobody.",
-      req: ["R2", "R4"],
-      sure: "likely",
+      intent:
+        "Anyone may come in: on as nobody, with a member cookie or without. Erga's own pass for the document decides what the page may load, so the gate reads no cookie here.",
+      req: ["R2"],
+      sure: "sure",
+    },
+    {
+      id: "doc.removed.far",
+      for: { site: "cross" },
+      at: { member: true, denied: true },
+      to: { ends: ["member", "nonce", "mark"] },
+      do: { status: 401 },
+      intent:
+        "A member cookie of a person whom an admin removed, documents on another site: refuse, and end it, with the hand-off's mark. The cookie says whose it is.",
+      req: ["R4"],
+      sure: "sure",
     },
     {
       id: "doc.removed",
       at: { member: true, denied: true },
       to: { ends: ["member"] },
       do: { status: 401 },
-      intent: "A member cookie of a person whom an admin removed: refuse, and end it. The cookie must say whose it is, to the gate only.",
+      intent: "The same on the shell's site, where the one member cookie is the shell's: refuse, and end it.",
       req: ["R4"],
       sure: "sure",
     },
@@ -468,16 +478,9 @@ const DOCUMENT = [
       id: "doc.member",
       at: { member: true },
       do: { forward: "member" },
-      intent: "A browser with a member cookie opens a document: on to Erga as a member. Erga hears nobody's name on a document's host.",
+      intent:
+        "A browser with a member cookie opens a document: on to Erga as that member. Erga hears who, and refuses a removed member itself where the gate has no deny list (a gate in front).",
       req: ["R9", "R10"],
-      sure: "sure",
-    },
-    {
-      id: "doc.open",
-      for: { open: true },
-      do: { forward: "none" },
-      intent: "Anyone may come in: on as nobody. Erga decides what nobody may read.",
-      req: ["R2"],
       sure: "sure",
     },
     {

@@ -2,7 +2,7 @@
 // Chat-Native ACP Agent Bridge demo. Guarded on every commit by tests/unit/dev/demos.test.ts
 // and `bun run verify-demo dev/demos/chat-native-bridge.spec.ts`.
 
-import { defineDemo } from "./demo-spec.ts";
+import { type DemoStep, defineDemo } from "./demo-spec.ts";
 
 export default defineDemo({
   id: "chat-native-bridge",
@@ -178,21 +178,30 @@ export default defineDemo({
           label: "GET /documents (authenticated person)",
           gateExpect: { do: "forward", caller: "person" },
         },
-        {
-          kind: "hop",
-          wire: "frame",
-          from: "sframe",
-          to: "worker",
-          via: "edge",
-          proto: "http",
-          method: "GET",
-          path: "/t/:pass/",
-          host: "content",
-          secFetchDest: "iframe",
-          requires: { holds: ["sframe0", "sframe1"] },
-          label: "GET <id>.<content>/t/<pass>/ (with member cookie)",
-          gateExpect: { do: "forward", caller: "member" },
-        },
+        // (Where anyone may come in, the gate reads no member cookie at a document's host: the request is nobody's.)
+        ...(["none", "member"] as const).map(
+          (caller): DemoStep => ({
+            kind: "branch",
+            when: (c) => (c.mode == "oauth") == (caller == "none"),
+            steps: [
+              {
+                kind: "hop",
+                wire: "frame",
+                from: "sframe",
+                to: "worker",
+                via: "edge",
+                proto: "http",
+                method: "GET",
+                path: "/t/:pass/",
+                host: "content",
+                secFetchDest: "iframe",
+                requires: { holds: ["sframe0", "sframe1"] },
+                label: "GET <id>.<content>/t/<pass>/ (with member cookie)",
+                gateExpect: { do: "forward", caller },
+              },
+            ],
+          })
+        ),
       ],
     },
 

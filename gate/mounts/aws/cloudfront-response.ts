@@ -26,10 +26,10 @@ export async function handler(event: CfEvent): Promise<CfResponse> {
     const sealed = event.request.headers[WIRE] && event.request.headers[WIRE].value;
     let wire: { c: Caller; e: number } | null = null;
     if (sealed) wire = await open<{ c: Caller }>(port, c.key, "w", sealed, Math.floor(q.now / 1000));
-    let who: Caller | "bad";
+    let who: Caller | "bad" | "gone";
     if (wire) who = wire.c;
     else who = await callerOf(q, c, port);
-    if (who != "bad") {
+    if (who != "bad" && who != "gone") {
       change = await after(q, c, port, ask, who);
       // A person's page that came with no member cookie gets one, as the request function's `pass` found (it can set
       // none: its answer is the request). An answer that signs out sets none of the gate's cookies: it only ends them.

@@ -4,9 +4,13 @@
 // The gate's side is the real code: the Worker's mount (gate/mounts/web.ts, `handle`), or the four CloudFront functions
 // and the Lambda as gate/build.ts builds them (cloudfront.ts). What is pretend is what the gate does not own:
 //
-//   Erga       answers every request with who the gate said calls. It keeps Erga's own two rules that matter here: a
-//              person's POST counts only from the shell's own pages (the Origin checks in server/), and a person or an
-//              agent whom an admin removed gets nothing, and their browser is told to sign out (server/identity/admit.ts).
+//   Erga       answers every request with who the gate said calls. It keeps Erga's own rules that matter here: a
+//              person's POST counts only from the shell's own pages (the Origin checks in server/); a person or an
+//              agent whom an admin removed gets nothing, and their browser is told to sign out (server/identity/
+//              admit.ts); and a removed member gets nothing of a document (server/identity/mount.ts, behind a gate in
+//              front).
+//   the list   the gate's deny list is Erga's directory where the gate is inside Erga and only members come in
+//              (server/identity/mount.ts). Nothing writes CloudFront's store, and an open deployment has no list.
 //   provider   sends the browser back to the callback with a code, or with an error.
 //   Access     in front of the shell's host: lets through only a request with its own sign-in, except the paths that
 //              the deploy opens (core.ts, ACCESS_OPEN). (A model of a service that is not ours.)
@@ -54,8 +58,8 @@ export interface WorldOptions {
   mount?: "worker" | "cloudfront";
   oauth?: boolean;
   /**
-   * The gate's deny list is fed (Port.denied). As deployed it is not: the Worker's port has no deny list
-   * (server/identity/mount.ts), and nothing writes the CloudFront store's deny keys.
+   * The gate's deny list is fed (Port.denied). Not said: as deployed (the Worker's port asks Erga's directory where
+   * only members come in; nothing writes the CloudFront store's deny keys).
    */
   denyList?: boolean;
   /** Erga checks a person's POST's Origin itself (it does). Off: what the gate alone lets through. */
@@ -92,7 +96,8 @@ export class World {
   }
 
   get port(): Port {
-    return this.o.denyList ? { ...webPort, denied: (sub) => this.removed.has(sub) } : webPort;
+    const fed = this.o.denyList ?? (this.mount == "worker" && !this.m.open);
+    return fed ? { ...webPort, denied: (sub) => this.removed.has(sub) } : webPort;
   }
   origin(host = this.c.shell) {
     return `https://${host}`;
@@ -154,6 +159,7 @@ export class World {
       );
     const sub = caller.kind == "person" || caller.kind == "agent" ? caller.sub : undefined;
     if (sub != null && this.removed.has(sub)) return answer(401, caller.kind == "person" ? "out" : undefined);
+    if (caller.kind == "member" && this.removed.has(caller.sub)) return answer(403);
     if (url.pathname == "/auth/sign-out") return answer(200, "out");
     if (request.method != "POST" || caller.kind != "person") return answer(200);
     if (this.o.ergaChecksOrigin !== false && request.headers.get("origin") != url.origin) return answer(403);
