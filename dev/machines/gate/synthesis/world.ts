@@ -1,0 +1,454 @@
+// A whole deployment to drive as a client does: the gate in its real mount, a pretend Erga behind it, a pretend
+// identity provider (and Cloudflare Access) in front, and a browser that keeps cookies as a browser does.
+//
+// The gate's side is the real code: the Worker's mount (gate/mounts/web.ts, `handle`), or the four CloudFront functions
+// and the Lambda as gate/build.ts builds them (cloudfront.ts). What is pretend is what the gate does not own:
+//
+//   Erga       answers every request with who the gate said calls. It keeps Erga's own two rules that matter here: a
+//              person's POST counts only from the shell's own pages (the Origin checks in server/), and a person or an
+//              agent whom an admin removed gets nothing, and their browser is told to sign out (server/identity/admit.ts).
+//   provider   sends the browser back to the callback with a code, or with an error.
+//   Access     in front of the shell's host: lets through only a request with its own sign-in, except the paths that
+//              the deploy opens (core.ts, ACCESS_OPEN). (A model of a service that is not ours.)
+//
+// The browser's cookie rules are RFC 6265bis and CHIPS: host-only and Domain cookies, Path, the __Host- prefix,
+// SameSite, Partitioned (kept by the top-level site), and a script's document.cookie (never HttpOnly).
+
+import { ACCESS_OPEN, ASK, CALLER, type Caller, type Config, type Identity, type Port } from "../../../../gate/core.ts";
+import { handle, type Mount } from "../../../../gate/mounts/web.ts";
+import { oidcExchange } from "../../../../gate/oidc.ts";
+import { webPort } from "../../../../gate/port.ts";
+import { ADA, configOf, hopOf, ISSUER, modeKey } from "./situations.ts";
+import type { Setup } from "./vocabulary.ts";
+
+export const IDP = { issuer: "https://idp.example.com", authorize: ISSUER, token: "https://idp.example.com/token", client: "client-1" };
+const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
+
+// ---------------------------------------------------------------- the clock
+
+let skew = 0;
+const realNow = Date.now.bind(Date);
+Date.now = () => realNow() + skew;
+/** Time passes, for the gate and for the browser. */
+export const wait = (seconds: number) => {
+  skew += seconds * 1000;
+};
+export const clockBack = () => {
+  skew = 0;
+};
+
+// ---------------------------------------------------------------- the deployment
+
+export interface Reached {
+  method: string;
+  host: string;
+  path: string;
+  caller: Caller;
+  /** The request's headers and cookie names, as Erga got them. */
+  headers: Record<string, string>;
+  cookies: string[];
+}
+
+export interface WorldOptions {
+  /** Which mount runs the gate. "cloudfront": members only, OIDC (the only deployment that has it). */
+  mount?: "worker" | "cloudfront";
+  oauth?: boolean;
+  /**
+   * The gate's deny list is fed (Port.denied). As deployed it is not: the Worker's port has no deny list
+   * (server/identity/mount.ts), and nothing writes the CloudFront store's deny keys.
+   */
+  denyList?: boolean;
+  /** Erga checks a person's POST's Origin itself (it does). Off: what the gate alone lets through. */
+  ergaChecksOrigin?: boolean;
+  config?: Partial<Config>;
+}
+
+export class World {
+  readonly c: Config;
+  readonly name: string;
+  readonly mount: "worker" | "cloudfront";
+  /** The people an admin removed from Erga. */
+  readonly removed = new Set<string>();
+  /** What the provider answers a sign-in with. */
+  idp: "code" | "error" | "badcode" = "code";
+  /** The seconds that a person takes at the provider's page. */
+  slow = 0;
+  /** Every Set-Cookie line that an answer carried, with the host that sent it. */
+  readonly cookiesSet: { host: string; line: string }[] = [];
+  /** Every request that reached Erga. */
+  readonly reached: Reached[] = [];
+  /** The CloudFront functions' answer to a request (cloudfront.ts sets it). */
+  front?: (request: Request) => Promise<Response>;
+
+  constructor(
+    readonly m: Setup,
+    readonly o: WorldOptions = {}
+  ) {
+    this.mount = o.mount ?? "worker";
+    this.c = { ...configOf(m), oauth: o.oauth ?? true, ...o.config };
+    // The CloudFront gate names no health path: there the machine asks itself (core.ts, Config.health).
+    if (this.mount == "cloudfront") delete this.c.health;
+    this.name = `${modeKey(m)}${this.mount == "cloudfront" ? " on CloudFront" : ""}${o.oauth === false ? ", no OAuth server" : ""}`;
+  }
+
+  get port(): Port {
+    return this.o.denyList ? { ...webPort, denied: (sub) => this.removed.has(sub) } : webPort;
+  }
+  origin(host = this.c.shell) {
+    return `https://${host}`;
+  }
+  doc(path = "/ada/notes/index.html") {
+    return `https://abc12345-ada.${this.c.content}${path}`;
+  }
+  accept(path: string) {
+    return `https://accept.${this.c.content}${path}`;
+  }
+
+  /** The provider's token endpoint: it trades the code "good". */
+  readonly issuer: typeof fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const form = new URLSearchParams(String(init?.body));
+    if (String(input) != IDP.token || form.get("code") != "good" || !form.get("code_verifier")) return new Response("{}", { status: 400 });
+    const claims = {
+      iss: IDP.issuer,
+      aud: IDP.client,
+      exp: Date.now() / 1000 + 300,
+      sub: ADA.sub,
+      email: ADA.email,
+      email_verified: true,
+      name: ADA.name,
+    };
+    return Response.json({ id_token: `${b64({ alg: "RS256" })}.${b64(claims)}.sig` });
+  }) as typeof fetch;
+
+  /** Erga: see the top. */
+  readonly erga = async (request: Request): Promise<Response> => {
+    const url = new URL(request.url);
+    let caller: Caller = { kind: "none" };
+    try {
+      caller = JSON.parse(Buffer.from(request.headers.get(CALLER) ?? "", "base64url").toString());
+    } catch {}
+    const cookies = (request.headers.get("cookie") ?? "")
+      .split(";")
+      .map((p) => p.split("=")[0].trim())
+      .filter(Boolean);
+    this.reached.push({
+      method: request.method,
+      host: url.host,
+      path: url.pathname,
+      caller,
+      headers: Object.fromEntries(request.headers),
+      cookies,
+    });
+    const answer = (status: number, ask?: string) =>
+      new Response(
+        JSON.stringify({
+          erga: true,
+          who: caller.kind,
+          sub: caller.kind == "person" || caller.kind == "agent" ? caller.sub : "",
+          path: url.pathname,
+        }),
+        {
+          status,
+          headers: { "content-type": "application/json", "x-erga-stub": caller.kind, ...(ask ? { [ASK]: ask } : {}) },
+        }
+      );
+    const sub = caller.kind == "person" || caller.kind == "agent" ? caller.sub : undefined;
+    if (sub != null && this.removed.has(sub)) return answer(401, caller.kind == "person" ? "out" : undefined);
+    if (url.pathname == "/auth/sign-out") return answer(200, "out");
+    if (request.method != "POST" || caller.kind != "person") return answer(200);
+    if (this.o.ergaChecksOrigin !== false && request.headers.get("origin") != url.origin) return answer(403);
+    const body = await request.text();
+    if (url.pathname == "/oauth/authorize") return answer(200, body.includes("deny") ? "deny" : "code g7");
+    if (url.pathname == "/settings/tokens") return answer(200, `token g7 ${Math.floor(Date.now() / 1000) + 3600}`);
+    return answer(200);
+  };
+
+  /** The Worker's mount, as server/identity/mount.ts makes it. */
+  get mounted(): Mount {
+    const access = this.c.idp == "access";
+    return {
+      config: () => this.c,
+      port: this.port,
+      exchange: async (x) => {
+        // Members only: the gate's own exchange (gate/sso.ts). Open: Erga's own entry for the provider.
+        const identity: Identity | null = this.m.open
+          ? x.code == "good"
+            ? { ...ADA, p: x.idp }
+            : null
+          : await oidcExchange("sso", { ...IDP, secret: "idp-secret" }, x, this.issuer);
+        return identity ? { identity } : new Response("Sign-in didn't work. Try again.", { status: 400 });
+      },
+      ...(access ? { access: async (r: Request) => accessProof(r.headers.get("cf-access-jwt-assertion")) } : {}),
+      upstream: this.erga,
+    };
+  }
+
+  /** A request from the internet: through Access where it is in front, then the gate in its mount. */
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.origin == IDP.issuer) return this.provider(url);
+    if (this.c.idp == "access" && url.host == this.c.shell) {
+      const through = accessFront(request, url);
+      if (through instanceof Response) return through;
+      request = through;
+    }
+    const answer = await (this.mount == "cloudfront" ? this.front!(request) : handle(request, this.mounted));
+    for (const line of answer.headers.getSetCookie()) this.cookiesSet.push({ host: url.host, line });
+    return answer;
+  }
+
+  /** The provider's sign-in page: straight back to the callback. */
+  provider(url: URL): Response {
+    const back = new URL(url.searchParams.get("redirect_uri") ?? `${this.origin()}/_edge/callback`);
+    back.searchParams.set("state", url.searchParams.get("state") ?? "");
+    if (this.slow) wait(this.slow);
+    if (this.idp == "error") back.searchParams.set("error", "access_denied");
+    else back.searchParams.set("code", this.idp == "code" ? "good" : "bad");
+    return new Response(null, { status: 302, headers: { location: back.href } });
+  }
+}
+
+// ---------------------------------------------------------------- Cloudflare Access, in front (a model)
+
+const ACCESS_COOKIE = "CF_Authorization";
+/** Access's proof, as the mount's check gives it: a person's, or an OAuth client's for the person. */
+const accessProof = (value: string | null) =>
+  value == "ada" || value == "ada-agent"
+    ? { ...ADA, p: "access", e: Math.floor(Date.now() / 1000) + 3600, ...(value == "ada-agent" ? { oauthClient: "client-app" } : {}) }
+    : null;
+
+/** Access's answer itself, or the request on to the gate with Access's proof in its header. */
+function accessFront(request: Request, url: URL): Request | Response {
+  const headers = new Headers(request.headers);
+  headers.delete("cf-access-jwt-assertion");
+  const cookie = /(?:^|;\s*)CF_Authorization=([^;]*)/.exec(headers.get("cookie") ?? "")?.[1];
+  const bearer = /^Bearer\s+(access-\S+)$/.exec(headers.get("authorization") ?? "")?.[1];
+  const proof = cookie == "ada" ? "ada" : bearer == "access-agent-token" ? "ada-agent" : null;
+  if (proof) headers.set("cf-access-jwt-assertion", proof);
+  else if (!ACCESS_OPEN.includes(url.pathname)) {
+    // No sign-in at Access: a page signs in there and comes back; anything else is refused before the gate.
+    const page = request.method == "GET" && /^(document|iframe)$/.test(headers.get("sec-fetch-dest") ?? "");
+    if (!page) return new Response("Access: sign in first.", { status: 401 });
+    if (headers.get("sec-fetch-dest") == "iframe") return new Response("Access: sign in first.", { status: 401 });
+    return new Response(null, {
+      status: 302,
+      headers: { location: url.href, "set-cookie": `${ACCESS_COOKIE}=ada; Path=/; HttpOnly; Secure; SameSite=Lax` },
+    });
+  }
+  return new Request(request, { headers });
+}
+
+// ---------------------------------------------------------------- the browser
+
+/** The site of a host: its last two labels (the hosts here are under example.com, example.net, example.org and .example). */
+export const siteOf = (host: string) => host.split(":")[0].split(".").slice(-2).join(".");
+
+interface Kept {
+  name: string;
+  value: string;
+  /** The host that set it, and the Domain it named (else it is the host's only). */
+  host: string;
+  domain?: string;
+  path: string;
+  sameSite: "Lax" | "None" | "Strict";
+  httpOnly: boolean;
+  /** Partitioned: the top-level site it was set under. */
+  partition?: string;
+  ends: number;
+}
+
+export interface Step {
+  url: string;
+  method: string;
+  status: number;
+  /** Who Erga heard, where the request reached it. */
+  who?: string;
+  set: string[];
+}
+
+export interface Visit {
+  status: number;
+  url: string;
+  steps: Step[];
+  /** The browser came to an address again with the same cookies: it would go round for ever. */
+  looped: boolean;
+  /** Who Erga heard at the end, where the last request reached it. */
+  who?: string;
+  body: string;
+  headers: Headers;
+  /** Where the browser would go next, when it was told not to follow. */
+  next?: string;
+}
+
+export interface Going {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  /** A frame's document, and the address of the page at the top that holds it. */
+  frame?: string;
+  /** A script's request (fetch), from this page. */
+  script?: string;
+  /** The page that the person clicked a link or sent a form on. None: the person typed the address. */
+  from?: string;
+  max?: number;
+  /** false: stop at the first answer (`Visit.next` is where it would go). */
+  follow?: boolean;
+}
+
+export class Browser {
+  jar: Kept[] = [];
+  /** A browser that keeps no cookie of another site in a frame unless it is Partitioned (Safari, Firefox; Chrome's own setting). */
+  blocksThirdParty = false;
+
+  constructor(readonly world: World) {}
+
+  /** The cookies of one name that the browser holds, for any host. */
+  has(name: string) {
+    const now = Date.now();
+    return this.jar.filter((k) => k.name == name && k.ends > now);
+  }
+
+  /** A Set-Cookie line, from a host's answer or from a script on one of its pages. */
+  set(line: string, host: string, top: string, script = false): boolean {
+    const [pair, ...attrs] = line.split(";").map((s) => s.trim());
+    const at = pair.indexOf("=");
+    if (at < 1) return false;
+    const name = pair.slice(0, at);
+    const a = Object.fromEntries(attrs.map((x) => [x.split("=")[0].toLowerCase(), x.split("=").slice(1).join("=")]));
+    const bare = host.split(":")[0];
+    const domain = a.domain?.replace(/^\./, "").toLowerCase();
+    const path = a.path?.startsWith("/") ? a.path : "/";
+    const sameSite = /^none$/i.test(a.samesite ?? "") ? "None" : /^strict$/i.test(a.samesite ?? "") ? "Strict" : "Lax";
+    const secure = "secure" in a;
+    if (script && "httponly" in a) return false;
+    if (domain && bare != domain && !bare.endsWith(`.${domain}`)) return false;
+    // A Domain that is a whole site's suffix (example.com is, com is not) may be named; nothing wider.
+    if (domain && domain.split(".").length < 2) return false;
+    if (name.startsWith("__Host-") && (!secure || domain || path != "/")) return false;
+    if ((sameSite == "None" || "partitioned" in a) && !secure) return false;
+    const third = siteOf(top) != siteOf(bare);
+    const partition = "partitioned" in a ? siteOf(top) : undefined;
+    if (third && !partition && this.blocksThirdParty) return false;
+    const same = (k: Kept) =>
+      k.name == name && k.host == (domain ? k.host : bare) && k.domain == domain && k.path == path && k.partition == partition;
+    const old = this.jar.find(same);
+    // A script never changes a cookie that it can't read.
+    if (script && old?.httpOnly) return false;
+    this.jar = this.jar.filter((k) => !same(k));
+    const age = "max-age" in a ? Number(a["max-age"]) : 400 * 86400;
+    if (age > 0)
+      this.jar.push({
+        name,
+        value: pair.slice(at + 1),
+        host: bare,
+        domain,
+        path,
+        sameSite,
+        httpOnly: "httponly" in a,
+        partition,
+        ends: Date.now() + age * 1000,
+      });
+    return true;
+  }
+
+  /** The Cookie header for a request. `top`: the host of the page at the top. `lax`: SameSite=Lax cookies go with it. */
+  cookies(url: URL, top: string, lax: boolean): string {
+    const now = Date.now();
+    const bare = url.hostname;
+    const third = siteOf(top) != siteOf(bare);
+    return this.jar
+      .filter((k) => k.ends > now)
+      .filter((k) => (k.domain ? bare == k.domain || bare.endsWith(`.${k.domain}`) : bare == k.host))
+      .filter((k) => k.path == "/" || url.pathname == k.path || url.pathname.startsWith(k.path.endsWith("/") ? k.path : `${k.path}/`))
+      .filter((k) => (k.partition ? k.partition == siteOf(top) : !(third && this.blocksThirdParty)))
+      .filter((k) => k.sameSite == "None" || lax)
+      .sort((x, y) => y.path.length - x.path.length)
+      .map((k) => `${k.name}=${k.value}`)
+      .join("; ");
+  }
+
+  /** A script on a page sets a cookie (document.cookie). */
+  script(page: string, line: string, top = page) {
+    return this.set(line, new URL(page).host, new URL(top).host, true);
+  }
+
+  /** Go to an address, and on, as a browser does: redirects and the hand-off's pages. */
+  async go(address: string, o: Going = {}): Promise<Visit> {
+    let url = new URL(address);
+    let method = o.method ?? "GET";
+    let body = o.body;
+    let from = o.script ?? o.from;
+    const steps: Step[] = [];
+    const seen = new Set<string>();
+    for (let hop = 0; hop < (o.max ?? 14); hop++) {
+      const top = o.frame ?? o.script ?? url.href;
+      const topHost = new URL(top).host;
+      // SameSite: a frame's or a script's request is same-site when its target is the top page's site. A tab's own
+      // navigation carries Lax cookies when it is a GET, or comes from the same site.
+      const sameSite = siteOf(topHost) == siteOf(url.host) && (!from || siteOf(new URL(from).host) == siteOf(url.host));
+      const lax = o.frame || o.script ? sameSite : method == "GET" || sameSite;
+      const headers: Record<string, string> = {
+        "sec-fetch-dest": o.script ? "empty" : o.frame ? "iframe" : "document",
+        "sec-fetch-mode": o.script ? "cors" : "navigate",
+        "sec-fetch-site": !from
+          ? "none"
+          : new URL(from).origin == url.origin
+            ? "same-origin"
+            : siteOf(new URL(from).host) == siteOf(url.host)
+              ? "same-site"
+              : "cross-site",
+        ...(from && (method != "GET" || o.script) ? { origin: new URL(from).origin } : {}),
+        ...o.headers,
+      };
+      const cookie = this.cookies(url, topHost, lax);
+      if (cookie) headers.cookie = cookie;
+      const key = `${method} ${url.href} ${cookie}`;
+      if (seen.has(key)) return { status: 0, url: url.href, steps, looped: true, body: "", headers: new Headers() };
+      seen.add(key);
+      const answer = await this.world.fetch(
+        new Request(url, { method, headers, body: method == "GET" || method == "HEAD" ? undefined : body, redirect: "manual" })
+      );
+      const set = answer.headers.getSetCookie();
+      for (const line of set) this.set(line, url.host, topHost);
+      const who = answer.headers.get("x-erga-stub") ?? undefined;
+      steps.push({
+        url: url.href,
+        method,
+        status: answer.status,
+        who,
+        set: set.map((s) => s.split("=")[0] + (/Max-Age=0\b/.test(s) ? "-" : "+")),
+      });
+      const text = answer.status == 101 ? "" : await answer.text();
+      const location = answer.status >= 300 && answer.status < 400 ? answer.headers.get("location") : null;
+      const next = location ?? (answer.status == 200 && !o.script ? hopOf(text) : "");
+      if (!next || o.follow === false)
+        return {
+          status: answer.status,
+          url: url.href,
+          steps,
+          looped: false,
+          who,
+          body: text,
+          headers: answer.headers,
+          ...(next ? { next: new URL(next, url).href } : {}),
+        };
+      from = url.href;
+      url = new URL(next, url);
+      // A 302 to a POST becomes a GET.
+      method = "GET";
+      body = undefined;
+    }
+    return { status: 0, url: url.href, steps, looped: true, body: "", headers: new Headers() };
+  }
+
+  /** Sign in at the shell, as a person does: open a page of it. */
+  signIn(path = "/documents") {
+    return this.go(`${this.world.origin()}${path}`);
+  }
+}
+
+/** A visit's trail in a line. */
+export const trailOf = (v: Visit) =>
+  v.steps
+    .map((s) => `${new URL(s.url).host.split(".")[0]}${new URL(s.url).pathname} ${s.status}${s.who ? ` (${s.who})` : ""}`)
+    .join(" -> ") + (v.looped ? " -> ... (again)" : "");

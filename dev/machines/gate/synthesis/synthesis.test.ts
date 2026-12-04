@@ -1,0 +1,104 @@
+// The synthesized suite, held to what it sees in the gate's code. This file passes: it says that the table answers
+// every situation, that the code differs from it only where bugs.ts says, and that every finding of the eight reports
+// is a bug that the suite shows or has a verdict. bugs.test.ts is the other half: one test for each bug, a known failure.
+//
+//   bun test dev/machines/gate/synthesis/synthesis.test.ts     about 40 seconds, one process
+//
+// It is not part of `bun run test` (tests/): it is a design's check, and it would take most of that suite's budget.
+
+import { expect, test } from "bun:test";
+import { agreement } from "./agreement.ts";
+import { AGENTS, accounted, BUGS, partsOf, REPORTED, VERDICTS } from "./bugs.ts";
+import { NAMES } from "./compare.ts";
+import { QUESTIONS, SETTLED } from "./settled.ts";
+import { CHECKS, detected, suite, unaccounted } from "./suite.ts";
+import { AFTER, GATE, REQUIREMENTS, SIGNED } from "./table.ts";
+
+const ROWS = [...GATE, ...SIGNED, ...AFTER];
+
+test("the table answers every situation of every deployment, and every row answers some", async () => {
+  const { conform } = await suite();
+  expect(conform.situations).toBe(837_504);
+  expect([conform.taken, conform.rows]).toEqual([93, 93]);
+  expect(conform.same + conform.offWhole + conform.offDecision).toBe(conform.situations);
+}, 120_000);
+
+test("main differs from the table only at the rows that a bug names", async () => {
+  expect((await suite()).conform.problems).toEqual([]);
+}, 120_000);
+
+test("every failure of a check is a listed bug, and the suite shows every listed bug", async () => {
+  expect(unaccounted(await suite())).toEqual([]);
+}, 120_000);
+
+test("the checks that hold, hold", async () => {
+  const s = await suite();
+  const held = CHECKS.filter((c) => s.checks[`${c.kind}:${c.id}`].ok).map((c) => `${c.kind}:${c.id}`);
+  expect(held).toEqual([
+    "property:ticket.leaked",
+    "property:redirects",
+    "attacker:doc.cookies",
+    "attacker:doc.post",
+    "attacker:site.post",
+    "attacker:site.approves",
+    "attacker:client.caller",
+    "attacker:client.callback",
+    "attacker:client.bearer",
+    "attacker:client.grants",
+    "journey:cold-app",
+    "journey:doc-in-app",
+    "journey:doc-link",
+    "journey:cold-doc-frame",
+    "journey:no-third-party",
+    "journey:agent-token",
+    "journey:sign-out",
+    "journey:after-a-month",
+    "journey:removed",
+    "journey:removed.erga",
+  ]);
+}, 120_000);
+
+test("every numbered finding of the eight reports is a bug that the suite shows, or has a verdict", async () => {
+  const s = await suite();
+  const left = AGENTS.flatMap((a) => REPORTED[a].filter((f) => !accounted(a).has(f)).map((f) => `${a} ${f}`));
+  expect(left).toEqual([]);
+  // A bug that a report found is shown by every check that it names.
+  const unseen = BUGS.filter((b) => Object.keys(b.found).length).flatMap((b) =>
+    b.by.filter((by) => !detected(by, s)).map((by) => `${b.id}: ${by}`)
+  );
+  expect(unseen).toEqual([]);
+  for (const v of VERDICTS) expect(v.why.length).toBeGreaterThan(20);
+}, 120_000);
+
+test("the lists name each other rightly", () => {
+  const ids = new Set(ROWS.map((r) => r.id));
+  expect(ids.size).toBe(ROWS.length);
+  for (const r of ROWS) for (const q of r.req) expect(Object.keys(REQUIREMENTS)).toContain(q);
+  for (const b of BUGS) {
+    for (const { kind, id } of b.by.map(partsOf)) {
+      if (kind == "conform") expect([...ids]).toContain(id);
+      else if (kind != "pages") expect(CHECKS.map((c) => `${c.kind}:${c.id}`)).toContain(`${kind}:${id}`);
+    }
+    if (b.question) expect(QUESTIONS.map((q) => q.id)).toContain(b.question);
+  }
+  for (const s of SETTLED) {
+    for (const row of s.rows) expect([...ids]).toContain(row);
+    if (s.bug) expect(BUGS.map((b) => b.id)).toContain(s.bug);
+    if (s.question) expect(QUESTIONS.map((q) => q.id)).toContain(s.question);
+    for (const [, names] of s.sides) for (const n of names) expect(NAMES).toContain(n);
+  }
+  // A row that the synthesis is not sure of is a question, or a settlement says why.
+  for (const r of ROWS.filter((x) => x.sure == "judgment"))
+    expect(SETTLED.filter((s) => s.question).flatMap((s) => s.rows)).toContain(r.id);
+});
+
+test("a settlement's first side is the inputs that agree with its first row", async () => {
+  const a = await agreement();
+  expect(a.situations).toBe(837_504);
+  // Four settlements are about a part of their rows (a token at the device addresses, the cookie's holder, Access's
+  // agents, an open deployment behind Access), where the row's count says nothing.
+  for (const s of SETTLED.filter((x) => !["device", "sign-out", "access-agents", "open-access"].includes(x.theme))) {
+    const r = a.rows[s.rows[0]];
+    expect([s.rows[0], NAMES.filter((n) => r.sides[n] == "agrees").sort()]).toEqual([s.rows[0], [...s.sides[0][1]].sort()]);
+  }
+}, 240_000);
