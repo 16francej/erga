@@ -36,6 +36,7 @@ import { surfaceOf, test as web } from "@e2e-dev/web";
 import { describe, expect as e2eExpect } from "e2e";
 import type { Page } from "playwright-core";
 import { engine } from "./engine";
+import { hear, heardNote, withHeard } from "./heard";
 import { deployHome, startServer, type Server, type ServerOptions } from "./server";
 
 /**
@@ -50,9 +51,26 @@ export const expect = new Proxy(e2eExpect, {
   get(target, key, receiver) {
     if (key != "poll") return Reflect.get(target, key, receiver);
     return (read: () => unknown, options?: { timeout?: number }) =>
-      target.poll(read, { interval: 20, ...options, ...(options?.timeout ? { timeout: options.timeout * FACTOR } : {}) });
+      noted(target.poll(read, { interval: 20, ...options, ...(options?.timeout ? { timeout: options.timeout * FACTOR } : {}) }));
   },
 }) as typeof e2eExpect;
+
+/** A poll's checks: one that fails says what the step's tabs heard from the server too (heard.ts). */
+const noted = <T extends object>(checks: T): T =>
+  new Proxy(checks, {
+    get(target, key, receiver) {
+      const v = Reflect.get(target, key, receiver);
+      if (typeof v != "function") return v && typeof v == "object" ? noted(v) : v;
+      return (...args: unknown[]) => {
+        const r = v.apply(target, args);
+        return r instanceof Promise
+          ? r.catch((e) => {
+              throw withHeard(e);
+            })
+          : r;
+      };
+    },
+  });
 export type { Page, Server };
 
 type Disposable = { alive(): boolean; dispose(): void };
@@ -190,6 +208,7 @@ const extended = web.extend<{ tab: Tab }>({
       });
     }
     const { errors, refused } = h;
+    hear(page.context());
     const owned: Server[] = [];
     const tab: Tab = {
       page,
@@ -303,7 +322,7 @@ export async function until<T>(f: () => Promise<T> | T, ms = 5_000, what = "the 
                   .catch((e) => String(e))
               )?.slice(0, 2000)}`
             : ""
-        }`
+        }${heardNote()}`
       );
     await new Promise((r) => setTimeout(r, 20));
   }

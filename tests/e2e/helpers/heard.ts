@@ -1,0 +1,107 @@
+// What a step's tabs heard from the server, for a wait that fails: said with the failure, so that the run's log names
+// what was lost. A wait that times out says only what the page did not show: not whether a request was refused, got no
+// answer, or was never made, nor whether the server's news came. The failure's screen and the server's output go with
+// the run's folder, and a flaky failure does not come again when asked (tokens.e2e.ts, 4 December: a click's rows
+// that never came, and a box changed in a second tab that the first never showed; neither failed again in 580 rounds
+// with the tabs and the server slowed).
+//
+// For every tab of the test's browser context (a journey's second tab too), from the step's start:
+//   - a request that was refused (400 and up) or failed;
+//   - a request of the page's scripts with no answer yet, and since when;
+//   - each socket: open or closed, how many messages it heard, the last one and when;
+//   - a console error or an uncaught error.
+
+import type { BrowserContext, Page, Request } from "playwright-core";
+import { PING, PONG } from "../../../contracts/room/socket";
+
+interface Heard {
+  /** When the step started: older lines are another step's. */
+  from: number;
+  lines: [at: number, text: string][];
+  waiting: Map<Request, [at: number, what: string]>;
+  sockets: { what: string; n: number; at: number; last: string; closed: boolean }[];
+}
+
+const all = new WeakMap<BrowserContext, Heard>();
+let now: Heard | null = null;
+
+const path = (url: string) => url.replace(/^\w+:\/\/[^/]+/, "").slice(0, 120);
+
+/** A step starts in `context`: its tabs are heard from here on (from the context's first step), and the failure's note starts here. */
+export function hear(context: BrowserContext): void {
+  let h = all.get(context);
+  if (!h) {
+    const made: Heard = (h = { from: 0, lines: [], waiting: new Map(), sockets: [] });
+    all.set(context, made);
+    const tab = (p: Page | null) => `tab ${p ? context.pages().indexOf(p) + 1 : "?"}`;
+    const of = (r: Request) => {
+      try {
+        return tab(r.frame().page());
+      } catch {
+        return tab(null);
+      }
+    };
+    const say = (text: string) => made.lines.push([Date.now(), text.slice(0, 300)]);
+    context.on("request", (r) => {
+      if (/^(fetch|xhr)$/.test(r.resourceType())) made.waiting.set(r, [Date.now(), `${of(r)}: ${r.method()} ${path(r.url())}`]);
+    });
+    context.on("requestfinished", (r) => made.waiting.delete(r));
+    context.on("requestfailed", (r) => {
+      made.waiting.delete(r);
+      const why = r.failure()?.errorText ?? "failed";
+      if (why != "net::ERR_ABORTED") say(`${of(r)}: ${why} ${r.method()} ${path(r.url())}`);
+    });
+    context.on("response", (r) => {
+      if (r.status() >= 400) say(`${of(r.request())}: ${r.status()} ${r.request().method()} ${path(r.url())}`);
+    });
+    context.on("console", (m) => {
+      if (m.type() == "error") say(`${tab(m.page())}: console.error: ${m.text()}`);
+    });
+    context.on("weberror", (e) => say(`${tab(e.page())}: ${e.error().message}`));
+    const sockets = (p: Page) =>
+      p.on("websocket", (ws) => {
+        const s = { what: `${tab(p)}: socket ${path(ws.url())}`, n: 0, at: Date.now(), last: "", closed: false };
+        // (A tab that loads again opens its sockets again: the ones of the page before count no more.)
+        made.sockets = [...made.sockets.filter((x) => x.what != s.what), s];
+        ws.on("framereceived", (f) => {
+          const text = String(f.payload);
+          if (text == PING || text == PONG) return;
+          s.n++;
+          s.at = Date.now();
+          s.last = text.slice(0, 200);
+        });
+        ws.on("close", () => {
+          s.closed = true;
+          s.at = Date.now();
+        });
+      });
+    context.pages().forEach(sockets);
+    context.on("page", sockets);
+  }
+  h.from = Date.now();
+  now = h;
+}
+
+/** For a wait that failed: what the step's tabs heard, or nothing to say. */
+export function heardNote(): string {
+  const h = now;
+  if (!h) return "";
+  const t = Date.now(),
+    ago = (at: number) => `${t - at} ms ago`;
+  const out = [
+    ...h.lines.filter(([at]) => at >= h.from).map(([at, text]) => `${text} (${ago(at)})`),
+    ...[...h.waiting.values()].filter(([at]) => t - at > 1000).map(([at, what]) => `${what}: no answer yet, asked ${ago(at)}`),
+    ...h.sockets
+      .filter((s) => !s.closed || s.at >= h.from)
+      .map((s) =>
+        s.closed ? `${s.what}: closed ${ago(s.at)}` : `${s.what}: open, heard ${s.n}${s.n ? `, the last ${ago(s.at)}: ${s.last}` : ""}`
+      ),
+  ];
+  return out.length ? `\nwhat the step's tabs heard:\n${out.slice(-30).join("\n")}` : "";
+}
+
+/** `e`, a wait's failure, with the note. */
+export function withHeard(e: unknown): unknown {
+  if (e instanceof Error && !e.message.includes("what the step's tabs heard")) e.message += heardNote();
+  return e;
+}
