@@ -365,6 +365,38 @@ const ACCESS = share({ for: { idp: "access" }, on: { host: "shell", route: REST 
   },
 ]);
 
+// ---- 3, still. Behind Access, the sign-in's address: where a tab on its way to a document comes with no member cookie
+// (vouch.sign-in, doc.near.sign-in). Access signs the person in before the request; the gate only sets the cookie.
+const ACCESS_IN = share({ for: { idp: "access" }, on: { host: "shell", route: "sign-in" } }, [
+  {
+    id: "sign-in.access.removed",
+    at: { access: "good", denied: true },
+    to: { ends: ["member"] },
+    do: { status: 401 },
+    intent: "Access's proof for a person whom an admin removed from Erga: refuse, and end the member cookie.",
+    req: ["R4", "R12"],
+    sure: "sure",
+  },
+  {
+    id: "sign-in.access",
+    at: { access: "good" },
+    on: { framed: false },
+    to: { sets: ["member"] },
+    do: { status: 302, goes: "return" },
+    intent:
+      "Behind Access, a person's tab at the sign-in's address: Access signed them in, so set the member cookie and go where they were going (a document's address, or a path of the site).",
+    req: ["R6", "R10", "R12"],
+    sure: "likely",
+  },
+  {
+    id: "sign-in.access.none",
+    do: { status: 401 },
+    intent: "No proof of a person from Access, or a frame: refuse. The address starts no sign-in.",
+    req: ["R1", "R12"],
+    sure: "sure",
+  },
+]);
+
 // ---- 4. Signing in, where the gate does it. In order: sign-in.start, the provider's own pages, callback.exchange,
 // then SIGNED sets the cookies.
 const SIGN_IN = share({ for: { idp: "oidc" }, on: { host: "shell" } }, [
@@ -427,11 +459,21 @@ const SIGN_IN = share({ for: { idp: "oidc" }, on: { host: "shell" } }, [
     sure: "sure",
   },
   {
+    id: "callback.late",
+    at: { person: true },
+    on: { route: "callback" },
+    do: { status: 302, goes: "home" },
+    intent:
+      "A callback that proves no sign-in, in a browser that is signed in: another tab ended the sign-in that both tabs shared (a second sign-in joins the first's state). On to the site, and leave every cookie.",
+    req: ["R7", "R8"],
+    sure: "likely",
+  },
+  {
     id: "callback.expired",
     on: { route: "callback" },
     do: { status: 400 },
     intent:
-      "A callback with no state cookie, or a state that is not the cookie's: the sign-in ended, or this browser did not start it. Refuse, and leave any cookie: another site's link must not end a person's sign-in.",
+      "A callback with no state cookie, or a state that is not the cookie's, in a browser that is not signed in: the sign-in ended, or this browser did not start it. Refuse, and leave any cookie: another site's link must not end a person's sign-in. (Sent on, a browser that keeps no cookie would sign in again and again.)",
     req: ["R7"],
     sure: "likely",
   },
@@ -803,7 +845,7 @@ const LAST = [
   },
 ] as const satisfies readonly Rule[];
 
-export const GROUPS = { FIRST, APP, ACCESS, SIGN_IN, DOCUMENT, AGENT, SIGN_OUT, ELSEWHERE, LAST };
+export const GROUPS = { FIRST, APP, ACCESS: [...ACCESS, ...ACCESS_IN], SIGN_IN, DOCUMENT, AGENT, SIGN_OUT, ELSEWHERE, LAST };
 export const GROUP_TITLES: Record<keyof typeof GROUPS, string> = {
   FIRST: "Before anything else",
   APP: "Erga's app, where the gate signs people in",
@@ -815,7 +857,18 @@ export const GROUP_TITLES: Record<keyof typeof GROUPS, string> = {
   ELSEWHERE: "Other hosts",
   LAST: "What is left",
 };
-export const GATE: readonly Rule[] = [...FIRST, ...APP, ...ACCESS, ...SIGN_IN, ...DOCUMENT, ...AGENT, ...SIGN_OUT, ...ELSEWHERE, ...LAST];
+export const GATE: readonly Rule[] = [
+  ...FIRST,
+  ...APP,
+  ...ACCESS,
+  ...ACCESS_IN,
+  ...SIGN_IN,
+  ...DOCUMENT,
+  ...AGENT,
+  ...SIGN_OUT,
+  ...ELSEWHERE,
+  ...LAST,
+];
 
 // ---------------------------------------------------------------- signedIn(): the sign-in's end
 

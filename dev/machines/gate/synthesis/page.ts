@@ -56,7 +56,7 @@ function bugCard(b: Bug): string {
     .slice(0, 14)
     .map((line) => e(cut(line)))
     .join("\n")}${saw.length > 14 ? `\n... and ${saw.length - 14} more` : ""}</pre></details></dd>
-${IN_CHROMIUM[b.id] ? `<dt>In Chromium</dt><dd>${t(IN_CHROMIUM[b.id])}</dd>\n` : ""}<dt>${b.severity == "question" ? "If yes" : "Fix"}</dt><dd>${t(b.fix)}${q ? ` <a href="#q-${q.id}">Question for Pete.</a>` : ""}</dd>
+${IN_CHROMIUM[b.id] ? `<dt>In Chromium</dt><dd>${t(IN_CHROMIUM[b.id])}</dd>\n` : ""}<dt>${b.severity == "question" ? "If yes" : "Fix"}</dt><dd>${t(b.fix)}${q ? ` <a href="#q-${q.id}">Question for Pete.</a>` : ""}</dd>${b.accepted ? `\n<dt>Accepted</dt><dd>${t(b.accepted)}</dd>` : ""}
 </dl>
 </article>`;
 }

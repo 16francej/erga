@@ -12,7 +12,8 @@
 // The paths that Access lets through with no sign-in (core.ts, ACCESS_OPEN) carry no proof: the gate checks its own
 // values there, as everywhere.
 
-import type { Identity } from "./core.ts";
+import { type Caller, type Config, type Identity, type Req, SIGN_IN_DAYS } from "./core.ts";
+import { HOUR, NOBODY } from "./http.ts";
 
 export interface Access {
   /** The Zero Trust team's name: its keys are at https://<team>.cloudflareaccess.com. */
@@ -23,6 +24,19 @@ export interface Access {
 
 /** A verified Cloudflare Access proof: the person (`e`: end in seconds), and `oauthClient` when an OAuth agent called. */
 export type AccessProof = Identity & { e: number; oauthClient?: string };
+
+/**
+ * Who a request's proof names (Req.access, which a mount checked with `accessOf`), as the core's caller (Port.access):
+ * a proof with an OAuth client's ID is an agent's; a browser session's has none, and is a person's, for the sign-in's
+ * hours at most. Nobody: no proof, or one that ended.
+ */
+export function accessCaller(q: Req, c: Config, now: number): Caller {
+  const a = q.access;
+  if (!a || !(a.e > now)) return NOBODY;
+  if (a.oauthClient) return { kind: "agent", p: "access", sub: a.sub, g: "", c: a.oauthClient };
+  const hours = c.hours != null ? c.hours : SIGN_IN_DAYS * 24;
+  return { kind: "person", p: "access", sub: a.sub, email: a.email, name: a.name, i: q.now, e: Math.min(a.e, now + hours * HOUR) };
+}
 
 type Jwk = JsonWebKey & { kid?: string };
 /** The team's keys, kept for an hour (they change rarely; a proof signed with a key not among them asks again, once a minute at most). */

@@ -27,6 +27,7 @@ import {
   signedIn,
   TOKEN,
 } from "../../../../gate/core.ts";
+import { accessCaller } from "../../../../gate/access.ts";
 import { MEMBER, NONCE, SHELL, SHELL_MEMBER, STATE } from "../../../../gate/http.ts";
 import {
   type After,
@@ -66,6 +67,7 @@ export const portOf = (denied: boolean | readonly string[] = false): Port => ({
       return null;
     }
   },
+  access: accessCaller,
   denied: (sub) => (typeof denied == "boolean" ? denied : denied.includes(sub)),
 });
 const port = portOf();
@@ -78,6 +80,7 @@ export const LETTER = {
   member: "m",
   "sign-in": "i",
   mark: "d",
+  nonce: "n",
   ticket: "t",
   code: "c",
   token: "a",
@@ -253,8 +256,8 @@ export function* situations(m: Setup): Generator<Situation> {
 // ---------------------------------------------------------------- a real request for a situation
 
 const pick = <T>(list: readonly T[], turn: number) => list[turn % list.length];
-const NONCE_VALUE = port.hmac(KEY, "nonce.req-1") as string;
-const OTHER_NONCE = port.hmac(KEY, "nonce.req-2") as string;
+const NONCE_VALUE = sealed("nonce", { r: "req-1" }, now + 120);
+const OTHER_NONCE = sealed("nonce", { r: "req-2" }, now + 120);
 export const STATE_VALUE = "s".repeat(32);
 export const DOC = (c: Config) => `abc12345-ada.${c.content}`;
 export const hostOf = (host: Asked["host"], c: Config) =>
@@ -380,7 +383,13 @@ export function concrete(s: Request, nth = 0): { q: Req; c: Config; p: Port } {
   if (s.route == "sign-in") {
     const names = typeof c.idp == "object" ? Object.keys(c.idp) : [];
     if (s.query == "good") Object.assign(query, names.length == 1 && turn % 2 ? {} : { idp: names[0] ?? "sso" }, { next: "/documents" });
-    else Object.assign(query, names.length > 1 && turn % 2 ? {} : { idp: pick(["nope", "toString", ""], turn) });
+    // (Behind Access the provider's name counts for nothing: the address only sets a cookie and goes on.)
+    else
+      Object.assign(
+        query,
+        names.length > 1 && turn % 2 ? {} : { idp: pick(["nope", "toString", ""], turn) },
+        c.idp == "access" ? { next: "/documents" } : {}
+      );
   }
   if (s.route == "callback") {
     const state = sealed("sign-in", { s: STATE_VALUE, v: VERIFIER, x: "/documents", p: who.p, t: "" }, now + 600);
@@ -738,7 +747,7 @@ export function cookieOf(line: string, c: Config, host: string, at: number, prob
   const near = `.${c.content}`.endsWith(`.${c.shell}`);
   let names: Cookie[];
   if (name == NONCE(c))
-    names = ended ? ["nonce", "mark"] : opened(value, at)?.kind == "mark" ? ["mark"] : /^[A-Za-z0-9_-]{43}$/.test(value) ? ["nonce"] : [];
+    names = ended ? ["nonce", "mark"] : opened(value, at)?.kind == "mark" ? ["mark"] : opened(value, at)?.kind == "nonce" ? ["nonce"] : [];
   else if (name == SHELL(c)) names = ["shell"];
   else if (name == STATE(c)) names = ["sign-in"];
   else if (name == MEMBER(c) || name == SHELL_MEMBER(c)) names = ["member"];
@@ -790,6 +799,7 @@ export function givesOf(
     for (const v of u.searchParams.values()) found(v);
     const idp = typeof c.idp == "object" ? Object.values(c.idp)[0].authorize : "";
     if (to.startsWith("/")) goes = u.pathname == SIGN_IN || u.pathname == c.chooser ? "sign-in" : to == "/" ? "home" : "return";
+    else if (u.host == c.shell && u.pathname == SIGN_IN) goes = "sign-in";
     else if (idp && to.startsWith(`${idp}?`)) goes = "idp";
     else if (u.host == c.shell && u.pathname == "/_edge/vouch") goes = "vouch";
     else if (u.host == `accept.${c.content}` && u.pathname == "/_edge/accept") goes = "accept";

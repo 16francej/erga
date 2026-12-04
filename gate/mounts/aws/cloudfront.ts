@@ -36,7 +36,7 @@
 import crypto from "crypto";
 // @ts-expect-error The CloudFront Functions runtime's module.
 import cf from "cloudfront";
-import { type Answer, type Config, GATE_HEADERS, type Port, type Req } from "../../core.ts";
+import { type Answer, type Config, GATE_HEADERS, type Port, READ, type Req } from "../../core.ts";
 
 /** The deploy's settings (all but the key), put here by the build. */
 declare const GATE_CONFIG: Omit<Config, "key">;
@@ -97,18 +97,14 @@ export const reqOf = (event: CfEvent): Req => {
   for (const k in r.querystring) query[plain(k)] = plain(r.querystring[k].value);
   const cookies: Record<string, string[]> = {};
   for (const k in r.cookies) cookies[k] = r.cookies[k].multiValue ? r.cookies[k].multiValue!.map((v) => v.value) : [r.cookies[k].value];
-  const header = (name: string) => r.headers[name] && r.headers[name].value;
+  const headers: Record<string, string | undefined> = {};
+  for (let i = 0; i < READ.length; i++) headers[READ[i]] = r.headers[READ[i]] && r.headers[READ[i]].value;
   return {
     method: r.method,
-    host: (header("host") || "").toLowerCase(),
+    host: ((r.headers.host && r.headers.host.value) || "").toLowerCase(),
     path: r.uri,
     query,
-    headers: {
-      authorization: header("authorization"),
-      "sec-fetch-dest": header("sec-fetch-dest"),
-      "sec-fetch-mode": header("sec-fetch-mode"),
-      accept: header("accept"),
-    },
+    headers,
     cookies,
     id: event.context.requestId,
     now: Date.now(),

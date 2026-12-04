@@ -1,5 +1,6 @@
 // The gate's tools (core.ts, Port) on Web Crypto: a Worker's, Lambda@Edge's (Node), and the tests'.
 
+import { accessCaller } from "./access.ts";
 import type { Port } from "./core.ts";
 
 const b64 = (bytes: Uint8Array) => {
@@ -30,4 +31,5 @@ export const webPort: Port = {
       return null;
     }
   },
+  access: accessCaller,
 };

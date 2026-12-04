@@ -34,14 +34,15 @@ test("/new?template=<id> makes each template's document, Document (id page) firs
   expect((await newDoc(s, "demo")).status).toBe(404);
 });
 
-test("another site's link or form to /new asks first and makes nothing; the button, posted from here, makes the document", async () => {
+test("another site's link to /new asks first and makes nothing, and the gate refuses its form; the button, posted from here, makes the document", async () => {
   const p = await person(server());
   const before = await p.docs();
   const linked = await p.get("/new?from=landing", { headers: { "Sec-Fetch-Site": "cross-site" } });
   expect(linked.status).toBe(200);
   expect(await linked.text()).toContain(`<form method="post" action="/new?from=landing">`);
   expect(await p.docs()).toBe(before);
-  expect((await p.get("/new", { method: "POST", headers: { Origin: "https://elsewhere.example" } })).status).toBe(200);
+  // (A person's POST from another origin ends at the gate: gate/core.ts, Framing.)
+  expect((await p.get("/new", { method: "POST", headers: { Origin: "https://elsewhere.example" } })).status).toBe(403);
   expect(await p.docs()).toBe(before);
   const posted = await p.get("/new", { method: "POST", headers: { Origin: p.origin } });
   expect(posted.status).toBe(302);

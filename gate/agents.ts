@@ -1,0 +1,226 @@
+// MCP's authorization server, as the gate's first part (core.ts, `gate`): the addresses that are open to an agent's app
+// with no proof (its metadata, registration, the token endpoint), and the check of an authorization request (`asked`),
+// which the core's `pass` and `after` use. As the core, it does no IO and runs in a CloudFront Function as it is:
+// no spread, destructuring, default params, ?., ??, for...of, bare catch {}, or unsettled await (see core.ts).
+
+import type { Answer, Config, Port, Req } from "./core.ts";
+import { B64, gone, HOUR, json, open, parseForm, respond, same, scheme, seal } from "./http.ts";
+
+/** The header /oauth/token's and /oauth/register's body comes in. */
+export const FORM = "x-erga-form";
+export const TOKEN_PATH = "/oauth/token";
+export const REGISTER = "/oauth/register";
+/** Device authorization for remote or headless agents (RFC 8628): start and poll are POST-only; browser approves at /oauth/device. */
+export const DEVICE_AUTH = "/oauth/device_authorization";
+export const DEVICE_POLL = "/oauth/device_authorization/poll";
+export const DEVICE_DONE = "/oauth/device/done";
+/** Where an agent's app reads which server signs it in (RFC 9728), and that server's addresses (RFC 8414). */
+export const RESOURCE = "/.well-known/oauth-protected-resource";
+export const SERVER = "/.well-known/oauth-authorization-server";
+
+const LOOPBACK = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/[\x21-\x7e]*)?$/;
+/** Hosted MCP apps' own OAuth callbacks, allowed beside this computer's loopback addresses and Config.redirects. */
+const APP_REDIRECTS = [
+  "https://antigravity.google/oauth-callback",
+  "https://claude.ai/api/mcp/auth_callback",
+  "https://claude.com/api/mcp/auth_callback",
+  "https://chatgpt.com/connector_platform_oauth_redirect",
+];
+const allowedRedirect = (u: string, c: Config) =>
+  LOOPBACK.test(u) ||
+  APP_REDIRECTS.includes(u) ||
+  u == `${scheme(c)}${c.shell}${DEVICE_DONE}` ||
+  !!(c.redirects && c.redirects.includes(u));
+
+/** An authorization request's values, if they are whole: a client, a redirect it may have, a PKCE challenge (S256). */
+export function asked(q: Req, c: Config) {
+  const client_id = q.query.client_id;
+  const redirect_uri = q.query.redirect_uri;
+  const code_challenge = q.query.code_challenge;
+  const code_challenge_method = q.query.code_challenge_method;
+  const response_type = q.query.response_type;
+  const ok =
+    response_type == "code" &&
+    !!client_id &&
+    client_id.length <= 200 &&
+    !!redirect_uri &&
+    redirect_uri.length <= 500 &&
+    !redirect_uri.includes("#") &&
+    allowedRedirect(redirect_uri, c) &&
+    code_challenge_method == "S256" &&
+    !!code_challenge &&
+    code_challenge.length == 43 &&
+    B64.test(code_challenge);
+  return ok ? { client: client_id, redirect: redirect_uri, challenge: code_challenge, state: q.query.state } : null;
+}
+
+/**
+ * The addresses of MCP's authorization server that are open to an agent's app with no proof: its metadata, and the
+ * token endpoint. Null: another address, or the server is off.
+ */
+export async function agents(q: Req, c: Config, p: Port): Promise<Answer | null> {
+  if (!c.oauth || c.idp == "access" || q.host != c.shell) return null;
+  const now = Math.floor(q.now / 1000);
+  if (q.path == TOKEN_PATH) return await token(q, c, p, now);
+  if (q.path == REGISTER) return await register(q, c, p, now);
+  return metadata(q, c);
+}
+
+/**
+ * POST /oauth/register (its body in x-erga-form): an agent's app registers itself (OAuth Dynamic Client Registration,
+ * RFC 7591), as MCP's clients expect when a server names no client of theirs (Claude Code asks no --client-id then).
+ * Nothing is kept: the answer is a client ID made here, and the redirects the app asked for, if each is one that
+ * `asked` takes anyway (this computer's, a known app's, or the deploy's list). A client ID proves nothing, as before: authorize
+ * checks the redirect again, the code binds it with the client and the PKCE challenge. The client ID carries the app's
+ * own name (client_name, readable: "Claude-Code.x1y2z3"), the label of its approval page and its grant in Settings.
+ */
+async function register(q: Req, c: Config, p: Port, now: number): Promise<Answer> {
+  const cors = {
+    "access-control-allow-origin": "*",
+    "access-control-allow-headers": "content-type",
+    "access-control-allow-methods": "POST",
+  };
+  if (q.method == "OPTIONS") return respond(204, "", cors);
+  if (q.method != "POST") return respond(405, "POST only");
+  const body = q.headers[FORM];
+  if (body == null) return { do: "body" };
+  const bad = (error_description: string) => json(400, { error: "invalid_client_metadata", error_description });
+  let m: { redirect_uris?: unknown; client_name?: unknown; token_endpoint_auth_method?: unknown } | null = null;
+  try {
+    m = JSON.parse(body);
+  } catch (_e) {}
+  const uris = m && Array.isArray(m.redirect_uris) ? m.redirect_uris : null;
+  if (!uris || !uris.length || uris.length > 10) return bad("redirect_uris: one to ten addresses");
+  for (let i = 0; i < uris.length; i++) {
+    const u = uris[i];
+    if (typeof u != "string" || u.length > 500 || u.includes("#") || !allowedRedirect(u, c))
+      return json(400, {
+        error: "invalid_redirect_uri",
+        error_description: "Only this computer's addresses (http://localhost) or allowed app callbacks.",
+      });
+  }
+  if (m!.token_endpoint_auth_method != null && m!.token_endpoint_auth_method != "none")
+    return bad("token_endpoint_auth_method: none only (a public client)");
+  const name = typeof m!.client_name == "string" ? m!.client_name : "";
+  // (The app's name, before any part in brackets: Claude Code names itself "Claude Code (<the server's name>)".)
+  // Trap: no String.normalize here. CloudFront Functions' runtime has none: the function stopped, and a registration
+  // got a 503 (seen on a real distribution, 2026-11-21). gate/build.ts refuses it in a build.
+  const label =
+    name
+      .replace(/\s*\(.*$/, "")
+      .replace(/[^A-Za-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 40) || "app";
+  const rawTail = await p.hmac(c.key, `client.${q.id}`);
+  const tail = rawTail
+    .replace(/[^A-Za-z0-9]/g, "")
+    .slice(0, 6)
+    .toLowerCase();
+  const out: Record<string, unknown> = {
+    client_id: `${label}.${tail}`,
+    client_id_issued_at: now,
+    redirect_uris: uris,
+    grant_types: ["authorization_code", "refresh_token"],
+    response_types: ["code"],
+    token_endpoint_auth_method: "none",
+  };
+  if (name) out.client_name = name.slice(0, 100);
+  return json(201, out);
+}
+
+/** A client ID as a person reads it: the app's name that it carries (register), with no random tail or dashes. */
+export const clientLabel = (clientId: string) =>
+  clientId
+    .replace(/\.[a-z0-9]{6}$/, "")
+    .replace(/-/g, " ")
+    .slice(0, 80);
+
+/** The metadata an agent's app reads before it has a token: fixed JSON. */
+function metadata(q: Req, c: Config): Answer | null {
+  const origin = `${scheme(c)}${c.shell}`;
+  const cache = { "cache-control": "public, max-age=3600" };
+  if (q.path == RESOURCE || q.path == `${RESOURCE}/mcp`)
+    return json(
+      200,
+      { resource: `${origin}/mcp`, authorization_servers: [origin], bearer_methods_supported: ["header"], resource_name: "Erga" },
+      cache
+    );
+  if (q.path == SERVER)
+    return json(
+      200,
+      {
+        issuer: origin,
+        authorization_endpoint: `${origin}/oauth/authorize`,
+        device_authorization_endpoint: `${origin}${DEVICE_AUTH}`,
+        token_endpoint: `${origin}${TOKEN_PATH}`,
+        registration_endpoint: `${origin}${REGISTER}`,
+        response_types_supported: ["code"],
+        grant_types_supported: ["authorization_code", "refresh_token"],
+        token_endpoint_auth_methods_supported: ["none"],
+        code_challenge_methods_supported: ["S256"],
+      },
+      cache
+    );
+  return null;
+}
+
+interface Grant {
+  p: string;
+  sub: string;
+  g: string;
+  /** The client. */
+  k: string;
+  /** The grant's end (seconds). */
+  u: number;
+  /** The mark of the code's exchange that these tokens come of. */
+  x?: string;
+}
+
+/**
+ * POST /oauth/token (its body in x-erga-form): a code with its PKCE verifier, or a refresh grant, for an agent token.
+ *
+ * The gate keeps no state, so a code is good for each request of its 60 seconds, to whoever holds its PKCE verifier.
+ * Each such exchange marks its tokens with an ID of its own (`x`), which a refresh keeps. Erga takes the tokens of
+ * one exchange only for a grant, and ends the grant when a token of another comes (server/identity/grants.ts): a
+ * second use of a code gives nothing, and the person sees it.
+ */
+async function token(q: Req, c: Config, p: Port, now: number): Promise<Answer> {
+  const cors = {
+    "access-control-allow-origin": "*",
+    "access-control-allow-headers": "content-type",
+    "access-control-allow-methods": "POST",
+  };
+  if (q.method == "OPTIONS") return respond(204, "", cors);
+  if (q.method != "POST") return respond(405, "POST only");
+  const body = q.headers[FORM];
+  if (body == null) return { do: "body" };
+  const f = parseForm(body);
+  const bad = (error?: string) => json(400, { error: error != null ? error : "invalid_grant" });
+  let g: (Grant & { e: number }) | null = null;
+  if (f.grant_type == "authorization_code") {
+    const code = await open<Grant & { r: string; ch: string }>(p, c.key, "c", f.code, now);
+    const v = f.code_verifier != null ? f.code_verifier : "";
+    if (code && code.r == f.redirect_uri && /^[A-Za-z0-9._~-]{43,128}$/.test(v)) {
+      const hash = await p.sha256(v);
+      if (same(hash, code.ch)) {
+        const rawX = await p.hmac(c.key, `exchange.${q.id}`);
+        g = Object.assign({}, code, { x: rawX.slice(0, 16) });
+      }
+    }
+  } else if (f.grant_type == "refresh_token") {
+    g = await open<Grant>(p, c.key, "r", f.refresh_token, now);
+  } else return bad("unsupported_grant_type");
+  if (!g || g.k != f.client_id || !(g.u > now)) return bad();
+  const isGone = await gone(p, g);
+  if (isGone) return bad();
+  const who = { p: g.p, sub: g.sub, g: g.g, x: g.x };
+  const e = Math.min(now + HOUR, g.u);
+  const accessToken = await seal(p, c.key, "a", who, e);
+  const refreshToken = await seal(p, c.key, "r", Object.assign({}, who, { k: g.k, u: g.u }), g.u);
+  return json(200, {
+    access_token: accessToken,
+    token_type: "Bearer",
+    expires_in: e - now,
+    refresh_token: refreshToken,
+  });
+}

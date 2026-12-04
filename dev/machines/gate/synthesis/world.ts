@@ -276,7 +276,7 @@ export interface Visit {
   status: number;
   url: string;
   steps: Step[];
-  /** The browser came to an address again with the same cookies: it would go round for ever. */
+  /** The browser came to an address again, holding the same cookies: it would go round for ever. */
   looped: boolean;
   /** Who Erga heard at the end, where the last request reached it. */
   who?: string;
@@ -408,7 +408,10 @@ export class Browser {
       };
       const cookie = this.cookies(url, topHost, lax);
       if (cookie) headers.cookie = cookie;
-      const key = `${method} ${url.href} ${cookie}`;
+      // The same address with every cookie that the browser holds the same, for any host: a round that signed the
+      // browser in at the shell, and comes back to a document's address, is not the same round.
+      const held = this.jar.filter((k) => k.ends > Date.now()).map((k) => `${k.host} ${k.partition ?? ""} ${k.name}=${k.value}`);
+      const key = `${method} ${url.href} ${held.sort().join("; ")}`;
       if (seen.has(key)) return { status: 0, url: url.href, steps, looped: true, body: "", headers: new Headers() };
       seen.add(key);
       const answer = await this.world.fetch(

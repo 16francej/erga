@@ -1,8 +1,9 @@
-// The gate's core, for agents (gate/core.ts): MCP's authorization server, and what Erga's answer asks of the gate. Both
+// The gate's core, for agents (gate/agents.ts): MCP's authorization server, and what Erga's answer asks of the gate. Both
 // sides of every check, with forged, expired and swapped values. (The rest: tests/unit/gate/gate-core.test.ts.)
 
 import { describe, expect, test } from "bun:test";
-import { type Config, open, seal, TOKEN } from "../../../gate/core.ts";
+import { DEVICE_AUTH, DEVICE_POLL, REGISTER, TOKEN_PATH } from "../../../gate/agents.ts";
+import { type Config, open, PATTERNS, seal, TOKEN } from "../../../gate/core.ts";
 import {
   after,
   forged,
@@ -26,6 +27,11 @@ describe("MCP's authorization server", () => {
   const VERIFIER = "v".repeat(43);
   const authorize = async (c: Config, more = "") =>
     `https://erga.example.com/oauth/authorize?response_type=code&client_id=claude-code&redirect_uri=${encodeURIComponent("http://localhost:8123/callback")}&state=st-1&code_challenge=${await port.sha256(VERIFIER)}&code_challenge_method=S256${more}`;
+
+  test("the paths that are written as plain text are the constants' (a function's bytes: core.ts, PATTERNS)", () => {
+    expect(PATTERNS.forms).toEqual([TOKEN_PATH, REGISTER]);
+    expect(DEVICE_POLL).toBe(`${DEVICE_AUTH}/poll`);
+  });
 
   test("the metadata is fixed JSON, open, and names the registration endpoint", async () => {
     const server = responded(await gate(req("https://erga.example.com/.well-known/oauth-authorization-server"), sso, port));
@@ -119,7 +125,7 @@ describe("MCP's authorization server", () => {
         "/auth/sign-in?next="
       )
     ).toBe(true);
-    const s = { "__Host-erga": await shellCookie(sso), "__Host-member": await memberCookie(sso) };
+    const s = { "__Host-erga": await shellCookie(sso), "__Host-vouch": await memberCookie(sso) };
     expect(forwarded(await gate(req(url, { cookie: s }), sso, port)).kind).toBe("person");
     // An agent approves nothing.
     const t = await seal(port, KEY, "a", { p: "sso", sub: "sub-ada", g: "g1" }, now + 60);
@@ -127,7 +133,7 @@ describe("MCP's authorization server", () => {
   });
 
   test("authorize refuses a request that isn't whole, before Erga sees it", async () => {
-    const s = { "__Host-erga": await shellCookie(sso), "__Host-member": await memberCookie(sso) };
+    const s = { "__Host-erga": await shellCookie(sso), "__Host-vouch": await memberCookie(sso) };
     const base = new URL(await authorize(sso));
     const change = (k: string, v: string | null) => {
       const u = new URL(base);
@@ -341,7 +347,7 @@ describe("MCP's authorization server", () => {
 
   test("off (the strict choice): no metadata, no authorize, no token endpoint; a token is made on the page", async () => {
     const strict = { ...sso, oauth: false };
-    const s = { "__Host-erga": await shellCookie(strict), "__Host-member": await memberCookie(strict) };
+    const s = { "__Host-erga": await shellCookie(strict), "__Host-vouch": await memberCookie(strict) };
     expect(responded(await gate(req("https://erga.example.com/.well-known/oauth-authorization-server"), strict, port)).status).toBe(401);
     expect(responded(await gate(req("https://erga.example.com/oauth/token", { method: "POST", form: "" }), strict, port)).status).toBe(401);
     // Behind the cookie they are Erga's addresses like any other (it has nothing there).
@@ -377,7 +383,7 @@ describe("what Erga asks of the gate", () => {
     const q = req("https://erga.example.com/auth/logout", { method: "POST" });
     const far = set((await after(q, sso, port, "out"))!.cookies);
     expect(far["__Host-erga"].attrs).toEqual(["Path=/", "Max-Age=0", "HttpOnly", "Secure", "SameSite=Lax"]);
-    expect(far["__Host-member"].attrs).toEqual(["Path=/", "Max-Age=0", "HttpOnly", "Secure", "SameSite=None"]);
+    expect(far["__Host-vouch"].attrs).toEqual(["Path=/", "Max-Age=0", "HttpOnly", "Secure", "SameSite=None", "Partitioned"]);
     const same = set((await after(q, near, port, "out"))!.cookies);
     expect(same.member.attrs).toEqual(["Path=/", "Max-Age=0", "HttpOnly", "Domain=erga.example.com", "Secure", "SameSite=Lax"]);
     // Nothing on a content host, whatever a document's answer says.

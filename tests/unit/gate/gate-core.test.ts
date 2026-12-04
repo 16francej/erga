@@ -139,7 +139,7 @@ describe("the shell, SSO", () => {
     ]) {
       const swRes = await gate(swNav, sso, port);
       if (swRes.do != "forward") throw new Error("not forwarded");
-      expect(set(swRes.cookies)["__Host-member"]).toBeDefined();
+      expect(set(swRes.cookies)["__Host-vouch"]).toBeDefined();
     }
     // Unauthenticated service-worker navigations behind OIDC also redirect to sign-in rather than 401.
     for (const unauth of [
@@ -147,12 +147,12 @@ describe("the shell, SSO", () => {
       req("https://erga.example.com/documents", { dest: "empty", mode: "same-origin", accept: "text/html,*/*;q=0.8" }),
     ])
       expect(responded(await gate(unauth, sso, port)).status).toBe(302);
-    const c = set(a.cookies)["__Host-member"];
-    // The other site's copy: SameSite=None, no Domain (so __Host-), not partitioned, until the shell cookie's end.
-    expect(c.attrs).toEqual(["Path=/", `Max-Age=${7 * 3600}`, "HttpOnly", "Secure", "SameSite=None"]);
+    const c = set(a.cookies)["__Host-vouch"];
+    // The other site's copy: SameSite=None, no Domain (so __Host-), partitioned, until the shell cookie's end.
+    expect(c.attrs).toEqual(["Path=/", `Max-Age=${7 * 3600}`, "HttpOnly", "Secure", "SameSite=None", "Partitioned"]);
     expect((await open(port, KEY, "m", c.value, now))?.e).toBe(now + 7 * 3600);
     const b = await gate(
-      req("https://erga.example.com/", { cookie: { "__Host-erga": s, "__Host-member": c.value }, dest: "document" }),
+      req("https://erga.example.com/", { cookie: { "__Host-erga": s, "__Host-vouch": c.value }, dest: "document" }),
       sso,
       port
     );
@@ -343,12 +343,12 @@ describe("sign-in", () => {
     const c = set(a.cookies);
     expect(c["__Host-erga"].attrs).toEqual(["Path=/", `Max-Age=${30 * 86400}`, "HttpOnly", "Secure", "SameSite=Lax"]);
     expect<unknown>(await open(port, KEY, "s", c["__Host-erga"].value, now)).toEqual({ ...ADA, i: NOW, e: now + 30 * 86400 });
-    expect(c["__Host-member"].attrs).toEqual(["Path=/", `Max-Age=${30 * 86400}`, "HttpOnly", "Secure", "SameSite=None"]);
-    expect((await open(port, KEY, "m", c["__Host-member"].value, now))?.e).toBe(now + 30 * 86400);
+    expect(c["__Host-vouch"].attrs).toEqual(["Path=/", `Max-Age=${30 * 86400}`, "HttpOnly", "Secure", "SameSite=None", "Partitioned"]);
+    expect((await open(port, KEY, "m", c["__Host-vouch"].value, now))?.e).toBe(now + 30 * 86400);
     expect(c["__Host-signin"].attrs).toContain("Max-Age=0");
     // The settings' hours (Config.hours), where they say: the shell cookie's life, and the member cookie's with it.
     const day = set(responded(await signedIn(q, { ...sso, hours: 24 }, port, ADA)).cookies);
-    expect([day["__Host-erga"].attrs[1], day["__Host-member"].attrs[1]]).toEqual(["Max-Age=86400", "Max-Age=86400"]);
+    expect([day["__Host-erga"].attrs[1], day["__Host-vouch"].attrs[1]]).toEqual(["Max-Age=86400", "Max-Age=86400"]);
     // Erga's own next (the username step) in place of the sign-in's; never another site.
     expect(responded(await signedIn(q, sso, port, ADA, "/auth/username")).headers.location).toBe("/auth/username");
     expect(responded(await signedIn(q, sso, port, ADA, "https://evil.example.org")).headers.location).toBe("/");
@@ -358,7 +358,7 @@ describe("sign-in", () => {
     const { q } = await callback(near);
     const c = set(responded(await signedIn(q, near, port, ADA)).cookies);
     expect(c.member.attrs).toEqual(["Path=/", `Max-Age=${30 * 86400}`, "HttpOnly", "Domain=erga.example.com", "Secure", "SameSite=Lax"]);
-    expect(c["__Host-member"]).toBeUndefined();
+    expect(c["__Host-vouch"]).toBeUndefined();
   });
 
   test("signedIn counts only on the callback that proved its sign-in", async () => {
@@ -440,12 +440,12 @@ describe("content on another site: the hand-off", () => {
     expect(set(a.cookies).nonce.value).not.toBe(set(k2.cookies).nonce.value);
   });
 
-  /** The first step, and its vouch request (as the browser sends it, with __Host-member). */
+  /** The first step, and its vouch request (as the browser sends it, with __Host-vouch). */
   async function toVouch(o: { member?: string | string[] } = {}) {
     const first = responded(await gate(req(PAGE, { dest: "iframe" }), sso, port));
     const nonce = set(first.cookies).nonce.value;
     const member = o.member ?? (await memberCookie(sso, now + 9 * 3600));
-    return { nonce, q: req(hopOf(first.body), { dest: "iframe", cookie: { "__Host-member": member }, id: "req-2" }) };
+    return { nonce, q: req(hopOf(first.body), { dest: "iframe", cookie: { "__Host-vouch": member }, id: "req-2" }) };
   }
 
   test("the vouch gives a member's browser a ticket to the accept host only: the nonce's hash, the member cookie's end, 60 seconds", async () => {
@@ -471,14 +471,15 @@ describe("content on another site: the hand-off", () => {
     expect((await open(port, KEY, "t", at.searchParams.get("ticket")!, now))?.e).toBe(now + 30);
   });
 
-  test("the vouch reads only __Host-member: no cookie, a forged one, an expired one, or the shell cookie go to sign in", async () => {
-    const { q } = await toVouch();
+  test("the vouch reads only __Host-vouch: no cookie, a forged one, an expired one, or the shell cookie go to sign in (a tab)", async () => {
+    const frame = (await toVouch()).q;
+    const q = { ...frame, headers: { ...frame.headers, "sec-fetch-dest": "document" } };
     const cases: Record<string, string[]>[] = [
       {},
-      { "__Host-member": [forged(await memberCookie(sso))] },
-      { "__Host-member": [await memberCookie(sso, now)] },
+      { "__Host-vouch": [forged(await memberCookie(sso))] },
+      { "__Host-vouch": [await memberCookie(sso, now)] },
       { "__Host-erga": [await shellCookie(sso)] },
-      { "__Host-member": [await shellCookie(sso)] },
+      { "__Host-vouch": [await shellCookie(sso)] },
       // The content domain's cookie name proves nothing on the shell.
       { member: [await memberCookie(sso)] },
     ];
@@ -489,12 +490,13 @@ describe("content on another site: the hand-off", () => {
     }
   });
 
-  test("the vouch says nothing of its values with no member cookie: a page goes to sign in, anything else gets a 401", async () => {
+  test("the vouch says nothing of its values with no member cookie: a tab's page goes to sign in, anything else gets a 401", async () => {
     for (const url of ["https://erga.example.com/_edge/vouch", "https://erga.example.com/_edge/vouch?back=x&n=y"]) {
       expect(responded(await gate(req(url), sso, port)).status).toBe(401);
-      expect(responded(await gate(req(url, { dest: "iframe" }), sso, port)).status).toBe(302);
+      expect(responded(await gate(req(url, { dest: "iframe" }), sso, port)).status).toBe(401);
+      expect(responded(await gate(req(url, { dest: "document" }), sso, port)).status).toBe(302);
       // A member's browser hears that the values are wrong.
-      const member = { "__Host-member": await memberCookie(sso) };
+      const member = { "__Host-vouch": await memberCookie(sso) };
       expect(responded(await gate(req(url, { cookie: member }), sso, port)).status).toBe(400);
     }
   });
@@ -591,7 +593,9 @@ describe("content on another site: the hand-off", () => {
     expect(a.status).toBe(status);
     expect(a.cookies).toEqual([]);
     expect(a.headers["content-type"]).toBe("text/html; charset=utf-8");
-    expect(a.headers["content-security-policy"]).toBe("default-src 'none'; style-src 'unsafe-inline'");
+    expect(a.headers["content-security-policy"]).toBe(
+      "default-src 'none'; frame-ancestors https://erga.example.com; style-src 'unsafe-inline'"
+    );
     expect(a.headers["cache-control"]).toBe("no-store");
     expect(a.body).toContain("This browser can't open documents on this server");
     for (const needs of [
@@ -624,7 +628,7 @@ describe("content on another site: the hand-off", () => {
   /** What a browser reads that ended the hand-off and has no member cookie: plain text, and no way on. */
   const dropped = (a: Respond) => {
     expect([a.status, a.cookies, a.headers["content-type"]]).toEqual([401, [], "text/plain; charset=utf-8"]);
-    expect(a.body).toContain("This browser can't open documents on this server");
+    expect(a.body).toContain("This browser did not keep the document's cookie");
     expect(a.body).toContain("Allow cookies for this site");
   };
 
@@ -690,7 +694,7 @@ describe("content on the same site", () => {
   });
 
   test("there is no vouch, no accept and no accept host", async () => {
-    const m = { "__Host-member": await memberCookie(near), member: await memberCookie(near) };
+    const m = { "__Host-vouch": await memberCookie(near), member: await memberCookie(near) };
     expect(
       responded(
         await gate(
@@ -725,8 +729,10 @@ describe("behind Cloudflare Access", () => {
     if (a.do != "forward") throw new Error("not forwarded");
     expect(a.caller).toEqual({ kind: "person", ...ADA, p: "access", i: NOW, e: now + 600 });
     // The member cookie for the vouch, until the proof's end.
-    expect((await open(port, KEY, "m", set(a.cookies)["__Host-member"].value, now))?.e).toBe(now + 600);
-    expect(responded(await gate(req("https://erga.example.com/_edge/sign-in"), access, port)).status).toBe(404);
+    expect((await open(port, KEY, "m", set(a.cookies)["__Host-vouch"].value, now))?.e).toBe(now + 600);
+    // The sign-in's address only sets the member cookie for a document's link (tests/unit/gate/gate-sign-in.test.ts):
+    // with no proof it is a 401, and it starts no sign-in.
+    expect(responded(await gate(req("https://erga.example.com/_edge/sign-in"), access, port)).status).toBe(401);
     expect(responded(await gate(req("https://erga.example.com/_edge/callback?code=x&state=y"), access, port)).status).toBe(404);
   });
 
@@ -748,7 +754,7 @@ describe("behind Cloudflare Access", () => {
     const v = responded(
       await gate(
         req(`https://erga.example.com/_edge/vouch?back=${encodeURIComponent("https://a-b.pages.example.net/t/x/")}&n=${"a".repeat(43)}`, {
-          cookie: { "__Host-member": m },
+          cookie: { "__Host-vouch": m },
         }),
         access,
         port
@@ -817,8 +823,8 @@ describe("this machine (no HTTPS)", () => {
   });
 
   test("the gate names every cookie of its own, for a mount to drop", () => {
-    expect(GATE_COOKIES(sso)).toEqual(["__Host-erga", "__Host-signin", "__Host-member", "member", "nonce"]);
+    expect(GATE_COOKIES(sso)).toEqual(["__Host-erga", "__Host-signin", "__Host-vouch", "member", "nonce"]);
     expect(GATE_COOKIES(access).slice(5)).toEqual(["CF_Authorization", "CF_AppSession", "CF_Binding"]);
-    expect(GATE_COOKIES(dev)).toEqual(["erga_4712", "signin_4712", "member_4712", "member_4712", "nonce_4712"]);
+    expect(GATE_COOKIES(dev)).toEqual(["erga_4712", "signin_4712", "vouch_4712", "member_4712", "nonce_4712"]);
   });
 });

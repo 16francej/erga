@@ -66,20 +66,21 @@ test("the member cookie and the ticket name their person, and a removed person's
   ]);
 
   // The vouch: no ticket for a removed person, and the shell's member cookie ends. Bea's ticket names her.
-  const n = await port.sha256("a-nonce");
+  const nonce = await seal(port, sso.key, "n", { r: "req-1" }, now + 120);
+  const n = await port.sha256(nonce);
   const vouch = (who: typeof ADA) =>
     memberCookie(sso, now + 3600, who).then((m) =>
       gate(
         req(`https://erga.example.com/_edge/vouch?back=${encodeURIComponent(PAGE)}&n=${n}`, {
           dest: "iframe",
-          cookie: { "__Host-member": m },
+          cookie: { "__Host-vouch": m },
         }),
         sso,
         denying
       )
     );
   const refused = responded(await vouch(ADA));
-  expect([refused.status, refused.body, ended(refused.cookies)]).toEqual([401, GONE, ["__Host-member"]]);
+  expect([refused.status, refused.body, ended(refused.cookies)]).toEqual([401, GONE, ["__Host-vouch"]]);
   const ticket = new URL(hopped(await vouch(BEA))).searchParams.get("ticket")!;
   expect(JSON.parse(port.dec(ticket.split(".")[1])!)).toMatchObject({ p: "sso", sub: "sub-bea" });
 
@@ -88,7 +89,7 @@ test("the member cookie and the ticket name their person, and a removed person's
     gate(
       req(`https://accept.pages.example.net/_edge/accept?ticket=${t}&back=${encodeURIComponent(PAGE)}`, {
         dest: "iframe",
-        cookie: { nonce: "a-nonce" },
+        cookie: { nonce },
       }),
       sso,
       p
@@ -114,8 +115,8 @@ test("a removed person signs in to nothing: the callback's end says so and sets 
   // Bea, at the same list, signs in.
   expect(Object.keys(set(responded(await signedIn(q, sso, denying, BEA)).cookies)).sort()).toEqual([
     "__Host-erga",
-    "__Host-member",
     "__Host-signin",
+    "__Host-vouch",
   ]);
 
   // What Erga's answer asks: nothing for a removed person, whatever Erga said.
@@ -132,9 +133,9 @@ test("a removed person signs in to nothing: the callback's end says so and sets 
 });
 
 test("a removed person's refusal on the shell ends their cookies; their agent's token is as one that ended", async () => {
-  const cookies = { "__Host-erga": await shellCookie(sso), "__Host-member": await memberCookie(sso) };
+  const cookies = { "__Host-erga": await shellCookie(sso), "__Host-vouch": await memberCookie(sso) };
   const a = responded(await gate(req("https://erga.example.com/documents", { dest: "document", cookie: cookies }), sso, denying));
-  expect([a.status, a.body, ended(a.cookies)]).toEqual([401, GONE, ["__Host-erga", "__Host-member"]]);
+  expect([a.status, a.body, ended(a.cookies)]).toEqual([401, GONE, ["__Host-erga", "__Host-vouch"]]);
   // Documents on the shell's site: the member cookie of the shell's domain.
   const nearCookies = { "__Host-erga": await shellCookie(near), member: await memberCookie(near) };
   const b = responded(await gate(req("https://erga.example.com/api/tools/whoami", { method: "POST", cookie: nearCookies }), near, denying));
@@ -143,7 +144,7 @@ test("a removed person's refusal on the shell ends their cookies; their agent's 
   const proof = { p: "access", sub: "sub-ada", email: "ada@example.com", name: "Ada", e: now + 600 };
   const everyone: Port = { ...port, denied: () => true };
   const c = responded(await gate({ ...req("https://erga.example.com/documents", { dest: "document" }), access: proof }, access, everyone));
-  expect([c.status, ended(c.cookies)]).toEqual([401, ["__Host-member"]]);
+  expect([c.status, ended(c.cookies)]).toEqual([401, ["__Host-vouch"]]);
   // An agent's token: a 401 that says the token is not good, and no cookie.
   const token = await seal(port, sso.key, "a", { p: ADA.p, sub: ADA.sub, g: "g1" }, now + 600);
   const d = responded(await gate(req("https://erga.example.com/mcp", { method: "POST", bearer: token }), sso, denying));
@@ -214,7 +215,7 @@ test("the gate inside Erga, members only: an admin removes Ada, and her open doc
   b.trail.length = 0;
   const again = await b.go(frame, { frame: true });
   expect([again.status, await again.text(), b.trail.at(-1)]).toEqual([401, GONE, `${SHELL}/_edge/vouch`]);
-  expect(b.cookie("__Host-member", SHELL)).toBeUndefined();
+  expect(b.cookie("__Host-vouch", SHELL)).toBeUndefined();
   // The app: a refusal that ends her sign-in.
   const list = await b.go(`${ORIGIN}/documents`);
   expect([list.status, await list.text()]).toEqual([401, GONE]);
@@ -222,7 +223,7 @@ test("the gate inside Erga, members only: an admin removes Ada, and her open doc
   // A new sign-in, which the issuer still gives her: a page that says so, and no cookie.
   const refused = await signIn();
   expect([refused.status, await refused.text()]).toEqual([403, GONE]);
-  expect([b.cookie("__Host-erga", SHELL), b.cookie("__Host-member", SHELL)]).toEqual([undefined, undefined]);
+  expect([b.cookie("__Host-erga", SHELL), b.cookie("__Host-vouch", SHELL)]).toEqual([undefined, undefined]);
   // Added back: she signs in, and the document opens again.
   await s.dir.setAnyone(ADMIN, "write");
   expect((await signIn()).status).toBe(200);

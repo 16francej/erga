@@ -184,7 +184,7 @@ async function one(name: string, run: Run, report: Report, browser: Browser): Pr
       warm[0] ?? "no hidden frame"
     );
     add(
-      "Early hand-off: __Host-member (SameSite=None) comes with the vouch, in the frame",
+      "Early hand-off: __Host-vouch (SameSite=None) comes with the vouch, in the frame",
       step(/_edge\/vouch/).includes(" 200 hop"),
       step(/_edge\/vouch/)
     );
@@ -383,7 +383,7 @@ async function one(name: string, run: Run, report: Report, browser: Browser): Pr
     const asks = await wait(() => atSignIn(), 15_000);
     const out = seen.pages.slice(mark).filter((p) => /logout|sign-out/.test(p));
     const kept = (await context.cookies())
-      .filter((c) => /^(__Host-erga|__Host-member|member|CF_Authorization)$/.test(c.name))
+      .filter((c) => /^(__Host-erga|__Host-vouch|member|CF_Authorization)$/.test(c.name))
       .map((c) => `${c.name} at ${c.domain}`);
     add(
       "Sign-out by the account menu: the gate ends its cookies, on the content's site too, and the shell asks for sign-in",

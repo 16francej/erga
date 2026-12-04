@@ -406,7 +406,7 @@ test("a GitHub sign-in from start to the gate's cookie, against the pretend GitH
     const lives = (r: Response) =>
       r.headers
         .getSetCookie()
-        .filter((c) => /^(__Host-erga|__Host-member|member)=[^;]/.test(c))
+        .filter((c) => /^(__Host-erga|__Host-vouch|member)=[^;]/.test(c))
         .map((c) => Number(/Max-Age=(\d+)/.exec(c)![1]));
     expect(lives(done)).toEqual([30 * 86400, 30 * 86400]);
     // A change is for the sign-ins after it.

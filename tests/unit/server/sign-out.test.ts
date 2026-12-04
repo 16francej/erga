@@ -71,12 +71,13 @@ test("a request that isn't the person's own sign-out ends nothing", async () => 
   const { cookieOf, who, elsewhere } = server();
   const ada = freshLogin("ada");
   const cookie = await cookieOf(ada, "1");
-  // Another site's link to /auth/logout, and its form: the question, not the sign-out.
-  for (const method of ["GET", "POST"]) {
-    const asked = await elsewhere(cookie, method);
-    expect(await asked.text()).toContain("Sign out of Erga");
-    expect(cookieIn(asked, "erga")).toBeUndefined();
-  }
+  // Another site's link to /auth/logout: the question, not the sign-out. Its form: the gate refuses a person's POST
+  // from another origin (gate/core.ts, Framing).
+  const asked = await elsewhere(cookie, "GET");
+  expect(await asked.text()).toContain("Sign out of Erga");
+  expect(cookieIn(asked, "erga")).toBeUndefined();
+  const refused = await elsewhere(cookie, "POST");
+  expect([refused.status, cookieIn(refused, "erga")]).toEqual([403, undefined]);
   expect(await who(cookie)).toBe(ada);
 });
 

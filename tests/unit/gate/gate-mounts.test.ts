@@ -66,6 +66,32 @@ describe("the gate inside a Worker, with the organization's sign-in: an OIDC iss
     expect(upstream.seen.length).toBe(0);
   });
 
+  test("a signed-in person's POST that another origin's page sent never reaches Erga; a frame with no proof is not sent to sign in", async () => {
+    const { b, upstream, mount } = setUp();
+    await signIn(b);
+    const before = upstream.seen.length;
+    const post = (headers: Record<string, string>) => b.go(`https://${SHELL}/api/tools/x`, { method: "POST", dest: "empty", headers });
+    const elsewhere: Record<string, string>[] = [
+      { "sec-fetch-site": "cross-site" },
+      { "sec-fetch-site": "same-site" },
+      { origin: "https://evil.example.org" },
+    ];
+    for (const from of elsewhere) {
+      const answer = await post(from);
+      expect([answer.status, await answer.text()]).toEqual([403, "Only this site's own pages may do this."]);
+    }
+    expect(upstream.seen.length).toBe(before);
+    const own = await post({ "sec-fetch-site": "same-origin", origin: `https://${SHELL}` });
+    expect((await whoOf(own)).who).toMatchObject({ kind: "person", sub: "sub-ada" });
+    // A frame with no proof: a 401, at a page and at the sign-in's own address. A tab goes to sign in.
+    for (const path of ["/documents", "/_edge/sign-in"]) {
+      const at = `https://${SHELL}${path}`;
+      const frame = await handle(new Request(at, { headers: { "sec-fetch-dest": "iframe" } }), mount);
+      expect([frame.status, frame.headers.get("location"), frame.headers.getSetCookie()]).toEqual([401, null, []]);
+      expect((await handle(new Request(at, { headers: { "sec-fetch-dest": "document" } }), mount)).status).toBe(302);
+    }
+  });
+
   test("sign-in, then the shell as the person: Erga hears the caller, and none of the gate's cookies", async () => {
     const { b, traded, upstream } = setUp();
     const answer = await signIn(b);
@@ -77,7 +103,7 @@ describe("the gate inside a Worker, with the organization's sign-in: an OIDC iss
     expect(new URL(upstream.seen.at(-1)!.url).pathname).toBe("/documents");
     expect(b.cookie("__Host-signin", SHELL)).toBeUndefined();
     expect(b.cookie("__Host-erga", SHELL)).toBeDefined();
-    expect(b.cookie("__Host-member", SHELL)).toBeDefined();
+    expect(b.cookie("__Host-vouch", SHELL)).toBeDefined();
   });
 
   test("Erga's own cookies pass; a caller's header from outside never does", async () => {
@@ -124,6 +150,84 @@ describe("the gate inside a Worker, with the organization's sign-in: an OIDC iss
     expect(answer.status).toBe(400);
     expect(b.cookie("__Host-erga", SHELL)).toBeUndefined();
     expect(upstream.seen.length).toBe(0);
+    // The sign-in ended: so did its state.
+    expect(b.cookie("__Host-signin", SHELL)).toBeUndefined();
+  });
+
+  test("the page for a sign-in that the issuer refuses reaches a browser as text, with the state's end: through a real server", async () => {
+    const { b, mount } = setUp();
+    await b.go(`https://${SHELL}/documents`);
+    const signin = b.cookie("__Host-signin", SHELL)!.value;
+    const st = await open<{ s: string }>(port, KEY, "i", signin, Date.now() / 1000);
+    const callback = () =>
+      new Request(`https://${SHELL}/_edge/callback?code=bad&state=${st!.s}`, {
+        headers: { cookie: `__Host-signin=${signin}`, "sec-fetch-dest": "document" },
+      });
+    // (A copy of the mount's page loses the content type that its text gave it, and a browser shows no page then.)
+    const server = Bun.serve({ port: 0, fetch: () => handle(callback(), mount) });
+    try {
+      const answer = await fetch(`http://localhost:${server.port}/`);
+      expect([answer.status, answer.headers.get("content-type"), await answer.text()]).toEqual([
+        400,
+        "text/plain;charset=utf-8",
+        "Sign-in didn't work. Try again.",
+      ]);
+      expect(answer.headers.getSetCookie()).toEqual(["__Host-signin=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax"]);
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("the issuer says no: a page, not a redirect into the same sign-in; the state ends", async () => {
+    const { b, upstream } = setUp();
+    await b.go(`https://${SHELL}/documents`);
+    const st = await open<{ s: string }>(port, KEY, "i", b.cookie("__Host-signin", SHELL)!.value, Date.now() / 1000);
+    b.trail.length = 0;
+    const answer = await b.go(`https://${SHELL}/_edge/callback?error=access_denied&state=${st!.s}`);
+    expect([answer.status, await answer.text()]).toEqual([403, `The sign-in was refused. To try again, open https://${SHELL}/`]);
+    expect(b.trail).toEqual([`${SHELL}/_edge/callback`]);
+    expect(b.cookie("__Host-signin", SHELL)).toBeUndefined();
+    expect(upstream.seen.length).toBe(0);
+  });
+
+  test("a document's link in a tab of a browser that is not signed in: the sign-in, then the document", async () => {
+    const { b } = setUp();
+    await b.go(PAGE);
+    expect(b.trail).toEqual([
+      `abc12345-ada.${CONTENT}/t/pass/`,
+      `${SHELL}/_edge/vouch`,
+      `${SHELL}/_edge/sign-in`,
+      "idp.example.com/authorize",
+    ]);
+    const st = await open<{ s: string; x: string }>(port, KEY, "i", b.cookie("__Host-signin", SHELL)!.value, Date.now() / 1000);
+    expect(st!.x).toBe(PAGE);
+    b.trail.length = 0;
+    const answer = await b.go(`https://${SHELL}/_edge/callback?code=good&state=${st!.s}`);
+    expect((await whoOf(answer)).who).toEqual({ kind: "member", p: "sso", sub: "sub-ada" });
+    expect(b.trail).toEqual([
+      `${SHELL}/_edge/callback`,
+      `abc12345-ada.${CONTENT}/t/pass/`,
+      `${SHELL}/_edge/vouch`,
+      `accept.${CONTENT}/_edge/accept`,
+      `abc12345-ada.${CONTENT}/t/pass/`,
+    ]);
+    expect(b.cookie("__Host-signin", SHELL)).toBeUndefined();
+  });
+
+  test("two tabs sign in at once: both come back signed in", async () => {
+    const { b } = setUp();
+    await b.go(`https://${SHELL}/documents`);
+    const one = await open<{ s: string }>(port, KEY, "i", b.cookie("__Host-signin", SHELL)!.value, Date.now() / 1000);
+    await b.go(`https://${SHELL}/ada/notes`);
+    const two = await open<{ s: string; x: string }>(port, KEY, "i", b.cookie("__Host-signin", SHELL)!.value, Date.now() / 1000);
+    expect([two!.s, two!.x]).toEqual([one!.s, "/ada/notes"]);
+    // The first tab's callback: signed in (at the address that the last tab asked for). The second's: on to the site.
+    const first = await b.go(`https://${SHELL}/_edge/callback?code=good&state=${one!.s}`);
+    expect((await whoOf(first)).who).toMatchObject({ kind: "person", sub: "sub-ada" });
+    b.trail.length = 0;
+    const second = await b.go(`https://${SHELL}/_edge/callback?code=good&state=${two!.s}`);
+    expect((await whoOf(second)).who).toMatchObject({ kind: "person", sub: "sub-ada" });
+    expect(b.trail).toEqual([`${SHELL}/_edge/callback`, `${SHELL}/`]);
   });
 
   test("the hand-off: a document's frame opens in 3 steps the first time, and at once after", async () => {
@@ -155,10 +259,11 @@ describe("the gate inside a Worker, with the organization's sign-in: an OIDC iss
     });
   });
 
-  test("a browser that never signed in gets no ticket: the frame ends at sign-in", async () => {
+  test("a browser that never signed in gets no ticket: the frame ends at the vouch, with a 401 and no sign-in", async () => {
     const { b, upstream } = setUp();
-    await b.go(PAGE, { frame: true });
-    expect(b.trail.slice(0, 3)).toEqual([`abc12345-ada.${CONTENT}/t/pass/`, `${SHELL}/_edge/vouch`, `${SHELL}/_edge/sign-in`]);
+    const answer = await b.go(PAGE, { frame: true });
+    expect(b.trail).toEqual([`abc12345-ada.${CONTENT}/t/pass/`, `${SHELL}/_edge/vouch`]);
+    expect(answer.status).toBe(401);
     expect(b.cookie("member", `x.${CONTENT}`)).toBeUndefined();
     expect(upstream.seen.length).toBe(0);
   });
@@ -170,7 +275,7 @@ describe("the gate inside a Worker, with the organization's sign-in: an OIDC iss
     const first = await handle(new Request(PAGE, { headers: { "sec-fetch-dest": "iframe" } }), mount);
     const vouch = await handle(
       new Request(hopOf(await first.text()), {
-        headers: { "sec-fetch-dest": "iframe", cookie: `__Host-member=${b.cookie("__Host-member", SHELL)!.value}` },
+        headers: { "sec-fetch-dest": "iframe", cookie: `__Host-vouch=${b.cookie("__Host-vouch", SHELL)!.value}` },
       }),
       mount
     );
@@ -280,15 +385,15 @@ describe("the gate inside a Worker, with the organization's sign-in: an OIDC iss
     await b.go(PAGE, { frame: true });
     await b.go(`https://${SHELL}/auth/logout?ask=out`, { method: "POST" });
     expect(b.cookie("__Host-erga", SHELL)).toBeUndefined();
-    expect(b.cookie("__Host-member", SHELL)).toBeUndefined();
+    expect(b.cookie("__Host-vouch", SHELL)).toBeUndefined();
     expect(b.cookie("member", `x.${CONTENT}`)).toBeDefined();
     await b.go(`https://accept.${CONTENT}/_edge/sign-out`, { frame: true });
     // The content's member cookie ends, and the hand-off's mark with it.
     expect([b.cookie("member", `x.${CONTENT}`), b.cookie("nonce", `x.${CONTENT}`)]).toEqual([undefined, undefined]);
-    // The frame's next page goes off to sign in.
+    // The frame's next page gets no ticket, and no sign-in in the frame.
     b.trail.length = 0;
-    await b.go(PAGE, { frame: true });
-    expect(b.trail.at(-1)).toBe("idp.example.com/authorize");
+    expect((await b.go(PAGE, { frame: true })).status).toBe(401);
+    expect(b.trail.at(-1)).toBe(`${SHELL}/_edge/vouch`);
   });
 
   test("after sign-out and a new sign-in, a document's frame opens at once: the last hand-off's mark is no 401", async () => {
@@ -480,10 +585,30 @@ describe("behind Cloudflare Access", () => {
     await handle(withProof(jwt, `https://${SHELL}/documents`, { cookie }), mount);
     expect(upstream.seen.at(-1)!.headers.get("cookie")).toBe("other=1");
     expect(b.cookie("__Host-erga", SHELL)).toBeUndefined();
-    expect(b.cookie("__Host-member", SHELL)).toBeDefined();
+    expect(b.cookie("__Host-vouch", SHELL)).toBeDefined();
     expect((await whoOf(await b.go(PAGE, { frame: true }))).who).toEqual({ kind: "member", p: "access", sub: "sub-ada" });
-    expect((await handle(new Request(`https://${SHELL}/_edge/sign-in`), mount)).status).toBe(404);
+    expect((await handle(new Request(`https://${SHELL}/_edge/sign-in`), mount)).status).toBe(401);
     expect((await handle(new Request(`https://${SHELL}/_edge/callback?code=good&state=x`), mount)).status).toBe(404);
+    // A document's link in a tab of a browser that Access signed in, with no member cookie yet: the vouch sends it
+    // to the sign-in's address (Access adds its proof there), which sets the cookie and sends it back.
+    const tab = browser((r) =>
+      handle(
+        new URL(r.url).host == SHELL && !bypassed(new URL(r.url).pathname)
+          ? new Request(r, { headers: { ...Object.fromEntries(r.headers), "cf-access-jwt-assertion": jwt } })
+          : r,
+        mount
+      )
+    );
+    expect((await whoOf(await tab.go(PAGE))).who).toEqual({ kind: "member", p: "access", sub: "sub-ada" });
+    expect(tab.trail).toEqual([
+      `abc12345-ada.${CONTENT}/t/pass/`,
+      `${SHELL}/_edge/vouch`,
+      `${SHELL}/_edge/sign-in`,
+      `abc12345-ada.${CONTENT}/t/pass/`,
+      `${SHELL}/_edge/vouch`,
+      `accept.${CONTENT}/_edge/accept`,
+      `abc12345-ada.${CONTENT}/t/pass/`,
+    ]);
     // No proof, or a forged one: nothing reaches Erga.
     const before = upstream.seen.length;
     expect((await handle(withProof(null), mount)).status).toBe(401);

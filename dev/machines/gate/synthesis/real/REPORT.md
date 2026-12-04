@@ -18,4 +18,16 @@ Where Chromium differs from the model (none changes a verdict today):
 - The model has no rule for framing (`X-Frame-Options`, `frame-ancestors`) and none for a preflight.
 - Chromium ends a redirect loop after 20 requests with its own error page.
 
+Run again on 2026-12-04 on `gate-fix-hand-off` (the signed nonce, the Partitioned `__Host-vouch`, `frame-ancestors` on the gate's pages, the 401 for a frame with no proof, the 403 for a person's request from another origin), same Chromium, one full run:
+
+- The probes are as before: 144 agree, 54 differ, and no probe's answer changed. (The lab's hand-off page carries no `frame-ancestors` of the gate's: a probe says its own.)
+- 623 case runs in Chromium (5,736 requests): 623 verdicts agree with the model, 0 differ.
+- A document opens in the app's own frame through the hand-off in every deployment that has one, in the Worker and on CloudFront, with third-party cookies allowed and blocked. In another site's frame Chromium blocks the hand-off's page itself (`net::ERR_BLOCKED_BY_RESPONSE`), and the vouch gets no cookie. A frame with no proof ends at 401 in another site's page, in a document's page and in the app's own, and the browser holds nothing. A document's script's POST to the app (text/plain, no preflight) never reaches Erga as the person.
+
+Run again on 2026-12-04 on `gate-fix-sign-in` (the page for a provider's no, a document's link that signs in and comes back, the sign-in's address behind Access, two tabs that share one sign-in, the state cookie's end), same Chromium, two full runs:
+
+- The first run found a fault of the branch that no unit test saw: in the Worker, the page for a code that the provider refuses reached Chromium as `application/octet-stream` (`net::ERR_INVALID_RESPONSE`, 8 case runs). The mount had copied its own page to add the state cookie's end, and the copy lost the content type. Fixed (the page as the mount made it, with one more header), with a test that sends the page through a real server (`tests/unit/gate/gate-mounts.test.ts`). The second run has no such error.
+- The second run: the probes are as before (144 agree, 54 differ, no probe's answer changed). 618 case runs in Chromium (5,851 requests): 618 verdicts agree with the model, 0 differ. (5 case runs fewer than before: the slow sign-in now comes to its real wait in more deployments, and the run does the wait only in the Worker with third-party cookies allowed.)
+- The provider's no ends on the page after 4 requests, where Chromium went round to `ERR_TOO_MANY_REDIRECTS` after 20. A document's link in a tab with no cookies ends at the document in all six members-only deployments (Access as a model). After a real wait of 130 seconds at the provider the document opens, in the four members-only deployments in the Worker. Two tabs (one after the other in one browser) both end signed in.
+
 Not run: real Access, a real CloudFront edge, Firefox and WebKit, a frame in a frame, two tabs at the same instant, a provider that refuses frames, and the journey that needs 91 days.

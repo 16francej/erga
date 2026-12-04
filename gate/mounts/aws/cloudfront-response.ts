@@ -1,7 +1,21 @@
 // The gate's CloudFront Function on the viewer response of every behavior (cloudfront.ts): it signs, and it sets the
 // cookies that the core asks a mount to add to Erga's answer.
 
-import { after, ASK, type Caller, callerOf, IDENTITY, type Identity, isPage, memberFor, open, signedIn, WIRE } from "../../core.ts";
+import {
+  after,
+  ASK,
+  CALLBACK,
+  type Caller,
+  callerOf,
+  endState,
+  IDENTITY,
+  type Identity,
+  isPage,
+  memberFor,
+  open,
+  signedIn,
+  WIRE,
+} from "../../core.ts";
 import { type CfEvent, type CfResponse, config, port, reqOf, setCookies } from "./cloudfront.ts";
 
 export async function handler(event: CfEvent): Promise<CfResponse> {
@@ -20,12 +34,15 @@ export async function handler(event: CfEvent): Promise<CfResponse> {
     // The callback's end: the core checks the sign-in's state again, then signs.
     const a = await signedIn(q, c, port, JSON.parse(port.dec(identity) || "{}") as Identity);
     if (a.do == "respond") change = a;
+  } else if (q.path == CALLBACK) {
+    // The Lambda named nobody for the code (its own page): the sign-in is over, so its state ends with it.
+    cookies = [endState(c)];
   } else {
     // The caller as the request function found it, under its seal (cloudfront.ts, `scrub`); else from the request's
     // own proof. Never from a header without the seal: a viewer writes any header.
     const sealed = event.request.headers[WIRE] && event.request.headers[WIRE].value;
-    let wire: { c: Caller; m?: number; e: number } | null = null;
-    if (sealed) wire = await open<{ c: Caller; m?: number }>(port, c.key, "w", sealed, Math.floor(q.now / 1000));
+    let wire: { c: Caller; m?: boolean; e: number } | null = null;
+    if (sealed) wire = await open<{ c: Caller; m?: boolean }>(port, c.key, "w", sealed, Math.floor(q.now / 1000));
     let who: Caller | "bad" | "gone";
     if (wire) who = wire.c;
     else who = await callerOf(q, c, port);

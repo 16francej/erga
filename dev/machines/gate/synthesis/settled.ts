@@ -75,8 +75,7 @@ export const SETTLED: Settlement[] = [
     why: "R8: every flow ends. / starts the same sign-in again, and the provider says no again. My own earlier table is one of the two that lose.",
     req: ["R8"],
     sure: "sure",
-    main: "differs",
-    bug: "provider-no-loop",
+    main: "agrees",
   },
   {
     theme: "cold-link",
@@ -91,8 +90,7 @@ export const SETTLED: Settlement[] = [
     why: "R6: a page with no proof goes to where it can get one. The six that refuse follow the code's reason (a sign-in already sets this cookie, so the browser is not signed in), which says why the browser has no cookie and not what to do for the person. With documents on another site all nine send the tab to sign in. Five reports ask this as a question.",
     req: ["R6", "R8"],
     sure: "judgment",
-    main: "differs",
-    bug: "cold-link-same-site",
+    main: "agrees",
     question: "cold-link",
   },
   {
@@ -108,8 +106,7 @@ export const SETTLED: Settlement[] = [
     why: "R6 and R16: the journey ends well with the gate's own sign-in, so it must behind Access. The gate can't sign in there (R12), and it can send the tab to a page that Access guards. Three reports name the dead end.",
     req: ["R6", "R8", "R12"],
     sure: "likely",
-    main: "differs",
-    bug: "cold-link-access",
+    main: "agrees",
   },
   {
     theme: "framed",
@@ -123,8 +120,7 @@ export const SETTLED: Settlement[] = [
     why: "R8: a failure ends on a page that says what to do. A provider refuses to be framed (RFC 9700 4.16), so the redirect ends in an empty frame and leaves a state cookie. One table against eight: the eight do not tell a frame from a tab on the shell at all.",
     req: ["R7", "R8"],
     sure: "judgment",
-    main: "differs",
-    bug: "framed-sign-in",
+    main: "agrees",
     question: "frames",
   },
   {
@@ -140,8 +136,7 @@ export const SETTLED: Settlement[] = [
     why: "R9: a document is not trusted, and with documents on the shell's site its script's request carries the person's cookie. Erga checks the Origin on its routes today; the gate is the one place that every request passes, and R5 makes it the place that decides. Five reports raise it.",
     req: ["R9"],
     sure: "judgment",
-    main: "differs",
-    bug: "origin",
+    main: "agrees",
     question: "origin",
   },
   {
@@ -363,6 +358,7 @@ export const QUESTIONS: Question[] = [
     recommend: "Yes: send a tab's page to the shell's sign-in, and back.",
     why: "With documents on another site it already works so. 2 of 9 tables say yes, 6 keep the 401, and 5 reports ask.",
     asked: "opus-2 F4, opus-3 Q3, opus-4 F6, neon-1 Q4, neon-4 Q2",
+    decided: "On Erga's own site, a cold document link goes to the sign-in and back, in place of a bare 401.",
   },
   {
     id: "origin",
@@ -370,6 +366,7 @@ export const QUESTIONS: Question[] = [
     recommend: "Yes, for methods that change something, by Sec-Fetch-Site and Origin. Keep Erga's own checks.",
     why: "Erga's routes check today (the suite's move is defended in all 10 deployments). One route that forgets is all it takes where documents share the shell's site (5 of 10 deployments), and the gate sees every request.",
     asked: "opus-1 F6, opus-3 F1, opus-4 Q1, neon-1 F6, neon-2 Q4",
+    decided: "The gate also refuses change requests from another origin (Sec-Fetch-Site and Origin). Erga's own checks stay.",
   },
   {
     id: "hosts",
@@ -377,6 +374,7 @@ export const QUESTIONS: Question[] = [
     recommend: "Yes, as members-only deployments do.",
     why: "4 of 9 tables say 404, 5 pass it on. Nothing was got through it here; Erga builds addresses from the host it hears.",
     asked: "opus-2 F5, opus-3 F8, neon-1 Q7, neon-2 Q3, neon-3 CF9",
+    decided: "Open deployments answer 404 to host names they don't know.",
   },
   {
     id: "frames",
@@ -384,6 +382,7 @@ export const QUESTIONS: Question[] = [
     recommend: "Yes, when someone is in that code anyway. It changes nothing a person sees today but an empty frame.",
     why: "1 of 9 tables. The app's own frames are documents, which have their own rows; this is another page's frame of the app.",
     asked: "neon-2 CF-9",
+    decided: "A frame with no proof gets a 401, not the redirect to the provider.",
   },
   {
     id: "client-id",
@@ -391,6 +390,8 @@ export const QUESTIONS: Question[] = [
     recommend: "Yes. Leave it, and write it down where register() is.",
     why: "Anyone may register any name, so signing the ID would prove no more. The code goes only to this computer or to an allowed callback.",
     asked: "neon-1 F10, neon-2 Q5, neon-3 CF8",
+    decided:
+      'Client IDs stay as they are. A comment at register() says that the name is the app\'s claim, and the approval page says "An app that calls itself <name>".',
   },
   {
     id: "sign-out",
@@ -399,6 +400,8 @@ export const QUESTIONS: Question[] = [
     recommend: 'End sign-out on a page that says "You signed out" with a link to sign in, which the gate lets through with no proof.',
     why: "Today the page after sign-out is a guarded one, so the gate starts a sign-in at once. Ending the provider's own session is a larger feature (OIDC RP-initiated logout).",
     asked: "opus-2 F3",
+    decided:
+      'Sign-out really signs the person out: it ends on a "You signed out" page that the gate lets through without a sign-in. The next sign-in after a sign-out sends prompt=select_account. Where a provider publishes an end_session_endpoint, sign-out ends the session there too.',
   },
   {
     id: "open-cross",
@@ -416,6 +419,7 @@ export const QUESTIONS: Question[] = [
     recommend: "Keep the code (the subject is the identity), and correct the README.",
     why: "Two reports read it in gate/oidc.ts and README.md. The suite's `claims` property holds for the code's side: an address that the provider did not check never goes on to Erga.",
     asked: "neon-3 Q4, neon-4 Q1",
+    decided: "Keep the code on verified email, and fix the README.",
   },
   {
     id: "access-model",
@@ -424,5 +428,6 @@ export const QUESTIONS: Question[] = [
     recommend: "Yes, once: the cold link behind Access (the bug cold-link-access) is the case to run.",
     why: "The model follows gate/access.ts and ACCESS_OPEN. I have no deployment behind Access to run it on, and no sign-in for one.",
     asked: "the synthesis",
+    decided: "No live check against Access for now.",
   },
 ];

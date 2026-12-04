@@ -21,6 +21,7 @@ import {
   type Caller,
   CALLER,
   type Config,
+  endState,
   FORM,
   FRONT,
   formOf,
@@ -31,6 +32,7 @@ import {
   type Identity,
   parseForm,
   type Port,
+  READ,
   type Req,
   signedIn,
   typed,
@@ -83,12 +85,7 @@ export async function reqOf(request: Request, m: Pick<Mount, "access">): Promise
     host: url.host.toLowerCase(),
     path: url.pathname,
     query: parseForm(url.search.slice(1)),
-    headers: {
-      authorization: request.headers.get("authorization") ?? undefined,
-      "sec-fetch-dest": request.headers.get("sec-fetch-dest") ?? undefined,
-      "sec-fetch-mode": request.headers.get("sec-fetch-mode") ?? undefined,
-      accept: request.headers.get("accept") ?? undefined,
-    },
+    headers: Object.fromEntries(READ.map((name) => [name, request.headers.get(name) ?? undefined])),
     cookies: parseCookies(request.headers.get("cookie")),
     id: `${request.headers.get("cf-ray") ?? ""}.${crypto.randomUUID()}`,
     now: Date.now(),
@@ -125,7 +122,12 @@ export async function handle(request: Request, m: Mount): Promise<Response> {
   }
   if (a.do == "exchange") {
     const x = await m.exchange(a, request);
-    if (x instanceof Response) return x;
+    // No person for the code: the mount's own page. The sign-in is over, so its state ends with it. (The page as the
+    // mount made it, with one more header: a copy of it loses the content type that its text gave it, in Bun.)
+    if (x instanceof Response) {
+      x.headers.append("set-cookie", endState(c));
+      return x;
+    }
     return answerOf((await signedIn(q, c, m.port, x.identity, x.next)) as Extract<Answer, { do: "respond" }>, x.cookies);
   }
   if (a.do == "respond") return answerOf(a);

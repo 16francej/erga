@@ -11,6 +11,7 @@ import { bridgeStep, EMPTY_BRIDGES, type BridgeEvent, type BridgeState } from ".
 import { updateStep, type UpdateEvent, type UpdateState } from "../../bridge/core/updater.ts";
 import { blockedStep, threadEventStep, type BlockedEvent, type BlockedState } from "../../client/common/agent-panel.ts";
 import { auditOf, DOCUMENT_ACTIONS, HTTP_APIS, pathPattern, type Action } from "../../contracts/http/index.ts";
+import { accessCaller } from "../../gate/access.ts";
 import {
   ACCESS_OPEN,
   CALLBACK,
@@ -231,6 +232,7 @@ const GATE_PORT: GatePort = {
       return null;
     }
   },
+  access: accessCaller,
 };
 
 const EDGE_KEY = "demo-verify-edge-key-0123456789abcdef";
@@ -284,7 +286,7 @@ async function runGateOracle(hop: HopStep, combo: Readonly<Record<string, string
     cookies["member"] = [await seal(GATE_PORT, EDGE_KEY, "m", { p: mode == "access" ? "access" : "google", sub: "ada" }, exp)];
   }
   if (fromBrowser && !same && holds.has("sshell2")) {
-    cookies["__Host-member"] = [await seal(GATE_PORT, EDGE_KEY, "m", { p: mode == "access" ? "access" : "google", sub: "ada" }, exp)];
+    cookies["__Host-vouch"] = [await seal(GATE_PORT, EDGE_KEY, "m", { p: mode == "access" ? "access" : "google", sub: "ada" }, exp)];
   }
   if (
     hop.authHeader == "agent" ||

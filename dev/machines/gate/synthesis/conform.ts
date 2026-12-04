@@ -18,23 +18,11 @@ import { decision, whole } from "./vocabulary.ts";
 
 /** The rows where main does something else, and the bug or the question that says why. */
 export const DIFFERENCES: Record<string, string> = {
-  "callback.refused": "provider-no-loop",
-  "doc.near.sign-in": "cold-link-same-site",
-  "vouch.sign-in": "cold-link-access",
-  "sign-in.framed": "framed-sign-in",
-  "shell.none": "framed-sign-in",
-  "vouch.none": "framed-sign-in",
-  "authorize.none": "framed-sign-in",
   "approval.agent": "agent-on-approval",
-  "person.elsewhere": "origin",
-  "access.elsewhere": "origin",
-  "after.elsewhere": "origin",
   "other.none": "unknown-host",
   "metadata.method": "methods",
   health: "methods",
   "authorize.method": "methods",
-  "after.out": "stale-sign-in-cookie",
-  "signed.other": "stale-sign-in-cookie",
 };
 
 export interface Difference {

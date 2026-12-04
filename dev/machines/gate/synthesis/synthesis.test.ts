@@ -19,7 +19,7 @@ const ROWS = [...GATE, ...SIGNED, ...AFTER];
 test("the table answers every situation of every deployment, and every row answers some", async () => {
   const { conform } = await suite();
   expect(conform.situations).toBe(837_504);
-  expect([conform.taken, conform.rows]).toEqual([93, 93]);
+  expect([conform.taken, conform.rows]).toEqual([97, 97]);
   expect(conform.same + conform.offWhole + conform.offDecision).toBe(conform.situations);
 }, 120_000);
 
@@ -39,22 +39,33 @@ test("the checks that hold, hold", async () => {
     "property:removal",
     "property:removal.fed",
     "property:removal.cookies",
+    "property:ticket.once",
     "property:ticket.leaked",
+    "property:framed.elsewhere",
+    "property:cookies",
     "property:erga-hears",
     "property:redirects",
     "attacker:doc.cookies",
     "attacker:doc.post",
+    "attacker:doc.post.gate-alone",
     "attacker:site.post",
     "attacker:site.approves",
     "attacker:client.caller",
     "attacker:client.callback",
     "attacker:client.bearer",
     "attacker:client.grants",
+    "parity:sign-ins",
     "journey:cold-app",
     "journey:doc-in-app",
     "journey:doc-link",
+    "journey:cold-doc-link",
     "journey:cold-doc-frame",
+    "journey:provider-no",
+    "journey:provider-fails",
+    "journey:slow-sign-in",
     "journey:no-third-party",
+    "journey:two-tabs",
+    "journey:next-own",
     "journey:agent-token",
     "journey:sign-out",
     "journey:after-a-month",

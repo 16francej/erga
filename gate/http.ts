@@ -60,6 +60,16 @@ export async function each<T = Record<string, unknown>>(p: Port, key: string, ki
   return null;
 }
 
+export const HOUR = 3600;
+export const B64 = /^[A-Za-z0-9_-]+$/;
+
+/** Whether the deny list has the person (`Port.denied`: a mount without one has no list). */
+export async function gone(p: Port, who: { p: string; sub: string }) {
+  if (!p.denied) return false;
+  const is = await p.denied(who.sub, who.p);
+  return is;
+}
+
 // ---------------------------------------------------------------- names, cookies, addresses
 
 const bare = (host: string) => host.replace(/:\d+$/, "");
@@ -74,18 +84,22 @@ const host = (c: Config, n: string) => (c.https ? "__Host-" : "") + n + (c.tag !
 export const SHELL = (c: Config) => host(c, "erga");
 export const STATE = (c: Config) => host(c, "signin");
 /** The member cookie's name on the shell: the content domain's own (same site), or the copy only the vouch reads. */
-export const SHELL_MEMBER = (c: Config) => (sameSite(c) ? MEMBER(c) : host(c, "member"));
+export const SHELL_MEMBER = (c: Config) => (sameSite(c) ? MEMBER(c) : host(c, "vouch"));
 export const MEMBER = (c: Config) => `member${c.tag != null ? c.tag : ""}`;
 export const NONCE = (c: Config) => `nonce${c.tag != null ? c.tag : ""}`;
 /** Cloudflare Access's own cookies on the shell's host: its proof is in them, as in the header that the mount reads. */
 const ACCESS_COOKIES = ["CF_Authorization", "CF_AppSession", "CF_Binding"];
 /** Every cookie of the gate's, and behind Access, Access's: a mount drops them from what goes on to Erga. */
 export const GATE_COOKIES = (c: Config) => {
-  const out = [SHELL(c), STATE(c), host(c, "member"), MEMBER(c), NONCE(c)];
+  const out = [SHELL(c), STATE(c), host(c, "vouch"), MEMBER(c), NONCE(c)];
   return c.idp == "access" ? out.concat(ACCESS_COOKIES) : out;
 };
 
-/** A Set-Cookie. `site`: "Lax", or "None" (a frame's: with Partitioned on content). Max-Age 0 clears it. */
+/**
+ * A Set-Cookie. `site`: "Lax", or "None" (a frame's request from another site's page sends it). Max-Age 0 clears it.
+ * Trap: a "None" cookie is always Partitioned (CHIPS): the browser keeps it under the site of the tab that it was set
+ * in, and sends it only to frames in a tab of that site. Without that, a frame in any other site's page sends it too.
+ */
 export function cookie(c: Config, name: string, value: string, age: number, site: "Lax" | "None", domain?: string): string {
   // Without HTTPS (this machine) a browser refuses SameSite=None: Lax there, where every host is one site.
   const frame = site == "None" && c.https;
@@ -94,7 +108,7 @@ export function cookie(c: Config, name: string, value: string, age: number, site
     (domain ? `; Domain=${bare(domain)}` : "") +
     (c.https ? "; Secure" : "") +
     `; SameSite=${frame ? "None" : "Lax"}` +
-    (frame && domain ? "; Partitioned" : "")
+    (frame ? "; Partitioned" : "")
   );
 }
 
@@ -130,14 +144,18 @@ export function parseForm(text: string): Record<string, string> {
 export const typed = (type: string | null | undefined) => /^application\/(x-www-form-urlencoded|json)\b/i.test(type != null ? type : "");
 export const formOf = (ok: boolean, body: string) => (ok && body.length <= 8192 ? body : "");
 
-/** A path of this site to go to next: never another site's address. */
-export const local = (next: string | undefined) => (next && /^\/(?![/\\])[\x21-\x7e]*$/.test(next) && !next.includes("\\") ? next : "/");
+/** A path of this site to go to next: never another site's address, and never one of the gate's own (/_edge/...). */
+export const local = (next: string | undefined) =>
+  next && /^\/(?![/\\]|_edge\/)[\x21-\x7e]*$/.test(next) && !next.includes("\\") ? next : "/";
 
 /** Whether `url` is an address on a document's host (never the accept host, never another site). */
 export function onContent(url: string | undefined, c: Config): url is string {
   const m = /^(https?:\/\/)([a-z0-9.-]+(?::\d+)?)(\/[\x21-\x7e]*)?$/.exec(url != null ? url : "");
   return !!m && m[1] == scheme(c) && isContent(m[2], c) && m[2] != acceptHost(c) && !url!.includes("\\");
 }
+
+/** Where a sign-in goes next: a path of this site (`local`), or, where only members come in, a document's address. */
+export const nextOf = (next: string | undefined, c: Config) => (!c.open && onContent(next, c) ? next : local(next));
 
 export const NO_STORE = { "cache-control": "no-store", "referrer-policy": "no-referrer" };
 
@@ -156,12 +174,15 @@ export const respond = (status: number, body?: string, headers?: Record<string, 
 
 export const to = (location: string, cookies?: string[]) => respond(302, "", { location }, cookies != null ? cookies : []);
 
+/** What a page of the gate's own says of its frame: only the shell's pages may hold it (never another site's). */
+const framedBy = (c: Config) => `default-src 'none'; frame-ancestors ${scheme(c)}${c.shell}`;
+
 /** A page that goes on to `url` by itself: a hand-off's step (see core.ts). It runs no script and loads nothing. */
-export const hop = (url: string, cookies?: string[]) =>
+export const hop = (c: Config, url: string, cookies?: string[]) =>
   respond(
     200,
     `<!doctype html><meta http-equiv="refresh" content="0;url=${url.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")}">`,
-    { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'" },
+    { "content-type": "text/html; charset=utf-8", "content-security-policy": framedBy(c) },
     cookies != null ? cookies : []
   );
 
@@ -169,7 +190,7 @@ export const hop = (url: string, cookies?: string[]) =>
  * The page for a browser that can't end the hand-off (see core.ts): it kept no cookie that the frame set. Fixed text:
  * it runs no script and loads nothing.
  */
-export const unsupported = (status: number) =>
+export const unsupported = (c: Config, status: number) =>
   respond(
     status,
     `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>This browser can't open the document</title>` +
@@ -180,7 +201,7 @@ export const unsupported = (status: number) =>
       `<li>Safari 26.2 or later, on macOS 26.2 or later</li>` +
       `<li>Any browser on an iPhone or iPad with iOS or iPadOS 26.2 or later</li></ul>` +
       `<p>If your browser is one of these, it blocks cookies. Allow cookies for this site, then open the document again.</p>`,
-    { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'" }
+    { "content-type": "text/html; charset=utf-8", "content-security-policy": `${framedBy(c)}; style-src 'unsafe-inline'` }
   );
 
 export const json = (status: number, body: unknown, headers?: Record<string, string>) =>
@@ -190,10 +211,11 @@ export const json = (status: number, body: unknown, headers?: Record<string, str
     Object.assign({ "content-type": "application/json", "access-control-allow-origin": "*" }, headers != null ? headers : {})
   );
 
-export const forward = (caller: Caller, cookies?: string[]): Answer => ({
+export const forward = (caller: Caller, m?: boolean): Answer => ({
   do: "forward",
   caller,
-  cookies: cookies != null ? cookies : [],
+  cookies: [],
+  m: m || undefined,
 });
 
 export const NOBODY: Caller = { kind: "none" };
@@ -203,6 +225,26 @@ export const NOBODY: Caller = { kind: "none" };
  * that carries a new member cookie. A service worker's own fetch of a tab's navigation sends Sec-Fetch-Dest: empty,
  * with Sec-Fetch-Mode: navigate (Chromium, WebKit) or Accept: text/html (Firefox).
  */
+/** A frame's document, inside another page: never a tab's. */
+export const framed = (q: Req) => {
+  const dest = q.headers["sec-fetch-dest"];
+  return /^i?frame$/.test(dest != null ? dest : "");
+};
+
+/**
+ * Whether a request that changes something came from a page of another origin, as its browser says: Sec-Fetch-Site,
+ * or, from a browser without it, the Origin (a browser names it on every such request). A client that says neither is
+ * no browser with someone's cookie on a page: a program, a test.
+ */
+export const elsewhere = (q: Req, c: Config) => {
+  const site = q.headers["sec-fetch-site"];
+  const origin = q.headers.origin;
+  return (
+    !/^(GET|HEAD|OPTIONS)$/.test(q.method) &&
+    (site ? site != "same-origin" && site != "none" : origin != null && origin != scheme(c) + q.host)
+  );
+};
+
 export const isPage = (q: Req) => {
   if (q.method != "GET") return false;
   const dest = q.headers["sec-fetch-dest"];

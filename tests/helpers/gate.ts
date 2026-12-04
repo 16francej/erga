@@ -78,6 +78,9 @@ export function req(
     accept?: string;
     bearer?: string;
     form?: string;
+    /** Who sent it, as a browser says: Sec-Fetch-Site, and the Origin. */
+    site?: string;
+    origin?: string;
   } = {}
 ): Req {
   const u = new URL(url);
@@ -93,6 +96,8 @@ export function req(
       ...(o.mode ? { "sec-fetch-mode": o.mode } : {}),
       ...(o.accept ? { accept: o.accept } : {}),
       ...(o.bearer ? { authorization: `Bearer ${o.bearer}` } : {}),
+      ...(o.site ? { "sec-fetch-site": o.site } : {}),
+      ...(o.origin ? { origin: o.origin } : {}),
       ...(o.form != null ? { [FORM]: o.form } : {}),
     },
     cookies,
@@ -141,7 +146,7 @@ export const hopped = (a: Answer): string => {
   if (
     r.status != 200 ||
     r.headers["content-type"] != "text/html; charset=utf-8" ||
-    r.headers["content-security-policy"] != "default-src 'none'"
+    r.headers["content-security-policy"] != "default-src 'none'; frame-ancestors https://erga.example.com"
   )
     throw new Error(`expected a page that goes on, got ${r.status}`);
   return hopOf(r.body);

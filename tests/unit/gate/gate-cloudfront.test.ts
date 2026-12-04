@@ -10,7 +10,7 @@ import { buildFunction, buildLambda, FUNCTION_MAX, type Part, PARTS, refused } f
 import { ASK, CALLER, type Caller, type Config, open, PATTERNS, seal, TOKEN } from "../../../gate/core.ts";
 import { webPort as port } from "../../../gate/port.ts";
 import { hopOf } from "../../helpers/gate.ts";
-import { CONTENT, IDP, issuer, KEY, PAGE, SHELL } from "../../helpers/gate-mounts.ts";
+import { CONTENT, IDP, ISSUER, issuer, KEY, PAGE, SHELL } from "../../helpers/gate-mounts.ts";
 
 describe("on CloudFront: the four functions as built, and the Lambda", () => {
   const settings: Omit<Config, "key"> = {
@@ -168,8 +168,55 @@ describe("on CloudFront: the four functions as built, and the Lambda", () => {
       sub: "sub-ada",
       email: "ada@example.com",
     });
-    expect(done.cookies["__Host-member"].attributes).toContain("SameSite=None");
+    expect(done.cookies["__Host-vouch"].attributes).toContain("SameSite=None");
     expect(done.cookies["__Host-signin"].attributes).toContain("Max-Age=0");
+  });
+
+  test("a sign-in that ends with nobody ends its state: the issuer's no at the function, and the Lambda's at the response function", async () => {
+    const start = await viewer(event(`https://${SHELL}/_edge/sign-in?next=/documents`));
+    const state = new URL(start.headers.location.value).searchParams.get("state")!;
+    const cookies = { "__Host-signin": start.cookies["__Host-signin"].value };
+    const ENDS = "Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax";
+    // The issuer says no: a page that says so, where a redirect would start the same sign-in again.
+    const no = await viewer(event(`https://${SHELL}/_edge/callback?error=access_denied&state=${state}`, { cookies }));
+    expect([no.statusCode, no.headers.location, no.body.data]).toEqual([
+      403,
+      undefined,
+      `The sign-in was refused. To try again, open https://${SHELL}/`,
+    ]);
+    expect(no.cookies["__Host-signin"]).toEqual({ value: "", attributes: ENDS });
+    // The Lambda's answer for a code that the issuer refused: no identity. The response function ends the state.
+    const response = { statusCode: 400, headers: {}, cookies: {} };
+    const failed = await fn.response({ ...event(`https://${SHELL}/_edge/callback?code=bad&state=${state}`, { cookies }), response });
+    expect(failed.statusCode).toBe(400);
+    expect(failed.cookies).toEqual({ "__Host-signin": { value: "", attributes: ENDS } });
+    // Any other address's answer ends nothing.
+    const other = await fn.response({
+      ...event(`https://${SHELL}/api/health`, { cookies }),
+      response: { statusCode: 400, headers: {}, cookies: {} },
+    });
+    expect(other.cookies).toEqual({});
+  });
+
+  test("a document's link in a tab that is not signed in: the vouch sends it to sign in, and the sign-in keeps the document's address", async () => {
+    const first = await viewer(event(PAGE));
+    const vouch = await viewer(event(hopOf(first.body.data)));
+    expect([vouch.statusCode, vouch.headers.location.value]).toEqual([302, `/_edge/sign-in?next=${encodeURIComponent(PAGE)}`]);
+    const start = await viewer(event(`https://${SHELL}${vouch.headers.location.value}`));
+    expect(new URL(start.headers.location.value).origin).toBe(ISSUER);
+    const st = await open<{ s: string; x: string }>(port, KEY, "i", start.cookies["__Host-signin"].value, Date.now() / 1000);
+    expect(st!.x).toBe(PAGE);
+    // The response function signs the person in and sends the tab to the document.
+    const identity = Buffer.from(JSON.stringify({ p: "sso", sub: "sub-ada", email: "ada@example.com", name: "Ada" })).toString("base64url");
+    const done = await fn.response({
+      ...event(`https://${SHELL}/_edge/callback?code=good&state=${st!.s}`, {
+        cookies: { "__Host-signin": start.cookies["__Host-signin"].value },
+      }),
+      response: { statusCode: 200, headers: { "x-erga-identity": { value: identity } }, cookies: {} },
+    });
+    expect([done.statusCode, done.headers.location.value]).toEqual([302, PAGE]);
+    // A frame at the vouch gets the 401, as before.
+    expect((await viewer(event(hopOf(first.body.data), { dest: "iframe" }))).statusCode).toBe(401);
   });
 
   test("an identity header signs nothing without the sign-in's state in the browser", async () => {
@@ -219,7 +266,7 @@ describe("on CloudFront: the four functions as built, and the Lambda", () => {
     const { done } = await signIn();
     const cookies = {
       "__Host-erga": done.cookies["__Host-erga"].value,
-      "__Host-member": done.cookies["__Host-member"].value,
+      "__Host-vouch": done.cookies["__Host-vouch"].value,
       theme: "dark",
     };
     const forged = Buffer.from(JSON.stringify({ kind: "person", sub: "sub-root" })).toString("base64url");
@@ -231,6 +278,41 @@ describe("on CloudFront: the four functions as built, and the Lambda", () => {
     denied.add("deny:sub-ada");
     expect((await viewer(event(`https://${SHELL}/documents`, { cookies }))).statusCode).toBe(401);
     denied.clear();
+  });
+
+  test("a person's POST that another origin's page sent ends at the request function, and the response function signs nothing for one; a frame with no proof is not sent to sign in", async () => {
+    const { done } = await signIn();
+    const cookies = { "__Host-erga": done.cookies["__Host-erga"].value };
+    const post = (path: string, headers: Record<string, string>) =>
+      event(`https://${SHELL}${path}`, { method: "POST", dest: "empty", cookies, headers });
+    const elsewhere: Record<string, string>[] = [
+      { "sec-fetch-site": "cross-site" },
+      { "sec-fetch-site": "same-site" },
+      { origin: "https://evil.example.org" },
+    ];
+    for (const from of elsewhere) {
+      const answer = await viewer(post("/api/tools/x", from));
+      expect([answer.statusCode, answer.body.data]).toEqual([403, "Only this site's own pages may do this."]);
+    }
+    const own = { "sec-fetch-site": "same-origin", origin: `https://${SHELL}` };
+    expect(callerIn(await viewer(post("/api/tools/x", own)))).toMatchObject({ kind: "person", sub: "sub-ada" });
+    // What Erga's answer asks: a token for the shell's own page only.
+    const end = Math.floor(Date.now() / 1000) + 3600;
+    const asks = (request: unknown) =>
+      fn.response({
+        context: { requestId: "cf-elsewhere" },
+        request,
+        response: { statusCode: 200, headers: { [ASK]: { value: `token grant9 ${end}` } }, cookies: {} },
+      });
+    for (const from of elsewhere) expect((await asks(post("/tokens/new", from).request)).headers[TOKEN]).toBeUndefined();
+    expect((await asks(post("/tokens/new", own).request)).headers[TOKEN].value).toMatch(/^a\./);
+    // A frame with no proof: a 401, at a page (the request function) and at the sign-in's own address (the edge
+    // function). A tab goes to sign in.
+    for (const path of ["/documents", "/_edge/sign-in"]) {
+      const frame = await viewer(event(`https://${SHELL}${path}`, { dest: "iframe" }));
+      expect([frame.statusCode, frame.headers.location, frame.cookies]).toEqual([401, undefined, {}]);
+      expect((await viewer(event(`https://${SHELL}${path}`, { dest: "document" }))).statusCode).toBe(302);
+    }
   });
 
   test("a request that goes on says the host the viewer asked for, whatever forwarded header came in", async () => {
@@ -271,7 +353,7 @@ describe("on CloudFront: the four functions as built, and the Lambda", () => {
 
   test("each function answers its own addresses only: any other is a 404, also with a proof", async () => {
     const { done } = await signIn();
-    const cookies = { "__Host-erga": done.cookies["__Host-erga"].value, "__Host-member": done.cookies["__Host-member"].value };
+    const cookies = { "__Host-erga": done.cookies["__Host-erga"].value, "__Host-vouch": done.cookies["__Host-vouch"].value };
     const at = (path: string) => event(`https://${SHELL}${path}`, { cookies });
     expect((await fn.request(at("/_edge/sign-in"))).statusCode).toBe(404);
     expect((await fn.request(event(`https://accept.${CONTENT}/t/pass/`, { cookies }))).statusCode).toBe(404);
@@ -287,7 +369,7 @@ describe("on CloudFront: the four functions as built, and the Lambda", () => {
     expect(first.statusCode).toBe(200);
     expect(first.cookies.nonce.attributes).toBe(`Path=/; Max-Age=120; HttpOnly; Domain=${CONTENT}; Secure; SameSite=None; Partitioned`);
     const vouch = await viewer(
-      event(hopOf(first.body.data), { dest: "iframe", cookies: { "__Host-member": done.cookies["__Host-member"].value } })
+      event(hopOf(first.body.data), { dest: "iframe", cookies: { "__Host-vouch": done.cookies["__Host-vouch"].value } })
     );
     expect(hopOf(vouch.body.data).startsWith(`https://accept.${CONTENT}/_edge/accept?ticket=`)).toBe(true);
     const accept = await viewer(event(hopOf(vouch.body.data), { dest: "iframe", cookies: { nonce: first.cookies.nonce.value } }));
@@ -476,8 +558,8 @@ describe("on CloudFront: the four functions as built, and the Lambda", () => {
       expect(on.cookies["__Host-erga"]).toBeUndefined();
       return fn.response({ context: e.context, request: on, response: { statusCode: 200, headers: {}, cookies: {} } });
     };
-    expect((await page({ ...shell, "__Host-member": done.cookies["__Host-member"].value })).cookies).toEqual({});
-    expect(Object.keys((await page(shell)).cookies)).toEqual(["__Host-member"]);
+    expect((await page({ ...shell, "__Host-vouch": done.cookies["__Host-vouch"].value })).cookies).toEqual({});
+    expect(Object.keys((await page(shell)).cookies)).toEqual(["__Host-vouch"]);
   });
 
   test("a person's page with no member cookie gets one again: the response function sets the cookie that the core asks for", async () => {
@@ -487,9 +569,9 @@ describe("on CloudFront: the four functions as built, and the Lambda", () => {
       f({ ...e, response: { statusCode: 200, headers: ask ? { [ASK]: { value: ask } } : {}, cookies: {} } });
     // The browser lost its member cookie only (or never had one): its next page of the shell brings it back.
     const page = await answered(event(`https://${SHELL}/documents`, { cookies: shell }));
-    expect(Object.keys(page.cookies)).toEqual(["__Host-member"]);
-    expect(page.cookies["__Host-member"].attributes).toMatch(/^Path=\/; Max-Age=\d+; HttpOnly; Secure; SameSite=None$/);
-    expect(await open(port, KEY, "m", page.cookies["__Host-member"].value, Date.now() / 1000)).not.toBeNull();
+    expect(Object.keys(page.cookies)).toEqual(["__Host-vouch"]);
+    expect(page.cookies["__Host-vouch"].attributes).toMatch(/^Path=\/; Max-Age=\d+; HttpOnly; Secure; SameSite=None; Partitioned$/);
+    expect(await open(port, KEY, "m", page.cookies["__Host-vouch"].value, Date.now() / 1000)).not.toBeNull();
     // Content under the shell's host: the one member cookie, for the shell's domain. Without it no document opens there.
     const near = await load("response", { ...settings, content: `pages.${SHELL}` }, "response-near");
     const one = await answered(event(`https://${SHELL}/documents`, { cookies: shell }), undefined, near);
@@ -501,14 +583,14 @@ describe("on CloudFront: the four functions as built, and the Lambda", () => {
       { "sec-fetch-mode": "same-origin", accept: "text/html,application/xhtml+xml,*/*;q=0.8" },
     ] as Record<string, string>[]) {
       const sw = await answered(event(`https://${SHELL}/documents`, { cookies: shell, dest: "empty", headers }));
-      expect(Object.keys(sw.cookies)).toEqual(["__Host-member"]);
+      expect(Object.keys(sw.cookies)).toEqual(["__Host-vouch"]);
     }
     // None: with the cookie; for a script's request; for nobody, whatever header names a caller; on a document's host.
     const forged = {
       [CALLER]: Buffer.from(JSON.stringify({ kind: "person", sub: "sub-ada", e: Date.now() / 1000 + 60 })).toString("base64url"),
     };
     for (const e of [
-      event(`https://${SHELL}/documents`, { cookies: { ...shell, "__Host-member": page.cookies["__Host-member"].value } }),
+      event(`https://${SHELL}/documents`, { cookies: { ...shell, "__Host-vouch": page.cookies["__Host-vouch"].value } }),
       event(`https://${SHELL}/api/news`, { cookies: shell, dest: "empty" }),
       event(`https://${SHELL}/documents`, { headers: forged }),
       event(PAGE, { cookies: shell, dest: "iframe", headers: forged }),
@@ -516,7 +598,7 @@ describe("on CloudFront: the four functions as built, and the Lambda", () => {
       expect((await answered(e)).cookies).toEqual({});
     // An answer that signs out only ends the cookies.
     const out = await answered(event(`https://${SHELL}/documents`, { cookies: shell }), "out");
-    expect(out.cookies["__Host-member"].attributes).toContain("Max-Age=0");
+    expect(out.cookies["__Host-vouch"].attributes).toContain("Max-Age=0");
   });
 
   test("a document's answer asks the gate nothing", async () => {

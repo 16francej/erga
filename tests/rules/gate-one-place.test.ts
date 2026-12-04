@@ -54,7 +54,7 @@ test("no code outside gate/ names a path of the gate's, Access's proof, or a hea
 test("the gate's lists are whole: behind Access only /_edge/vouch and /api/health are bypassed", () => {
   // Behind Cloudflare Access, Access itself handles agent OAuth metadata, registration, authorization, tokens, and
   // edge validation for /mcp and /api/* (except /api/health). Only /_edge/vouch (loaded in cross-origin document
-  // iframes where browsers send no Lax CF_Authorization cookie; checked by Erga's signed __Host-member cookie) and
+  // iframes where browsers send no Lax CF_Authorization cookie; checked by Erga's signed __Host-vouch cookie) and
   // /api/health (read-only deploy health check for cloud deployers and `bun erga status`) need a Bypass rule.
   expect(ACCESS_OPEN).toEqual(["/_edge/vouch", "/api/health"]);
 });

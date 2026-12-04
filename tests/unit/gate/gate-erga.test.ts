@@ -228,7 +228,7 @@ test("the gate inside, with an issuer: one sign-in, then documents open on both 
   const copied = `__Host-erga=${b.cookie("__Host-erga", SHELL)!.value}`;
   const out = await b.go(`${ORIGIN}/auth/logout`, { method: "POST", headers: { origin: ORIGIN } });
   expect([out.status, out.headers.get("x-erga-gate")]).toEqual([200, null]);
-  expect([b.cookie("__Host-erga", SHELL), b.cookie("__Host-member", SHELL)]).toEqual([undefined, undefined]);
+  expect([b.cookie("__Host-erga", SHELL), b.cookie("__Host-vouch", SHELL)]).toEqual([undefined, undefined]);
   const gateOut = /"gate":"([^"]+)"/.exec(await out.text())![1];
   expect(gateOut).toBe(`https://accept.${CONTENT}/_edge/sign-out`);
   expect(b.cookie("member", CONTENT)).toBeDefined();
@@ -246,7 +246,7 @@ test("the gate inside, with an issuer: one sign-in, then documents open on both 
   // A page has the gate end the cookies (a redirect to itself that asks); any other request gets its refusal only,
   // since CloudFront's response function never sees an answer of 400 or more (admit.ts, signedOut).
   const ends = (r: Response) => r.headers.getSetCookie().map((c) => c.split("; ").slice(0, 3).join("; "));
-  const ENDED = ["__Host-erga=; Path=/; Max-Age=0", "__Host-member=; Path=/; Max-Age=0"];
+  const ENDED = ["__Host-erga=; Path=/; Max-Age=0", "__Host-vouch=; Path=/; Max-Age=0", "__Host-signin=; Path=/; Max-Age=0"];
   const stale = await gate(
     new Request(`${ORIGIN}/api/tools/whoami`, { method: "POST", headers: { ...JSON_POST, cookie: copied }, body: "{}" })
   );
@@ -301,7 +301,7 @@ test("the gate inside, behind Cloudflare Access: Access's proof is the sign-in; 
   const list = await b.go(`${ORIGIN}/documents`);
   expect([list.status, b.trail]).toEqual([200, [`${SHELL}/documents`, `${SHELL}/auth/sign-in`, `${SHELL}/auth/sso`, `${SHELL}/documents`]]);
   expect((await s.dir.identities.find("sso", "sub-ada"))?.login).toBe("ada");
-  expect([b.cookie("__Host-erga", SHELL), !!b.cookie("__Host-member", SHELL)]).toEqual([undefined, true]);
+  expect([b.cookie("__Host-erga", SHELL), !!b.cookie("__Host-vouch", SHELL)]).toEqual([undefined, true]);
   // A document opens in its frame on the documents' site, through the gate's hand-off (the vouch preserves ?erga-pass=).
   const html = await (await b.go(`${ORIGIN}/new`)).text();
   const frame = /<meta name="erga-pages" content="([^"]+)"/.exec(html)![1];
@@ -366,7 +366,7 @@ test("the gate inside, behind Cloudflare Access: Access's proof is the sign-in; 
   expect((await mcp(agentJwt)).status).toBe(401);
   // Sign-out: the gate's cookies end, and the page goes on to Access's own sign-out, which ends Access's sign-in.
   const out = await b.go(`${ORIGIN}/auth/logout`, { method: "POST", headers: { origin: ORIGIN } });
-  expect([out.status, b.cookie("__Host-member", SHELL), /"to":"([^"]+)"/.exec(await out.text())![1]]).toEqual([
+  expect([out.status, b.cookie("__Host-vouch", SHELL), /"to":"([^"]+)"/.exec(await out.text())![1]]).toEqual([
     200,
     undefined,
     "/cdn-cgi/access/logout",
@@ -374,9 +374,9 @@ test("the gate inside, behind Cloudflare Access: Access's proof is the sign-in; 
 });
 
 // Regression: behind Cloudflare Access, once erga-sw.js was registered, top-level navigations sent Sec-Fetch-Dest: empty
-// (with Sec-Fetch-Mode: navigate in Chromium/WebKit or Accept: text/html in Firefox). After __Host-member expired,
+// (with Sec-Fetch-Mode: navigate in Chromium/WebKit or Accept: text/html in Firefox). After __Host-vouch expired,
 // memberFor never minted a replacement and /_edge/vouch returned 401 for every document (including /_home, owner "-home").
-test("behind Cloudflare Access, a service-worker navigation after __Host-member expires mints a new one and opens /_home?edit", async () => {
+test("behind Cloudflare Access, a service-worker navigation after __Host-vouch expires mints a new one and opens /_home?edit", async () => {
   const { s, behind, ada } = await behindAccess();
   expect(await makeHome(s.platform)).toBe("made");
   const init = browser(behind(ada));
@@ -388,10 +388,10 @@ test("behind Cloudflare Access, a service-worker navigation after __Host-member 
     { "sec-fetch-mode": "same-origin", accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" },
   ] as Record<string, string>[]) {
     const b = browser(behind(ada));
-    // Simulate a browser with an active service worker whose __Host-member and content member cookies expired.
+    // Simulate a browser with an active service worker whose __Host-vouch and content member cookies expired.
     const edit = await b.go(`${ORIGIN}/_home?edit`, { dest: "empty", headers: swHeaders });
     expect(edit.status).toBe(200);
-    expect(b.cookie("__Host-member", SHELL)).toBeDefined();
+    expect(b.cookie("__Host-vouch", SHELL)).toBeDefined();
     const html = await edit.text();
     const pages = /<meta name="erga-pages" content="([^"]+)"/.exec(html)![1];
     const pass = /<meta name="erga-pass" content="([^"]+)"/.exec(html)![1];

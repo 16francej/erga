@@ -9,6 +9,7 @@
 //   example.net   x.example.net (X)
 //   example.org   evil.example.org (E)
 
+import type { Config } from "../../../../../gate/core.ts";
 import { hop } from "../../../../../gate/http.ts";
 import { clockBack } from "../world.ts";
 import { type Client, type Driver, type Go, type Seen, type Site, tap } from "./driver.ts";
@@ -46,9 +47,10 @@ export class Lab implements Site {
     }
     const on = url.pathname == "/hoploop" ? url.href : q.get("hop");
     if (on) {
-      const page = hop(on);
+      const page = hop({ https: true, shell: url.host } as Config, on);
       if (page.do != "respond") throw new Error("hop");
-      for (const [k, v] of Object.entries(page.headers)) headers.append(k, v);
+      // (Without the gate's own word on who may frame the page: a probe says its own, with ?h=.)
+      for (const [k, v] of Object.entries(page.headers)) headers.append(k, v.replace(/; frame-ancestors [^;]*/, ""));
       return new Response(page.body, { status: page.status, headers });
     }
     return new Response(`<!doctype html><title>lab</title><p>lab ${url.pathname}</p>`, { headers });
@@ -210,7 +212,7 @@ export const RULES: Rule[] = [
     id: "host-prefix",
     rule: "A __Host- cookie is kept only with Secure, no Domain and Path=/. (The model has no rule for __Secure-.)",
     where: "Browser.set (name.startsWith('__Host-'))",
-    gate: "__Host-erga, __Host-signin, __Host-member: no script of another host can write them",
+    gate: "__Host-erga, __Host-signin, __Host-vouch: no script of another host can write them",
     probes: [
       {
         name: "set by an answer: whole; with Domain; with Path=/x; without Secure; __Secure- without Secure",
@@ -243,7 +245,7 @@ export const RULES: Rule[] = [
     id: "secure",
     rule: "SameSite=None and Partitioned are kept only with Secure.",
     where: "Browser.set ((sameSite == 'None' || partitioned) && !secure)",
-    gate: "__Host-member (None), member and nonce on another site (None, Partitioned)",
+    gate: "__Host-vouch (None), member and nonce on another site (None, Partitioned)",
     probes: [
       {
         name: "None without Secure; Partitioned without Secure; None, Partitioned, Secure; Lax, Partitioned, Secure",
@@ -286,7 +288,7 @@ export const RULES: Rule[] = [
     id: "samesite",
     rule: "SameSite=None goes with every request. Lax goes with a tab's GET from anywhere, and with any request that the same site's page sends to a frame or a tab of the same site. Strict is kept as Lax.",
     where: "Browser.go (lax), Browser.cookies (sameSite == 'None' || lax)",
-    gate: "__Host-erga and __Host-signin (Lax): site.post, site.approves, doc.post, client.callback; __Host-member (None): the vouch",
+    gate: "__Host-erga and __Host-signin (Lax): site.post, site.approves, doc.post, client.callback; __Host-vouch (None): the vouch",
     probes: [
       sameSite("a typed address", {}),
       sameSite("a link on the same site's page", { from: `${SIB}/page` }),
@@ -595,7 +597,7 @@ export const RULES: Rule[] = [
     id: "third-party",
     rule: "A cookie that is not Partitioned: in a frame (or a script's request) under another site, a browser that allows third-party cookies keeps and sends it; one that blocks them does neither. Under its own site at the top it always comes, whoever sent the frame there.",
     where: "Browser.blocksThirdParty; Browser.set and Browser.cookies (third)",
-    gate: "__Host-member at the vouch (the app's own frame: first-party); framed-elsewhere (another site's frame: third-party); the no-third-party journey",
+    gate: "__Host-vouch at the vouch (the app's own frame: first-party); framed-elsewhere (another site's frame: third-party); the no-third-party journey",
     probes: [
       {
         name: "N of x.example.net, set in a tab: to its frame in a.example.com",

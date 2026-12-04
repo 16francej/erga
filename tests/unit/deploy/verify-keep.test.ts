@@ -116,11 +116,11 @@ test("a part's hash is of its build's output: the same code gives the same hash"
 
   // Cookie jar matching (=host and .domain) and route discovery.
   const jar = new Map([
-    ["=s4.verify.example", new Map([["__Host-member", "m1"]])],
+    ["=s4.verify.example", new Map([["__Host-vouch", "m1"]])],
     [".verify.example", new Map([["CF_Authorization", "jwt1"]])],
     ["=other.example", new Map([["x", "y"]])],
   ]);
-  expect(cookiesFor(jar, "s4.verify.example")).toBe("__Host-member=m1; CF_Authorization=jwt1");
+  expect(cookiesFor(jar, "s4.verify.example")).toBe("__Host-vouch=m1; CF_Authorization=jwt1");
   expect(cookiesFor(jar, "other.example")).toBe("x=y");
   const allRoutes = routes();
   expect(allRoutes.length).toBeGreaterThan(80);
