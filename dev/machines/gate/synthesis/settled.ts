@@ -166,8 +166,7 @@ export const SETTLED: Settlement[] = [
     why: 'R5: Erga should hear only requests that the gate placed. Under a name that the deployment does not know, Erga would build addresses from a Host that a stranger chose. Members only all nine say 404; "anyone may come in" (R2) is about people, not host names. Four against five, so Pete decides.',
     req: ["R1", "R5"],
     sure: "judgment",
-    main: "differs",
-    bug: "unknown-host",
+    main: "agrees",
     question: "hosts",
   },
   {

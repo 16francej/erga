@@ -15,7 +15,8 @@
 // Removal (gate/core.ts): the gate asks a deny list for each person that a cookie, a ticket or a token names. Erga's
 // directory is that list (admit.ts, `removed`). Where only members come in and the gate is inside, the gate's port
 // asks it here. Where anyone may come in, the gate has no list: a removed person is anyone there, and Erga refuses
-// them as a person itself (admit.ts). A gate in front can't ask (a CloudFront Function reads no database): it names
+// them as a person itself (admit.ts), also at a document's host: its pass names the person it was made for
+// (server/documents/pages-origin.ts). A gate in front can't ask (a CloudFront Function reads no database): it names
 // the member of each request to a document's host, and this file refuses a removed one.
 //
 // Local development has no issuer, so this file is one (`dev`): each request with no sign-in of its own comes in as

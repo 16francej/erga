@@ -260,3 +260,28 @@ test("a gate in front has no deny list: it names the member of a document's requ
   await s.dir.setAnyone(ADMIN, "write");
   expect((await warm()).status).toBe(200);
 });
+
+test("where anyone may come in, a document's pass names its person: an admin removes Ada, and her open document refuses its pass at the next request; added back, it opens", async () => {
+  // The gate lets everyone through to a document's host there, and Erga's pass for the document is what opens it
+  // (server/documents/pages-origin.ts). It lasts an hour, and each load of the frame makes a new one.
+  const s = app();
+  const b = browser((request) => s.fetch(request.url, request));
+  expect((await b.go("http://localhost/auth/github?as=ada&next=/documents")).status).toBe(200);
+  const html = await (await b.go("http://localhost/new")).text();
+  const meta = (name: string) => new RegExp(`<meta name="${name}" content="([^"]+)"`).exec(html)![1];
+  const frame = `${meta("erga-pages")}index.html`;
+  const file = (path = "index.html") => b.go(`${meta("erga-pages")}${path}`, { frame: true });
+  expect((await b.go(`${frame}?erga-pass=${encodeURIComponent(meta("erga-pass"))}`, { frame: true })).status).toBe(200);
+  expect((await file()).status).toBe(200);
+
+  // Removed (locally an account has a role of its own): her account has none now, and Anyone's level gives her none.
+  await s.dir.setAnyone(ADMIN, "none");
+  await s.dir.users.remove(ADMIN, "ada");
+  const page = await file();
+  expect([page.status, (await page.text()).includes("This link has expired: reload the page.")]).toEqual([403, true]);
+  // The pass of the page that she still has open, in a new frame: the same.
+  expect((await b.go(`${frame}?erga-pass=${encodeURIComponent(meta("erga-pass"))}`, { frame: true })).status).toBe(403);
+  // Added back, the pass opens the document until its own end.
+  await s.dir.users.add(ADMIN, "ada");
+  expect((await file()).status).toBe(200);
+});

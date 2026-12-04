@@ -186,7 +186,10 @@ export interface Config {
   https: boolean;
   /** Anyone may come in; a request with no proof goes on as nobody. */
   open: boolean;
-  /** The custom domains' hosts (the deploy's, with the port locally): each has a published site, which is everyone's. */
+  /**
+   * The custom domains' hosts (the deploy's, with the port locally): each has a published site, which is everyone's.
+   * A request there goes on as nobody. Any other host that is not the shell's or a document's is a 404.
+   */
   sites?: string[];
   /** Who signs people in. */
   idp: Record<string, Idp> | "access";
@@ -373,8 +376,9 @@ export async function pass(q: Req, c: Config, p: Port): Promise<Answer> {
   // (On CloudFront `edge` is another function's. An address of the gate's own never goes on, whatever sent it here.)
   if (own(q, c)) return respond(404, "Not found");
   if (isContent(q.host, c)) return await content(q, c, p, now);
-  // Another host: a custom domain's published site is its own, with nobody, behind SSO too. Any other: nothing behind SSO.
-  if (q.host != c.shell) return c.open || (c.sites && c.sites.includes(q.host)) ? forward(NOBODY) : respond(404, "Not found");
+  // Another host: a custom domain's published site is its own, with nobody, behind SSO too. Any other: nothing, also
+  // where anyone may come in (Erga would build addresses from a host name that a stranger chose).
+  if (q.host != c.shell) return c.sites && c.sites.includes(q.host) ? forward(NOBODY) : respond(404, "Not found");
   // The health report (Config.health): nobody's, whatever came with the request.
   if (c.health && q.method == "GET" && q.path == c.health) return forward(NOBODY);
   const who = await callerOf(q, c, p, now);

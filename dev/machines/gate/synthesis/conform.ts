@@ -19,7 +19,6 @@ import { decision, whole } from "./vocabulary.ts";
 /** The rows where main does something else, and the bug or the question that says why. */
 export const DIFFERENCES: Record<string, string> = {
   "approval.agent": "agent-on-approval",
-  "other.none": "unknown-host",
   "metadata.method": "methods",
   health: "methods",
   "authorize.method": "methods",

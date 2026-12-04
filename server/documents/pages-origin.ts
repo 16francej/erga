@@ -20,6 +20,7 @@ import { call, ctx, fromWeb } from "../http.ts";
 import { signed } from "../signed.ts";
 import { ID, OWNER } from "../directory/index.ts";
 import { HOME_OWNER } from "../../document/model/names.ts";
+import { base64url, fromBase64url, sha256 } from "../../shared/bytes.ts";
 import { esc } from "../../shared/html.ts";
 import { handOff } from "../identity/index.ts";
 import type { Platform } from "../platform.ts";
@@ -121,7 +122,9 @@ export function pagesPath(pathname: string, owner: string): { prefix: string; re
 
 /**
  * Signed pass claims (server/signed.ts): the document (d), the viewer's origin (s), the canonical public document
- * path (a, e.g. "/ada/notes" or "/_home"), whether for an editor (w), and the document's share counter (n).
+ * path (a, e.g. "/ada/notes" or "/_home"), whether for an editor (w), the document's share counter (n), and the
+ * account of the person it was made for, sealed (u, sealPerson; none: nobody signed in). A person's pass opens
+ * nothing once an admin has removed them (pageFile).
  */
 const PagesClaimsSchema = Schema.Struct({
   d: Schema.String,
@@ -129,6 +132,7 @@ const PagesClaimsSchema = Schema.Struct({
   a: Schema.String,
   w: Schema.optionalKey(Schema.Literal(1)),
   n: Schema.optionalKey(Schema.Number),
+  u: Schema.optionalKey(Schema.String),
 });
 
 /** Separate signed purposes so a 60 s bootstrap pass cannot be replayed as a cookie, nor a cookie in ?erga-pass=. */
@@ -140,6 +144,68 @@ export interface PagesClaims {
   address: string;
   edit?: boolean;
   shares: number;
+  login?: string;
+}
+
+/**
+ * The person of a pass, sealed: the pass tells who it was made for to this server only. A document's own scripts can
+ * read the address that their frame was loaded from, with its pass (the navigation's entry of the Performance API
+ * keeps it), and a document does not learn who reads it. AES-GCM under a key from the server's secret, bound to the
+ * document. The IV comes from what is sealed and the pass's end: a pass made again in its 15 seconds is the same text
+ * (the viewer's page is compared with the browser's copy), and no IV seals two values.
+ */
+const personKeys = new Map<string, Promise<CryptoKey>>();
+function personKey(secret: string): Promise<CryptoKey> {
+  let key = personKeys.get(secret);
+  if (!key) {
+    key = sha256(`erga-pass-person:${secret}`).then((raw) => crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]));
+    if (personKeys.size > 8) personKeys.clear();
+    personKeys.set(secret, key);
+  }
+  return key;
+}
+const enc = new TextEncoder();
+
+async function sealPerson(secret: string, d: string, login: string, until: number): Promise<string> {
+  const iv = (await sha256(`erga-pass-iv:${secret}:${d}:${until}:${login}`)).slice(0, 12);
+  const data = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv, additionalData: enc.encode(d) },
+    await personKey(secret),
+    enc.encode(login)
+  );
+  return `${base64url(iv)}.${base64url(data)}`;
+}
+
+/** The login a pass's `u` seals for the document `d`, or null if it doesn't open. */
+async function openPerson(secret: string, d: string, sealed: string): Promise<string | null> {
+  try {
+    const [iv, data] = sealed.split(".").map(fromBase64url);
+    return new TextDecoder().decode(
+      await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: enc.encode(d) }, await personKey(secret), data)
+    );
+  } catch {
+    return null;
+  }
+}
+
+interface PassOptions {
+  edit?: boolean;
+  ttl?: number;
+  shares?: number;
+  /** The account of the person the pass is for (none: nobody signed in). */
+  login?: string;
+}
+
+async function claimsFor(secret: string, owner: string, id: string, shell: string, address: string, until: number, opts: PassOptions) {
+  const d = `${owner.toLowerCase()}/${id}`;
+  return {
+    d,
+    s: shell,
+    a: address,
+    ...(opts.edit ? { w: 1 as const } : {}),
+    ...(opts.shares ? { n: opts.shares } : {}),
+    ...(opts.login ? { u: await sealPerson(secret, d, opts.login, until) } : {}),
+  };
 }
 
 /**
@@ -153,20 +219,10 @@ export async function pagesToken(
   shell: string,
   address: string,
   now = Date.now(),
-  opts: { edit?: boolean; ttl?: number; shares?: number } = {}
+  opts: PassOptions = {}
 ): Promise<string> {
   const until = opts.ttl != null ? Math.ceil(now / 1000 + opts.ttl) : Math.floor(now / 1000 / BOOT_BUCKET) * BOOT_BUCKET + BOOT_TTL;
-  return PagesBootToken.seal(
-    secret,
-    {
-      d: `${owner.toLowerCase()}/${id}`,
-      s: shell,
-      a: address,
-      ...(opts.edit ? { w: 1 as const } : {}),
-      ...(opts.shares ? { n: opts.shares } : {}),
-    },
-    { until }
-  );
+  return PagesBootToken.seal(secret, await claimsFor(secret, owner, id, shell, address, until, opts), { until });
 }
 
 /** Mints a 1-hour cookie token stored in `__Host-erga-pass` (or `erga-pass` on local HTTP). */
@@ -177,25 +233,25 @@ export async function pagesCookieToken(
   shell: string,
   address: string,
   now = Date.now(),
-  opts: { edit?: boolean; ttl?: number; shares?: number } = {}
+  opts: PassOptions = {}
 ): Promise<string> {
-  return PagesCookieToken.seal(
-    secret,
-    {
-      d: `${owner.toLowerCase()}/${id}`,
-      s: shell,
-      a: address,
-      ...(opts.edit ? { w: 1 as const } : {}),
-      ...(opts.shares ? { n: opts.shares } : {}),
-    },
-    { until: Math.ceil(now / 1000 + (opts.ttl ?? COOKIE_TTL)) }
-  );
+  const until = Math.ceil(now / 1000 + (opts.ttl ?? COOKIE_TTL));
+  return PagesCookieToken.seal(secret, await claimsFor(secret, owner, id, shell, address, until, opts), { until });
 }
 
-function decodeClaims(c: (typeof PagesClaimsSchema)["Type"] | null, owner: string, id: string): PagesClaims | null {
+async function decodeClaims(
+  secret: string,
+  c: (typeof PagesClaimsSchema)["Type"] | null,
+  owner: string,
+  id: string
+): Promise<PagesClaims | null> {
   if (!c || c.d != `${owner.toLowerCase()}/${id}` || !c.a.startsWith("/")) return null;
+  const login = c.u ? await openPerson(secret, c.d, c.u) : undefined;
+  if (login === null) return null;
   try {
-    return new URL(c.s).origin == c.s ? { shell: c.s, address: c.a, ...(c.w === 1 ? { edit: true } : {}), shares: c.n ?? 0 } : null;
+    return new URL(c.s).origin == c.s
+      ? { shell: c.s, address: c.a, ...(c.w === 1 ? { edit: true } : {}), shares: c.n ?? 0, ...(login ? { login } : {}) }
+      : null;
   } catch {
     return null;
   }
@@ -209,7 +265,7 @@ export async function readPagesBoot(
   id: string,
   now = Date.now()
 ): Promise<PagesClaims | null> {
-  return decodeClaims(await PagesBootToken.open(secret, token, now), owner, id);
+  return decodeClaims(secret, await PagesBootToken.open(secret, token, now), owner, id);
 }
 
 /** Verifies a 1-hour cookie pass for `(owner, id)`. */
@@ -220,7 +276,7 @@ export async function readPagesCookie(
   id: string,
   now = Date.now()
 ): Promise<PagesClaims | null> {
-  return decodeClaims(await PagesCookieToken.open(secret, token, now), owner, id);
+  return decodeClaims(secret, await PagesCookieToken.open(secret, token, now), owner, id);
 }
 
 /** Cookie name for a pages origin: host-locked on HTTPS and `*.localhost`, per-document on a shared pages host. */
@@ -411,10 +467,20 @@ async function pageFile(
   const at = { id: doc.id, owner: doc.owner.toLowerCase() };
   const inner = forwarded(new Request(cleanUrl, { method: request.method, headers: asked }), cleanUrl, `/doc${rest}`, null, "files");
   inner.headers.set("x-erga-shares", String(claims.shares));
-  const [route, answer] = await Promise.all([platform.directory.route(doc.id), platform.docs.fetch(at, inner)]);
+  // The pass's person, asked each time: an admin may have removed them since it was made (it lasts an hour, and each
+  // load of the frame makes a new one). The gate asks the same of its own cookies (server/identity/admit.ts, removed).
+  const [route, answer, allowed] = await Promise.all([
+    platform.directory.route(doc.id),
+    platform.docs.fetch(at, inner),
+    claims.login ? platform.directory.users.allowed(claims.login) : true,
+  ]);
   if (!route || route.owner != at.owner) {
     await answer.body?.cancel();
     return notFound();
+  }
+  if (!allowed) {
+    await answer.body?.cancel();
+    return refused(page);
   }
   // The document refused the pass (a share ended since: document/model/access.ts): the frame's page tells its viewer, too.
   if (answer.status == 403) {
@@ -434,6 +500,7 @@ async function pageFile(
       await pagesCookieToken(platform.secret, doc.owner, doc.id, shell, claims.address, Date.now(), {
         ...(claims.edit ? { edit: true } : {}),
         shares: claims.shares,
+        ...(claims.login ? { login: claims.login } : {}),
       })
     );
 

@@ -52,6 +52,7 @@ test("the checks that hold, hold", async () => {
     "attacker:site.post",
     "attacker:site.approves",
     "attacker:client.caller",
+    "attacker:client.host",
     "attacker:client.callback",
     "attacker:client.bearer",
     "attacker:client.grants",

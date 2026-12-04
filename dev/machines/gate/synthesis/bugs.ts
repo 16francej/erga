@@ -114,18 +114,6 @@ export const BUGS: Bug[] = [
     by: ["property:issuer", "property:codes~names its issuer"],
   },
   {
-    id: "unknown-host",
-    severity: "question",
-    title: "An open deployment passes any Host on to Erga",
-    what: "Where anyone may come in, a request under a host name that is not the shell's, a document's, the accept host's or a custom domain's goes on to Erga as nobody. Members only it is 404. 12,224 situations.",
-    repro: "open-*: GET https://other.example.org/documents: Erga gets it, as nobody.",
-    where: "gate/core.ts:303",
-    fix: "404 for a host that the deployment does not know, in every deployment.",
-    found: { "opus-2": "F5", "opus-3": "F8", "neon-1": "Q7", "neon-2": "Q3", "neon-3": "CF9" },
-    by: ["conform:other.none", "attacker:client.host"],
-    question: "hosts",
-  },
-  {
     id: "client-id",
     severity: "question",
     title: "The approval page opens for a client ID that the gate never gave out",
@@ -373,6 +361,15 @@ export const FIXED: Fixed[] = [
     branch: "gate-fix-sign-out",
     found: { "opus-2": "F3" },
     by: ["journey:sign-out-stays"],
+  },
+  {
+    id: "unknown-host",
+    severity: "question",
+    title: "An open deployment passes any Host on to Erga",
+    how: "Decided (the question `hosts`): a host that is not the shell's, a document's, the accept host's or a custom domain's is a 404 in every deployment. Erga's own Worker names the deploy's app host as the shell where anyone may come in too (server/identity/caller.ts), so its workers.dev address is a 404 where the app has a domain.",
+    branch: "gate-fix-hosts",
+    found: { "opus-2": "F5", "opus-3": "F8", "neon-1": "Q7", "neon-2": "Q3", "neon-3": "CF9" },
+    by: ["conform:other.none", "attacker:client.host"],
   },
 ];
 

@@ -398,6 +398,7 @@ async function render(
   const pass = await pagesToken(platform.secret, d.owner, d.id, url.origin, address, undefined, {
     ...(canEdit || canComment ? { edit: true } : {}),
     shares: d.shares,
+    ...(session ? { login: session.login } : {}),
   });
   const origin = pagesOrigin(d.owner, d.id, url, platform);
   const files = `${origin}${address}/`;

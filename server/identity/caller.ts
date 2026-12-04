@@ -90,10 +90,15 @@ export const contentDomain = (platform: Pick<Platform, "pagesDomain">, url: URL)
  * Its issuers are read only by the gate's own sign-in (?idp=): there, the app of the provider it names (x=pending:
  * the values that wait for a test sign-in).
  * With the organization's sign-in (gate/sso.ts): only a request with a proof goes on, and the issuer is the deploy's,
- * or Cloudflare Access. The shell is the deploy's app host and no other: an address of this Worker that the deploy
- * did not name (workers.dev) is no way in. Two things go on with no proof, as nobody: the server's health report,
- * which the account's deployer asks after each deploy (gate/core.ts, Config.health), and a custom domain's published
- * site (Config.sites: the deploy's domains), where Erga answers only that site (server/app.ts).
+ * or Cloudflare Access. Two things go on with no proof, as nobody: the server's health report, which the account's
+ * deployer asks after each deploy (gate/core.ts, Config.health), and a custom domain's published site (Config.sites:
+ * the deploy's domains), where Erga answers only that site (server/app.ts).
+ *
+ * The shell is the deploy's app host and no other, in both: an address of this Worker that the deploy did not name
+ * (its workers.dev address, where the app has a domain) is a 404, so Erga builds no address from a host name that it
+ * does not know. A server that holds no deploy facts (this machine's, a test's, celld's) does not know its host: there
+ * the shell is the request's own, where anyone may come in. The pages' one shared host (no pages domain: only where
+ * anyone may come in) goes on as a custom domain does, as nobody: Erga's own pass decides there.
  *
  * How long a sign-in lasts is the admins' setting (sign_in_days), read only where the gate signs one: its callback
  * (this file's second trap). A change is for the sign-ins after it: a cookie keeps the end it was signed with. Local
@@ -115,11 +120,11 @@ export async function gateConfig(platform: Platform, url: URL): Promise<Config> 
   const app = platform.deploy.app ? platform.deploy.app + portOf(url) : "";
   return {
     key: await edgeKey(platform.secret),
-    shell: apart ? app : (sso && app) || host,
+    shell: apart ? app : app || host,
     content,
     https: url.protocol == "https:",
     open: !sso,
-    sites: platform.deploy.domains.map((d) => d + portOf(url)),
+    sites: platform.deploy.domains.concat((!sso && platform.pagesShared?.(url)) || []).map((d) => d + portOf(url)),
     idp: sso ? sso.idp : idp,
     // (With the organization's sign-in: the deployer's check of a new release has no sign-in. Where anyone may come
     // in, the report goes on as every path does.)

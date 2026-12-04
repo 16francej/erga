@@ -405,3 +405,60 @@ test("Worker and CloudFront gates have identical parity: both forward __Host-erg
   // Validate readPagesCookie also confirms the forwarded token opens cleanly.
   expect((await readPagesCookie("s", cfOut.cookies["__Host-erga-pass"].value, "ada", "abcd1234"))?.address).toBe("/ada/notes");
 });
+
+test("a pass names the person it was made for: the directory is asked about them at each request, the cookie that follows names them too, and a pass for nobody asks nothing", async () => {
+  const { platform, asked } = pagesPlatform({});
+  const asks: string[] = [];
+  let ok = true;
+  (platform as { directory: object }).directory = {
+    route: async () => ({ id: "abcd1234", owner: "ada" }),
+    users: {
+      allowed: async (login: string) => {
+        asks.push(login);
+        return ok;
+      },
+    },
+  };
+  const at = "https://abcd1234-ada.erga-pages.example/ada/notes/";
+  const call = (path: string, headers: Record<string, string>) =>
+    respond(pagesRoutes({ owner: "ada", id: "abcd1234" }), new Request(`${at}${path}`, { headers }), platform);
+  const boot = (login?: string) => pagesToken("s", "ada", "abcd1234", "https://erga.example", "/ada/notes", Date.now(), { login });
+  expect((await readPagesBoot("s", await boot("bea"), "ada", "abcd1234"))?.login).toBe("bea");
+  expect((await readPagesBoot("s", await boot(), "ada", "abcd1234"))?.login).toBeUndefined();
+  // The pass says who to this server only (a document's scripts can read their frame's address): the claims are
+  // readable, and the person in them is sealed. Made again in its 15 seconds, the pass is the same text.
+  const claims = (pass: string) => Buffer.from(pass.split(".")[0], "base64url").toString();
+  expect([claims(await boot("bea")).includes('"d":"ada/abcd1234"'), claims(await boot("bea")).includes("bea")]).toEqual([true, false]);
+  const at0 = Date.UTC(2026, 11, 1, 12, 0, 0);
+  const made = (login: string, now: number) => pagesToken("s", "ada", "abcd1234", "https://erga.example", "/ada/notes", now, { login });
+  expect(await made("bea", at0 + 14_000)).toBe(await made("bea", at0));
+  expect(await made("bea", at0 + 15_000)).not.toBe(await made("bea", at0));
+  expect(await made("cy", at0)).not.toBe(await made("bea", at0));
+
+  const first = await call(`index.html?erga-pass=${encodeURIComponent(await boot("bea"))}`, { "Sec-Fetch-Dest": "iframe" });
+  const cookie = first.headers.getSetCookie()[0].split(";")[0];
+  expect([first.status, asks]).toEqual([200, ["bea"]]);
+  expect((await readPagesCookie("s", cookie.slice(cookie.indexOf("=") + 1), "ada", "abcd1234"))?.login).toBe("bea");
+  const file = () => call("style.css", { Cookie: cookie, "Sec-Fetch-Site": "same-origin" });
+  expect([(await file()).status, asks]).toEqual([200, ["bea", "bea"]]);
+
+  // An admin removed Bea: a file and the frame's page are refused (the page tells its viewer), and no cookie is set.
+  ok = false;
+  const css = await file();
+  expect([css.status, await css.text(), css.headers.get("cache-control")]).toEqual([
+    403,
+    "This link has expired: reload the page.",
+    "private, no-store",
+  ]);
+  const page = await call("index.html", { Cookie: cookie, "Sec-Fetch-Dest": "iframe" });
+  expect([page.status, (await page.text()).includes('postMessage({ type: "erga-refused" }'), page.headers.getSetCookie()]).toEqual([
+    403,
+    true,
+    [],
+  ]);
+
+  // Nobody's pass (the page of someone who is not signed in): nothing to ask.
+  asks.length = 0;
+  const anyone = await call(`index.html?erga-pass=${encodeURIComponent(await boot())}`, { "Sec-Fetch-Dest": "iframe" });
+  expect([anyone.status, asks, asked.length > 0]).toEqual([200, [], true]);
+});
