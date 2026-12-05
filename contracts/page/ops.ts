@@ -149,7 +149,7 @@ export function checkHtml(html: string): string {
         }
         if (!closedIn(src, c)) refuse(`the new HTML's ${open} isn't closed: close every tag`);
         if (!VOID.has(c.tag) && !c.selfClosing) ends++;
-        if (c.tag != "template") walk(c);
+        if (c.tag != "template" && c.tag != "noscript") walk(c);
         else {
           const inner = src.slice(c.openTo, c.closeFrom);
           ends += checkTree(inner, M.parseHtml(inner));

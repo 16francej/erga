@@ -49,10 +49,12 @@ function changesOf(delta: Y.YTextEvent["delta"]): FileChange[] {
  * folder, or from the document's root with a leading slash. Null: a path that leaves the document, or names none.
  */
 export function filePathOf(page: string, path: string): string | null {
-  if (typeof path != "string" || !path || /^[a-z][a-z0-9+.-]*:|^\/\//i.test(path)) return null;
+  if (typeof path != "string" || !path || /[\x00-\x1f\x7f]/.test(path) || /^[a-z][a-z0-9+.-]*:|^[/\\]{2}/i.test(path)) return null;
   const out = path.startsWith("/") ? [] : page.split("/").slice(0, -1);
   for (const raw of path.split(/[?#]/)[0].split("/")) {
-    for (const part of decodePart(raw).split(/[\\/]/)) {
+    const decoded = decodePart(raw);
+    if (/[\x00-\x1f\x7f]/.test(decoded)) return null;
+    for (const part of decoded.split(/[\\/]/)) {
       if (!part || part == ".") continue;
       if (part == "..") {
         if (!out.length) return null;

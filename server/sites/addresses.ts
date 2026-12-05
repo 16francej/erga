@@ -59,7 +59,7 @@ export function fileOf(has: (path: string) => boolean, path: string): { file: st
   } catch {
     return null;
   }
-  if (rel.split("/").some((p) => p == ".." || p == ".") || rel == REDIRECTS) return null;
+  if (/[\\\x00-\x1f\x7f]/.test(rel) || rel.split("/").some((p) => p == ".." || p == ".") || rel == REDIRECTS) return null;
   const at = (file: string) => (has(file) ? { file } : null);
   if (rel == "" || rel.endsWith("/")) return at(`${rel}index.html`);
   return at(rel) ?? at(`${rel}.html`) ?? (has(`${rel}/index.html`) ? { slash: `${path}/` } : null);

@@ -148,7 +148,16 @@ const str = (v: unknown, max: number): string | null => (typeof v == "string" ? 
 export function validNavPath(path: unknown): string | null {
   if (typeof path != "string" || path.length > 1000) return null;
   if (!path) return "";
-  if (!/\.html$/i.test(path) || path.split("/").some((p) => !p || p == ".." || p.startsWith("."))) return null;
+  if (!/\.html$/i.test(path) || /[\\?#\x00-\x1f\x7f]/.test(path)) return null;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(path);
+  } catch {
+    return null;
+  }
+  if (/[\\?#\x00-\x1f\x7f]/.test(decoded)) return null;
+  const bad = (s: string) => s.split("/").some((p) => !p || p == ".." || p.startsWith(".") || p == "node_modules");
+  if (bad(path) || bad(decoded)) return null;
   return path;
 }
 
@@ -259,7 +268,10 @@ export function decodeFromPage(raw: unknown): FromPage | null {
     case "erga-head": {
       const title = typeof raw.title == "string" ? raw.title.slice(0, 300) : "";
       const rawIcon = typeof raw.icon == "string" ? raw.icon : "";
-      const icon = rawIcon && /^(https?:|data:image\/)/i.test(rawIcon) && rawIcon.length < 100_000 ? rawIcon : "";
+      const icon =
+        rawIcon && /^(https?:\/\/|data:image\/)/i.test(rawIcon) && !/[\x00-\x1f\x7f]/.test(rawIcon) && rawIcon.length < 100_000
+          ? rawIcon
+          : "";
       return { type: "erga-head", title, icon };
     }
     case "erga-hash": {
@@ -269,7 +281,7 @@ export function decodeFromPage(raw: unknown): FromPage | null {
     }
     case "erga-go": {
       const url = typeof raw.url == "string" ? raw.url : "";
-      if (!/^https?:\/\//i.test(url) || url.length > 4000) return null;
+      if (!/^https?:\/\//i.test(url) || /[\x00-\x1f\x7f]/.test(url) || url.length > 4000) return null;
       return { type: "erga-go", url, ...(raw.tab == "new" ? { tab: "new" as const } : {}) };
     }
     case "erga-seat": {
@@ -288,7 +300,7 @@ export function decodeFromPage(raw: unknown): FromPage | null {
       if (
         typeof raw.color != "string" ||
         raw.color.length > 200 ||
-        /[\\'"`;{}]|\/\*|(?:url|image-set|image|src|cross-fade)\s*\(/i.test(raw.color)
+        /[\\'"`;{}<>@\x00-\x1f\x7f]|\/\*|(?:url|image-set|image|src|cross-fade|expression|element)\s*\(/i.test(raw.color)
       )
         return null;
       return { type: "erga-band", color: raw.color };

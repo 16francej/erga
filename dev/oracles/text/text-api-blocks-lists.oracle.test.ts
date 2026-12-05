@@ -149,6 +149,20 @@ defineOracle<ListHistory, ListHistory, ReturnType<typeof runToyList>>({
           ],
         }),
       },
+      {
+        name: "outdent-merges-trailing-siblings-into-existing-nested-list",
+        enters: ["indent", "outdent", "stay", "depth-2"],
+        build: () => ({
+          kind: "ul",
+          count: 5,
+          steps: [
+            { fromIdx: 1, toIdx: 4, out: false },
+            { fromIdx: 2, toIdx: 2, out: false },
+            { fromIdx: 1, toIdx: 1, out: true },
+            { fromIdx: 2, toIdx: 3, out: false },
+          ],
+        }),
+      },
     ],
   },
   states: ["indent", "outdent", "stay", "depth-2"],

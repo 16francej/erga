@@ -95,10 +95,15 @@ export class Publishing implements SiteObject {
     const before = this.s;
     const { s, fx } = step(before, e);
     this.s = s;
-    if (fx.drop) await this.drop();
-    if (fx.alarm == "set") await this.deps.alarm.set(Date.now());
-    if (fx.alarm == "delete") await this.deps.alarm.delete();
-    if (s !== before) await this.deps.storage.put(STATE, s);
+    try {
+      if (fx.drop) await this.drop();
+      if (fx.alarm == "set") await this.deps.alarm.set(Date.now());
+      if (fx.alarm == "delete") await this.deps.alarm.delete();
+      if (s !== before) await this.deps.storage.put(STATE, s);
+    } catch (err) {
+      if (!fx.drop || this.live != null) this.s = before;
+      throw err;
+    }
     if (fx.tell) await this.tell(fx.tell);
     if (fx.run) await this.step(await this.run(fx.run));
     return fx.refused;
@@ -148,9 +153,9 @@ export class Publishing implements SiteObject {
   }
 
   private async drop(): Promise<void> {
-    this.live = null;
     await this.deps.storage.delete([LIVE, RETIRED]);
-    await this.prune(new Set());
+    this.live = null;
+    await this.prune(new Set()).catch((e: unknown) => this.deps.log(`couldn't prune dropped site files: ${e}`));
   }
 
   /** Deletes every snapshot's files but `keep`'s. */
@@ -226,7 +231,7 @@ export class Publishing implements SiteObject {
       return null;
     }
     this.live = live;
-    await this.prune(keep);
+    await this.prune(keep).catch((e: unknown) => this.deps.log(`couldn't prune old site files: ${e}`));
     return live;
   }
 }

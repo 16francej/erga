@@ -248,8 +248,9 @@ export function fileStoreOf(
   };
   /** Makes `path` the blob `ref`. */
   const putBlob = async (path: string, ref: BlobRef) => {
-    await Promise.all([storage.put(REF + path, ref), storage.delete(FILE + path)]);
+    await storage.put(REF + path, ref);
     await refs.add(path);
+    await storage.delete(FILE + path);
     await hooks.touch();
   };
   /** Drops a file's ref (written as text now, or gone). */
@@ -270,7 +271,11 @@ export function fileStoreOf(
         return (await storage.get<Uint8Array>(FILE + path)) ?? null;
       }),
     write: (path, text) =>
-      io(() => Promise.all([storage.put(FILE + path, new TextEncoder().encode(text)), dropRef(path), hooks.touch()]).then(() => {})),
+      io(async () => {
+        await storage.put(FILE + path, new TextEncoder().encode(text));
+        await dropRef(path);
+        await hooks.touch();
+      }),
     writeBytes: (path, bytes) =>
       io(async () => {
         if (!blobs) {
@@ -281,13 +286,13 @@ export function fileStoreOf(
       }),
     remove: (path) =>
       io(async () => {
-        const had = await refs.has(path);
-        await dropRef(path);
-        if ((await times.load()).has(path)) {
-          await storage.delete(AT + path);
-          await times.drop(path);
-        }
-        if ((await storage.delete(FILE + path)) || had) await hooks.touch();
+        const hadRef = await refs.has(path);
+        const hadTime = (await times.load()).has(path);
+        const keys = [FILE + path, ...(hadRef ? [REF + path] : []), ...(hadTime ? [AT + path] : [])];
+        const removed = await storage.delete(keys);
+        if (hadRef) await refs.drop(path);
+        if (hadTime) await times.drop(path);
+        if (removed > 0 || hadRef) await hooks.touch();
       }),
     stats: io(async () => {
       const [refMap, timeMap] = await Promise.all([storage.list<BlobRef>({ prefix: REF }), times.load()]);
@@ -313,7 +318,9 @@ export function fileStoreOf(
         }
         const bytes = await storage.get<Uint8Array>(FILE + from);
         if (!bytes) return false;
-        await Promise.all([storage.put(FILE + to, bytes), dropRef(to), hooks.touch()]);
+        await storage.put(FILE + to, bytes);
+        await dropRef(to);
+        await hooks.touch();
         return true;
       }),
     folders: io(async () => [...(await storage.list({ prefix: DIR })).keys()].map((k) => k.slice(DIR.length))),

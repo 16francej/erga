@@ -369,19 +369,38 @@ export function indentItems(
       if (own.length == 1 && own[0].tag == "p" && src.slice(own[0].from, own[0].openTo) == "<p>" && closed(src, own[0]))
         changes.push({ from: own[0].from, to: own[0].openTo }, { from: own[0].closeFrom, to: own[0].to });
     }
-    indent(first.from, last.to, p.length - at(first).length);
     if (after.length) {
       const open = p + "  ";
-      changes.push({
-        from: textEnd(last),
-        to: after[0].from,
-        insert: `${nl(open)}${copyOpen(src.slice(list.from, list.openTo))}${nl(open + "  ")}`,
-      });
-      indent(after[0].from, after.at(-1)!.to, open.length + 2 - at(after[0]).length);
-      // The list's own end tag ends the new list, and the item's ends the last one moved.
-      changes.push({ from: after.at(-1)!.to, to: list.closeFrom, insert: nl(open) });
+      const inner = elements(last).at(-1);
+      if (inner && compatibleLists(src, inner, list) && !src.slice(inner.to, last.closeFrom).trim()) {
+        // Merge the trailing siblings directly into `last`'s existing trailing compatible list.
+        const end = textEnd(inner);
+        const shift = p.length - at(first).length;
+        const innerItem = elements(inner).at(-1);
+        const to = innerItem ? " ".repeat(Math.max(0, at(innerItem).length + shift)) : open + "  ";
+        const close = " ".repeat(Math.max(0, at(inner).length + shift));
+        indent(first.from, end, shift);
+        changes.push({ from: end, to: after[0].from, insert: nl(to) });
+        indent(after[0].from, after.at(-1)!.to, to.length - at(after[0]).length);
+        // The list's own end tag ends `inner`, and the item's ends the last one moved.
+        changes.push({ from: after.at(-1)!.to, to: list.closeFrom, insert: nl(close) });
+      } else {
+        const end = textEnd(last);
+        indent(first.from, end, p.length - at(first).length);
+        changes.push({
+          from: end,
+          to: after[0].from,
+          insert: `${nl(open)}${copyOpen(src.slice(list.from, list.openTo))}${nl(open + "  ")}`,
+        });
+        indent(after[0].from, after.at(-1)!.to, open.length + 2 - at(after[0]).length);
+        // The list's own end tag ends the new list, and the item's ends the last one moved.
+        changes.push({ from: after.at(-1)!.to, to: list.closeFrom, insert: nl(open) });
+      }
       changes.push({ from: list.to, to: parent.closeFrom, insert: nl(p) });
-    } else changes.push({ from: last.to, to: parent.to });
+    } else {
+      indent(first.from, last.to, p.length - at(first).length);
+      changes.push({ from: last.to, to: parent.to });
+    }
   }
   changes.sort((a, b) => a.from - b.from || (a.to ?? a.from) - (b.to ?? b.from));
   const set = ChangeSet.of(changes, src.length);
