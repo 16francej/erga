@@ -59,7 +59,7 @@ export interface Asked {
  * the table reads its own.
  */
 export function flagsOf(cmd: string, rest: string[]): Asked {
-  const takes = TAKES[cmd];
+  const takes = Object.hasOwn(TAKES, cmd) ? TAKES[cmd] : undefined;
   const asked: Asked = { help: false, unknown: [], problems: [], words: [] };
   if (!takes) return asked;
   const names = [...(takes.flags ?? []), ...(takes.options ?? []), "--help", "-h"];

@@ -26,10 +26,14 @@ export const SEMVER = /^v(\d+)\.(\d+)\.(\d+)$/;
 
 /** Compares two semver tags: >0 when `a` is newer than `b`, <0 when older, 0 when equal. */
 export function compareSemver(a: string, b: string): number {
-  const ma = SEMVER.exec(a);
-  const mb = SEMVER.exec(b);
-  if (!ma || !mb) return 0;
-  return Number(ma[1]) - Number(mb[1]) || Number(ma[2]) - Number(mb[2]) || Number(ma[3]) - Number(mb[3]);
+  const ma = SEMVER.exec(a),
+    mb = SEMVER.exec(b);
+  if (ma && mb)
+    for (let i = 1; i < 4; i++) {
+      const d = BigInt(ma[i]) - BigInt(mb[i]);
+      if (d) return d > 0n ? 1 : -1;
+    }
+  return 0;
 }
 
 /**
@@ -39,38 +43,33 @@ export function compareSemver(a: string, b: string): number {
  */
 export function parseRefs(refs: string, branch: string): { head: string | null; tags: ReleaseTag[] } {
   let head: string | null = null;
-  const byTag = new Map<string, { sha: string; peeled: boolean }>();
+  const byTag = new Map<string, string>();
   const want = `refs/heads/${branch}`;
   for (const line of refs.split("\n")) {
-    const clean = line.split("\0")[0].trimEnd();
-    const ref = /([0-9a-f]{40})[ \t](.+)$/.exec(clean);
+    const ref = /([0-9a-f]{40})[ \t](.+)$/.exec(line.split("\0")[0].trimEnd());
     if (!ref) continue;
     const [, sha, name] = ref;
     if (name == want) head = sha;
     else if (name.startsWith("refs/tags/")) {
       const peeled = name.endsWith("^{}");
-      const tag = name.slice("refs/tags/".length, peeled ? -3 : undefined);
-      if (!SEMVER.test(tag)) continue;
-      const had = byTag.get(tag);
-      if (!had || peeled) byTag.set(tag, { sha, peeled });
+      const tag = name.slice(10, peeled ? -3 : undefined);
+      if (SEMVER.test(tag) && (peeled || !byTag.has(tag))) byTag.set(tag, sha);
     }
   }
-  const tags = [...byTag.entries()].map(([tag, v]) => ({ tag, sha: v.sha })).sort((a, b) => compareSemver(b.tag, a.tag));
+  const tags = [...byTag].map(([tag, sha]) => ({ tag, sha })).sort((a, b) => compareSemver(b.tag, a.tag));
   return { head, tags };
 }
 
 /** The newest semver release tag pointing to each commit SHA. */
 export function tagBySha(tags: readonly ReleaseTag[]): Map<string, string> {
   const out = new Map<string, string>();
-  for (const t of tags) if (!out.has(t.sha)) out.set(t.sha, t.tag);
+  for (const t of tags) out.has(t.sha) || out.set(t.sha, t.tag);
   return out;
 }
 
 /** Auto-deploy mode from the database's `auto` (0|1) and `auto_mode` ('releases'|'commits') columns. */
-export function autoModeOf(auto: boolean | number | null | undefined, autoMode?: string | null): AutoMode {
-  if (!auto) return "off";
-  return autoMode == "releases" ? "releases" : "commits";
-}
+export const autoModeOf = (auto: boolean | number | null | undefined, m?: string | null): AutoMode =>
+  !auto ? "off" : m == "releases" ? "releases" : "commits";
 
 /** Whether `value` is a valid AutoMode string. */
 export const isAutoMode = (value: unknown): value is AutoMode => value == "off" || value == "releases" || value == "commits";
@@ -78,19 +77,19 @@ export const isAutoMode = (value: unknown): value is AutoMode => value == "off" 
 export type AutoPick = { wait: string } | { sha: string; tag: string | null; release: "released" | "none" | "refused" };
 
 /** Selects the auto-deploy target for `mode`, or returns why auto-deploy does nothing. */
-export function pickAutoTarget(
+export const pickAutoTarget = (
   mode: AutoMode,
   head: string,
   release: "released" | "none" | "refused",
-  latestRelease: LatestRelease | null
-): AutoPick {
-  if (mode == "off") return { wait: "Auto-deploy is off." };
-  if (mode == "releases") {
-    if (!latestRelease) return { wait: "The repository has no release tag (vX.Y.Z) yet: nothing to deploy." };
-    return { sha: latestRelease.sha, tag: latestRelease.tag, release: latestRelease.release };
-  }
-  return { sha: head, tag: null, release };
-}
+  latest: LatestRelease | null
+): AutoPick =>
+  mode == "off"
+    ? { wait: "Auto-deploy is off." }
+    : mode == "releases"
+      ? latest
+        ? { sha: latest.sha, tag: latest.tag, release: latest.release }
+        : { wait: "The repository has no release tag (vX.Y.Z) yet: nothing to deploy." }
+      : { sha: head, tag: null, release };
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 
@@ -105,9 +104,11 @@ export function parseCommitsFeed(feed: string): { sha: string; title: string; at
     const title = /<title>([^<]*)<\/title>/.exec(entry)?.[1];
     const at = Date.parse(/<updated>([^<]*)<\/updated>/.exec(entry)?.[1] ?? "");
     if (!sha || title == null || Number.isNaN(at)) return null;
-    const plain = title.replace(/&(?:#(\d+)|#x([0-9a-f]+)|([a-z]+));/gi, (all, dec, hex, name) =>
-      dec || hex ? String.fromCodePoint(Number.parseInt(dec ?? hex, dec ? 10 : 16) || 0xfffd) : (ENTITIES[name.toLowerCase()] ?? all)
-    );
+    const plain = title.replace(/&(?:#(\d+)|#x([0-9a-f]+)|([a-z]+));/gi, (all, d, x, n) => {
+      if (!d && !x) return Object.hasOwn(ENTITIES, (n = n.toLowerCase())) ? ENTITIES[n] : all;
+      const c = parseInt(d ?? x, d ? 10 : 16);
+      return String.fromCodePoint(c > 0 && c <= 0x10ffff ? c : 0xfffd);
+    });
     out.push({ sha, title: plain.replace(/\s+/g, " ").trim().slice(0, 200), at });
   }
   return out;

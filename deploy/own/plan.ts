@@ -121,7 +121,7 @@ export function parseAnswer(key: TextAnswer, raw: string): { value: string } | {
     case "repo":
       return is(/^[^\s-]\S{2,300}$/.test(v), repoName(v), `"${v}" isn't a repository like ${DEFAULT_REPO}.`);
     case "branch":
-      return is(/^[\w.][\w./-]{0,200}$/.test(v), v, `"${v}" isn't a branch's name.`);
+      return is(/^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(v), v, `"${v}" isn't a branch's name.`);
     case "where":
       return is(low == "cloudflare" || low == "aws", low, "where is cloudflare or aws.");
     case "account":
@@ -297,7 +297,8 @@ export function movedEntry(
     else {
       let was: Record<string, unknown> = {};
       try {
-        was = JSON.parse(had.vars.SERVER_DEFAULTS || "{}") as Record<string, unknown>;
+        const parsed: unknown = JSON.parse(had.vars.SERVER_DEFAULTS || "{}");
+        if (parsed && typeof parsed == "object" && !Array.isArray(parsed)) was = parsed as Record<string, unknown>;
       } catch {}
       const { anyone_access, public_sharing } = defaultsOf(a);
       vars[k] = JSON.stringify({ ...JSON.parse(want[k]), ...was, anyone_access, public_sharing });

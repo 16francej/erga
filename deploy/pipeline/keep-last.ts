@@ -23,7 +23,10 @@ const hashed = (path: string) => path.startsWith(ASSET_PREFIX) && HASHED.test(pa
 const named = (version: string) => /^[A-Za-z0-9_.-]+$/.test(version) && !version.startsWith(".");
 
 /** Where this machine keeps the hashed files of a host's releases: `dir` is .erga/ in the main clone. */
-export const releasesDir = (dir: string, host: string) => join(dir, "releases", host.replace(/[^A-Za-z0-9_.-]/g, "_"));
+export const releasesDir = (dir: string, host: string) => {
+  const safe = host.replace(/[^A-Za-z0-9_.-]/g, "_");
+  return join(dir, "releases", !safe || safe == "." || safe == ".." ? "_" : safe);
+};
 
 /** Each file under `root`, as its address (/_erga/...). */
 function filesUnder(root: string, at = ""): string[] {

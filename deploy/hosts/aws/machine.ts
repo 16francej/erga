@@ -265,6 +265,9 @@ if [ -f ${KEPT} ]; then cp ${KEPT} "$packed"; else aws s3 cp "s3://${o.bucket}/r
   );
 }
 
+/** Escapes a string for safe interpolation inside bash double quotes (`"..."`). */
+const bashDoubleQuote = (s: string) => s.replace(/[\\"$`]/g, "\\$&");
+
 /**
  * One load on the machine. `from`: shell lines that export the release's name as `version` and put its packed
  * project at "$packed".
@@ -312,7 +315,7 @@ h = json.load(sys.stdin)
 sys.exit(0 if h.get("ok") is True and h.get("version") == os.environ["version"] and h.get("upload") == os.environ["upload"] else 1)' 2>/dev/null; }
 for i in $(seq 1 90); do healthy && break; sleep 2; done
 healthy || { echo "release $version is not healthy: its load $upload gives no healthy answer. The last answer: $(health | head -c 400)" >&2; exit 1; }
-${o.first ? `celld d1 execute erga . --bucket ${fleet(o.bucket)} --command "${o.first.replace(/"/g, '\\"')}" 2>&1 | quiet | tail -1` : ""}
+${o.first ? `celld d1 execute erga . --bucket ${fleet(o.bucket)} --command "${bashDoubleQuote(o.first)}" 2>&1 | quiet | tail -1` : ""}
 mkdir -p /var/lib/erga
 (umask 077; cp "$packed" ${KEPT}.new)
 mv ${KEPT}.new ${KEPT}
@@ -347,7 +350,7 @@ export AWS_REGION=${o.region}
 version=$(tail -1 /var/lib/erga/deployed)
 dir=$(mktemp -d) && trap 'rm -rf "$dir"' EXIT && cd "$dir"
 aws s3 cp s3://${o.bucket}/releases/$version.tgz - --quiet | tar -xz
-celld d1 execute erga . --bucket ${fleet(o.bucket)} --command "${o.sql.replace(/"/g, '\\"')}" 2>&1
+celld d1 execute erga . --bucket ${fleet(o.bucket)} --command "${bashDoubleQuote(o.sql)}" 2>&1
 `;
 
 /**

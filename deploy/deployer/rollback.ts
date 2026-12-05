@@ -39,7 +39,10 @@ const Deployments = Schema.Struct({
 export function previousVersion(
   deployments: readonly { versions: readonly { version_id: string; percentage: number }[] }[]
 ): { now: string; before: string } | null {
-  const top = deployments.map((d) => [...d.versions].sort((a, b) => b.percentage - a.percentage)[0]?.version_id).filter((v) => v != null);
+  const pct = (n: number) => (Number.isFinite(n) ? n : -Infinity);
+  const top = deployments
+    .map((d) => [...d.versions].sort((a, b) => pct(b.percentage) - pct(a.percentage))[0]?.version_id)
+    .filter((v): v is string => typeof v == "string" && v.length > 0);
   const now = top[0];
   const before = top.find((v) => v != now);
   return now && before ? { now, before } : null;
@@ -58,7 +61,11 @@ const onCloudflare = (cf: Cloudflare, t: CloudflareTarget, { log, ok, waitMs }: 
         schema: Deployments,
       }
     );
-    const newest = [...(list?.deployments ?? [])].sort((x, y) => Date.parse(y.created_on) - Date.parse(x.created_on));
+    const ts = (s: string) => {
+      const n = Date.parse(s);
+      return Number.isNaN(n) ? -Infinity : n;
+    };
+    const newest = [...(list?.deployments ?? [])].sort((x, y) => ts(y.created_on) - ts(x.created_on));
     const p = previousVersion(newest);
     if (!p) return yield* wrong(`${t.worker} has no deployment of another version to go back to.`);
     // The release of each version, from the version's own bindings: nothing asks the instance.
@@ -85,7 +92,7 @@ const onAws = (aws: AwsApi, { log, ok }: RollbackPorts) =>
   Effect.gen(function* () {
     const ran = yield* aws.deployed;
     const now = ran.at(-1);
-    const before = ran.at(-2);
+    const before = now ? [...ran.slice(0, -1)].reverse().find((v) => v && v != now) : undefined;
     if (!now || !before) return yield* wrong(`The machine has no release before ${now ?? "the one that it runs"} to go back to.`);
     log(`The machine runs release ${now}. The rollback goes to the release before it: ${before}. The database stays as it is.`);
     if (!(yield* ok)) return yield* wrong("Not rolled back.");

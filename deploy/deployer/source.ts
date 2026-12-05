@@ -32,10 +32,17 @@ export const ghcrUrl = (name: string, what: "token" | "manifest" | "blob", ref =
     ? `${GHCR}/token?service=ghcr.io&scope=repository:${name}:pull`
     : `${GHCR}/v2/${name}/${what == "manifest" ? "manifests" : "blobs"}/${ref}`;
 
-export function releaseLayer(manifest: unknown): ReleaseLayer | null {
-  const [l, ...more] = ((manifest as { layers?: ReleaseLayer[] } | null)?.layers ?? []) as ReleaseLayer[];
-  return l && !more.length && l.mediaType == RELEASE_TYPE && /^sha256:[0-9a-f]{64}$/.test(l.digest) && l.size > 0 && l.size <= MAX_BYTES
-    ? l
+export function releaseLayer(m: unknown): ReleaseLayer | null {
+  const a = (m as { layers?: unknown } | null)?.layers;
+  const l = Array.isArray(a) && a.length == 1 ? (a[0] as Record<string, unknown> | null) : null;
+  const s = l?.size as number;
+  return l?.mediaType == RELEASE_TYPE &&
+    typeof l.digest == "string" &&
+    /^sha256:[0-9a-f]{64}$/.test(l.digest) &&
+    Number.isInteger(s) &&
+    s > 0 &&
+    s <= MAX_BYTES
+    ? (l as unknown as ReleaseLayer)
     : null;
 }
 

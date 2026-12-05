@@ -71,21 +71,57 @@ export interface ReleaseIndex {
   large?: LargeFile[];
 }
 
+const isPlainRecord = (v: unknown): v is Record<string, unknown> => typeof v == "object" && v !== null && !Array.isArray(v);
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+/** A relative path inside a release directory: no leading slash, no empty/`.`/`..` segments, no prototype keys. */
+function isSafeRelPath(p: unknown): p is string {
+  if (typeof p != "string" || !p || p.startsWith("/") || p.includes("\\") || p.includes("\0")) return false;
+  const parts = p.split("/");
+  return parts.every((seg) => seg.length > 0 && seg != "." && seg != ".." && !FORBIDDEN_KEYS.has(seg));
+}
+
+function validateToc(raw: unknown): ReleaseIndex {
+  if (!isPlainRecord(raw)) throw new DeployError({ message: "The release's release.json is not a valid object." });
+  const { version, built, worker, mainModule, modules, assets, migrations } = raw;
+  if (typeof version != "string" || typeof built != "string" || typeof mainModule != "string" || !isPlainRecord(worker))
+    throw new DeployError({ message: "The release's release.json is missing required fields." });
+  if (!Array.isArray(modules) || !Array.isArray(assets) || !Array.isArray(migrations))
+    throw new DeployError({ message: "The release's release.json has invalid file lists." });
+  for (const [kind, list] of [
+    ["modules", modules],
+    ["assets", assets],
+    ["migrations", migrations],
+  ] as const) {
+    for (const name of list) {
+      if (!isSafeRelPath(name)) throw new DeployError({ message: `The release has an invalid ${kind} path: ${String(name)}.` });
+    }
+  }
+  return raw as unknown as ReleaseIndex;
+}
+
 /** A release, read file by file (`get` answers a path under release/, or null). */
 export async function loadRelease(get: (path: string) => Promise<Uint8Array | null>): Promise<Release | null> {
   const index = await get("release.json");
   if (!index) return null;
-  const toc = JSON.parse(new TextDecoder().decode(index)) as ReleaseIndex;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(index));
+  } catch {
+    throw new DeployError({ message: "The release's release.json isn't valid JSON." });
+  }
+  const toc = validateToc(parsed);
   const read = async (dir: string, names: string[]) => {
-    const out: Record<string, Uint8Array> = {};
+    const out: Record<string, Uint8Array> = Object.create(null);
+    const unique = [...new Set(names)];
     await Promise.all(
-      names.map(async (n) => {
+      unique.map(async (n) => {
         const bytes = await get(`${dir}/${n}`);
         if (!bytes) throw new DeployError({ message: `The release is missing ${dir}/${n}: build it again (bun deploy/release.ts).` });
         out[n] = bytes;
       })
     );
-    return out;
+    return { ...out };
   };
   const [modules, assets, migrations, celld, deployer] = await Promise.all([
     read("bundle", toc.modules),
@@ -127,14 +163,20 @@ export async function unpackRelease(bytes: Uint8Array | string, version?: string
   } catch {
     throw new DeployError({ message: "The build's release isn't readable (not a release bundle)." });
   }
-  if (!bundle?.index || !bundle.files) throw new DeployError({ message: "The build's release isn't readable (no release.json in it)." });
+  if (!isPlainRecord(bundle) || !isPlainRecord(bundle.index) || !isPlainRecord(bundle.files))
+    throw new DeployError({ message: "The build's release isn't readable (no release.json in it)." });
+  const files = bundle.files as Record<string, unknown>;
   const release = await loadRelease(async (p) => {
     if (p == "release.json") return new TextEncoder().encode(JSON.stringify(bundle.index));
-    const f = bundle.files[p];
+    if (!Object.hasOwn(files, p)) return null;
+    const f = files[p];
     if (f == null) return null;
+    if (typeof f != "string") throw new DeployError({ message: `The build's release has an unreadable file (${p}).` });
     // Each file's base64 let go as soon as it's decoded.
-    delete bundle.files[p];
-    return Result.getOrThrow(Base64.decode(f));
+    delete files[p];
+    const decoded = Base64.decode(f);
+    if (Result.isFailure(decoded)) throw new DeployError({ message: `The build's release has invalid base64 for ${p}.` });
+    return decoded.success;
   });
   if (!release) throw new DeployError({ message: "The build's release is empty." });
   return version ? { ...release, version } : release;

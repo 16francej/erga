@@ -288,14 +288,18 @@ const signInGiven = (a: Answers) => SIGN_IN_KEYS.some((k) => a.given.includes(k)
 /** What the code can find, so the user need not say it: the one account or profile that fits, the profile's region. */
 function filled(a: Answers, s: Seen): Partial<Answers> {
   const fill: Partial<Answers> = {};
+  const adminEntry = a.where == "cloudflare" && s.admin && !!s.vars;
+  const hasEntryAccount = adminEntry && !a.given.includes("account") && !!s.entryAccount;
   if (a.where == "cloudflare" && s.login?.ok) {
-    const named = a.account && s.choices.find((c) => c.id != a.account && c.name.toLowerCase() == a.account.toLowerCase());
-    if (named) fill.account = named.id;
-    else if (!a.account && s.choices.length == 1) fill.account = s.choices[0].id;
-    if (viaAccess(a) && !a.aud && s.accessAud) fill.aud = s.accessAud;
+    if (!hasEntryAccount) {
+      const named = a.account && s.choices.find((c) => c.id != a.account && c.name.toLowerCase() == a.account.toLowerCase());
+      if (named) fill.account = named.id;
+      else if (!a.account && s.choices.length == 1) fill.account = s.choices[0].id;
+    }
+    if (viaAccess(a) && !a.aud && s.accessAud && !(adminEntry && !signInGiven(a))) fill.aud = s.accessAud;
   }
   // An instance with an admin is what it is: an option that the run left out is as the instance's entry has it.
-  if (a.where == "cloudflare" && s.admin && s.vars) {
+  if (adminEntry && s.vars) {
     const was: Partial<Answers> = {
       ...(signInGiven(a) ? {} : ssoAnswers(s.vars.SSO)),
       ...(!a.given.includes("pages") && s.pages ? { pages: s.pages } : {}),
@@ -446,12 +450,12 @@ const pagesAddress = (_a: Answers, s: Seen): State | null =>
  * that did not end leaves the pages on that Worker.
  */
 const oldPages = (_a: Answers, s: Seen): State | null =>
-  !!s.pages &&
+  s.pages &&
   s.pages != "shared" &&
   s.pagesWorker &&
-  !!s.live?.healthy &&
+  s.live?.healthy &&
   s.live.pages == s.pages &&
-  !!s.pagesAddress?.record &&
+  s.pagesAddress?.record &&
   s.pagesAddress.route
     ? { at: "old-pages" }
     : null;

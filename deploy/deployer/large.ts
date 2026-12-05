@@ -26,7 +26,7 @@ export interface LargeFile {
 }
 
 /** The sha-256 that a static file's path names, when it is a shared part's exact build ("_erga/shared/<sha-256>/<name>"), or null. */
-export const largeHash = (path: string) => /^\/?_erga\/shared\/([0-9a-f]{64})\/[^/]+$/.exec(path)?.[1] ?? null;
+export const largeHash = (path: string) => /^\/?_erga\/shared\/([0-9a-f]{64})\/(?!\.{1,2}$)[^/]+$/.exec(path)?.[1] ?? null;
 
 /** A blob's key in the instance's bucket (worker/blobs.ts). */
 export const blobKey = (sha256: string) => `blobs/${sha256}`;
