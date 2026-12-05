@@ -356,7 +356,7 @@ export abstract class Document<O extends Open> {
     const ms = this.deps.timing.closeIdleMs;
     // With no idle time it never closes: only the calls under way are counted.
     if (!ms) {
-      if (e.on == "hold" || e.on == "release") this.idle = { ...this.idle, busy: this.idle.busy + (e.on == "hold" ? 1 : -1) };
+      if (e.on == "hold" || e.on == "release") this.idle = { ...this.idle, busy: Math.max(0, this.idle.busy + (e.on == "hold" ? 1 : -1)) };
       return;
     }
     const t = idleStep(this.idle, e, ms);
@@ -365,13 +365,21 @@ export abstract class Document<O extends Open> {
     const opened = this.opened;
     if (t.do.do == "wait") later(t.do.ms, () => this.idleGo({ on: "timer" }));
     else if (t.do.do == "cut")
-      void this.cut().then(() =>
-        this.idleGo({ on: "cut", now: Date.now(), closable: !!this.opened && !this.info?.disk, quiet: this.quiet() })
+      void this.cut().then(
+        () => this.idleGo({ on: "cut", now: Date.now(), closable: !!this.opened && !this.info?.disk, quiet: this.quiet() }),
+        (err) => {
+          this.deps.log(`couldn't cut before idle close: ${err}`);
+          this.idleGo({ on: "cut", now: Date.now(), closable: !!this.opened && !this.info?.disk, quiet: false });
+        }
       );
     else if (t.do.do == "flush")
-      void opened!
-        .flush()
-        .then((saved) => this.idleGo({ on: "flushed", now: Date.now(), same: this.opened === opened, quiet: this.quiet(), saved }));
+      void opened!.flush().then(
+        (saved) => this.idleGo({ on: "flushed", now: Date.now(), same: this.opened === opened, quiet: this.quiet(), saved }),
+        (err) => {
+          this.deps.log(`couldn't flush before idle close: ${err}`);
+          this.idleGo({ on: "flushed", now: Date.now(), same: this.opened === opened, quiet: this.quiet(), saved: false });
+        }
+      );
     else void this.closeRoom(opened!);
   }
 

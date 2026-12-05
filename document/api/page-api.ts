@@ -61,7 +61,15 @@ export async function describePageApi(sandbox: Sandbox, code: string): Promise<P
   if (!a || typeof a.name != "string" || !a.name) throw bad("its default export needs a name");
   if (!Array.isArray(a.edits) || !a.edits.length) throw bad("its default export needs edits, a list");
   for (const e of a.edits)
-    if (!e || typeof e.name != "string" || typeof e.description != "string" || !e.input || typeof e.input != "object")
+    if (
+      !e ||
+      typeof e.name != "string" ||
+      !e.name ||
+      typeof e.description != "string" ||
+      !e.input ||
+      typeof e.input != "object" ||
+      Array.isArray(e.input)
+    )
       throw bad("each edit needs a name, a description and its input's JSON Schema (input)");
   return {
     name: a.name,

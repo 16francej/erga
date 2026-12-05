@@ -75,7 +75,7 @@ function viewOperations(): DocumentOperation[] {
           );
           if (fresh.length) throw new Error(`${fresh.join(", ")} apply to a fresh copy only, not with live.`);
           const r = await ask(c, { kind: "inspect", expression: p.expression, frame: p.frame, timeout: p.timeout });
-          const i = r.inspect!;
+          const i = present(r.inspect, r.tab);
           if (i.error) throw new Error(`${i.error} ${describeTab(r.tab)}`.trim());
           return text(`${i.value}${i.note ? `\n\n[${i.note}]` : ""}\n${describeTab(r.tab)}`);
         }
@@ -114,6 +114,12 @@ async function ask(c: Reach, req: LiveRequest): Promise<LiveResult> {
   return r;
 }
 
+/** A field the tab's answer must carry for the asked op, else a clean error. */
+function present<T>(v: T | undefined, tab: LiveResult["tab"]): T {
+  if (v == null) throw new Error(`The tab's answer was incomplete. ${describeTab(tab)}`.trim());
+  return v;
+}
+
 const MODIFIERS = ["shift", "alt", "ctrl", "meta"] as const;
 type Modifier = (typeof MODIFIERS)[number];
 type LogArgs = {
@@ -138,19 +144,19 @@ function liveOperations(): DocumentOperation[] {
         const since = parseSince(p.since) ?? undefined;
         if (p.kind == "console") {
           const r = await ask(c, { kind: "console", levels: p.level, pattern: p.pattern, since, limit: p.limit });
-          return text(`${describeConsole(r.console!)}\n${describeTab(r.tab)}`);
+          return text(`${describeConsole(present(r.console, r.tab))}\n${describeTab(r.tab)}`);
         }
         if (p.kind == "network") {
           const r = await ask(c, { kind: "network", pattern: p.pattern, since, failed: p.failed, limit: p.limit });
-          return text(`${describeNetwork(r.network!)}\n${describeTab(r.tab)}`);
+          return text(`${describeNetwork(present(r.network, r.tab))}\n${describeTab(r.tab)}`);
         }
         if (p.kind == "events") {
           const r = await ask(c, { kind: "events", since, limit: p.limit });
-          return text(`${describeEvents(r.events!)}\n${describeTab(r.tab)}`);
+          return text(`${describeEvents(present(r.events, r.tab))}\n${describeTab(r.tab)}`);
         }
         if (p.kind != "frames") throw new Error('kind is "console", "network", "events" or "frames".');
         const r = await ask(c, { kind: "inspect", frame: p.frame });
-        const i = r.inspect!;
+        const i = present(r.inspect, r.tab);
         if (i.error) throw new Error(`${i.error} ${describeTab(r.tab)}`.trim());
         return text(`${JSON.stringify(i.facts, null, 1)}\n${describeTab(r.tab)}`);
       },
@@ -161,7 +167,7 @@ function liveOperations(): DocumentOperation[] {
         if (p.key == null) {
           if (p.modifiers?.length) throw new Error("modifiers apply to a key: give key with them.");
           const r = await ask(c, { kind: "click", selector: p.selector, x: p.x, y: p.y, frame: p.frame });
-          return text(`${describeAct("click", r.act!)}\n${describeTab(r.tab)}`);
+          return text(`${describeAct("click", present(r.act, r.tab))}\n${describeTab(r.tab)}`);
         }
         if (!p.key) throw new Error("Give the key to press.");
         if (p.x != null || p.y != null) throw new Error("x and y apply to a click: a key goes to selector or the focus.");
@@ -176,7 +182,7 @@ function liveOperations(): DocumentOperation[] {
           meta: held.has("meta"),
           frame: p.frame,
         });
-        return text(`${describeAct("key", r.act!)}\n${describeTab(r.tab)}`);
+        return text(`${describeAct("key", present(r.act, r.tab))}\n${describeTab(r.tab)}`);
       },
     },
   ];

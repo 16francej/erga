@@ -198,7 +198,9 @@ function readMany(c: Reach, glob: string): string {
 }
 /** edit with a glob: each oldText replaced everywhere, in each text file the glob matches that has it (as sed would). */
 async function editMany(c: Reach, glob: string, edits: readonly TextEdit[]): Promise<string> {
-  if (edits.some((e) => !e.oldText)) throw new Error("With a glob path, each edit gives oldText (no selector or cssRule).");
+  if (!edits.length) throw new Error("no edits given");
+  if (edits.some((e) => !e.oldText || e.selector != null || e.cssRule != null))
+    throw new Error("With a glob path, each edit gives oldText (no selector or cssRule).");
   const only = globToRegExp(glob.replace(/^\.?\//, ""));
   const done: string[] = [];
   for (const f of c.ws.paths()) {
@@ -318,7 +320,7 @@ const FILE_OPERATIONS: DocumentOperation[] = [
       } catch (e) {
         throw new Error(`bad pattern: ${(e as Error).message}`);
       }
-      const only = p.glob ? globToRegExp(p.glob) : null;
+      const only = p.glob ? globToRegExp(p.glob.replace(/^\.?\//, "")) : null;
       const out: string[] = [];
       const cut = (line: string) => (line.length > 300 ? line.slice(0, 300) + "…" : line);
       for (const f of c.ws.paths()) {
@@ -488,6 +490,8 @@ export function runTreeOp(
         const type = exists(from);
         if (!type) return yield* fail(`There's nothing at ${from}.`, 404);
         if (from == o.index) return yield* fail(`${from} is the document's own page: it can't be moved or renamed.`);
+        if (type == "folder" && o.index.startsWith(`${from}/`))
+          return yield* fail(`${from} holds the document's own page (${o.index}): it can't be moved or renamed.`);
         // A page renamed without an extension keeps its own.
         if (type == "file" && isPage(from) && !/\.[^./]+$/.test(to)) to += from.slice(from.lastIndexOf("."));
         if (to == from) return { op: "move", from, to } as const;
@@ -501,6 +505,8 @@ export function runTreeOp(
       case "delete": {
         const path = yield* check(() => cleanTreePath(op.path));
         if (path == o.index) return yield* fail(`${path} is the document's own page: it can't be deleted.`);
+        if (exists(path) == "folder" && o.index.startsWith(`${path}/`))
+          return yield* fail(`${path} holds the document's own page (${o.index}): it can't be deleted.`);
         // (A file on its way there, whose bytes haven't come: it's taken back.)
         if (!exists(path) && (yield* Effect.promise(async () => (await o.unwait?.(path)) ?? false))) return { op: "delete", path } as const;
         if (!exists(path)) return yield* fail(`There's nothing at ${path}.`, 404);

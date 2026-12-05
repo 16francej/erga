@@ -133,13 +133,23 @@ export class CommentTables {
         return { ok: true, threads: rows.map((r) => this.threadOf(r)) };
       }
       case "add": {
+        let start: ArrayBuffer | null = null;
+        let end: ArrayBuffer | null = null;
+        if (call.anchor) {
+          try {
+            start = blob(call.anchor.start);
+            end = blob(call.anchor.end);
+          } catch {
+            return no(400, "anchor's start and end are base64 (Y.encodeRelativePosition).");
+          }
+        }
         const id = `t${randomToken(6)}`;
         this.sql.exec(
           "INSERT INTO comment_threads (id, page, anchor_start, anchor_end, quote, hidden, created_at, created_by) VALUES (?, ?, ?, ?, ?, 0, ?, ?)",
           id,
           call.page,
-          call.anchor ? blob(call.anchor.start) : null,
-          call.anchor ? blob(call.anchor.end) : null,
+          start,
+          end,
           call.anchor?.quote ?? "",
           now,
           call.by
