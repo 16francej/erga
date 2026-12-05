@@ -77,6 +77,7 @@ export interface McpServerOptions {
 export async function runMcpServer(opts: McpServerOptions): Promise<void> {
   let activeOrigin: string | null = opts.defaultOrigin ? normalizeOrigin(opts.defaultOrigin) : null;
   let remoteToolsCache: McpToolDef[] | null = null;
+  let remoteCacheOrigin: string | null = null;
   let remoteInstructions = "";
   const log = opts.log ?? ((s) => console.error(`[erga-mcp] ${s}`));
   const currentOrigin = () => activeOrigin ?? defaultOrigin();
@@ -148,16 +149,20 @@ export async function runMcpServer(opts: McpServerOptions): Promise<void> {
       const listed = await remoteMcp(origin, "tools/list", {}, interactive);
       const tools = (listed?.result as { tools?: McpToolDef[] } | undefined)?.tools ?? [];
       remoteToolsCache = tools;
+      remoteCacheOrigin = origin;
       return tools;
     } catch (e) {
       log(`remote catalog load skipped: ${e instanceof Error ? e.message : e}`);
-      return remoteToolsCache ?? [];
+      return remoteCacheOrigin == origin ? (remoteToolsCache ?? []) : [];
     }
   }
 
-  function originForArgs(args: Record<string, unknown>): string {
+  function originForArgs(args: Record<string, unknown>, remoteArgs?: Record<string, unknown>): string {
     if (typeof args.server == "string" && /^https?:\/\//i.test(args.server)) return normalizeOrigin(args.server);
     if (typeof args.document == "string" && /^https?:\/\//i.test(args.document)) return new URL(args.document).origin;
+    if (remoteArgs && typeof remoteArgs.document == "string" && /^https?:\/\//i.test(remoteArgs.document)) {
+      return new URL(remoteArgs.document).origin;
+    }
     return currentOrigin();
   }
 
@@ -181,7 +186,8 @@ export async function runMcpServer(opts: McpServerOptions): Promise<void> {
       case "ping":
         return ok({});
       case "tools/list": {
-        const remote = remoteToolsCache?.length ? remoteToolsCache : await loadRemoteCatalog(currentOrigin(), false);
+        const origin = currentOrigin();
+        const remote = remoteCacheOrigin == origin && remoteToolsCache?.length ? remoteToolsCache : await loadRemoteCatalog(origin, false);
         return ok({ tools: remote.length ? [...remote] : [FALLBACK_API_TOOL] });
       }
       case "tools/call": {
@@ -190,15 +196,22 @@ export async function runMcpServer(opts: McpServerOptions): Promise<void> {
         try {
           const remoteName = name == "erga_api" ? String(args.tool ?? "") : name;
           const remoteArgs = name == "erga_api" ? ((args.args ?? {}) as Record<string, unknown>) : args;
-          const origin = originForArgs(args);
-          activeOrigin = origin;
+          const origin = originForArgs(args, remoteArgs);
+          if (activeOrigin !== origin) {
+            activeOrigin = origin;
+            if (remoteCacheOrigin !== origin) {
+              remoteToolsCache = null;
+              remoteCacheOrigin = null;
+              remoteInstructions = "";
+            }
+          }
           const tok = await getAccessToken(origin, opts.clientName, { interactive: false });
           if (!tok) {
             await ensureDaemon(origin);
             const auth = await daemonRpc<Record<string, unknown>>("/auth/start", { origin });
             if (auth?.needsAuth) return ok({ content: [{ type: "text", text: JSON.stringify(auth, null, 2) }] });
           }
-          const hadRemote = !!remoteToolsCache?.length;
+          const hadRemote = remoteCacheOrigin == origin && !!remoteToolsCache?.length;
           const answer = await remoteMcp(origin, "tools/call", { name: remoteName, arguments: remoteArgs }, false);
           if (!hadRemote) {
             const loaded = await loadRemoteCatalog(origin, false);

@@ -10,7 +10,9 @@
 // (Antigravity does; Claude Code and Codex also work on after the first answer). So one answer never says that the
 // turn ended: only the count does. Not one of the three refused a prompt during a turn: only the tests' agent does.
 
-export type AcpTurn<P> = { readonly at: "idle" } | { readonly at: "working"; readonly inFlight: number; readonly held: readonly P[] };
+export type AcpTurn<P> =
+  | { readonly at: "idle" }
+  | { readonly at: "working"; readonly inFlight: number; readonly held: readonly P[]; readonly order: readonly P[] };
 
 export type AcpTurnEvent<P> =
   /** A message from Erga. */
@@ -33,28 +35,43 @@ export type AcpTurnEffect<P> =
 
 export const ACP_IDLE = { at: "idle" } as const;
 
+const withoutOne = <P>(xs: readonly P[], x: P): readonly P[] => {
+  const i = xs.indexOf(x);
+  return i < 0 ? xs : [...xs.slice(0, i), ...xs.slice(i + 1)];
+};
+
+const insertOrdered = <P>(held: readonly P[], p: P, order: readonly P[]): readonly P[] => {
+  const idx = order.indexOf(p);
+  if (idx < 0) return [...held, p];
+  const at = held.findIndex((h) => order.indexOf(h) > idx);
+  return at < 0 ? [...held, p] : [...held.slice(0, at), p, ...held.slice(at)];
+};
+
 export function acpTurnStep<P>(t: AcpTurn<P>, ev: AcpTurnEvent<P>): [AcpTurn<P>, AcpTurnEffect<P>[]] {
   if (ev.on == "prompt") {
     if (t.at == "idle")
       return [
-        { at: "working", inFlight: 1, held: [] },
+        { at: "working", inFlight: 1, held: [], order: [ev.prompt] },
         [
           { do: "busy", busy: true },
           { do: "send", prompt: ev.prompt, alone: true },
         ],
       ];
+    const order = [...t.order, ev.prompt];
     // After a prompt that waits, in the order sent.
-    if (t.held.length) return [{ ...t, held: [...t.held, ev.prompt] }, [{ do: "held" }]];
-    return [{ ...t, inFlight: t.inFlight + 1 }, [{ do: "send", prompt: ev.prompt, alone: false }]];
+    if (t.held.length) return [{ ...t, held: [...t.held, ev.prompt], order }, [{ do: "held" }]];
+    return [{ ...t, inFlight: t.inFlight + 1, order }, [{ do: "send", prompt: ev.prompt, alone: false }]];
   }
   if (t.at == "idle") return [t, []];
   const refused = ev.error != null && !ev.alone;
-  const held = refused ? [...t.held, ev.prompt] : t.held;
+  const order = refused ? t.order : withoutOne(t.order, ev.prompt);
+  const held = refused ? insertOrdered(t.held, ev.prompt, order) : t.held;
   const effects: AcpTurnEffect<P>[] = refused
     ? [{ do: "held" }]
     : [...(ev.error != null ? [{ do: "error", text: ev.error } as const] : []), { do: "settled", prompt: ev.prompt }];
-  if (t.inFlight > 1) return [{ at: "working", inFlight: t.inFlight - 1, held }, effects];
+  if (t.inFlight > 1) return [{ at: "working", inFlight: t.inFlight - 1, held, order }, effects];
   const [first, ...rest] = held;
-  if (first !== undefined) return [{ at: "working", inFlight: 1, held: rest }, [...effects, { do: "send", prompt: first, alone: true }]];
+  if (first !== undefined)
+    return [{ at: "working", inFlight: 1, held: rest, order }, [...effects, { do: "send", prompt: first, alone: true }]];
   return [ACP_IDLE, [...effects, { do: "busy", busy: false }, { do: "turn_done" }]];
 }

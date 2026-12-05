@@ -59,9 +59,26 @@ export class ErgaBridgeClient {
   }
 
   /** Binds a document to this local agent (auto-switches that document's panel to its own thread). */
-  bind(doc: string, info: BridgeBinding = {}): void {
+  bind(doc: string, info: BridgeBinding = {}, opts: { reconnect?: boolean } = {}): void {
     this.bindings.set(doc, info);
-    this.send({ type: "bind", doc, ...info });
+    this.send({ type: "bind", doc, ...info, ...(opts.reconnect ? { reconnect: true } : {}) });
+  }
+
+  /** Updates cached session/thread/model metadata so subsequent WS reconnects replay the latest values. */
+  updateSession(info: { sessionId?: string | null; threadId?: string | null; model?: string | null }, doc?: string | null): void {
+    if (info.sessionId !== undefined) this.opts.sessionId = info.sessionId;
+    if (info.threadId !== undefined) this.opts.threadId = info.threadId;
+    if (info.model !== undefined) this.opts.model = info.model;
+    if (doc) {
+      const prev = this.bindings.get(doc);
+      if (prev) {
+        this.bindings.set(doc, {
+          ...prev,
+          ...(info.sessionId !== undefined ? { sessionId: info.sessionId } : {}),
+          ...(info.threadId !== undefined ? { threadId: info.threadId } : {}),
+        });
+      }
+    }
   }
 
   unbind(doc: string): void {
@@ -89,8 +106,14 @@ export class ErgaBridgeClient {
 
   stop(): void {
     this.closed = true;
-    if (this.pinger) clearInterval(this.pinger);
-    if (this.timer) clearTimeout(this.timer);
+    if (this.pinger) {
+      clearInterval(this.pinger);
+      this.pinger = null;
+    }
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
     try {
       this.ws?.close(1000, "closed");
     } catch {
@@ -102,6 +125,7 @@ export class ErgaBridgeClient {
   private async connect(): Promise<void> {
     if (this.closed) return;
     const token = await this.opts.token();
+    if (this.closed) return;
     const wsUrl = `${this.opts.origin.replace(/^http/, "ws")}/api/agent/bridge`;
 
     await new Promise<void>((resolve, reject) => {
@@ -118,6 +142,11 @@ export class ErgaBridgeClient {
       this.ws = ws;
 
       ws.addEventListener("open", () => {
+        if (this.closed) {
+          ws.close(1000, "closed");
+          finish(resolve);
+          return;
+        }
         this.tries = 0;
         const reconnect = this.hasConnected || Boolean(this.opts.initialReconnect);
         this.hasConnected = true;

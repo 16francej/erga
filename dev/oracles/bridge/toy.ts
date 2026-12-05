@@ -2,8 +2,12 @@
 // 1. Bidirectional wire framing & local-agent addressing (contracts/bridge/protocol.ts).
 // 2. ACP turn & steering machine with strict submission-order FIFO on refusal (bridge/drivers/turn.ts).
 // 3. Turn-safe auto-updater & strict HTTPS/localhost pinned URL gate (bridge/core/updater.ts).
+// 4. Attached-session prompt waiter machine (bridge/attach/driver.ts).
+// 5. Outbound bridge client session/binding/reconnect model (bridge/core/bridge-client.ts).
 
 import { createHash } from "node:crypto";
+import type { WaiterEffect, WaiterEvent, WaiterState } from "../../../bridge/attach/driver.ts";
+import type { BridgeBinding } from "../../../bridge/core/bridge-client.ts";
 import type { UpdateEffect, UpdateEvent, UpdateState } from "../../../bridge/core/updater.ts";
 import type { AcpTurnEffect, AcpTurnEvent } from "../../../bridge/drivers/turn.ts";
 import type { FromBridge, ToBridge } from "../../../contracts/bridge/protocol.ts";
@@ -173,7 +177,9 @@ export function toyUpdateStep(state: UpdateState, ev: UpdateEvent): { state: Upd
     case "turn_idle":
       return state.at === "pending_restart" ? ready(state.nextVersion, state.bundlePath) : { state, effects: [] };
     case "fail":
-      return { state: { at: "error", version: state.version, message: ev.message }, effects: [] };
+      return state.at === "pending_restart"
+        ? { state, effects: [] }
+        : { state: { at: "error", version: state.version, message: ev.message }, effects: [] };
   }
 }
 
@@ -198,3 +204,128 @@ export function toyPinnedUrl(pinnedOrigin: string, path: string): string {
 }
 
 export const toySha256Hex = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
+
+// ---------------------------------------------------------------- 4. Attached-session waiter machine
+
+export const TOY_WAITER_INIT: WaiterState = { at: "open", queue: [], waiting: false };
+
+export function toyWaiterStep(state: WaiterState, ev: WaiterEvent): { readonly state: WaiterState; readonly effect: WaiterEffect | null } {
+  if (state.at === "detached") {
+    return { state, effect: ev.on === "wait_start" ? { do: "resolve_detached" } : null };
+  }
+  if (ev.on === "prompt") {
+    return state.waiting
+      ? { state: { at: "open", queue: state.queue, waiting: false }, effect: { do: "deliver", item: ev.item } }
+      : { state: { at: "open", queue: [...state.queue, ev.item], waiting: false }, effect: null };
+  }
+  if (ev.on === "wait_start") {
+    if (state.queue.length > 0) {
+      const [item, ...rest] = state.queue;
+      return { state: { at: "open", queue: rest, waiting: false }, effect: { do: "deliver", item: item! } };
+    }
+    return { state: { at: "open", queue: [], waiting: true }, effect: null };
+  }
+  if (ev.on === "wait_cancel") {
+    return { state: { at: "open", queue: state.queue, waiting: false }, effect: null };
+  }
+  return { state: { at: "detached" }, effect: state.waiting ? { do: "resolve_detached" } : null };
+}
+
+// ---------------------------------------------------------------- 5. Bridge client binding & reconnect model
+
+export interface ToyBridgeClientState {
+  readonly id: string;
+  readonly agent: string;
+  readonly label: string;
+  readonly initialReconnect: boolean;
+  sessionId: string | null;
+  threadId: string | null;
+  model: string | null;
+  connected: boolean;
+  hasConnected: boolean;
+  closed: boolean;
+  readonly bindings: Map<string, BridgeBinding>;
+  readonly sent: FromBridge[];
+}
+
+export function createToyBridgeClient(opts: {
+  id: string;
+  agent: string;
+  label: string;
+  sessionId?: string | null;
+  threadId?: string | null;
+  model?: string | null;
+  initialReconnect?: boolean;
+}): ToyBridgeClientState {
+  return {
+    id: opts.id,
+    agent: opts.agent,
+    label: opts.label,
+    initialReconnect: Boolean(opts.initialReconnect),
+    sessionId: opts.sessionId ?? null,
+    threadId: opts.threadId ?? null,
+    model: opts.model ?? null,
+    connected: false,
+    hasConnected: false,
+    closed: false,
+    bindings: new Map(),
+    sent: [],
+  };
+}
+
+export function toyClientOpen(c: ToyBridgeClientState): void {
+  if (c.closed) return;
+  const reconnect = c.hasConnected || c.initialReconnect;
+  c.connected = true;
+  c.hasConnected = true;
+  c.sent.push({
+    type: "hello",
+    id: c.id,
+    agent: c.agent,
+    label: c.label,
+    sessionId: c.sessionId,
+    threadId: c.threadId,
+    model: c.model,
+    ...(reconnect ? { reconnect: true } : {}),
+  });
+  for (const [doc, info] of c.bindings) {
+    c.sent.push({ type: "bind", doc, ...info, ...(reconnect ? { reconnect: true } : {}) });
+  }
+}
+
+export function toyClientBind(c: ToyBridgeClientState, doc: string, info: BridgeBinding, reconnect = false): void {
+  c.bindings.set(doc, { ...info });
+  if (c.connected) c.sent.push({ type: "bind", doc, ...info, ...(reconnect ? { reconnect: true } : {}) });
+}
+
+export function toyClientUnbind(c: ToyBridgeClientState, doc: string): void {
+  c.bindings.delete(doc);
+  if (c.connected) c.sent.push({ type: "unbind", doc });
+}
+
+export function toyClientUpdateSession(
+  c: ToyBridgeClientState,
+  info: { sessionId?: string | null; threadId?: string | null; model?: string | null },
+  doc?: string | null
+): void {
+  if (info.sessionId !== undefined) c.sessionId = info.sessionId;
+  if (info.threadId !== undefined) c.threadId = info.threadId;
+  if (info.model !== undefined) c.model = info.model;
+  if (doc && c.bindings.has(doc)) {
+    const prev = c.bindings.get(doc)!;
+    c.bindings.set(doc, {
+      ...prev,
+      ...(info.sessionId !== undefined ? { sessionId: info.sessionId } : {}),
+      ...(info.threadId !== undefined ? { threadId: info.threadId } : {}),
+    });
+  }
+}
+
+export function toyClientDrop(c: ToyBridgeClientState): void {
+  c.connected = false;
+}
+
+export function toyClientStop(c: ToyBridgeClientState): void {
+  c.closed = true;
+  c.connected = false;
+}

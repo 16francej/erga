@@ -75,7 +75,8 @@ export interface ConnectFlags {
 }
 
 function truthy(v: string | undefined): boolean {
-  return Boolean(v && v != "0" && v.toLowerCase() != "false");
+  const t = v?.trim();
+  return Boolean(t && t != "0" && t.toLowerCase() != "false");
 }
 
 function parsePid(v: string | undefined): number | undefined {
@@ -165,19 +166,22 @@ export function decideConnectCaller(opts: {
   const isCodex =
     Boolean(env.CODEX_THREAD_ID?.trim()) || Boolean(env.CODEX_SESSION_ID?.trim()) || truthy(env.CODEX_SANDBOX) || truthy(env.CODEX_CI);
 
-  const detected: AttachedAgentKind | null = isAgy ? "antigravity" : isClaude ? "claude-code" : isCodex ? "codex" : null;
-  if (!detected) return { kind: "spawn" };
+  const active: AttachedAgentKind[] = [
+    ...(isAgy ? (["antigravity"] as const) : []),
+    ...(isClaude ? (["claude-code"] as const) : []),
+    ...(isCodex ? (["codex"] as const) : []),
+  ];
+  if (!active.length) return { kind: "spawn" };
 
+  const wanted = flags.agent ? normalizeAgentFlag(flags.agent) : null;
+  const detected: AttachedAgentKind = wanted && active.includes(wanted as AttachedAgentKind) ? (wanted as AttachedAgentKind) : active[0];
   const display = ATTACHED_AGENT_LABELS[detected];
-  if (flags.agent) {
-    const wanted = normalizeAgentFlag(flags.agent);
-    if (wanted != detected) {
-      return {
-        kind: "refuse",
-        agent: detected,
-        error: `Running inside ${display}, so \`erga-bridge connect\` attaches this session instead of starting a duplicate. Omit --agent to attach this session, pass --new to start a separate ${flags.agent} agent, or use \`erga-bridge open\` for files-only sync.`,
-      };
-    }
+  if (wanted && wanted != detected) {
+    return {
+      kind: "refuse",
+      agent: detected,
+      error: `Running inside ${display}, so \`erga-bridge connect\` attaches this session instead of starting a duplicate. Omit --agent to attach this session, pass --new to start a separate ${flags.agent} agent, or use \`erga-bridge open\` for files-only sync.`,
+    };
   }
 
   const label = formatAttachLabel(detected, { label: flags.label, hcName, hcTerminalId, cwd });

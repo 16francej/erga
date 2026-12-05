@@ -95,6 +95,8 @@ interface AgentConnection {
   acp?: string;
   label: string;
   docId: string | null;
+  /** For unbound global bridges (`docId == null`), tracks the doc of the most recent incoming prompt. */
+  activeDocId: string | null;
   cwd: string;
   addDirs: string[];
   autoApprove: boolean;
@@ -701,6 +703,7 @@ export class ErgaDaemon {
       acp: req.acp,
       label,
       docId,
+      activeDocId: docId,
       cwd,
       addDirs,
       autoApprove: Boolean(req.autoApprove),
@@ -721,7 +724,11 @@ export class ErgaDaemon {
     try {
       await client.start();
       if (docId) {
-        client.bind(docId, { label, sessionId: handle.sessionId, threadId, cwd, ...(attached ? { attached: true } : {}) });
+        client.bind(
+          docId,
+          { label, sessionId: handle.sessionId, threadId, cwd, ...(attached ? { attached: true } : {}) },
+          { reconnect: req.reconnect }
+        );
       }
     } catch (e) {
       this.connections.delete(id);
@@ -758,10 +765,11 @@ export class ErgaDaemon {
   private wireHandle(conn: AgentConnection): void {
     conn.unsubEvent();
     conn.unsubClose();
+    const targetDoc = () => conn.docId ?? conn.activeDocId;
     conn.unsubEvent = conn.handle.onEvent((ev: DriverEvent) => {
       if (ev.t == "busy") {
         this.setConnBusy(conn, ev.busy);
-        conn.client.sendEvent(conn.docId, ev);
+        conn.client.sendEvent(targetDoc(), ev);
         return;
       }
       if (ev.t == "held") {
@@ -771,16 +779,17 @@ export class ErgaDaemon {
       if (ev.t == "turn_done") {
         this.event("turn_end", conn);
         this.setConnBusy(conn, false);
-        const mount = conn.docId ? this.mounts.get(mountKey(conn.origin, conn.docId)) : undefined;
+        const doc = targetDoc();
+        const mount = doc ? this.mounts.get(mountKey(conn.origin, doc)) : undefined;
         const finish = () => {
-          conn.client.turnDone(conn.docId);
+          conn.client.turnDone(doc);
           this.maybeCompletePendingRestart();
         };
         if (mount) void mount.sync.flush().finally(finish);
         else finish();
         return;
       }
-      conn.client.sendEvent(conn.docId, ev);
+      conn.client.sendEvent(targetDoc(), ev);
     });
     conn.unsubClose = conn.handle.onClose(() => {
       if (this.connections.get(conn.id)?.handle !== conn.handle) return;
@@ -812,6 +821,7 @@ export class ErgaDaemon {
     }
 
     if (msg.type == "prompt") {
+      if (!conn.docId) conn.activeDocId = msg.doc;
       const mount = msg.doc ? this.mounts.get(mountKey(conn.origin, msg.doc)) : undefined;
       const attachments = saveAttachmentsToDisk(conn.cwd, msg.files);
       const text = conn.attached ? msg.text : buildPromptText(msg, mount);
@@ -827,11 +837,24 @@ export class ErgaDaemon {
       return;
     }
 
+    if (msg.type == "model") {
+      this.event("model", conn, { model: msg.model });
+      const ok = conn.handle.setModel ? await conn.handle.setModel(msg.model) : false;
+      if (ok) {
+        conn.model = msg.model;
+        conn.client.updateSession({ model: msg.model }, conn.docId);
+        this.persistBindings();
+      }
+      return;
+    }
+
     if (msg.type == "reset") {
       this.event("reset", conn);
+      if (!conn.docId) conn.activeDocId = msg.doc;
       if (conn.attached || !conn.driver) {
         // Attached live sessions keep their running terminal alive; only rotate the pane's threadId.
         conn.threadId = crypto.randomUUID();
+        conn.client.updateSession({ threadId: conn.threadId }, conn.docId);
         this.persistBindings();
         return;
       }
@@ -854,6 +877,7 @@ export class ErgaDaemon {
       });
       conn.handle = fresh;
       conn.threadId = fresh.sessionId || crypto.randomUUID();
+      conn.client.updateSession({ sessionId: fresh.sessionId, threadId: conn.threadId, model: fresh.model }, conn.docId);
       this.wireHandle(conn);
       this.persistBindings();
     }
@@ -876,21 +900,25 @@ export class ErgaDaemon {
     detached?: boolean;
     error?: string;
   }> {
+    const origin = filter.origin ? normalizeOrigin(filter.origin) : undefined;
+    const matchesOrigin = (c: { origin: string }) => !origin || c.origin == origin;
     let target: AgentConnection | undefined;
     if (filter.id) {
-      target = this.connections.get(filter.id);
+      const c = this.connections.get(filter.id);
+      if (c && matchesOrigin(c)) target = c;
     } else if (filter.doc) {
       const clean = filter.doc.replace(/^\/+|\/+$/g, "");
       const docId = clean.startsWith("d/") ? clean.slice(2) : clean;
-      target = [...this.connections.values()].find((c) => c.docId == docId);
+      target = [...this.connections.values()].find((c) => c.docId == docId && matchesOrigin(c));
       if (!target) {
-        const mount = [...this.mounts.values()].find((m) => `${m.owner}/${m.slug}` == clean || m.docId == docId);
-        if (mount) target = [...this.connections.values()].find((c) => c.docId == mount.docId);
+        const mount = [...this.mounts.values()].find((m) => (`${m.owner}/${m.slug}` == clean || m.docId == docId) && matchesOrigin(m));
+        if (mount) target = [...this.connections.values()].find((c) => c.docId == mount.docId && c.origin == mount.origin);
       }
     } else {
-      const attached = [...this.connections.values()].filter((c) => c.attached);
+      const pool = [...this.connections.values()].filter(matchesOrigin);
+      const attached = pool.filter((c) => c.attached);
       if (attached.length == 1) target = attached[0];
-      else if (this.connections.size == 1) target = [...this.connections.values()][0];
+      else if (pool.length == 1) target = pool[0];
     }
     if (!target) return { ok: false, error: "No matching connection found. Run `erga-bridge status` to list connections." };
     const detached = Boolean(target.attached);
@@ -973,8 +1001,7 @@ export class ErgaDaemon {
     }
     if (!users) return stays("This machine can't say whether a process works in the folder: the folder stays.");
     if (users.length) return stays(`A process works in the folder (pid ${users.join(", ")}): the folder stays.`);
-    const trash = join(this.home, "trash", stamp(), relative(join(this.home, "docs"), mount.dir));
-    await moveToTrash(mount.dir, trash, left);
+    const trash = await moveToTrash(mount.dir, join(this.home, "trash", stamp(), relative(join(this.home, "docs"), mount.dir)), left);
     if (left.length) {
       return {
         ok: true,

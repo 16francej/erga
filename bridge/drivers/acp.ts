@@ -80,10 +80,13 @@ interface AcpSessionResult {
   };
 }
 
+const isDenyOption = (o: AcpPermissionOption | undefined): boolean =>
+  Boolean(o && (o.kind?.includes("reject") || o.optionId == "deny" || o.optionId == "reject"));
+
 /** Converts ACP `session/request_permission` options into panel choice buttons, plus a session-wide allow-all option. */
 export function permissionChoices(options: readonly AcpPermissionOption[]): AskChoice[] {
   const mapped: AskChoice[] = options.map((o) => {
-    const isDeny = o.kind?.includes("reject") || o.optionId == "deny" || o.optionId == "reject";
+    const isDeny = isDenyOption(o);
     const isAlways = !isDeny && (o.kind?.includes("always") || o.optionId.includes("always"));
     const rawName = o.name?.trim();
     const label = isDeny
@@ -112,7 +115,7 @@ function pickAllowOption(options: readonly AcpPermissionOption[]): AcpPermission
 }
 
 function pickDenyOption(options: readonly AcpPermissionOption[]): AcpPermissionOption | undefined {
-  return options.find((o) => o.kind?.includes("reject") || o.optionId == "deny") ?? options.at(-1);
+  return options.find(isDenyOption) ?? options.at(-1);
 }
 
 class AcpHandle extends DriverEvents implements AgentHandle {
@@ -290,6 +293,7 @@ class AcpHandle extends DriverEvents implements AgentHandle {
   }
 
   async prompt(input: { text: string; attachments?: readonly LocalAttachment[] }): Promise<void> {
+    if (this._closed) throw new Error("ACP session is closed");
     const blocks: Record<string, unknown>[] = [];
     if (input.text) blocks.push({ type: "text", text: input.text });
     for (const att of input.attachments ?? []) {
@@ -364,7 +368,7 @@ class AcpHandle extends DriverEvents implements AgentHandle {
       granted = true;
     } else if (choice) {
       pick = perm.options.find((o) => o.optionId == choice) ?? (approve ? pickAllowOption(perm.options) : pickDenyOption(perm.options));
-      granted = !(pick?.kind?.includes("reject") || pick?.optionId == "deny" || !approve);
+      granted = !(isDenyOption(pick) || !approve);
     } else {
       pick = approve ? pickAllowOption(perm.options) : pickDenyOption(perm.options);
     }

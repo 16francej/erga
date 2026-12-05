@@ -99,11 +99,15 @@ function normPrompt(s: string): string {
 function consumePanePrompt(pending: readonly string[], userText: string): { matched: boolean; remaining: readonly string[] } {
   const n = normPrompt(userText);
   if (!n || !pending.length) return { matched: false, remaining: pending };
+  const hasPaneTag = /^\s*\[erga-pane\]/i.test(userText);
   const idx = pending.findIndex((p) => {
     if (!p) return false;
     if (n == p) return true;
-    // Also match when the terminal CLI wrapped the prompt with extra framing (e.g. file copy note or <USER_REQUEST>).
-    if (n.includes(p) || p.includes(n)) return true;
+    // Match when the terminal CLI wrapped the prompt with extra framing (e.g. attachment note or <USER_REQUEST>),
+    // without allowing short prompts like "ok" to falsely match unrelated terminal sentences.
+    if (hasPaneTag && (n.startsWith(`${p} `) || p.startsWith(`${n} `))) return true;
+    if (p.length >= 24 && n.includes(p)) return true;
+    if (n.length >= 24 && p.includes(n)) return true;
     const head = p.slice(0, 100);
     return head.length >= 24 && n.includes(head);
   });
@@ -209,7 +213,7 @@ function finishTurn(state: MirrorState, events: DriverEvent[]): MirrorStepResult
     events.push({ t: "busy", busy: false }, { t: "turn_done" });
   }
   return {
-    state: { ...state, busy: false, emittedText: false, agyPendingTools: [] },
+    state: { ...state, busy: false, emittedText: false, tools: {}, agyPendingTools: [] },
     events,
   };
 }
@@ -224,7 +228,8 @@ function stepClaudeLine(state: MirrorState, obj: Record<string, unknown>): Mirro
   }
 
   if (type == "user") {
-    if (obj.isMeta || obj.isCompactSummary) return { state: { ...state, afterCompact: false }, events: [] };
+    if (obj.isMeta) return { state, events: [] };
+    if (obj.isCompactSummary) return { state: { ...state, afterCompact: false }, events: [] };
     const msg = obj.message as { content?: unknown } | undefined;
     const content = msg?.content;
 
@@ -528,18 +533,17 @@ export function mirrorStep(state: MirrorState, input: MirrorInput): MirrorStepRe
     const pendingPanePrompts = key ? [...state.pendingPanePrompts, key].slice(-16) : state.pendingPanePrompts;
     return {
       state: { ...state, pendingPanePrompts, busy: true, emittedText: false },
-      events: [],
+      events: state.busy ? [] : [{ t: "busy", busy: true }],
     };
   }
 
   if (input.on == "explicit_reply") {
     const text = input.text.trim();
+    if (!text) return finishTurn(state, []);
     const events: DriverEvent[] = [];
-    if (text) {
-      if (!state.busy) events.push({ t: "busy", busy: true });
-      events.push({ t: "text", delta: text });
-    }
-    return finishTurn({ ...state, busy: true, emittedText: Boolean(text) }, events);
+    if (!state.busy) events.push({ t: "busy", busy: true });
+    events.push({ t: "text", delta: text });
+    return finishTurn({ ...state, busy: true, emittedText: true }, events);
   }
 
   if (input.on == "idle_check") {

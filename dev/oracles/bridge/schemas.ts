@@ -288,7 +288,7 @@ export const UpdaterHistorySchema = Schema.Struct({
 export type UpdaterHistory = typeof UpdaterHistorySchema.Type;
 
 export const PinnedCaseSchema = Schema.Struct({
-  scheme: Schema.Literals(["https", "http"]),
+  scheme: Schema.Literals(["https", "http", "ftp", "ws"]),
   host: Schema.Literals(["erga.example.com", "github.example.com", "localhost", "127.0.0.1", "[::1]"]),
   port: Schema.Literals(["", ":4400", ":8443"]),
   basePath: Schema.Literals(["", "/", "/org/repo/releases/download/bridge-latest", "/rel///"]),

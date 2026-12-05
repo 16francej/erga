@@ -347,7 +347,8 @@ export async function resolveDocument(
     };
     const docs = payload.result?.documents ?? [];
     const needle = `/${clean}`.toLowerCase();
-    const hit = docs.find((d) => d.id == clean || d.address.toLowerCase() == needle || needle.startsWith(`${d.address.toLowerCase()}/`));
+    const docId = parts[0] == "d" && parts[1] ? parts[1] : clean;
+    const hit = docs.find((d) => d.id == docId || d.address.toLowerCase() == needle || needle.startsWith(`${d.address.toLowerCase()}/`));
     if (hit) {
       const [, o = "doc", s = hit.id] = hit.address.split("/");
       return { id: hit.id, owner: o, slug: s, title: hit.title || s };
@@ -403,9 +404,14 @@ export async function cwdUsers(dir: string): Promise<number[] | null> {
  * Moves a mount's folder to `trash`: all of it, or, with files that must stay (`stay`, paths in it), each other file,
  * and then each folder that is empty. A move, never a delete.
  */
-export async function moveToTrash(dir: string, trash: string, stay: readonly string[]): Promise<void> {
-  await mkdir(dirname(trash), { recursive: true });
-  if (!stay.length) return void (await rename(dir, trash));
+export async function moveToTrash(dir: string, trash: string, stay: readonly string[]): Promise<string> {
+  let dest = trash;
+  for (let n = 1; existsSync(dest); n++) dest = `${trash}-${n}`;
+  await mkdir(dirname(dest), { recursive: true });
+  if (!stay.length) {
+    await rename(dir, dest);
+    return dest;
+  }
   const keep = new Set(stay);
   /** True: nothing stays in this folder. */
   const move = async (sub: string): Promise<boolean> => {
@@ -417,13 +423,14 @@ export async function moveToTrash(dir: string, trash: string, stay: readonly str
         else empty = false;
       } else if (keep.has(rel)) empty = false;
       else {
-        await mkdir(dirname(join(trash, rel)), { recursive: true });
-        await rename(join(dir, rel), join(trash, rel));
+        await mkdir(dirname(join(dest, rel)), { recursive: true });
+        await rename(join(dir, rel), join(dest, rel));
       }
     }
     return empty;
   };
   await move("");
+  return dest;
 }
 
 /** Sends one RPC request to the running local bridge daemon over ~/.erga/state/bridge.sock; null if not running. */

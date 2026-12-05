@@ -77,6 +77,7 @@ const ALIASES: Record<string, string> = {
 export function parseCommandString(raw: string): string[] {
   const out: string[] = [];
   let cur = "";
+  let hasToken = false;
   let quote: '"' | "'" | null = null;
   for (let i = 0; i < raw.length; i++) {
     const ch = raw[i];
@@ -86,16 +87,19 @@ export function parseCommandString(raw: string): string[] {
       else cur += ch;
     } else if (ch == '"' || ch == "'") {
       quote = ch;
+      hasToken = true;
     } else if (/\s/.test(ch)) {
-      if (cur) {
+      if (hasToken) {
         out.push(cur);
         cur = "";
+        hasToken = false;
       }
     } else {
       cur += ch;
+      hasToken = true;
     }
   }
-  if (cur) out.push(cur);
+  if (hasToken) out.push(cur);
   return out;
 }
 

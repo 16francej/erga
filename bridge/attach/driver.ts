@@ -252,6 +252,7 @@ class LiveAttachedHandle extends DriverEvents implements AttachedHandle {
     // Record pane prompt BEFORE sending so fast transcripts never race and double-emit the user bubble.
     const next = mirrorStep(this.mirror, { on: "pane_prompt", deliveredText, rawText });
     this.mirror = next.state;
+    for (const ev of next.events) this.emit(ev);
     this.idleChecks = 0;
 
     if (this.target.delivery == "waiter") {
@@ -289,6 +290,7 @@ class LiveAttachedHandle extends DriverEvents implements AttachedHandle {
 
   waitNext(opts: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<WaitResult> {
     if (this.closed) return Promise.resolve({ ok: true, kind: "detached" });
+    if (opts.signal?.aborted) return Promise.resolve({ ok: true, kind: "timeout" });
     this.clearWaiterWarn();
     // Replace any stale previous waiter so only one active waiter listens at a time.
     if (this.waiterResolve) {

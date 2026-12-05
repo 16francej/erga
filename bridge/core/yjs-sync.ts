@@ -23,7 +23,7 @@ import { dirname, join, sep } from "node:path";
 import * as Y from "yjs";
 import { applyChanges, assets, files, folders, isTextPath, roomInfo } from "../../document/model/content.ts";
 import { rebase, rebaseOnce } from "../../document/model/merge.ts";
-import { cleanRel, ignored } from "../../document/model/pages.ts";
+import { cleanPath, ignored } from "../../document/model/pages.ts";
 import { decodeStart, PING, PONG } from "../../contracts/room/socket.ts";
 import {
   Awareness,
@@ -135,6 +135,7 @@ export class YjsDiskSync {
   private status: SyncStatus = "connecting";
   private closed = false;
   private epoch: string | null = null;
+  private needsReAdopt = false;
   /** Last text we wrote to or read from disk for each text file (echo guard & rebase base). */
   private diskBase = new Map<string, string>();
   /** Last text synced from the remote room for each text file (used by reAdoptEpoch). */
@@ -290,7 +291,7 @@ export class YjsDiskSync {
       if (ev.transaction.origin === this.LOCAL) return;
       void this.enqueue(async () => {
         for (const dir of folders(doc).keys()) {
-          const clean = cleanRel(dir);
+          const clean = cleanPath(dir);
           if (clean && !localIgnored(clean)) await mkdir(join(this.opts.dir, clean), { recursive: true }).catch(() => {});
         }
       });
@@ -321,6 +322,7 @@ export class YjsDiskSync {
   private async connectSocket(): Promise<void> {
     if (this.closed) return;
     const token = await this.opts.token();
+    if (this.closed) return;
     const wsUrl = new URL(`${this.opts.origin.replace(/^http/, "ws")}/d/${this.opts.docId}/api/room`);
     if (this.epoch) wsUrl.searchParams.set("epoch", this.epoch);
 
@@ -339,6 +341,11 @@ export class YjsDiskSync {
       this.ws = ws;
 
       ws.addEventListener("open", () => {
+        if (this.closed) {
+          ws.close(1000, "closed");
+          done(resolve);
+          return;
+        }
         this.tries = 0;
         const e = new Encoder();
         e.writeUint(MSG_SYNC);
@@ -385,6 +392,7 @@ export class YjsDiskSync {
         }
         if (ev.code == 4409) {
           this.log("stale epoch, adopting local edits onto fresh room state");
+          this.needsReAdopt = true;
           void this.reAdoptEpoch();
           done(resolve);
           return;
@@ -405,6 +413,10 @@ export class YjsDiskSync {
     const wait = Math.min(5_000, 250 * 2 ** Math.min(this.tries++, 5));
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
+      if (this.needsReAdopt) {
+        void this.reAdoptEpoch();
+        return;
+      }
       void this.connectSocket().catch(() => this.scheduleReconnect());
     }, wait);
   }
@@ -412,36 +424,51 @@ export class YjsDiskSync {
   /** Re-syncs after a room epoch reset without losing local disk edits (document/model/merge.ts, rebaseOnce). */
   private async reAdoptEpoch(): Promise<void> {
     await this.enqueue(async () => {
-      const oldTexts = new Map<string, string>();
-      for (const [p, t] of files(this.doc)) oldTexts.set(p, t.toString());
-      const oldRemoteBase = new Map(this.remoteBase);
+      try {
+        const { hello, state } = await this.askStart();
+        if (this.closed) return;
+        const oldTexts = new Map<string, string>();
+        for (const [p, t] of files(this.doc)) oldTexts.set(p, t.toString());
+        const oldRemoteBase = new Map(this.remoteBase);
 
-      this.awareness.destroy();
-      this.doc.destroy();
-      this.doc = new Y.Doc();
-      this.awareness = new Awareness(this.doc);
-      this.awareness.setLocalState(null);
+        this.awareness.destroy();
+        this.doc.destroy();
+        this.doc = new Y.Doc();
+        this.awareness = new Awareness(this.doc);
+        this.awareness.setLocalState(null);
 
-      await this.fetchStart();
-      this.doc.transact(() => {
-        for (const [path, ours] of oldTexts) {
-          const base = oldRemoteBase.get(path);
-          const current = files(this.doc).get(path);
-          if (!current) {
-            if (base == null || ours != base) {
-              const nt = new Y.Text();
-              nt.insert(0, ours);
-              files(this.doc).set(path, nt);
+        Y.applyUpdate(this.doc, state, this.REMOTE);
+        this.remoteBase.clear();
+        for (const [p, t] of files(this.doc)) this.remoteBase.set(p, t.toString());
+        this.epoch = hello.epoch ?? roomInfo(this.doc).get("epoch") ?? null;
+
+        this.doc.transact(() => {
+          for (const [path, ours] of oldTexts) {
+            const base = oldRemoteBase.get(path);
+            const current = files(this.doc).get(path);
+            if (!current) {
+              if (base == null || ours != base) {
+                const nt = new Y.Text();
+                nt.insert(0, ours);
+                files(this.doc).set(path, nt);
+              }
+              continue;
             }
-            continue;
+            if (base == null || ours == base) continue;
+            applyChanges(current, rebaseOnce(base, current.toString(), ours));
           }
-          if (base == null || ours == base) continue;
-          applyChanges(current, rebaseOnce(base, current.toString(), ours));
+        }, this.LOCAL);
+        this.needsReAdopt = false;
+        await this.syncRemoteToDisk();
+        this.bindDoc(this.doc);
+        await this.connectSocket();
+      } catch (e) {
+        this.log(`epoch re-adopt failed: ${e instanceof Error ? e.message : e}`);
+        if (!this.closed) {
+          this.setStatus("reconnecting");
+          this.scheduleReconnect();
         }
-      }, this.LOCAL);
-      await this.syncRemoteToDisk();
-      this.bindDoc(this.doc);
-      await this.connectSocket();
+      }
     });
   }
 
@@ -485,7 +512,7 @@ export class YjsDiskSync {
 
   private async syncRemoteToDisk(): Promise<void> {
     for (const dir of folders(this.doc).keys()) {
-      const clean = cleanRel(dir);
+      const clean = cleanPath(dir);
       if (clean && !localIgnored(clean)) await mkdir(join(this.opts.dir, clean), { recursive: true });
     }
     const textKeys = new Set(files(this.doc).keys());
@@ -501,7 +528,7 @@ export class YjsDiskSync {
 
   private async writeRemoteTexts(paths: Set<string>): Promise<void> {
     for (const raw of paths) {
-      const rel = cleanRel(raw);
+      const rel = cleanPath(raw);
       if (!rel || localIgnored(rel)) continue;
       const yText = files(this.doc).get(rel);
       const abs = join(this.opts.dir, rel);
@@ -523,7 +550,7 @@ export class YjsDiskSync {
   private async syncRemoteAssets(paths: Set<string>): Promise<void> {
     const token = await this.opts.token().catch(() => null);
     for (const raw of paths) {
-      const rel = cleanRel(raw);
+      const rel = cleanPath(raw);
       if (!rel || localIgnored(rel)) continue;
       const hash = assets(this.doc).get(rel);
       const abs = join(this.opts.dir, rel);
@@ -558,7 +585,7 @@ export class YjsDiskSync {
         if (typeof name != "string") {
           this.rescan = true;
         } else {
-          const rel = cleanRel(name.split(sep).join("/"));
+          const rel = cleanPath(name.split(sep).join("/"));
           if (rel && !localIgnored(rel)) this.dirty.add(rel);
         }
         this.scheduleDiskPass();
@@ -650,6 +677,7 @@ export class YjsDiskSync {
         await this.setBase(rel, text);
         let merged = text;
         this.doc.transact(() => {
+          if (assets(this.doc).has(rel)) assets(this.doc).delete(rel);
           const existing = files(this.doc).get(rel);
           if (!existing) {
             const nt = new Y.Text();
@@ -662,6 +690,8 @@ export class YjsDiskSync {
             merged = existing.toString();
           }
         }, this.LOCAL);
+        this.assetHashes.delete(rel);
+        this.remoteAssetHashes.delete(rel);
         if (merged !== text) {
           await writeAtomic(abs, merged);
           await this.setBase(rel, merged);
@@ -669,7 +699,15 @@ export class YjsDiskSync {
         }
       } else {
         const hash = assetDigest(bytes);
-        if (this.assetHashes.get(rel) != hash) await this.upload(rel, bytes, hash);
+        if (this.assetHashes.get(rel) != hash) {
+          if (await this.upload(rel, bytes, hash)) {
+            if (this.diskBase.has(rel) || files(this.doc).has(rel)) {
+              await this.dropBase(rel);
+              this.remoteBase.delete(rel);
+              this.doc.transact(() => files(this.doc).delete(rel), this.LOCAL);
+            }
+          }
+        }
       }
     }
     if (await this.deleteRemote(gone)) await this.saveAssets();
@@ -703,9 +741,9 @@ export class YjsDiskSync {
   }
 
   /** A file that isn't text (an image, a PDF, a font) goes to Erga whole: PUT /d/<id>/api/files/<path>. */
-  private async upload(rel: string, bytes: Uint8Array, hash: string): Promise<void> {
+  private async upload(rel: string, bytes: Uint8Array, hash: string): Promise<boolean> {
     const token = await this.opts.token().catch(() => null);
-    if (!token) return;
+    if (!token) return false;
     const encoded = rel.split("/").map(encodeURIComponent).join("/");
     const res = await fetch(`${this.opts.origin}/d/${this.opts.docId}/api/files/${encoded}`, {
       method: "PUT",
@@ -716,7 +754,10 @@ export class YjsDiskSync {
     if (res?.ok) {
       this.assetHashes.set(rel, hash);
       this.remoteAssetHashes.set(rel, hash);
-    } else this.log(`upload failed for ${rel}: ${res?.status ?? "network error"}`);
+      return true;
+    }
+    this.log(`upload failed for ${rel}: ${res?.status ?? "network error"}`);
+    return false;
   }
 
   // ---------------------------------------------------------------- the record of the last sync, and a mount
@@ -795,13 +836,16 @@ export class YjsDiskSync {
           await this.keepAside(rel);
           continue;
         }
-        await this.upload(rel, bytes, hash);
+        if (!(await this.upload(rel, bytes, hash))) {
+          mine.add(rel);
+          continue;
+        }
       }
       mine.add(rel);
       this.merged.push(rel);
     }
     for (const dir of folders(this.doc).keys()) {
-      const clean = cleanRel(dir);
+      const clean = cleanPath(dir);
       if (clean && !localIgnored(clean)) await mkdir(join(this.opts.dir, clean), { recursive: true });
     }
     const held = (rel: string) => files(this.doc).has(rel) || assets(this.doc).has(rel) || mine.has(rel);
@@ -866,11 +910,16 @@ function decodeUtf8(bytes: Uint8Array): string | null {
   }
 }
 
+const safeSeg = (raw: string, fallback: string): string => {
+  const clean = raw.replace(/[^a-zA-Z0-9._-]+/g, "_");
+  return !clean || clean == "." || clean == ".." ? fallback : clean;
+};
+
 /** A document's own folder under `root`: <host>/<owner>/<slug>, in names that are safe on disk. */
 function docPath(root: string, origin: string, owner: string, slug: string): string {
-  const host = new URL(origin).host.replace(/[^a-zA-Z0-9._-]+/g, "_");
-  const safeOwner = owner.replace(/[^a-zA-Z0-9._-]+/g, "_") || "doc";
-  const safeSlug = slug.replace(/[^a-zA-Z0-9._-]+/g, "_") || "untitled";
+  const host = safeSeg(new URL(origin).host, "host");
+  const safeOwner = safeSeg(owner, "doc");
+  const safeSlug = safeSeg(slug, "untitled");
   return join(root, host, safeOwner, safeSlug);
 }
 

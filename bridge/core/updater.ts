@@ -9,7 +9,7 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { BRIDGE_BUNDLE, BRIDGE_LATEST, bridgeAssetUrl } from "../../shared/bridge-install.ts";
 import { ergaHome } from "./auth.ts";
 
@@ -46,13 +46,15 @@ export type UpdateEffect =
 
 /** Pure state transition for turn-safe bridge auto-updates. */
 export function updateStep(state: UpdateState, ev: UpdateEvent): { state: UpdateState; effects: UpdateEffect[] } {
+  if (state.at == "ready") return { state, effects: [] };
   switch (ev.on) {
     case "check":
       if (state.at == "checking" || state.at == "downloading" || state.at == "pending_restart") return { state, effects: [] };
       return { state: { at: "checking", version: state.version }, effects: [{ do: "fetch_manifest" }] };
     case "manifest":
+      if (state.at == "downloading") return { state, effects: [] };
       if (ev.manifest.version == state.version || !ev.manifest.version || !ev.manifest.sha256) {
-        return { state: { at: "idle", version: state.version }, effects: [] };
+        return state.at == "pending_restart" ? { state, effects: [] } : { state: { at: "idle", version: state.version }, effects: [] };
       }
       if (state.at == "pending_restart" && state.nextVersion == ev.manifest.version) {
         return { state, effects: [] };
@@ -62,7 +64,7 @@ export function updateStep(state: UpdateState, ev: UpdateEvent): { state: Update
         effects: [{ do: "download_and_swap", manifest: ev.manifest }],
       };
     case "up_to_date":
-      return { state: { at: "idle", version: state.version }, effects: [] };
+      return state.at == "pending_restart" ? { state, effects: [] } : { state: { at: "idle", version: state.version }, effects: [] };
     case "swapped":
       if (ev.busy) {
         return {
@@ -81,7 +83,9 @@ export function updateStep(state: UpdateState, ev: UpdateEvent): { state: Update
         effects: [{ do: "restart", nextVersion: state.nextVersion }],
       };
     case "fail":
-      return { state: { at: "error", version: state.version, message: ev.message }, effects: [] };
+      return state.at == "pending_restart"
+        ? { state, effects: [] }
+        : { state: { at: "error", version: state.version, message: ev.message }, effects: [] };
   }
 }
 
@@ -120,7 +124,7 @@ const isLocalHost = (host: string) => host == "localhost" || host == "127.0.0.1"
 export function pinnedUrl(pinnedOrigin: string, path: string): string {
   const clean = normalizeUpdateSource(pinnedOrigin);
   const pinned = new URL(clean);
-  if (pinned.protocol != "https:" && !isLocalHost(pinned.hostname)) {
+  if (pinned.protocol != "https:" && !(pinned.protocol == "http:" && isLocalHost(pinned.hostname))) {
     throw new Error(`Refusing non-HTTPS update origin "${pinned.origin}".`);
   }
   if (path == BRIDGE_LATEST) return bridgeAssetUrl(clean, "latest.json");
@@ -157,7 +161,11 @@ export async function downloadAndSwap(
   home = ergaHome()
 ): Promise<{ version: string; bundlePath: string }> {
   const safeVer = manifest.version.replace(/[^a-zA-Z0-9._-]+/g, "_");
-  if (!safeVer) throw new Error("Invalid bridge update version.");
+  if (!safeVer || safeVer == "." || safeVer == "..") throw new Error("Invalid bridge update version.");
+  const rt = bridgeDir(home);
+  const versionsRoot = resolve(join(rt, "versions"));
+  const relDir = join(versionsRoot, safeVer);
+  if (!resolve(relDir).startsWith(`${versionsRoot}${sep}`)) throw new Error("Invalid bridge update version.");
   const res = await fetch(pinnedUrl(pinnedOrigin, BRIDGE_BUNDLE), { signal: AbortSignal.timeout(20_000) });
   if (!res.ok) throw new Error(`Bridge download failed (${res.status})`);
   const bytes = new Uint8Array(await res.arrayBuffer());
@@ -166,8 +174,6 @@ export async function downloadAndSwap(
     throw new Error(`SHA-256 mismatch for bridge ${safeVer}: expected ${manifest.sha256}, got ${actual}.`);
   }
 
-  const rt = bridgeDir(home);
-  const relDir = join(rt, "versions", safeVer);
   mkdirSync(relDir, { recursive: true, mode: 0o700 });
   const bundlePath = join(relDir, "bridge.js");
   const tmpFile = `${bundlePath}.${process.pid}.tmp`;

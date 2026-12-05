@@ -57,7 +57,7 @@ function readAuth(): AuthFile {
   if (!existsSync(p)) return { tokens: {} };
   try {
     const parsed = JSON.parse(readFileSync(p, "utf8")) as AuthFile;
-    return parsed && typeof parsed.tokens == "object" ? parsed : { tokens: {} };
+    return parsed && parsed.tokens && typeof parsed.tokens == "object" && !Array.isArray(parsed.tokens) ? parsed : { tokens: {} };
   } catch {
     return { tokens: {} };
   }
@@ -247,7 +247,7 @@ export async function discoverAuth(origin: string, fetchFn: Fetch = globalThis.f
       redirect: "manual",
       signal: AbortSignal.timeout(8_000),
     });
-    if (r.status == 401) {
+    if (r.status == 401 || (r.status >= 300 && r.status < 400)) {
       const prUrl = resourceMetadataUrl(r, origin);
       const pr = await fetchFn(prUrl, { signal: AbortSignal.timeout(8_000) });
       if (pr.ok) {
@@ -424,6 +424,7 @@ export async function pollDeviceOnce(
     const body = (await res.json().catch(() => ({}))) as { error?: string };
     if (body.error == "authorization_pending" || body.error == "slow_down") return { status: "pending" };
     if (body.error == "access_denied") return { status: "denied" };
+    if (res.status >= 500 || res.status == 429) return { status: "pending" };
     return { status: "expired" };
   }
   const got = (await res.json()) as { code?: string; redirect_uri?: string };
@@ -451,6 +452,8 @@ export async function pollDeviceOnce(
     accessToken: tok.access_token,
     refreshToken: tok.refresh_token,
     expiresAt: Date.now() + Math.max(60, (tok.expires_in ?? 3600) - 30) * 1000,
+    tokenEndpoint: pending.tokenEndpoint,
+    authKind: "device",
   };
   if (opts.save !== false) saveToken(entry);
   return { status: "approved", token: entry };
@@ -593,9 +596,12 @@ export async function exchangeAccessCode(
   return entry;
 }
 
+const escapeHtml = (s: string) =>
+  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+
 const loopbackPage = (title: string, message: string) =>
   new Response(
-    `<!doctype html><meta charset="utf-8"><title>${title} · Erga</title><style>body{font:15px/1.5 system-ui,-apple-system,sans-serif;max-width:460px;margin:12vh auto;padding:0 20px;color:#1c1c1f}h1{font-size:20px;margin:0 0 8px}p{margin:0;color:#555}</style><h1>${title}</h1><p>${message}</p>`,
+    `<!doctype html><meta charset="utf-8"><title>${escapeHtml(title)} · Erga</title><style>body{font:15px/1.5 system-ui,-apple-system,sans-serif;max-width:460px;margin:12vh auto;padding:0 20px;color:#1c1c1f}h1{font-size:20px;margin:0 0 8px}p{margin:0;color:#555}</style><h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p>`,
     { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } }
   );
 
@@ -625,6 +631,7 @@ export async function startAccessLoopback(
   // Guard against unhandled rejection if close()/deny fires before wait() attaches a handler.
   waitPromise.catch(() => {});
   let done = false;
+  let handling = false;
   let clientId = "";
   let redirectUri = "";
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -672,6 +679,8 @@ export async function startAccessLoopback(
       }
       const code = u.searchParams.get("code")?.trim();
       if (!code) return new Response("Missing code", { status: 400 });
+      if (handling) return loopbackPage("Already handled", "You can close this tab.");
+      handling = true;
       try {
         const entry = await exchangeAccessCode(
           origin,
@@ -875,18 +884,18 @@ export async function login(
 export async function getAccessToken(
   rawOrigin: string,
   clientName: string,
-  opts: { interactive?: boolean; log?: (line: string) => void } = {}
+  opts: { interactive?: boolean; log?: (line: string) => void; fetch?: Fetch } = {}
 ): Promise<string | null> {
   if (process.env.ERGA_TOKEN) return process.env.ERGA_TOKEN;
   const origin = normalizeOrigin(rawOrigin);
   const cached = cachedToken(origin, clientName);
   if (cached) {
     if (cached.expiresAt > Date.now() + 30_000) return cached.accessToken;
-    const refreshed = await refresh(cached);
+    const refreshed = await refresh(cached, opts.fetch);
     if (refreshed) return refreshed.accessToken;
   }
   if (!opts.interactive) return null;
-  const loggedIn = await login(origin, clientName, { log: opts.log });
+  const loggedIn = await login(origin, clientName, { log: opts.log, fetch: opts.fetch });
   return loggedIn.accessToken;
 }
 
