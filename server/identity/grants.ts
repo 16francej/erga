@@ -307,17 +307,17 @@ export class Grants {
    * Someone's grants that still work, newest first: `limit` of them after the first `offset`, and how many there are in
    * all. One that ended or was revoked works no more, and isn't listed.
    */
-  async list(login: string, limit: number, offset = 0): Promise<{ grants: Grant[]; total: number }> {
+  async list(login: string, limit: number, offset = 0, now = Date.now()): Promise<{ grants: Grant[]; total: number }> {
     const mine = `login = ?1 AND ${LIVE}`;
     const [rows, [count]] = await Promise.all([
       this.sql.all<Row>(
         `SELECT * FROM agent_grants WHERE ${mine} ORDER BY created DESC, rowid DESC LIMIT ?3 OFFSET ?4`,
         login.toLowerCase(),
-        Date.now(),
+        now,
         limit,
         offset
       ),
-      this.sql.all<{ n: number }>(`SELECT COUNT(*) AS n FROM agent_grants WHERE ${mine}`, login.toLowerCase(), Date.now()),
+      this.sql.all<{ n: number }>(`SELECT COUNT(*) AS n FROM agent_grants WHERE ${mine}`, login.toLowerCase(), now),
     ]);
     return { grants: rows.map(fromRow), total: Number(count?.n ?? 0) };
   }
@@ -356,7 +356,7 @@ export class Grants {
     challenge: string,
     now = Date.now()
   ): Promise<{ deviceCode: string; userCode: string; expiresIn: number; interval: number }> {
-    await this.sql.run("DELETE FROM device_codes WHERE expires < ?1", now);
+    await this.sql.run("DELETE FROM device_codes WHERE expires <= ?1", now);
     const deviceCode = randomString(32, ALPHABET);
     const userCode = randomString(8, USER_ALPHABET);
     const approveState = randomString(32, ALPHABET);
@@ -456,7 +456,7 @@ export class Grants {
   /** Returns the prior outcome if this OAuth authorization request was already approved or denied. */
   async handoffOutcome(challenge: string, redirectUri: string, state: string, now = Date.now()): Promise<"approved" | "denied" | null> {
     if (!challenge || !redirectUri) return null;
-    const hash = await sha256Url(`${challenge}\n${redirectUri}\n${state}`);
+    const hash = await sha256Url(JSON.stringify([challenge, redirectUri, state]));
     const [row] = await this.sql.all<{ outcome: string }>(
       "SELECT outcome FROM oauth_handoffs WHERE handoff_hash = ?1 AND expires > ?2",
       hash,
@@ -473,8 +473,9 @@ export class Grants {
     outcome: "approved" | "denied",
     now = Date.now()
   ): Promise<{ claimed: true } | { claimed: false; outcome: "approved" | "denied" }> {
-    const hash = await sha256Url(`${challenge}\n${redirectUri}\n${state}`);
-    await this.sql.run("DELETE FROM oauth_handoffs WHERE expires < ?1", now);
+    if (!challenge || !redirectUri) return { claimed: false, outcome: "denied" };
+    const hash = await sha256Url(JSON.stringify([challenge, redirectUri, state]));
+    await this.sql.run("DELETE FROM oauth_handoffs WHERE expires <= ?1", now);
     const inserted = await this.sql.all<{ outcome: string }>(
       "INSERT INTO oauth_handoffs (handoff_hash, outcome, expires, created) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(handoff_hash) DO NOTHING RETURNING outcome",
       hash,

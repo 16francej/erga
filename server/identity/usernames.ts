@@ -56,10 +56,10 @@ export const RULE_ENDS: Record<Exclude<UsernameRule, "choose">, string> = {
 /** What stops a rule now, for an admin ("Google is off; GitHub is on"); null: it can apply. */
 export function whyNot(rule: UsernameRule, f: UsernameFacts): string | null {
   if (rule == "choose") return null;
-  const sso = f.ways.includes(SSO);
+  const sso = f.ways.length == 1 && f.ways[0] == SSO;
   if (rule == "email" && sso) return null;
   const provider = rule == "github" ? "github" : "google";
-  const now = sso
+  const now = f.ways.includes(SSO)
     ? ["this server uses single sign-on"]
     : [
         ...(f.ways.includes(provider) ? [] : [`${providerName(provider)} is off`]),
@@ -87,7 +87,8 @@ export function assigned(rule: UsernameRule, f: UsernameFacts, v: Vouched): stri
   const email = v.handle.toLowerCase();
   if (!v.emails.some((e) => e.verified && e.email.toLowerCase() == email)) return null;
   // (A gate in front has no group rule to ask: whyNot.)
-  const domain = v.provider == SSO ? null : f.rules[0].value;
+  const domain = v.provider == SSO ? null : f.rules[0]?.value;
+  if (v.provider != SSO && domain == null) return null;
   if (domain != null && !(v.groups?.includes(groupOf("workspace", domain)) && email.endsWith(`@${domain}`))) return null;
   return usernameFrom(email) || null;
 }

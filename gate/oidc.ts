@@ -19,9 +19,11 @@ export interface Oidc {
 
 const claimsOf = (jwt: string): Record<string, unknown> | null => {
   try {
-    const part = jwt.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const parts = jwt.split(".");
+    if (parts.length != 3 || !parts[0] || !parts[1] || !parts[2]) return null;
+    const part = parts[1].replace(/-/g, "+").replace(/_/g, "/");
     const claims = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(part), (ch) => ch.charCodeAt(0))));
-    return claims && typeof claims == "object" ? claims : null;
+    return claims && typeof claims == "object" && !Array.isArray(claims) ? claims : null;
   } catch {
     return null;
   }
@@ -61,11 +63,11 @@ export async function oidcExchange(
   const c = typeof body?.id_token == "string" ? claimsOf(body.id_token) : null;
   if (!c || c.iss !== o.issuer || typeof c.sub != "string" || !c.sub) return null;
   const aud = Array.isArray(c.aud) ? c.aud : [c.aud];
-  if (!aud.includes(o.client) || typeof c.exp != "number" || c.exp * 1000 <= now) return null;
+  if (!aud.includes(o.client) || typeof c.exp != "number" || !Number.isFinite(c.exp) || c.exp * 1000 <= now) return null;
   // For several audiences, the token names this client as its authorized party; a party it names is this client
   // (OpenID Connect Core 3.1.3.7, 4 and 5). And it is valid by now (RFC 7519 4.1.5).
   if (c.azp === undefined ? aud.length > 1 : c.azp !== o.client) return null;
-  if (typeof c.nbf == "number" && c.nbf * 1000 > now + CLOCK_SKEW_MS) return null;
+  if (c.nbf !== undefined && (typeof c.nbf != "number" || !Number.isFinite(c.nbf) || c.nbf * 1000 > now + CLOCK_SKEW_MS)) return null;
   // An address counts only when the issuer says that it verified it (`email_verified`: true, or the text "true").
   // Trap: no claim is not a yes. Erga takes the gate's address as verified (server/identity/caller.ts), and finds a
   // person an admin added by it: an issuer that lets a person type any address would sign them in as that person.

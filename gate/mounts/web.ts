@@ -138,7 +138,7 @@ export async function handle(request: Request, m: Mount): Promise<Response> {
   const kept = (headers.get("cookie") ?? "").split(";").filter((part) => part.trim() && !drop.has(part.split("=")[0].trim()));
   if (kept.length) headers.set("cookie", kept.map((s) => s.trim()).join("; "));
   else headers.delete("cookie");
-  if (/^Bearer\s/i.test(headers.get("authorization") ?? "")) headers.delete("authorization");
+  if (/^Bearer(?:\s|$)/i.test(headers.get("authorization") ?? "")) headers.delete("authorization");
   for (const h of [...GATE_HEADERS, "cf-access-jwt-assertion"]) headers.delete(h);
   headers.set(CALLER, writeCaller(a.caller, m.port));
   const answer = await m.upstream(new Request(request, { headers }));
@@ -150,7 +150,7 @@ export async function handle(request: Request, m: Mount): Promise<Response> {
   out.delete(ASK);
   for (const [k, v] of Object.entries(change?.headers ?? {})) out.set(k, v);
   // (An answer that signs out sets none of the gate's cookies: it only ends them.)
-  for (const cookie of [...(ask == "out" ? [] : a.cookies), ...(change?.cookies ?? [])]) out.append("set-cookie", cookie);
+  for (const cookie of [...(ask?.split(" ")[0] == "out" ? [] : a.cookies), ...(change?.cookies ?? [])]) out.append("set-cookie", cookie);
   if (change?.status) {
     await answer.body?.cancel();
     return new Response(null, { status: change.status, headers: out });

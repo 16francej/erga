@@ -47,7 +47,7 @@ async function readBody(request: Request): Promise<Record<string, unknown> | nul
     }
   }
   const params = new URLSearchParams(raw);
-  const out: Record<string, string> = {};
+  const out: Record<string, string> = Object.create(null);
   for (const [k, v] of params) if (!(k in out)) out[k] = v;
   return out;
 }

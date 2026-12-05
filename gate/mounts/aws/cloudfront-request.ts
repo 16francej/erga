@@ -14,7 +14,7 @@ export async function handler(event: CfEvent): Promise<CfRequest | CfResponse> {
   const r = scrub(event.request);
   const drop = GATE_COOKIES(c);
   for (let i = 0; i < drop.length; i++) delete r.cookies[drop[i]];
-  if (/^Bearer\s/i.test(q.headers.authorization || "")) delete r.headers.authorization;
+  if (/^Bearer(?:\s|$)/i.test(q.headers.authorization || "")) delete r.headers.authorization;
   r.headers[CALLER] = { value: port.enc(JSON.stringify(a.caller)) };
   // The same caller, sealed, for the response function (cloudfront.ts, `scrub`): for this request only, so a minute.
   // `m`: this page came with no member cookie, and gets one.

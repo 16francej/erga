@@ -35,7 +35,15 @@ export interface Sso {
 
 const TEAM = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const AUD = /^[0-9a-f]{32,128}$/;
-const https = (v: unknown): v is string => typeof v == "string" && /^https:\/\/[^\s/]+/.test(v);
+const https = (v: unknown): v is string => {
+  if (typeof v != "string" || !/^https:\/\/[^\s/\x00-\x1f\x7f][^\s\x00-\x1f\x7f]*$/.test(v)) return false;
+  try {
+    const u = new URL(v);
+    return u.protocol == "https:" && !!u.hostname;
+  } catch {
+    return false;
+  }
+};
 
 /**
  * The sign-in of the deploy's values: `value` is the setting (JSON, see the top), `secret` the client's secret at the

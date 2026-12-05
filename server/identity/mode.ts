@@ -76,7 +76,7 @@ function issuerOf(value: string, secret: string): Issuer {
     o = JSON.parse(value);
   } catch {}
   const label = typeof o?.label == "string" ? o.label.trim() : "";
-  if (!label || label.length > 40 || !o?.oidc || typeof o.oidc != "object")
+  if (!label || label.length > 40 || !o?.oidc || typeof o.oidc != "object" || Array.isArray(o.oidc))
     throw new Error('OIDC_PROVIDER must be JSON with "label" (its button\'s, 40 characters at most) and "oidc" (as SSO\'s).');
   return { label, ...oidcOf(OIDC, o.oidc as Record<string, unknown>, secret, { setting: "OIDC_PROVIDER", secret: "OIDC_CLIENT_SECRET" }) };
 }

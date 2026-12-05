@@ -196,8 +196,22 @@ export async function distribution(world: World): Promise<(request: Request) => 
         }
       );
       const out: Record<string, Value> = {};
-      for (const [k, v] of Object.entries(got.headers)) out[k] = { value: v[0].value };
-      fromOrigin = { statusCode: Number(got.status), headers: out, cookies: {}, body: got.body ?? "" };
+      const cookies: Record<string, Value> = {};
+      for (const [k, v] of Object.entries(got.headers)) {
+        if (k == "set-cookie") {
+          for (const item of v) {
+            const at = item.value.indexOf("="),
+              end = item.value.indexOf("; ");
+            cookies[item.value.slice(0, at)] = {
+              value: item.value.slice(at + 1, end < 0 ? undefined : end),
+              attributes: end < 0 ? "" : item.value.slice(end + 2),
+            };
+          }
+        } else {
+          out[k] = { value: v[0].value };
+        }
+      }
+      fromOrigin = { statusCode: Number(got.status), headers: out, cookies, body: got.body ?? "" };
     }
     // The viewer response: with the request as the viewer-request function left it.
     store.__gateStore = { key: KEY, denied: (sub) => !!world.o.denyList && world.removed.has(sub) };

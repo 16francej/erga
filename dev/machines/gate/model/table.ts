@@ -478,6 +478,16 @@ const SIGN_IN = share({ for: { idp: "oidc" }, on: { host: "shell" } }, [
     sure: "sure",
   },
   {
+    id: "callback.late.removed",
+    at: { person: true, denied: true },
+    on: { route: "callback" },
+    to: { ends: ["shell", "member"] },
+    do: { status: 401 },
+    intent: "A callback that proves no sign-in, in a removed person's browser: refuse and end its cookies.",
+    req: ["R4"],
+    sure: "sure",
+  },
+  {
     id: "callback.late",
     at: { person: true },
     on: { route: "callback" },

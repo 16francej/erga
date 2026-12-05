@@ -94,7 +94,9 @@ test("the provider's own sign-out: Erga's answer asks for it at the sign-out's e
   expect(a).toEqual({
     status: 302,
     headers: {
+      "cache-control": "no-store",
       location: `${END}?client_id=client-1&post_logout_redirect_uri=${encodeURIComponent(`${SHELL}/auth/signed-out`)}`,
+      "referrer-policy": "no-referrer",
     },
     cookies: [],
   });

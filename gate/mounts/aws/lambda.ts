@@ -101,12 +101,17 @@ export async function handler(
   }
   const wrote = request.headers[EXCHANGE]?.[0]?.value;
   if (request.uri != "/_edge/callback" || !wrote) return said(404, "Not found");
-  const x = JSON.parse(Buffer.from(wrote, "base64url").toString()) as Extract<Answer, { do: "exchange" }>;
-  const idp = Object.prototype.hasOwnProperty.call(GATE_LAMBDA.idp, x.idp) ? GATE_LAMBDA.idp[x.idp] : null;
+  const clearState = { "set-cookie": [{ value: "__Host-signin=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax" }] };
+  let x: Extract<Answer, { do: "exchange" }> | null = null;
+  try {
+    x = JSON.parse(Buffer.from(wrote, "base64url").toString()) as Extract<Answer, { do: "exchange" }>;
+  } catch {}
+  const idp = x && Object.prototype.hasOwnProperty.call(GATE_LAMBDA.idp, x.idp) ? GATE_LAMBDA.idp[x.idp] : null;
   const identity: Identity | null = idp
-    ? await oidcExchange(x.idp, { ...idp, secret: await (o.secret ?? secretOf)(idp.secret) }, x, ask)
+    ? await oidcExchange(x!.idp, { ...idp, secret: await (o.secret ?? secretOf)(idp.secret) }, x!, ask)
     : null;
+  // CloudFront skips viewer-response on status >= 400 (server/identity/admit.ts), so clear __Host-signin here on failure.
   return identity
     ? said(200, "", { [IDENTITY]: [{ value: b64(JSON.stringify(identity)) }] })
-    : said(400, "Sign-in didn't work. Try again.");
+    : said(400, "Sign-in didn't work. Try again.", clearState);
 }

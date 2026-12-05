@@ -256,8 +256,8 @@ export interface Req {
   id: string;
   /** Milliseconds. */
   now: number;
-  /** idp "access" only: the person (or OAuth agent, with `oauthClient`) of Access's proof, which the mount checked (`e`: its end, seconds). */
-  access?: (Identity & { e: number; oauthClient?: string }) | null;
+  /** idp "access" only: the person (or OAuth agent, with `oauthClient`) of Access's proof, which the mount checked (`e`: its end, seconds; `i`: issued-at, ms). */
+  access?: (Identity & { e: number; i?: number; oauthClient?: string }) | null;
 }
 
 export type Answer =
@@ -395,10 +395,7 @@ export async function pass(q: Req, c: Config, p: Port): Promise<Answer> {
   const who = await callerOf(q, c, p, now);
   // A removed person's browser: its cookies end with the refusal, so that nothing of the sign-in is left.
   if (who == "gone") return respond(401, GONE, {}, c.idp == "access" ? [endMember(c)] : [cookie(c, SHELL(c), "", 0, "Lax"), endMember(c)]);
-  if (who == "bad") {
-    const auth = q.headers.authorization;
-    return unauthorized(c, /^Bearer\s/i.test(auth != null ? auth : ""));
-  }
+  if (who == "bad") return unauthorized(c, BEARER.test(q.headers.authorization || ""));
   const ergaOauth = c.oauth && c.idp != "access";
   if (ergaOauth && q.method == "POST" && (q.path == DEVICE_AUTH || q.path == DEVICE_POLL)) return forward(NOBODY);
   // A person's cookie goes with a request from any page of the shell's site: a document's script there is not them.
@@ -440,7 +437,7 @@ export async function memberFor(q: Req, c: Config, p: Port, who: Caller): Promis
 async function lacksMember(q: Req, c: Config, p: Port, who: Caller): Promise<boolean> {
   if (q.host != c.shell || who.kind != "person" || !isPage(q)) return false;
   const has = await memberOf(q.cookies[SHELL_MEMBER(c)], c, p, Math.floor(q.now / 1000));
-  return !has;
+  return !has || has.p != who.p || has.sub != who.sub;
 }
 
 const unauthorized = (c: Config, invalid?: boolean) =>
@@ -462,17 +459,19 @@ const toSignIn = (q: Req, c: Config, next?: string) =>
  * Who calls the shell: an agent by its token, else a person by the shell cookie (or Access's proof). "bad": a token
  * that isn't good (whatever cookie comes with it), or an agent of someone on the deny list. "gone": a person on it.
  */
+const BEARER = /^Bearer(?:\s|$)/i;
+
 export async function callerOf(q: Req, c: Config, p: Port, now?: number): Promise<Proven | "bad" | "gone"> {
   const t = now != null ? now : Math.floor(q.now / 1000);
-  const auth = q.headers.authorization;
-  const m = /^Bearer\s+(\S+)\s*$/i.exec(auth != null ? auth : "");
-  const bearer = m ? m[1] : undefined;
+  const auth = q.headers.authorization || "";
   let who: Proven = NOBODY;
   if (c.idp == "access") {
     // Behind Access, only Access's signed JWT counts (never Erga-signed Bearer tokens): access.ts reads who it names.
     if (p.access) who = p.access(q, c, t);
-  } else if (bearer) {
-    const a = await open<{ p: string; sub: string; g: string; x?: string }>(p, c.key, "a", bearer, t);
+  } else if (BEARER.test(auth)) {
+    const m = /^Bearer\s+(\S+)\s*$/i.exec(auth);
+    if (!m) return "bad";
+    const a = await open<{ p: string; sub: string; g: string; x?: string }>(p, c.key, "a", m[1], t);
     if (!a) return "bad";
     who = { kind: "agent", p: a.p, sub: a.sub, g: a.g, x: a.x };
   } else {
@@ -491,7 +490,7 @@ const GONE = "Your access to this server was removed. Ask one of its admins.";
 
 /** Whose a member cookie is: the first of its values that opens and names a person (one from before they did names none). */
 async function memberOf(values: string[] | undefined, c: Config, p: Port, now: number) {
-  const list = values != null ? values : [];
+  const list = values || [];
   for (let i = 0; i < list.length; i++) {
     const m = await open<{ p: string; sub: string }>(p, c.key, "m", list[i], now);
     if (m && m.sub) return m;
@@ -530,7 +529,7 @@ async function content(q: Req, c: Config, p: Port, now: number): Promise<Answer>
   if (!isPage(q) || (sameSite(c) && framed(q))) return respond(401, "Sign in to Erga, then open the document again.");
   const back = withQuery(`${scheme(c)}${q.host}${q.path}`, q.query);
   // Documents on the shell's site: a tab signs in at the shell (its member cookie is this host's too), and comes back.
-  if (sameSite(c)) return to(withQuery(`${scheme(c)}${c.shell}${SIGN_IN}`, { next: back }));
+  if (sameSite(c)) return to(withQuery(`${scheme(c)}${c.shell}${c.chooser || SIGN_IN}`, { next: back }));
   // And one time: the accept leaves its mark (20 seconds). A browser that has the mark and no member cookie dropped
   // the member cookie: it sees the page for it, not a loop. Sign-out ends the mark with the member cookie.
   // Trap: the mark is a signed value, as every cookie that the gate reads. A document's script can set a cookie of
@@ -589,13 +588,15 @@ async function signIn(q: Req, c: Config, p: Port, now: number): Promise<Answer> 
   const had = await each<State>(p, c.key, "i", q.cookies[STATE(c)], now);
   const rawState = await p.hmac(c.key, `state.${q.id}`);
   const rawSecret = await p.hmac(c.key, `pkce.${q.id}`);
-  const s = had && had.p == name ? had.s : rawState.slice(0, 32);
-  const v = had && had.p == name ? had.v : rawSecret;
   // `x`: a word of the mount's own, which the callback's exchange hears again (Erga's test of new sign-in values).
-  const qx = q.query.x != null ? q.query.x : "";
+  const qx = q.query.x || "";
   const x = /^[a-z]{1,16}$/.test(qx) ? qx : "";
+  const join = had && had.p == name && had.t == x;
+  const s = join ? had.s : rawState.slice(0, 32);
+  const v = join ? had.v : rawSecret;
   const state = await seal(p, c.key, "i", { s, v, x: nextOf(q.query.next, c), p: name, t: x }, now + 600);
   const challenge = await p.sha256(v);
+  const out = q.cookies[OUT(c)];
   const params = Object.assign(
     {
       response_type: "code",
@@ -607,8 +608,8 @@ async function signIn(q: Req, c: Config, p: Port, now: number): Promise<Answer> 
       code_challenge_method: "S256",
     },
     // After a sign-out the provider asks which account: its own session would sign the same person in at once.
-    q.cookies[OUT(c)] ? { prompt: "select_account" } : {},
-    idp.more != null ? idp.more : {}
+    out && out.length ? { prompt: "select_account" } : {},
+    idp.more || {}
   );
   const at = withQuery(idp.authorize, params);
   return to(at, [cookie(c, STATE(c), state, 600, "Lax")]);
@@ -637,8 +638,10 @@ async function callback(q: Req, c: Config, p: Port, now: number): Promise<Answer
   if (!st) {
     // A browser that is signed in by now (another tab ended this sign-in): on to the site. Any other reads why: sent
     // on, a browser that keeps no cookie would start the sign-in again, and again.
-    const s = await each(p, c.key, "s", q.cookies[SHELL(c)], now);
-    return s ? to("/") : respond(400, "This sign-in expired. Start again.");
+    const s = await each<Identity>(p, c.key, "s", q.cookies[SHELL(c)], now);
+    if (!s) return respond(400, "This sign-in expired. Start again.");
+    const isGone = await gone(p, s);
+    return isGone ? respond(401, GONE, {}, [cookie(c, SHELL(c), "", 0, "Lax"), endMember(c)]) : to("/");
   }
   const clear = [endState(c)];
   if (q.query.error || !q.query.code)
@@ -673,7 +676,7 @@ export async function signedIn(q: Req, c: Config, p: Port, id: Identity, next?: 
   if (st.p != id.p || !id.sub || typeof id.sub != "string") return respond(400, expired, {}, [endState(c)]);
   // The issuer knows them, and an admin removed them: no cookie, and a page that says so (sent on, they would start
   // the sign-in again).
-  const isGone = await gone(p, id);
+  const isGone = await gone(p, { p: id.p, sub: id.sub.slice(0, 200) });
   if (isGone) return respond(403, GONE, {}, [endState(c)]);
   const cookies = await signInCookies(q.now, c, p, id);
   return to(nextOf(next != null ? next : st.x, c), cookies.concat([endState(c), cookie(c, OUT(c), "", 0, "Lax")]));
@@ -695,7 +698,7 @@ export async function signInCookies(nowMs: number, c: Config, p: Port, id: Ident
     i: nowMs,
   };
   const shellVal = await seal(p, c.key, "s", person, e);
-  const memberCookie = await member(c, p, id, e, now);
+  const memberCookie = await member(c, p, person, e, now);
   return [cookie(c, SHELL(c), shellVal, e - now, "Lax"), memberCookie];
 }
 
@@ -723,7 +726,7 @@ async function accept(q: Req, c: Config, p: Port, now: number): Promise<Answer> 
   // Removed in the ticket's minute.
   const isGone = await gone(p, t);
   if (isGone) return respond(400, GONE);
-  const nonces = q.cookies[NONCE(c)] != null ? q.cookies[NONCE(c)]! : [];
+  const nonces = q.cookies[NONCE(c)] || [];
   // A good ticket and no nonce at all: the browser kept no cookie that the frame set.
   if (!nonces.length) return unsupported(c, 400);
   // Only a nonce that the gate made (a document's script can set a cookie of this name, with a value that it knows).
@@ -804,7 +807,7 @@ export async function after(
     const back = `${scheme(c)}${c.shell}${SIGNED_OUT_AT}`;
     return {
       status: 302,
-      headers: { location: withQuery(end, { client_id: idps[names[0]].client, post_logout_redirect_uri: back }) },
+      headers: Object.assign({ location: withQuery(end, { client_id: idps[names[0]].client, post_logout_redirect_uri: back }) }, NO_STORE),
       cookies: [],
     };
   }

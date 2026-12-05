@@ -14,12 +14,11 @@ export const same = (a: string, b: string) => {
  * Whether a request came through the gate in front: it carries the key that only that gate and Erga hold (`sent`: the
  * header FRONT). A key too short to be a secret is no key: then nothing passes.
  */
-export const front = (sent: string | null | undefined, key: string) => key.length >= 32 && same(sent != null ? sent : "", key);
+export const front = (sent: string | null | undefined, key: string) => key.length >= 32 && same(sent || "", key);
 
 /** The value `<kind>.<claims>.<HMAC>`: `claims` with its end `e` (seconds). */
 export async function seal(p: Port, key: string, kind: string, claims: object, e: number): Promise<string> {
-  const payload = Object.assign({}, claims, { e });
-  const body = `${kind}.${p.enc(JSON.stringify(payload))}`;
+  const body = `${kind}.${p.enc(JSON.stringify(Object.assign({}, claims, { e })))}`;
   const mac = await p.hmac(key, body);
   return `${body}.${mac}`;
 }
@@ -34,16 +33,11 @@ export async function open<T = Record<string, unknown>>(
 ): Promise<(T & { e: number }) | null> {
   if (!text || text.length > 4096) return null;
   const parts = text.split(".");
-  const k = parts[0];
-  const claims = parts[1];
-  const mac = parts[2];
-  const more = parts[3];
-  if (k != kind || !claims || !mac || more != null) return null;
-  const expected = await p.hmac(key, `${k}.${claims}`);
-  if (!same(mac, expected)) return null;
+  if (parts.length != 3 || parts[0] != kind || !parts[1] || !parts[2]) return null;
+  const expected = await p.hmac(key, `${kind}.${parts[1]}`);
+  if (!same(parts[2], expected)) return null;
   try {
-    const raw = p.dec(claims);
-    const c = JSON.parse(raw != null ? raw : "");
+    const c = JSON.parse(p.dec(parts[1]) || "");
     return c && typeof c.e == "number" && c.e > now ? c : null;
   } catch (_e) {
     return null;
@@ -52,7 +46,7 @@ export async function open<T = Record<string, unknown>>(
 
 /** The first of a cookie's values that opens (two cookies may share a name). */
 export async function each<T = Record<string, unknown>>(p: Port, key: string, kind: string, values: string[] | undefined, now: number) {
-  const list = values != null ? values : [];
+  const list = values || [];
   for (let i = 0; i < list.length; i++) {
     const c = await open<T>(p, key, kind, list[i], now);
     if (c) return c;
@@ -78,17 +72,19 @@ export const scheme = (c: Config) => (c.https ? "https://" : "http://");
 export const acceptHost = (c: Config) => `accept.${c.content}`;
 /** Content under the shell's own host: one member cookie for both, and no hand-off. */
 export const sameSite = (c: Config) => `.${c.content}`.endsWith(`.${c.shell}`);
-export const isContent = (host: string, c: Config) => host.endsWith(`.${c.content}`) && host != c.shell;
+const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+export const isContent = (host: string, c: Config) =>
+  host != c.shell && host.endsWith(`.${c.content}`) && LABEL.test(host.slice(0, -(c.content.length + 1)));
 
-const host = (c: Config, n: string) => (c.https ? "__Host-" : "") + n + (c.tag != null ? c.tag : "");
+const host = (c: Config, n: string) => (c.https ? "__Host-" : "") + n + (c.tag || "");
 export const SHELL = (c: Config) => host(c, "erga");
 export const STATE = (c: Config) => host(c, "signin");
 /** This browser signed out: the next sign-in asks the provider which account (`signIn`). It names nobody. */
 export const OUT = (c: Config) => host(c, "out");
 /** The member cookie's name on the shell: the content domain's own (same site), or the copy only the vouch reads. */
 export const SHELL_MEMBER = (c: Config) => (sameSite(c) ? MEMBER(c) : host(c, "vouch"));
-export const MEMBER = (c: Config) => `member${c.tag != null ? c.tag : ""}`;
-export const NONCE = (c: Config) => `nonce${c.tag != null ? c.tag : ""}`;
+export const MEMBER = (c: Config) => `member${c.tag || ""}`;
+export const NONCE = (c: Config) => `nonce${c.tag || ""}`;
 /** Cloudflare Access's own cookies on the shell's host: its proof is in them, as in the header that the mount reads. */
 const ACCESS_COOKIES = ["CF_Authorization", "CF_AppSession", "CF_Binding"];
 /** Every cookie of the gate's, and behind Access, Access's: a mount drops them from what goes on to Erga. */
@@ -106,7 +102,7 @@ export function cookie(c: Config, name: string, value: string, age: number, site
   // Without HTTPS (this machine) a browser refuses SameSite=None: Lax there, where every host is one site.
   const frame = site == "None" && c.https;
   return (
-    `${name}=${value}; Path=/; Max-Age=${Math.max(0, age)}; HttpOnly` +
+    `${name}=${value}; Path=/; Max-Age=${Math.max(0, Math.floor(age))}; HttpOnly` +
     (domain ? `; Domain=${bare(domain)}` : "") +
     (c.https ? "; Secure" : "") +
     `; SameSite=${frame ? "None" : "Lax"}` +
@@ -126,7 +122,7 @@ export const withQuery = (path: string, o: Record<string, string>) => {
 
 /** A form's (or a query's) fields, the first value of each. */
 export function parseForm(text: string): Record<string, string> {
-  const out: Record<string, string> = {};
+  const out: Record<string, string> = Object.create(null);
   const parts = text.split("&");
   for (let i = 0; i < parts.length; i++) {
     const part = parts[i];
@@ -143,17 +139,17 @@ export function parseForm(text: string): Record<string, string> {
  * The body of /oauth/token (a form) or /oauth/register (JSON, RFC 7591) as the gate reads it, from the body that a
  * mount read: one of another kind (`typed`: its Content-Type is one of the two), and one over 8 KB, is no body.
  */
-export const typed = (type: string | null | undefined) => /^application\/(x-www-form-urlencoded|json)\b/i.test(type != null ? type : "");
+export const typed = (type: string | null | undefined) => /^application\/(x-www-form-urlencoded|json)\b/i.test(type || "");
 export const formOf = (ok: boolean, body: string) => (ok && body.length <= 8192 ? body : "");
 
 /** A path of this site to go to next: never another site's address, and never one of the gate's own (/_edge/...). */
 export const local = (next: string | undefined) =>
-  next && /^\/(?![/\\]|_edge\/)[\x21-\x7e]*$/.test(next) && !next.includes("\\") ? next : "/";
+  next && next.length <= 1400 && /^\/(?![/\\]|_edge\/)[\x21-\x7e]*$/.test(next) && !next.includes("\\") ? next : "/";
 
 /** Whether `url` is an address on a document's host (never the accept host, never another site). */
 export function onContent(url: string | undefined, c: Config): url is string {
-  const m = /^(https?:\/\/)([a-z0-9.-]+(?::\d+)?)(\/[\x21-\x7e]*)?$/.exec(url != null ? url : "");
-  return !!m && m[1] == scheme(c) && isContent(m[2], c) && m[2] != acceptHost(c) && !url!.includes("\\");
+  const m = /^(https?:\/\/)([a-z0-9.-]+(?::\d+)?)(\/[\x21-\x7e]*)?$/.exec(url || "");
+  return !!m && url!.length <= 1400 && m[1] == scheme(c) && isContent(m[2], c) && m[2] != acceptHost(c) && !url!.includes("\\");
 }
 
 /** Where a sign-in goes next: a path of this site (`local`), or, where only members come in, a document's address. */
@@ -164,17 +160,12 @@ export const NO_STORE = { "cache-control": "no-store", "referrer-policy": "no-re
 export const respond = (status: number, body?: string, headers?: Record<string, string>, cookies?: string[]): Answer => ({
   do: "respond",
   status,
-  headers: Object.assign(
-    {},
-    NO_STORE,
-    { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff" },
-    headers != null ? headers : {}
-  ),
-  cookies: cookies != null ? cookies : [],
-  body: body != null ? body : "",
+  headers: Object.assign({}, NO_STORE, { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff" }, headers || {}),
+  cookies: cookies || [],
+  body: body || "",
 });
 
-export const to = (location: string, cookies?: string[]) => respond(302, "", { location }, cookies != null ? cookies : []);
+export const to = (location: string, cookies?: string[]) => respond(302, "", { location }, cookies);
 
 /** What a page of the gate's own says of its frame: only the shell's pages may hold it (never another site's). */
 const framedBy = (c: Config) => `default-src 'none'; frame-ancestors ${scheme(c)}${c.shell}`;
@@ -185,7 +176,7 @@ export const hop = (c: Config, url: string, cookies?: string[]) =>
     200,
     `<!doctype html><meta http-equiv="refresh" content="0;url=${url.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")}">`,
     { "content-type": "text/html; charset=utf-8", "content-security-policy": framedBy(c) },
-    cookies != null ? cookies : []
+    cookies
   );
 
 /**
@@ -207,7 +198,7 @@ export const json = (status: number, body: unknown, headers?: Record<string, str
   respond(
     status,
     JSON.stringify(body),
-    Object.assign({ "content-type": "application/json", "access-control-allow-origin": "*" }, headers != null ? headers : {})
+    Object.assign({ "content-type": "application/json", "access-control-allow-origin": "*" }, headers || {})
   );
 
 export const forward = (caller: Caller, m?: boolean): Answer => ({
@@ -225,10 +216,7 @@ export const NOBODY: { kind: "none" } = { kind: "none" };
  * with Sec-Fetch-Mode: navigate (Chromium, WebKit) or Accept: text/html (Firefox).
  */
 /** A frame's document, inside another page: never a tab's. */
-export const framed = (q: Req) => {
-  const dest = q.headers["sec-fetch-dest"];
-  return /^i?frame$/.test(dest != null ? dest : "");
-};
+export const framed = (q: Req) => /^(i?frame|object|embed|fencedframe)$/.test(q.headers["sec-fetch-dest"] || "");
 
 /**
  * Whether a request that changes something came from a page of another origin, as its browser says: Sec-Fetch-Site,
@@ -246,9 +234,8 @@ export const elsewhere = (q: Req, c: Config) => {
 
 export const isPage = (q: Req) => {
   if (q.method != "GET") return false;
-  const dest = q.headers["sec-fetch-dest"];
-  if (/^(document|iframe|frame)$/.test(dest != null ? dest : "")) return true;
-  if (q.headers["sec-fetch-mode"] == "navigate") return true;
+  const dest = q.headers["sec-fetch-dest"] || "";
+  if (/^(document|iframe|frame)$/.test(dest) || q.headers["sec-fetch-mode"] == "navigate") return true;
   const accept = q.headers.accept;
   return dest == "empty" && accept != null && accept.indexOf("text/html") >= 0;
 };

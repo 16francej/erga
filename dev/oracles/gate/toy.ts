@@ -1,6 +1,6 @@
 // Pure executable toy model of Erga's Gate & Sign-in (`gate/`).
 // Zero production runtime imports (`import type` only). Encodes the intended security
-// and protocol laws (including fixes for real bugs verified in `gate.findings.oracle.test.ts`).
+// and protocol laws checked lockstep against `gate/` across `dev/oracles/gate/`.
 
 import type { Answer, Caller, Config, Identity, Proven, Req } from "../../../gate/core.ts";
 
@@ -42,10 +42,10 @@ const sm = (c: Config) => (ss(c) ? cn(c, "member", false) : cn(c, "vouch"));
 const isDoc = (h: string, c: Config) => h !== c.shell && h.endsWith(`.${c.content}`) && LABEL.test(h.slice(0, -(c.content.length + 1)));
 const onDoc = (u: string | undefined, c: Config): u is string => {
   const m = /^(https?:\/\/)([a-z0-9.-]+(?::\d+)?)(\/[\x21-\x7e]*)?$/.exec(u ?? "");
-  return !!m && m[1] === sch(c) && isDoc(m[2]!, c) && m[2] !== `accept.${c.content}` && !u!.includes("\\");
+  return !!m && u!.length <= 1400 && m[1] === sch(c) && isDoc(m[2]!, c) && m[2] !== `accept.${c.content}` && !u!.includes("\\");
 };
 const nextOf = (n: string | undefined, c: Config) =>
-  !c.open && onDoc(n, c) ? n : n && /^\/(?![/\\]|_edge\/)[\x21-\x7e]*$/.test(n) && !n.includes("\\") ? n : "/";
+  !c.open && onDoc(n, c) ? n : n && n.length <= 1400 && /^\/(?![/\\]|_edge\/)[\x21-\x7e]*$/.test(n) && !n.includes("\\") ? n : "/";
 const wq = (p: string, o: Record<string, string>) => {
   const q = new URLSearchParams(o).toString();
   return q ? `${p}${p.includes("?") ? "&" : "?"}${q}` : p;
@@ -132,7 +132,7 @@ function callerOf(q: Req, c: Config, env: ToyEnv, now: number): Proven | "bad" |
             sub: a.sub,
             email: a.email,
             name: a.name,
-            i: q.now,
+            i: a.i ?? q.now,
             e: Math.min(a.e, now + (c.hours ?? 720) * HOUR),
           };
   } else if (/^Bearer(?:\s|$)/i.test(auth)) {
@@ -301,7 +301,7 @@ export function toyGate(q: Req, c: Config, env: ToyEnv = {}): Answer {
   if (q.path.startsWith("/_edge/") || q.host === `accept.${c.content}`) {
     if (q.method !== "GET") return res(404, "Not found");
     if (q.host === `accept.${c.content}` && !ss(c)) {
-      if (q.path === "/_edge/accept" && !c.open) {
+      if (q.path === "/_edge/accept") {
         const t = toyOpen<{ n: string; m: number; p: string; sub: string }>(c.key, "t", q.query.ticket, now);
         if (!t?.sub || !onDoc(q.query.back, c) || !(t.m > now)) return res(400, "retry");
         if (gone(env, t)) return res(400, "gone");
@@ -320,7 +320,7 @@ export function toyGate(q: Req, c: Config, env: ToyEnv = {}): Answer {
           ? res(200, "", {}, ends)
           : res(401, "Sign in first.");
       }
-    } else if (q.host === c.shell && q.path === "/_edge/vouch" && !ss(c) && !c.open) {
+    } else if (q.host === c.shell && q.path === "/_edge/vouch" && !ss(c)) {
       const m = any<{ p: string; sub: string }>(c.key, "m", q.cookies[sm(c)], now);
       if (!m?.sub) return isPage(q) ? toIn(q, c, onDoc(q.query.back, c) ? q.query.back : "/") : unauth(c);
       if (gone(env, m)) return res(401, "gone", {}, [endM(c)]);
@@ -338,15 +338,12 @@ export function toyGate(q: Req, c: Config, env: ToyEnv = {}): Answer {
       const idp = Object.hasOwn(c.idp, name) ? c.idp[name]! : null;
       if (!idp) return res(404, "Not found");
       if (framed(q)) return unauth(c);
-      const had = any<{ s: string; v: string; p: string }>(c.key, "i", q.cookies[I], now);
-      const s = had && had.p === name ? had.s : toyHash(`${c.key}:state.${q.id}`).slice(0, 32);
-      const v = had && had.p === name ? had.v : toyHash(`${c.key}:pkce.${q.id}`);
-      const st = toySeal(
-        c.key,
-        "i",
-        { s, v, x: nextOf(q.query.next, c), p: name, t: /^[a-z]{1,16}$/.test(q.query.x ?? "") ? q.query.x! : "" },
-        now + 600
-      );
+      const had = any<{ s: string; v: string; p: string; t: string }>(c.key, "i", q.cookies[I], now);
+      const t = /^[a-z]{1,16}$/.test(q.query.x ?? "") ? q.query.x! : "";
+      const join = had && had.p === name && had.t === t;
+      const s = join ? had.s : toyHash(`${c.key}:state.${q.id}`).slice(0, 32);
+      const v = join ? had.v : toyHash(`${c.key}:pkce.${q.id}`);
+      const st = toySeal(c.key, "i", { s, v, x: nextOf(q.query.next, c), p: name, t }, now + 600);
       return to(
         wq(idp.authorize, {
           response_type: "code",
@@ -356,7 +353,7 @@ export function toyGate(q: Req, c: Config, env: ToyEnv = {}): Answer {
           state: s,
           code_challenge: toyHash(v),
           code_challenge_method: "S256",
-          ...(q.cookies[O] ? { prompt: "select_account" } : {}),
+          ...(q.cookies[O]?.length ? { prompt: "select_account" } : {}),
           ...(idp.more ?? {}),
         }),
         [ck(c, I, st, 600, "Lax")]

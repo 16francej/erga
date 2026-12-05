@@ -34,7 +34,7 @@ export async function handler(event: CfEvent): Promise<CfResponse> {
     // The callback's end: the core checks the sign-in's state again, then signs.
     const a = await signedIn(q, c, port, JSON.parse(port.dec(identity) || "{}") as Identity);
     if (a.do == "respond") change = a;
-  } else if (q.path == CALLBACK) {
+  } else if (q.host == c.shell && q.path == CALLBACK) {
     // The Lambda named nobody for the code (its own page): the sign-in is over, so its state ends with it.
     cookies = [endState(c)];
   } else {
@@ -51,13 +51,13 @@ export async function handler(event: CfEvent): Promise<CfResponse> {
       // A person's page that came with no member cookie gets one, as the request function's `pass` found (it can set
       // none: its answer is the request; and it says so on the wire, `m`: the cookies it read are gone from this
       // event). An answer that signs out sets none of the gate's cookies: it only ends them.
-      if (ask != "out" && (!wire || wire.m)) cookies = await memberFor(q, c, port, who);
+      if ((!ask || ask.split(" ")[0] != "out") && (!wire || wire.m)) cookies = await memberFor(q, c, port, who);
     }
   }
   if (change) {
     if (change.status) {
       out.statusCode = change.status;
-      out.statusDescription = "Found";
+      out.statusDescription = change.status == 302 ? "Found" : change.status == 403 ? "Forbidden" : "Bad Request";
     }
     for (const k in change.headers) out.headers[k] = { value: change.headers[k] };
     cookies = cookies.concat(change.cookies);

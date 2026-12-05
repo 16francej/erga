@@ -23,8 +23,8 @@ export interface Access {
   aud: string;
 }
 
-/** A verified Cloudflare Access proof: the person (`e`: end in seconds), and `oauthClient` when an OAuth agent called. */
-export type AccessProof = Identity & { e: number; oauthClient?: string };
+/** A verified Cloudflare Access proof: the person (`e`: end in seconds; `i`: issued-at in ms), and `oauthClient` when an OAuth agent called. */
+export type AccessProof = Identity & { e: number; i?: number; oauthClient?: string };
 
 /**
  * Who a request's proof names (Req.access, which a mount checked with `accessOf`), as the core's caller (Port.access):
@@ -36,7 +36,15 @@ export function accessCaller(q: Req, c: Config, now: number): Proven {
   if (!a || !(a.e > now)) return NOBODY;
   if (a.oauthClient) return { kind: "agent", p: "access", sub: a.sub, g: "", c: a.oauthClient };
   const hours = c.hours != null ? c.hours : SIGN_IN_DAYS * 24;
-  return { kind: "person", p: "access", sub: a.sub, email: a.email, name: a.name, i: q.now, e: Math.min(a.e, now + hours * HOUR) };
+  return {
+    kind: "person",
+    p: "access",
+    sub: a.sub,
+    email: a.email,
+    name: a.name,
+    i: a.i != null ? a.i : q.now,
+    e: Math.min(a.e, now + hours * HOUR),
+  };
 }
 
 type Jwk = JsonWebKey & { kid?: string };
@@ -45,7 +53,7 @@ const kept = new Map<string, { keys: Jwk[]; at: number }>();
 
 async function keysOf(team: string, ask: typeof fetch, now: number, fresh: boolean): Promise<Jwk[]> {
   const had = kept.get(team);
-  if (had && now - had.at < (fresh ? 60_000 : 3_600_000)) return had.keys;
+  if (had && now >= had.at && now - had.at < (fresh ? 60_000 : 3_600_000)) return had.keys;
   const answer = await ask(`https://${team}.cloudflareaccess.com/cdn-cgi/access/certs`).catch(() => null);
   const body = answer?.ok ? ((await answer.json().catch(() => null)) as { keys?: Jwk[] } | null) : null;
   if (!body?.keys) return had?.keys ?? [];
@@ -73,10 +81,11 @@ export async function accessOf(request: Request, o: Access, ask: typeof fetch = 
     const c = json(body);
     const aud = Array.isArray(c.aud) ? c.aud : [c.aud];
     if (c.iss !== `https://${o.team}.cloudflareaccess.com` || !aud.includes(o.aud)) return null;
-    if (typeof c.exp != "number" || c.exp * 1000 <= now || typeof c.sub != "string" || !c.sub) return null;
+    if (typeof c.exp != "number" || !Number.isFinite(c.exp) || c.exp * 1000 <= now || typeof c.sub != "string" || !c.sub) return null;
     // Not valid yet (RFC 7519 4.1.5).
-    if (typeof c.nbf == "number" && c.nbf * 1000 > now + CLOCK_SKEW_MS) return null;
+    if (c.nbf !== undefined && (typeof c.nbf != "number" || !Number.isFinite(c.nbf) || c.nbf * 1000 > now + CLOCK_SKEW_MS)) return null;
     const email = typeof c.email == "string" ? c.email : "";
+    const i = typeof c.iat == "number" && Number.isFinite(c.iat) ? Math.floor(c.iat * 1000) : undefined;
     const oauthClient =
       c.oauth && typeof c.oauth == "object" && typeof c.oauth.client_id == "string" ? c.oauth.client_id.trim().slice(0, 200) : "";
     return {
@@ -85,6 +94,7 @@ export async function accessOf(request: Request, o: Access, ask: typeof fetch = 
       email,
       name: typeof c.name == "string" ? c.name : "",
       e: c.exp,
+      ...(i != null ? { i } : {}),
       ...(oauthClient ? { oauthClient } : {}),
     };
   } catch {
