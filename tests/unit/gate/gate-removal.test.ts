@@ -47,7 +47,7 @@ test("the member cookie and the ticket name their person, and a removed person's
     const who = p == port ? ADA : BEA;
     expect(await gate(req(PAGE, { dest: "iframe", cookie: { member: await memberCookie(sso, now + 3600, who) } }), sso, p)).toEqual({
       do: "forward",
-      caller: { kind: "member", p: who.p, sub: who.sub },
+      caller: { kind: "person", p: who.p, sub: who.sub },
       cookies: [],
     });
   }
@@ -249,14 +249,14 @@ test("a gate in front has no deny list: it names the member of a document's requ
   const ask = (url: string, caller: Caller) => s.fetch(url, { redirect: "manual", headers: { [FRONT]: KEY, ...calling(caller) } });
   await ask(`${ORIGIN}/auth/sso`, ada);
   expect((await s.dir.identities.find("sso", "sub-ada"))?.login).toBe("ada");
-  const member: Caller = { kind: "member", p: "corp-oidc", sub: "sub-ada" };
+  const member: Caller = { kind: "person", p: "corp-oidc", sub: "sub-ada" };
   const warm = () => ask("https://warm.localhost/erga-warm", member);
   expect((await warm()).status).toBe(200);
   await s.dir.setAnyone(ADMIN, "none");
   const no = await warm();
   expect([no.status, await no.text(), no.headers.get("x-erga-gate")]).toEqual([403, GONE, null]);
   // A member whom this server has no account for is not removed, and another member goes on.
-  expect((await ask("https://warm.localhost/erga-warm", { kind: "member", p: "corp-oidc", sub: "sub-new" })).status).toBe(200);
+  expect((await ask("https://warm.localhost/erga-warm", { kind: "person", p: "corp-oidc", sub: "sub-new" })).status).toBe(200);
   await s.dir.setAnyone(ADMIN, "write");
   expect((await warm()).status).toBe(200);
 });

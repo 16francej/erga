@@ -17,7 +17,8 @@
 // asks it here. Where anyone may come in, the gate has no list: a removed person is anyone there, and Erga refuses
 // them as a person itself (admit.ts), also at a document's host: its pass names the person it was made for
 // (server/documents/pages-origin.ts). A gate in front can't ask (a CloudFront Function reads no database): it names
-// the member of each request to a document's host, and this file refuses a removed one.
+// the person of each request to a document's host (by the member cookie: no sign-in), and this file refuses a
+// removed one.
 //
 // Local development has no issuer, so this file is one (`dev`): each request with no sign-in of its own comes in as
 // the person a tab names (?user=Ada, carried along in its links), else as the dev login, unless the browser signed
@@ -27,12 +28,12 @@
 // document's pages origin there (its authors' code) and a deployed server never get it.
 
 import { HttpServerResponse } from "effect/http";
-import { type Exchanged, fromFront, handle, type Mount, parseCookies } from "../../gate/mounts/web.ts";
+import { type Exchanged, fromFront, handle, type Mount, parseCookies, readCaller } from "../../gate/mounts/web.ts";
 import { webPort } from "../../gate/port.ts";
 import { runOn, toWeb } from "../http.ts";
 import type { Platform } from "../platform.ts";
 import { removed } from "./admit.ts";
-import { callerOf, DEV, gateConfig, SIGNED_OUT, signInCookiesFor } from "./caller.ts";
+import { DEV, gateConfig, SIGNED_OUT, signInCookiesFor } from "./caller.ts";
 import { cookieName } from "./cookies.ts";
 import { exchange, signInFailed } from "./sign-in.ts";
 
@@ -68,10 +69,11 @@ export async function gated(platform: Platform, request: Request, erga: (request
   if (signIn.mode == "gate" && signIn.at == "front") {
     const through = fromFront(request, signIn.key);
     if (!through) return new Response(null, { status: 403, headers: { "cache-control": "no-store" } });
-    // A removed member's request to a document's host: nothing of the document. (The answer asks the gate for
-    // nothing: with the cookie gone the hand-off would start again, and the gate in front would pass it again.)
-    const who = callerOf(through);
-    if (who.kind == "member" && (await removed(platform, who, new URL(through.url))))
+    // A removed person's request to a document's host (the gate names them by the member cookie, with no sign-in:
+    // no `i`): nothing of the document. (The answer asks the gate for nothing: with the cookie gone the hand-off
+    // would start again, and the gate in front would pass it again.)
+    const who = readCaller(through, webPort);
+    if (who.kind == "person" && who.i == null && (await removed(platform, who, new URL(through.url))))
       return new Response("Your access to this server was removed. Ask one of its admins.", {
         status: 403,
         headers: { "cache-control": "no-store", "content-type": "text/plain; charset=utf-8" },

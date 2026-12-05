@@ -42,4 +42,10 @@ Run again on 2026-12-04 on `gate-fix-small` (the approval's answer names its iss
 - The probes are as before: 144 agree, 54 differ.
 - 630 case runs in Chromium (5,989 requests): 630 verdicts agree with the model, 0 differ.
 
+Run again on 2026-12-05 on `gate-fix-callers` (a document's request with a member cookie goes on as the person of the cookie; the label "member" is gone), same Chromium, one full run (583 seconds):
+
+- The probes are as before: 144 agree, 54 differ.
+- 630 case runs in Chromium (5,993 requests): 630 verdicts agree with the model, 0 differ. A document "opens" in a case when the visit ends at the document's own host, as a person.
+- The run found a fault of this folder, not of the gate: the copy of `property:issuer` in cases.ts still started GitHub's sign-in where anyone may come in, and GitHub's callback's `iss` is not read since 4 December (2 of 286 copies differed from the suite). The copy now starts Google's, as the suite does; run again alone, 12 case runs agree and 6 of 6 copies.
+
 Not run: a real provider's end_session_endpoint, real Access, a real CloudFront edge, Firefox and WebKit, a frame in a frame, two tabs at the same instant, a provider that refuses frames, and the journey that needs 91 days.

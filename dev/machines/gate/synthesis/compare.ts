@@ -20,16 +20,18 @@ import { view as opus2 } from "./inputs/opus-2/view.ts";
 import { view as opus3 } from "./inputs/opus-3/view.ts";
 import { view as opus4 } from "./inputs/opus-4/view.ts";
 import type { View } from "./inputs/view.ts";
-import { older as inOlderWords } from "./inputs/vocabulary.ts";
+import { older as inOlderWords, today } from "./inputs/vocabulary.ts";
 import { ask, MODES, modeKey, situations } from "./situations.ts";
 import { decision, type Gives, type Situation, whole } from "./vocabulary.ts";
 
-/** A view reads the vocabulary of its time (inputs/vocabulary.ts). */
-type Asks = (s: Situation) => ReturnType<View>;
+/** A view reads the vocabulary of its time (inputs/vocabulary.ts), and its answer is said in today's. */
+type Asks = (s: Situation) => { row: string; gives: Gives } | Exclude<ReturnType<View>, { row: string }>;
 const older =
   (view: View): Asks =>
-  (s) =>
-    view(inOlderWords(s));
+  (s) => {
+    const a = view(inOlderWords(s));
+    return "none" in a ? a : { row: a.row, gives: today(a.gives) };
+  };
 export const INPUTS: Record<string, Asks> = {
   "opus-1": older(opus1),
   "opus-2": older(opus2),

@@ -406,7 +406,8 @@ export const QUESTIONS: Question[] = [
     recommend: 'No: Erga never reads "member". Say so in the code, or stop sending "member" where anyone may come in.',
     why: 'Observed in the journeys: open same-site forwards a member, open cross-site forwards nobody. A search of server/ finds no reader of the caller kind "member".',
     asked: "the synthesis",
-    decided: 'In open deployments, the gate labels document requests "nobody" in both cases.',
+    decided:
+      'In open deployments, the gate labels document requests "nobody" in both cases. Then (5 December 2026) the label "member" went: a caller is nobody, a person or an agent. Where only members come in, a document\'s request goes on as the person whom the member cookie names. It proves no sign-in, so Erga makes no session of it.',
   },
   {
     id: "email-verified",

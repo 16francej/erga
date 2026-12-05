@@ -94,7 +94,7 @@ const show = (m: unknown): string =>
           .join(", ")
       : String(m);
 function say(g: Gives): string {
-  const who = { none: "nobody", member: "a member", person: "the person", agent: "the agent" };
+  const who = { none: "nobody", person: "the person", agent: "the agent" };
   const first = g.forward
     ? `on to Erga as ${who[g.forward]}`
     : g.goes

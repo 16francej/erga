@@ -205,7 +205,7 @@ describe("the gate inside a Worker, with the organization's sign-in: an OIDC iss
     expect(st!.x).toBe(PAGE);
     b.trail.length = 0;
     const answer = await b.go(`https://${SHELL}/_edge/callback?code=good&state=${st!.s}`);
-    expect((await whoOf(answer)).who).toEqual({ kind: "member", p: "sso", sub: "sub-ada" });
+    expect((await whoOf(answer)).who).toEqual({ kind: "person", p: "sso", sub: "sub-ada" });
     expect(b.trail).toEqual([
       `${SHELL}/_edge/callback`,
       `abc12345-ada.${CONTENT}/t/pass/`,
@@ -237,7 +237,7 @@ describe("the gate inside a Worker, with the organization's sign-in: an OIDC iss
     await signIn(b);
     b.trail.length = 0;
     const first = await b.go(PAGE, { frame: true });
-    expect((await whoOf(first)).who).toEqual({ kind: "member", p: "sso", sub: "sub-ada" });
+    expect((await whoOf(first)).who).toEqual({ kind: "person", p: "sso", sub: "sub-ada" });
     expect(b.trail).toEqual([
       `abc12345-ada.${CONTENT}/t/pass/`,
       `${SHELL}/_edge/vouch`,
@@ -246,16 +246,16 @@ describe("the gate inside a Worker, with the organization's sign-in: an OIDC iss
     ]);
     b.trail.length = 0;
     const second = await b.go(`https://zzz99999-bob.${CONTENT}/t/other/`, { frame: true });
-    expect((await whoOf(second)).who).toEqual({ kind: "member", p: "sso", sub: "sub-ada" });
+    expect((await whoOf(second)).who).toEqual({ kind: "person", p: "sso", sub: "sub-ada" });
     expect(b.trail.length).toBe(1);
     // The frame's own requests after it: a file, a socket's first request.
     expect((await whoOf(await b.go(`${PAGE}file.js`, { frame: true, dest: "script" }))).who).toEqual({
-      kind: "member",
+      kind: "person",
       p: "sso",
       sub: "sub-ada",
     });
     expect((await whoOf(await b.go(`${PAGE}api/room`, { frame: true, dest: "websocket" }))).who).toEqual({
-      kind: "member",
+      kind: "person",
       p: "sso",
       sub: "sub-ada",
     });
@@ -408,7 +408,7 @@ describe("the gate inside a Worker, with the organization's sign-in: an OIDC iss
     await signIn(b);
     const again = await b.go(PAGE, { frame: true });
     expect(again.status).toBe(200);
-    expect((await whoOf(again)).who).toEqual({ kind: "member", p: "sso", sub: "sub-ada" });
+    expect((await whoOf(again)).who).toEqual({ kind: "person", p: "sso", sub: "sub-ada" });
     // The mark still stops a loop: a browser that keeps the mark and drops the member cookie sees a page.
     b.jar.splice(
       b.jar.findIndex((c) => c.name == "member"),
@@ -679,7 +679,7 @@ describe("behind Cloudflare Access", () => {
     expect(upstream.seen.at(-1)!.headers.get("cookie")).toBe("other=1");
     expect(b.cookie("__Host-erga", SHELL)).toBeUndefined();
     expect(b.cookie("__Host-vouch", SHELL)).toBeDefined();
-    expect((await whoOf(await b.go(PAGE, { frame: true }))).who).toEqual({ kind: "member", p: "access", sub: "sub-ada" });
+    expect((await whoOf(await b.go(PAGE, { frame: true }))).who).toEqual({ kind: "person", p: "access", sub: "sub-ada" });
     expect((await handle(new Request(`https://${SHELL}/_edge/sign-in`), mount)).status).toBe(401);
     expect((await handle(new Request(`https://${SHELL}/_edge/callback?code=good&state=x`), mount)).status).toBe(404);
     // A document's link in a tab of a browser that Access signed in, with no member cookie yet: the vouch sends it
@@ -692,7 +692,7 @@ describe("behind Cloudflare Access", () => {
         mount
       )
     );
-    expect((await whoOf(await tab.go(PAGE))).who).toEqual({ kind: "member", p: "access", sub: "sub-ada" });
+    expect((await whoOf(await tab.go(PAGE))).who).toEqual({ kind: "person", p: "access", sub: "sub-ada" });
     expect(tab.trail).toEqual([
       `abc12345-ada.${CONTENT}/t/pass/`,
       `${SHELL}/_edge/vouch`,

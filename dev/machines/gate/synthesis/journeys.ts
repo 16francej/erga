@@ -32,8 +32,9 @@ async function each(journey: Journey, on: (m: Setup) => boolean = () => true, o:
 const short = (v: Visit) => `${trailOf(v)} => ${v.looped ? "a loop" : v.status}`;
 /** The visit ended on Erga's page, as `who`. */
 const ends = (v: Visit, who: string) => (!v.looped && v.status == 200 && v.who == who ? "" : short(v));
-/** Members only: a document opens as a member. Open: it opens. */
-const docOpens = (w: World, v: Visit) => (w.m.open ? (!v.looped && v.status == 200 ? "" : short(v)) : ends(v, "member"));
+/** Members only: a document opens at its own host, as the person of the member cookie. Open: it opens. */
+const docOpens = (w: World, v: Visit) =>
+  w.m.open ? (!v.looped && v.status == 200 ? "" : short(v)) : new URL(v.url).host == new URL(w.doc()).host ? ends(v, "person") : short(v);
 
 /** The person opens the app to sign in. Open: by the provider's button on Erga's page. */
 const enter = (b: Browser) => (b.world.m.open && b.world.m.idp == "oidc" ? signIn(b) : b.go(appPage(b.world)));

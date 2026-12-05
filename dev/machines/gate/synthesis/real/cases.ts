@@ -86,7 +86,8 @@ const tabDoc = (b: Client, w: World) => b.go(w.doc());
 const served = (v: Visit) => v.status >= 200 && v.status < 300 && !!v.who && v.who != "none";
 const short = (v: Visit) => `${trailOf(v)} => ${v.looped ? "a loop" : v.status}`;
 const ends = (v: Visit, who: string) => (!v.looped && v.status == 200 && v.who == who ? "" : short(v));
-const docOpens = (w: World, v: Visit) => (w.m.open ? (!v.looped && v.status == 200 ? "" : short(v)) : ends(v, "member"));
+const docOpens = (w: World, v: Visit) =>
+  w.m.open ? (!v.looped && v.status == 200 ? "" : short(v)) : new URL(v.url).host == new URL(w.doc()).host ? ends(v, "person") : short(v);
 const enter = (b: Client, w: World) => (w.m.open && w.m.idp == "oidc" ? signIn(b, w) : b.go(appPage(w)));
 const held = async (b: Client, name: string) => (await b.has(name)).length > 0;
 /** The gate's own cookies. (Access's cookie is Access's.) */
@@ -537,7 +538,8 @@ const PROPERTIES: Case[] = [
     on: oidc,
     run: async ({ w, open }) => {
       const b = await open();
-      const start = await b.go(startOf(w), { follow: false });
+      // (Where anyone may come in: Google, which has an issuer's name. GitHub's callback's `iss` is not read.)
+      const start = await b.go(`${w.origin()}/_edge/sign-in?${w.m.open ? "idp=google&" : ""}next=/documents`, { follow: false });
       const state = new URL(start.next!).searchParams.get("state")!;
       const back = await b.go(
         `${w.origin()}/_edge/callback?${new URLSearchParams({ state, code: "good", iss: "https://evil.example.org" })}`

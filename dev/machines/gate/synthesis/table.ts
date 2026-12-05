@@ -538,9 +538,9 @@ const DOCUMENT = [
     {
       id: "doc.member",
       at: { member: true },
-      do: { forward: "member" },
+      do: { forward: "person" },
       intent:
-        "A browser with a member cookie opens a document: on to Erga as that member. Erga hears who, and refuses a removed member itself where the gate has no deny list (a gate in front).",
+        "A browser with a member cookie opens a document: on to Erga as the person whom the cookie names. It proves no sign-in, so Erga makes no session of it; Erga hears who, and refuses a removed person itself where the gate has no deny list (a gate in front).",
       req: ["R9", "R10"],
       sure: "sure",
     },
@@ -1015,7 +1015,7 @@ export const AFTER: readonly Rule<AfterState, AfterEvent>[] = [
   },
   {
     id: "after.not-a-person",
-    at: { who: ["none", "member", "agent"] },
+    at: { who: ["none", "agent"] },
     intent: "Every row below makes a credential, so it needs a signed-in person in a browser. An agent never makes a token.",
     req: ["R11"],
     sure: "sure",

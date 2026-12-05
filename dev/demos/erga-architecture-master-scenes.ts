@@ -5,7 +5,7 @@ import type { DemoScene, DemoStep } from "./demo-spec.ts";
 /** Where anyone may come in, a document's request is nobody's to the gate, with a member cookie or without (gate/core.ts, content). */
 const noMember = (c: Readonly<Record<string, string>>) => c.mode == "oauth";
 
-/** The document's page asks the room, from its own origin, with its edit key: as a member's browser, or as nobody. */
+/** The document's page asks the room, from its own origin, with its edit key: as the person of the browser's member cookie, or as nobody. */
 const fromPage = (method: "GET" | "WS", path: string, label: string): DemoStep => {
   const hop = {
     kind: "hop" as const,
@@ -25,7 +25,7 @@ const fromPage = (method: "GET" | "WS", path: string, label: string): DemoStep =
     kind: "branch",
     when: noMember,
     steps: [{ ...hop, gateExpect: { do: "forward", caller: "none" } }],
-    otherwise: [{ ...hop, gateExpect: { do: "forward", caller: "member" } }],
+    otherwise: [{ ...hop, gateExpect: { do: "forward", caller: "person" } }],
   };
 };
 

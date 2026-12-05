@@ -460,7 +460,7 @@ async function redirects() {
 
 /**
  * R4 needs the gate to know the removed people. Erga's directory is the list. The gate inside Erga asks it through its
- * port, where only members come in; a gate in front can read no database, so it names the member and Erga refuses.
+ * port, where only members come in; a gate in front can read no database, so it names the document's person and Erga refuses.
  * Both are in server/identity/mount.ts, which this check reads. (tests/unit/gate/gate-removal.test.ts runs them, with
  * the whole server.)
  */
@@ -476,9 +476,9 @@ async function denyListFed() {
       ],
       [
         "a gate in front (CloudFront: nothing writes its store)",
-        /who\.kind == "member" && \(await removed\(platform, who, /.test(mount)
+        /who\.kind == "person" && who\.i == null && \(await removed\(platform, who, /.test(mount)
           ? ""
-          : "Erga does not refuse a removed member's request to a document's host",
+          : "Erga does not refuse a removed person's request to a document's host",
       ],
     ],
     "the list is asked, and Erga refuses behind a gate in front"

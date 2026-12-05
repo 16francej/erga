@@ -79,7 +79,7 @@
 // list (`Port.denied`) each time it reads one. A removed person gets a refusal, and their browser's cookies end.
 // Who feeds the list: inside Erga's Worker, Erga's directory (server/identity/mount.ts). In front of Erga (CloudFront)
 // nothing does: a function can read only its KeyValueStore, and no code writes a `deny:` key there. So the gate names
-// the member to Erga (`Caller`), and Erga refuses a removed member's request itself (server/identity/mount.ts).
+// a document's person to Erga (`Caller`), and Erga refuses a removed one's request itself (server/identity/mount.ts).
 //
 // Behind Cloudflare Access, Access must let the paths through that carry no proof of its own (`ACCESS_OPEN`): there the
 // gate checks its own values, as everywhere. Every other path of the shell comes with Access's proof, or goes nowhere.
@@ -161,7 +161,7 @@ export interface Port {
    * Behind Cloudflare Access (idp "access"): who the request's proof names (access.ts, `accessCaller`). A Worker's
    * port has it. CloudFront's has none: Access is never in front of it, and its functions have no room for the code.
    */
-  access?(q: Req, c: Config, now: number): Caller;
+  access?(q: Req, c: Config, now: number): Proven;
 }
 
 /** One OIDC issuer (GitHub: an adapter in the mount's exchange). */
@@ -223,15 +223,23 @@ export interface Identity {
   name: string;
 }
 
-/** Who is calling, as Erga hears it. */
-export type Caller =
+/** Who the shell's own proofs name (`callerOf`): nobody, a person, or an agent. */
+export type Proven =
   | { kind: "none" }
-  /** On a content host: a member's browser, and who the member is. */
-  | { kind: "member"; p: string; sub: string }
-  /** `i`: when they signed in (milliseconds); `e`: when this sign-in ends (seconds). */
+  /** A person, by their sign-in. `i`: when they signed in (milliseconds); `e`: when this sign-in ends (seconds). */
   | ({ kind: "person"; i: number; e: number } & Identity)
   /** An agent of the person, by the grant `g` (or Access OAuth client `c` when `p == "access"`). `x`: the exchange of the grant's code that made its token (`token`). */
   | { kind: "agent"; p: string; sub: string; g: string; x?: string; c?: string };
+
+/** Who is calling, as Erga hears it: nobody, a person, or an agent. */
+export type Caller =
+  | Proven
+  /**
+   * On a document's host, where only members come in: the person that the browser's member cookie names. The cookie
+   * says who, and no more: it proves no sign-in (no `i`), so no credential is made for this caller (`after`), and
+   * Erga makes no session of it (server/identity/caller.ts: a document's page runs its authors' code).
+   */
+  | { kind: "person"; p: string; sub: string; i?: undefined };
 
 export interface Req {
   method: string;
@@ -423,7 +431,7 @@ export async function pass(q: Req, c: Config, p: Port): Promise<Answer> {
  */
 export async function memberFor(q: Req, c: Config, p: Port, who: Caller): Promise<string[]> {
   const lacks = await lacksMember(q, c, p, who);
-  if (!lacks || who.kind != "person") return [];
+  if (!lacks || who.kind != "person" || who.i == null) return [];
   const m = await member(c, p, who, who.e, Math.floor(q.now / 1000));
   return [m];
 }
@@ -454,12 +462,12 @@ const toSignIn = (q: Req, c: Config, next?: string) =>
  * Who calls the shell: an agent by its token, else a person by the shell cookie (or Access's proof). "bad": a token
  * that isn't good (whatever cookie comes with it), or an agent of someone on the deny list. "gone": a person on it.
  */
-export async function callerOf(q: Req, c: Config, p: Port, now?: number): Promise<Caller | "bad" | "gone"> {
+export async function callerOf(q: Req, c: Config, p: Port, now?: number): Promise<Proven | "bad" | "gone"> {
   const t = now != null ? now : Math.floor(q.now / 1000);
   const auth = q.headers.authorization;
   const m = /^Bearer\s+(\S+)\s*$/i.exec(auth != null ? auth : "");
   const bearer = m ? m[1] : undefined;
-  let who: Caller = NOBODY;
+  let who: Proven = NOBODY;
   if (c.idp == "access") {
     // Behind Access, only Access's signed JWT counts (never Erga-signed Bearer tokens): access.ts reads who it names.
     if (p.access) who = p.access(q, c, t);
@@ -500,7 +508,7 @@ async function member(c: Config, p: Port, who: { p: string; sub: string }, e: nu
 /** The end of the shell's member cookie (`member`). */
 const endMember = (c: Config) => (sameSite(c) ? cookie(c, MEMBER(c), "", 0, "Lax", c.shell) : cookie(c, SHELL_MEMBER(c), "", 0, "None"));
 
-/** A document's host: a member's browser goes on; another's page goes to the vouch (other site); anything else gets a 401. */
+/** A document's host: a member's browser goes on, as its person; another's page goes to the vouch (other site); anything else gets a 401. */
 async function content(q: Req, c: Config, p: Port, now: number): Promise<Answer> {
   // Where anyone may come in, a document's request is nobody's, with a member cookie (the shell's site sets one for
   // its documents) or without (another site: no hand-off runs): Erga's own pass for the document decides.
@@ -516,7 +524,7 @@ async function content(q: Req, c: Config, p: Port, now: number): Promise<Answer>
         {},
         sameSite(c) ? [endMember(c)] : [cookie(c, MEMBER(c), "", 0, "None", c.content), cookie(c, NONCE(c), "", 0, "None", c.content)]
       );
-    return forward({ kind: "member", p: m.p, sub: m.sub });
+    return forward({ kind: "person", p: m.p, sub: m.sub });
   }
   // Only a page's own request goes for a cookie (a script's request can't follow the steps).
   if (!isPage(q) || (sameSite(c) && framed(q))) return respond(401, "Sign in to Erga, then open the document again.");
@@ -800,8 +808,9 @@ export async function after(
       cookies: [],
     };
   }
-  // (And only for the shell's own page: a credential is never made for another origin's request.)
-  if (who.kind != "person" || q.method != "POST" || c.idp == "access" || elsewhere(q, c)) return null;
+  // (And only for the shell's own page: a credential is never made for another origin's request. Nor for a person
+  // whom only a member cookie names, with no `i`: they did not sign in here.)
+  if (who.kind != "person" || who.i == null || q.method != "POST" || c.idp == "access" || elsewhere(q, c)) return null;
   // A removed person makes no credential.
   const isGone = await gone(p, who);
   if (isGone) return null;

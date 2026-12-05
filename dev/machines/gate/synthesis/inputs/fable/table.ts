@@ -2,7 +2,7 @@
 // (The types that tie the gate's code to the rows are left out: they need changes to product code.)
 
 import type { Row } from "../../../../../../shared/machine.ts";
-import type { Caller } from "../../../../../../gate/core.ts";
+import type { After } from "../vocabulary.ts";
 
 /** The kinds of sealed values (gate/core.ts, the top). `n`: the nonce. */
 export type Kind = "s" | "m" | "t" | "i" | "a" | "c" | "w" | "r" | "d";
@@ -110,7 +110,7 @@ export interface Change {
 /** The gate's answer, as much as a row says. One of `forward`, `status` and `ask`. */
 export interface Answer {
   /** On to Erga, as this caller. */
-  readonly forward?: Caller["kind"];
+  readonly forward?: After["who"];
   /** The gate's own answer. */
   readonly status?: 200 | 201 | 204 | 302 | 400 | 401 | 404 | 405;
   /** The mount does it, and asks again: it trades the code at the issuer, or reads the body. */
@@ -419,7 +419,7 @@ export const SIGNED = [
 
 /** after()'s state: the caller that the gate found for the request. */
 export interface AfterShown {
-  who: Caller["kind"];
+  who: After["who"];
 }
 /** after()'s event: the word of Erga's answer, and the request. */
 export interface AfterAsked {

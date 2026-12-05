@@ -18,7 +18,7 @@ const ROWS = [...GATE, ...SIGNED, ...AFTER];
 
 test("the table answers every situation of every deployment, and every row answers some", async () => {
   const { conform } = await suite();
-  expect(conform.situations).toBe(877_408);
+  expect(conform.situations).toBe(869_728);
   expect([conform.taken, conform.rows]).toEqual([103, 103]);
   expect(conform.same + conform.offWhole + conform.offDecision).toBe(conform.situations);
 }, 120_000);
@@ -124,7 +124,7 @@ test("the lists name each other rightly", () => {
 
 test("a settlement's first side is the inputs that agree with its first row", async () => {
   const a = await agreement();
-  expect(a.situations).toBe(877_408);
+  expect(a.situations).toBe(869_728);
   // Four settlements are about a part of their rows (a token at the device addresses, the cookie's holder, Access's
   // agents, an open deployment behind Access), where the row's count says nothing.
   for (const s of SETTLED.filter((x) => !["device", "sign-out", "access-agents", "open-access"].includes(x.theme))) {

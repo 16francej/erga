@@ -375,7 +375,7 @@ describe("on CloudFront: the four functions as built, and the Lambda", () => {
     const accept = await viewer(event(hopOf(vouch.body.data), { dest: "iframe", cookies: { nonce: first.cookies.nonce.value } }));
     expect(hopOf(accept.body.data)).toBe(PAGE);
     const page = await viewer(event(PAGE, { dest: "iframe", cookies: { member: accept.cookies.member.value } }));
-    expect(callerIn(page)).toEqual({ kind: "member", p: "sso", sub: "sub-ada" });
+    expect(callerIn(page)).toEqual({ kind: "person", p: "sso", sub: "sub-ada" });
     expect(page.cookies).toEqual({});
   });
 

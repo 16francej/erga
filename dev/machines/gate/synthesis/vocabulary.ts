@@ -157,8 +157,11 @@ export type Signed = Setup & {
 /** Erga answered, and its answer asks the gate for something. */
 export type After = Setup & {
   phase: "after";
-  /** The caller that the gate found for the request. */
-  who: "none" | "member" | "person" | "agent";
+  /**
+   * The caller that the gate found for the request. A person: on the shell, by their sign-in; on another host, the
+   * person of a document's member cookie, which proves no sign-in.
+   */
+  who: "none" | "person" | "agent";
   host: "shell" | "other";
   /** What the answer asks. "bad": anything that is none of the five. */
   ask: "none" | "out" | "end" | "code" | "deny" | "token" | "bad";
@@ -185,7 +188,7 @@ export type Sent = "ticket" | "code" | "token" | "refresh";
 /** A row's `to` and `do` together: all that a row says of an answer, in the shared words. */
 export interface Gives {
   /** On to Erga, as this caller. */
-  forward?: "none" | "member" | "person" | "agent";
+  forward?: "none" | "person" | "agent";
   /** The gate's own answer. */
   status?: number;
   /** The platform does it and asks again: reads the body, or trades the code. */

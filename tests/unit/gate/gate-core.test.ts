@@ -387,14 +387,18 @@ describe("sign-in", () => {
 describe("content on another site: the hand-off", () => {
   const PAGE = "https://abc12345-ada.pages.example.net/t/pass/index.html?x=1";
 
-  test("a member's browser goes on, as a member; every other cookie value does not", async () => {
+  test("a member's browser goes on, as the person of the member cookie; every other cookie value does not", async () => {
     const m = await memberCookie(sso);
     expect(await gate(req(PAGE, { cookie: { member: m } }), sso, port)).toEqual({
       do: "forward",
-      caller: { kind: "member", p: ADA.p, sub: ADA.sub },
+      caller: { kind: "person", p: ADA.p, sub: ADA.sub },
       cookies: [],
     });
-    expect(forwarded(await gate(req(PAGE, { cookie: { member: ["x", m] } }), sso, port)).kind).toBe("member");
+    expect(forwarded(await gate(req(PAGE, { cookie: { member: ["x", m] } }), sso, port))).toEqual({
+      kind: "person",
+      p: ADA.p,
+      sub: ADA.sub,
+    });
     for (const bad of [forged(m), await memberCookie(sso, now), await memberCookie({ ...sso, key: "k2" }), await shellCookie(sso), "1"])
       expect(responded(await gate(req(PAGE, { cookie: { member: bad }, dest: "empty" }), sso, port)).status).toBe(401);
   });
@@ -555,8 +559,12 @@ describe("content on another site: the hand-off", () => {
     expect(c.nonce.attrs.slice(0, 2)).toEqual(["Path=/", "Max-Age=20"]);
     // And the page then opens.
     expect(
-      forwarded(await gate(req(PAGE, { dest: "iframe", cookie: { member: c.member.value, nonce: c.nonce.value } }), sso, port)).kind
-    ).toBe("member");
+      forwarded(await gate(req(PAGE, { dest: "iframe", cookie: { member: c.member.value, nonce: c.nonce.value } }), sso, port))
+    ).toEqual({
+      kind: "person",
+      p: ADA.p,
+      sub: ADA.sub,
+    });
   });
 
   test("the accept refuses: no nonce, another browser's nonce, a forged or old ticket, another kind, another `back`", async () => {
@@ -686,9 +694,11 @@ describe("content on the same site", () => {
   const PAGE = "https://abc12345-ada.pages.erga.example.com/t/pass/";
 
   test("the member cookie of the shell's domain opens it; with none, a 401 and no hand-off", async () => {
-    expect(forwarded(await gate(req(PAGE, { dest: "iframe", cookie: { member: await memberCookie(near) } }), near, port)).kind).toBe(
-      "member"
-    );
+    expect(forwarded(await gate(req(PAGE, { dest: "iframe", cookie: { member: await memberCookie(near) } }), near, port))).toEqual({
+      kind: "person",
+      p: ADA.p,
+      sub: ADA.sub,
+    });
     const a = responded(await gate(req(PAGE, { dest: "iframe" }), near, port));
     expect(a.status).toBe(401);
     expect(a.cookies).toEqual([]);

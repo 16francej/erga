@@ -217,7 +217,7 @@ export const forward = (caller: Caller, m?: boolean): Answer => ({
   m: m || undefined,
 });
 
-export const NOBODY: Caller = { kind: "none" };
+export const NOBODY: { kind: "none" } = { kind: "none" };
 
 /**
  * A page's own request (a frame's or a tab's document): the only kind a redirect to sign in helps, and the only answer

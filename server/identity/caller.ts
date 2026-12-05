@@ -14,10 +14,10 @@
 import {
   ASK,
   CALLBACK,
-  type Caller,
   type Config,
   HEALTH,
   type Identity,
+  type Proven,
   SIGN_IN,
   SIGN_OUT,
   SIGNED_OUT_AT,
@@ -34,8 +34,16 @@ import { GRANT_DAYS } from "./grants.ts";
 import { type Provider, PROVIDERS, providerOf } from "./providers.ts";
 import { signInApp } from "./settings.ts";
 
-/** Who calls, as the gate found them. */
-export const callerOf = (request: Request): Caller => readCaller(request, webPort);
+/**
+ * Who calls, as the gate found them: nobody, a person who signed in, or an agent. On a document's host the gate
+ * names the person of its member cookie, which proves no sign-in (gate/core.ts, `Caller`: no `i`). To the app that
+ * caller is nobody: a document's page runs its authors' code, and never acts as the person who looks at it (the
+ * document's own pass decides there, server/documents/pages-origin.ts). Only mount.ts reads who they are.
+ */
+export const callerOf = (request: Request): Proven => {
+  const who = readCaller(request, webPort);
+  return who.kind == "person" && who.i == null ? { kind: "none" } : who;
+};
 
 /** Local development's issuer: its subject is an account's login. It counts only there (admit.ts). */
 export const DEV = "dev";

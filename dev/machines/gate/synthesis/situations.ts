@@ -243,7 +243,7 @@ export function* afterSituations(m: Setup): Generator<After> {
   // (Only that page's answer asks "end"; the request is one address, so never /oauth/authorize too.)
   for (const host of ["shell", "other"] as const)
     for (const ask of ["none", "out", "end", "code", "deny", "token", "bad"] as const)
-      for (const who of ["none", "member", "person", "agent"] as const)
+      for (const who of ["none", "person", "agent"] as const)
         for (const method of ["GET", "POST"] as const)
           for (const authorize of [false, true])
             for (const ended of ask == "end" && !authorize ? [false, true] : [false])
@@ -560,15 +560,16 @@ export function concreteSigned(s: Signed, nth = 0): { q: Req; c: Config; p: Port
   return { q: s.signing && s.idp == "oidc" ? good : pick(s.idp == "oidc" ? not : [good, ...not], nth), c, p: portOf(s.denied), id };
 }
 
-export const callerOf = (who: After["who"], m: Setup): Caller => {
+/** The caller of an answer. A person on another host than the shell is a document's: the member cookie names who, and no more. */
+export const callerOf = (who: After["who"], m: Setup, host: After["host"]): Caller => {
   const person = personOf(m);
   return who == "person"
-    ? { kind: "person", ...person, i: NOW, e: now + 3600 }
+    ? host == "shell"
+      ? { kind: "person", ...person, i: NOW, e: now + 3600 }
+      : { kind: "person", p: person.p, sub: person.sub }
     : who == "agent"
       ? { kind: "agent", p: person.p, sub: person.sub, g: "g7" }
-      : who == "member"
-        ? { kind: "member", p: person.p, sub: person.sub }
-        : { kind: who };
+      : { kind: who };
 };
 
 /** A request and Erga's answer to it, for `after`. */
@@ -596,7 +597,7 @@ export function concreteAfter(s: After, nth = 0): { q: Req; c: Config; p: Port; 
     id: "req-1",
     now: NOW,
   };
-  return { q, c, p: portOf(s.denied), ask, who: callerOf(s.who, s) };
+  return { q, c, p: portOf(s.denied), ask, who: callerOf(s.who, s, s.host) };
 }
 
 // ---------------------------------------------------------------- a real request, read again

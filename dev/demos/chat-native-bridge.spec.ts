@@ -178,8 +178,9 @@ export default defineDemo({
           label: "GET /documents (authenticated person)",
           gateExpect: { do: "forward", caller: "person" },
         },
-        // (Where anyone may come in, the gate reads no member cookie at a document's host: the request is nobody's.)
-        ...(["none", "member"] as const).map(
+        // (Where anyone may come in, the gate reads no member cookie at a document's host: the request is nobody's.
+        // Where only members come in, it is the person's whom the member cookie names.)
+        ...(["none", "person"] as const).map(
           (caller): DemoStep => ({
             kind: "branch",
             when: (c) => (c.mode == "oauth") == (caller == "none"),

@@ -25,7 +25,7 @@
 // ?user=Ada, else as the dev login, unless the browser signed in or out itself): its subject is the account's login.
 // It counts on this machine only.
 
-import { CALLER, type Caller } from "../../gate/core.ts";
+import { CALLER, type Proven } from "../../gate/core.ts";
 import type { Users } from "../directory/index.ts";
 import { type Platform, type Session, whoOf } from "../platform.ts";
 import { redirect } from "../http.ts";
@@ -96,7 +96,7 @@ export async function removed(platform: Platform, who: { p: string; sub: string 
   return login != null && !(await platform.directory.users.allowed(login));
 }
 
-async function person(platform: Platform, request: Request, who: Extract<Caller, { kind: "person" }>, url: URL): Promise<Session | null> {
+async function person(platform: Platform, request: Request, who: Extract<Proven, { kind: "person" }>, url: URL): Promise<Session | null> {
   const dev = platform.dev(url);
   const login = await accountOf(platform, who, url);
   if (!login) return null;
@@ -136,7 +136,7 @@ export function accessAgentLabel(request: Request, clientId: string): string {
 }
 
 /** The person an agent's grant stands for, within the grant's scope; null for a grant that isn't good. */
-async function agent(platform: Platform, request: Request, who: Extract<Caller, { kind: "agent" }>, url: URL): Promise<Session | null> {
+async function agent(platform: Platform, request: Request, who: Extract<Proven, { kind: "agent" }>, url: URL): Promise<Session | null> {
   const users = platform.directory.users;
   if (who.p == "access" && who.c) {
     const login = await accountOf(platform, who, url);
