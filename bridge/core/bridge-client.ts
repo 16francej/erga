@@ -130,6 +130,7 @@ export class ErgaBridgeClient {
 
     await new Promise<void>((resolve, reject) => {
       let settled = false;
+      let opened = false;
       const finish = (fn: () => void) => {
         if (settled) return;
         settled = true;
@@ -147,6 +148,7 @@ export class ErgaBridgeClient {
           finish(resolve);
           return;
         }
+        opened = true;
         this.tries = 0;
         const reconnect = this.hasConnected || Boolean(this.opts.initialReconnect);
         this.hasConnected = true;
@@ -195,18 +197,21 @@ export class ErgaBridgeClient {
       });
 
       ws.addEventListener("close", () => {
-        if (this.ws === ws) this.ws = null;
-        if (this.pinger) {
-          clearInterval(this.pinger);
-          this.pinger = null;
+        const isCurrent = this.ws === ws;
+        if (isCurrent) {
+          this.ws = null;
+          if (this.pinger) {
+            clearInterval(this.pinger);
+            this.pinger = null;
+          }
+          if (opened) this.opts.onStatus?.(false);
         }
-        this.opts.onStatus?.(false);
         if (!settled) {
           if (this.closed) finish(resolve);
           else finish(() => reject(new Error(`Could not connect to ${wsUrl}`)));
           return;
         }
-        if (!this.closed) this.scheduleReconnect();
+        if (opened && isCurrent && !this.closed) this.scheduleReconnect();
       });
 
       ws.addEventListener("error", () => {

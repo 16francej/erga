@@ -16,6 +16,7 @@ import {
 import {
   type AttachIO,
   createAttachedHandle,
+  formatPanePrompt,
   INITIAL_WAITER_STATE,
   type WaiterEffect,
   type WaiterEvent,
@@ -38,7 +39,7 @@ import { ALLOW_SESSION_CHOICE, createAcpDriver, permissionChoices } from "../../
 import { detectAgents, parseCommandString, resolveAgentPreset } from "../../../bridge/drivers/presets.ts";
 import { attachmentNote, type DriverEvent, extractToolPath } from "../../../bridge/drivers/stdio.ts";
 import { defineOracle, differs, pass } from "../index.ts";
-import { flushTurns, withEnv, withFetchStub, withTempDir, withVirtualAcpSpawn } from "./helpers.ts";
+import { createVirtualWatcher, flushTurns, withEnv, withFetchStub, withTempDir, withVirtualAcpSpawn } from "./helpers.ts";
 import { TOY_WAITER_INIT, toyWaiterStep } from "./toy.ts";
 
 // ================================================================ 1. ACP driver, presets & stdio helpers (D1, D2, D3)
@@ -383,6 +384,7 @@ defineOracle({
 
         // 5. Aborted waitNext preserves queued prompt
         let abortedWaitPreservesQueuedPrompt = false;
+        let deliveryChecks: Record<string, unknown> = {};
         await withTempDir("erga-wait-", async (dir) => {
           const io: AttachIO = {
             async sendHc() {},
@@ -398,7 +400,7 @@ defineOracle({
           };
           const handle = createAttachedHandle(
             { agent: "claude-code", delivery: "waiter", sessionId: "s1", cwd: dir, label: "C", transcriptPath: join(dir, "t.jsonl") },
-            { io, pollMs: 60_000, livenessMs: 60_000 }
+            { io, pollMs: 60_000, livenessMs: 60_000, watch: createVirtualWatcher().watch }
           );
           try {
             await handle.prompt({ text: "x", rawText: "important prompt" });
@@ -410,6 +412,88 @@ defineOracle({
           } finally {
             await handle.close();
           }
+
+          // 6. Delivery modes (hc, antigravity, codex), formatPanePrompt attachments, explicitReply, closed prompt error & post-close waitNext
+          const sentCalls: string[] = [];
+          const deliveryIo: AttachIO = {
+            async sendHc(tid, text) {
+              sentCalls.push(`hc:${tid}:${text}`);
+            },
+            async sendAntigravity(t, text) {
+              sentCalls.push(`agy:${t.sessionId}:${text}`);
+            },
+            async sendCodex(t, text) {
+              sentCalls.push(`codex:${t.sessionId}:${text}`);
+            },
+            async probeHc() {
+              return null;
+            },
+            async checkAntigravity() {
+              return "idle";
+            },
+            isPidAlive: () => true,
+          };
+          const hHc = createAttachedHandle(
+            {
+              agent: "claude-code",
+              delivery: "hc",
+              sessionId: "s-hc",
+              hcTerminalId: "t-1",
+              cwd: dir,
+              label: "H",
+              transcriptPath: join(dir, "h.jsonl"),
+            },
+            { io: deliveryIo, pollMs: 60_000, livenessMs: 0, watch: createVirtualWatcher().watch }
+          );
+          const hAgy = createAttachedHandle(
+            {
+              agent: "antigravity",
+              delivery: "antigravity",
+              sessionId: "s-agy",
+              cwd: dir,
+              label: "A",
+              transcriptPath: join(dir, "a.jsonl"),
+            },
+            { io: deliveryIo, pollMs: 60_000, livenessMs: 0, watch: createVirtualWatcher().watch }
+          );
+          const hCodex = createAttachedHandle(
+            { agent: "codex", delivery: "codex", sessionId: "s-cdx", cwd: dir, label: "X", transcriptPath: join(dir, "x.jsonl") },
+            { io: deliveryIo, pollMs: 60_000, livenessMs: 0, watch: createVirtualWatcher().watch }
+          );
+          const evs: string[] = [];
+          hHc.onEvent((e) => evs.push(e.t === "text" ? `text:${e.delta}` : e.t));
+          await hHc.prompt({ text: "hi hc" });
+          hHc.explicitReply("explicit answer");
+          await hAgy.prompt({ text: "hi agy" });
+          await hCodex.prompt({ text: "hi codex" });
+          await hHc.close();
+          await hAgy.close();
+          await hCodex.close();
+          let closedPromptThrew = false;
+          try {
+            await hHc.prompt({ text: "after close" });
+          } catch {
+            closedPromptThrew = true;
+          }
+          const detachedWait = await hHc.waitNext({ timeoutMs: 50 });
+          const formatted = formatPanePrompt({
+            rawText: "  hello  ",
+            attachments: [
+              { name: "a.txt", type: "text/plain", kind: "text", data: "body" },
+              { name: "p.png", type: "image/png", kind: "image", data: "b64" },
+            ],
+          });
+          deliveryChecks = {
+            sentCount:
+              sentCalls.length === 3 &&
+              sentCalls[0]!.startsWith("hc:t-1:[erga-pane] hi hc") &&
+              sentCalls[1]!.startsWith("agy:s-agy:") &&
+              sentCalls[2]!.startsWith("codex:s-cdx:"),
+            explicitEmitted: evs.includes("text:explicit answer") && evs.includes("turn_done"),
+            closedPromptThrew,
+            detachedWaitKind: detachedWait.kind === "detached",
+            formattedExact: formatted === "[erga-pane] hello\n\nAttached file a.txt:\nbody\n\nAttached image: p.png",
+          };
         });
 
         observe("reach", "mirror-invariants");
@@ -421,6 +505,7 @@ defineOracle({
           toolsClearedOnTurnEnd,
           emptyReplyNoOrphanBusyFalse,
           abortedWaitPreservesQueuedPrompt,
+          deliveryChecks,
         });
       },
     },
@@ -432,6 +517,13 @@ defineOracle({
     toolsClearedOnTurnEnd: true,
     emptyReplyNoOrphanBusyFalse: true,
     abortedWaitPreservesQueuedPrompt: true,
+    deliveryChecks: {
+      sentCount: true,
+      explicitEmitted: true,
+      closedPromptThrew: true,
+      detachedWaitKind: true,
+      formattedExact: true,
+    },
   }),
   check: (_h, trace, expected) => {
     const obs = trace.find((o) => o.checkpoint === "result")?.value;
@@ -509,31 +601,75 @@ defineOracle({
 
         const sanitized = dAgy.kind === "attach" ? sanitizeAttachForDisk(dAgy.target) : null;
         const label = formatAttachLabel("claude-code", { hcName: "pane-1", cwd: "/work/repo" });
+        const labelExplicit = formatAttachLabel("claude-code", { label: "My Custom", cwd: "/work/repo" });
+        const labelNoQual = formatAttachLabel("codex", { cwd: "" });
         const id1 = dDual.kind === "attach" ? attachConnectionId(dDual.target) : "";
         const id2 = dDual.kind === "attach" ? attachConnectionId(dDual.target) : "";
+        const dFalseEnv = decideConnectCaller({ env: { CLAUDECODE: "0", ANTIGRAVITY_AGENT: "false" }, cwd: "/doc", flags: {} });
+        const dCodex = decideConnectCaller({
+          env: { CODEX_THREAD_ID: "th-1" },
+          cwd: "/work/proj",
+          flags: {},
+        });
+        const idCwdFallback = attachConnectionId({ agent: "codex", sessionId: "", cwd: "/work/a" });
+        const idHcFallback = attachConnectionId({ agent: "claude-code", sessionId: "", hcTerminalId: "hc-9", cwd: "/work/a" });
+        const noCsrfSanitized = sanitizeAttachForDisk({ agent: "codex", delivery: "codex", sessionId: "s1", cwd: "/w", label: "X" });
 
         observe("reach", "detect-all-cases");
         observe("result", {
           whitespaceSpawns: dWs.kind === "spawn",
+          falseEnvSpawns: dFalseEnv.kind === "spawn",
           dualHonorsClaude: dDual.kind === "attach" && dDual.target.agent === "claude-code",
+          codexDetected: dCodex.kind === "attach" && dCodex.target.agent === "codex" && dCodex.target.delivery === "codex",
           mismatchRefused: dMismatch.kind === "refuse",
           newSpawns: dNew.kind === "spawn",
           csrfStripped: sanitized !== null && sanitized.csrfToken === undefined,
+          noCsrfKept: noCsrfSanitized.sessionId === "s1" && noCsrfSanitized.csrfToken === undefined,
           agyNotRestorable: sanitized !== null && !canRestoreAttachedTarget(sanitized),
+          restoreChecks: {
+            nullFalse: !canRestoreAttachedTarget(undefined),
+            hcTrue: canRestoreAttachedTarget({
+              agent: "claude-code",
+              delivery: "hc",
+              sessionId: "s",
+              hcTerminalId: "t1",
+              cwd: "/w",
+              label: "C",
+            }),
+            hcNoTermFalse: !canRestoreAttachedTarget({ agent: "claude-code", delivery: "hc", sessionId: "s", cwd: "/w", label: "C" }),
+            codexTrue: canRestoreAttachedTarget({ agent: "codex", delivery: "codex", sessionId: "s", cwd: "/w", label: "X" }),
+            codexNoSessFalse: !canRestoreAttachedTarget({ agent: "codex", delivery: "codex", sessionId: "", cwd: "/w", label: "X" }),
+            waiterFalse: !canRestoreAttachedTarget({ agent: "claude-code", delivery: "waiter", sessionId: "s", cwd: "/w", label: "C" }),
+          },
           label,
-          stableId: id1.startsWith("attach-claude-code-") && id1 === id2,
+          labelExplicit,
+          labelNoQual,
+          stableId: id1.startsWith("attach-claude-code-") && id1 === id2 && idCwdFallback !== idHcFallback,
         });
       },
     },
   ],
   model: () => ({
     whitespaceSpawns: true,
+    falseEnvSpawns: true,
     dualHonorsClaude: true,
+    codexDetected: true,
     mismatchRefused: true,
     newSpawns: true,
     csrfStripped: true,
+    noCsrfKept: true,
     agyNotRestorable: true,
+    restoreChecks: {
+      nullFalse: true,
+      hcTrue: true,
+      hcNoTermFalse: true,
+      codexTrue: true,
+      codexNoSessFalse: true,
+      waiterFalse: true,
+    },
     label: "Claude Code (pane-1)",
+    labelExplicit: "My Custom",
+    labelNoQual: "Codex",
     stableId: true,
   }),
   check: (_h, trace, expected) => {

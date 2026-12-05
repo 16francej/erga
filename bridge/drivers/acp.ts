@@ -108,9 +108,9 @@ export function permissionChoices(options: readonly AcpPermissionOption[]): AskC
 
 function pickAllowOption(options: readonly AcpPermissionOption[]): AcpPermissionOption | undefined {
   return (
-    options.find((o) => o.kind?.includes("always") && !o.kind.includes("reject")) ??
-    options.find((o) => o.kind?.includes("allow") || o.optionId == "allow") ??
-    options[0]
+    options.find((o) => !isDenyOption(o) && o.kind?.includes("always")) ??
+    options.find((o) => !isDenyOption(o) && (o.kind?.includes("allow") || o.optionId == "allow")) ??
+    options.find((o) => !isDenyOption(o))
   );
 }
 
@@ -373,6 +373,7 @@ class AcpHandle extends DriverEvents implements AgentHandle {
       pick = approve ? pickAllowOption(perm.options) : pickDenyOption(perm.options);
     }
     if (!pick) {
+      granted = false;
       this.write({ jsonrpc: "2.0", id: perm.rpcId, result: { outcome: { outcome: "cancelled" } } });
     } else {
       this.write({ jsonrpc: "2.0", id: perm.rpcId, result: { outcome: { outcome: "selected", optionId: pick.optionId } } });
@@ -473,7 +474,14 @@ class AcpHandle extends DriverEvents implements AgentHandle {
           id: msg.id,
           result: { outcome: pick ? { outcome: "selected", optionId: pick.optionId } : { outcome: "cancelled" } },
         });
-        this.emit({ t: "tool", id: callId, name, path, status: "running" });
+        this.emit({
+          t: "tool",
+          id: callId,
+          name,
+          path,
+          status: pick ? "running" : "error",
+          ...(pick ? {} : { detail: "Denied" }),
+        });
         return;
       }
       this.permissions.set(callId, { rpcId: msg.id, toolName: name, path, options });

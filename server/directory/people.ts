@@ -143,7 +143,8 @@ export class People {
     );
     if (!row) return null;
     await this.sql.run("UPDATE people SET subject = ?2 WHERE id = ?1 AND subject IS NULL", row.id, v.subject);
-    return { ...fromRow(row), subject: v.subject };
+    const [won] = await this.sql.all<Row>("SELECT * FROM people WHERE id = ?1 AND subject = ?2 AND login IS NULL", row.id, v.subject);
+    return won ? fromRow(won) : null;
   }
 
   /**

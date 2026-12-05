@@ -573,6 +573,8 @@ export interface TailerOptions {
   onLine: (line: string) => void;
   /** Poll interval in ms (default 300). */
   pollMs?: number;
+  /** Optional fs.watch override for deterministic testing. */
+  watch?: typeof watch;
 }
 
 /**
@@ -585,6 +587,7 @@ export class TranscriptTailer {
   private offset = 0;
   private initialized = false;
   private remainder = "";
+  private decoder = new TextDecoder();
   private watcher: FSWatcher | null = null;
   private poller: ReturnType<typeof setInterval> | null = null;
   private stopped = false;
@@ -632,7 +635,7 @@ export class TranscriptTailer {
     const dir = dirname(filePath);
     if (!existsSync(dir)) return;
     try {
-      this.watcher = watch(dir, (_ev, name) => {
+      this.watcher = (this.opts.watch ?? watch)(dir, (_ev, name) => {
         if (!name || filePath.endsWith(String(name))) this.tick();
       });
     } catch {
@@ -649,6 +652,7 @@ export class TranscriptTailer {
         this.path = found;
         this.offset = 0;
         this.remainder = "";
+        this.decoder = new TextDecoder();
         this.initialized = true;
         this.startWatch(found);
       } else {
@@ -669,6 +673,7 @@ export class TranscriptTailer {
     if (size < this.offset) {
       this.offset = 0;
       this.remainder = "";
+      this.decoder = new TextDecoder();
     }
     if (size == this.offset) return;
 
@@ -679,7 +684,7 @@ export class TranscriptTailer {
       fd = openSync(this.path, "r");
       const n = readSync(fd, buf, 0, toRead, this.offset);
       this.offset += n;
-      const chunk = this.remainder + buf.subarray(0, n).toString("utf8");
+      const chunk = this.remainder + this.decoder.decode(buf.subarray(0, n), { stream: true });
       const lines = chunk.split("\n");
       this.remainder = lines.pop() ?? "";
       for (const line of lines) {

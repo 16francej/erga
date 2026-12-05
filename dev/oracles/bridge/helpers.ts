@@ -2,7 +2,7 @@
 // Pure driver harness utilities only (never imported by oracle models).
 
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, type FSWatcher, type watch } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Y from "yjs";
@@ -657,4 +657,45 @@ export function createStubDriver(
     },
   };
   return { driver, handles };
+}
+
+export interface VirtualWatcherEntry {
+  readonly dir: string;
+  readonly listener: (event: string, filename: string | null) => void;
+  closed: boolean;
+}
+
+/** Deterministic in-memory replacement for `node:fs.watch` (zero macOS fseventsd teardown stalls). */
+export function createVirtualWatcher(opts?: { throwOnWatch?: boolean }): {
+  readonly entries: VirtualWatcherEntry[];
+  readonly watch: typeof watch;
+  emit: (event: string, filename: string | null, dir?: string) => void;
+} {
+  const entries: VirtualWatcherEntry[] = [];
+  const watchFn = ((dir: unknown, optionsOrListener?: unknown, maybeListener?: unknown) => {
+    if (opts?.throwOnWatch) throw new Error("virtual watch unsupported");
+    const listener = (typeof optionsOrListener === "function" ? optionsOrListener : maybeListener) as
+      | ((event: string, filename: string | null) => void)
+      | undefined;
+    const entry: VirtualWatcherEntry = {
+      dir: String(dir),
+      listener: listener ?? (() => {}),
+      closed: false,
+    };
+    entries.push(entry);
+    return {
+      close() {
+        entry.closed = true;
+      },
+    } as unknown as FSWatcher;
+  }) as unknown as typeof watch;
+  return {
+    entries,
+    watch: watchFn,
+    emit(event, filename, dir) {
+      for (const e of entries) {
+        if (!e.closed && (dir === undefined || e.dir === dir)) e.listener(event, filename);
+      }
+    },
+  };
 }

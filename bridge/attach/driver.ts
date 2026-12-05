@@ -11,6 +11,7 @@
 // - Detach (`close()`): stops tailer + liveness poller + wakes any waiter with
 //   `detached`, NEVER kills the running terminal process.
 
+import type { watch } from "node:fs";
 import { isPidAlive, withoutHcTerminalIdentity } from "../core/daemon-io.ts";
 import { attachmentNote, DriverEvents, type AgentHandle, type LocalAttachment } from "../drivers/stdio.ts";
 import { probeHcTerminal, resolveTranscriptPath, type AttachTarget, type HcTerminalInfo } from "./detect.ts";
@@ -184,6 +185,7 @@ export interface AttachedHandleOptions {
   readonly waiterWarnMs?: number;
   readonly connectionId?: string;
   readonly log?: (line: string) => void;
+  readonly watch?: typeof watch;
 }
 
 class LiveAttachedHandle extends DriverEvents implements AttachedHandle {
@@ -213,6 +215,7 @@ class LiveAttachedHandle extends DriverEvents implements AttachedHandle {
       resolvePath: () => resolveTranscriptPath(this.target),
       pollMs: opts.pollMs ?? 250,
       onLine: (raw) => this.handleTranscriptLine(raw),
+      watch: opts.watch,
     });
     this.tailer.start();
     const livenessMs = opts.livenessMs ?? 3_000;

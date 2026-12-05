@@ -66,7 +66,9 @@ function readAuth(): AuthFile {
 /** Default Erga origin: ERGA_SERVER env, else the most recently signed-in server, else local dev. */
 export function defaultOrigin(): string {
   if (process.env.ERGA_SERVER?.trim()) return normalizeOrigin(process.env.ERGA_SERVER.trim());
-  const latest = Object.values(readAuth().tokens).sort((a, b) => b.expiresAt - a.expiresAt)[0];
+  const latest = Object.values(readAuth().tokens)
+    .filter((t): t is StoredToken => Boolean(t && typeof t == "object" && typeof t.origin == "string"))
+    .sort((a, b) => (b.expiresAt || 0) - (a.expiresAt || 0))[0];
   return latest?.origin || "http://localhost:4400";
 }
 
@@ -79,7 +81,7 @@ function writeAuth(data: AuthFile): void {
   } catch {
     /* best effort */
   }
-  const tmp = `${p}.${process.pid}.${Date.now()}.tmp`;
+  const tmp = `${p}.${process.pid}.${Date.now()}.${randomBytes(4).toString("hex")}.tmp`;
   writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", { mode: 0o600 });
   try {
     chmodSync(tmp, 0o600);

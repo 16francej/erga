@@ -5,11 +5,20 @@
 //   - 4409 epoch reset + transient 503 retry recovery (F12) & deterministic scheduleFrom stop-during-token race (F7b)
 
 import { Arbitrary, Schema } from "effect";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { managedBaseDir, managedDocDir, YjsDiskSync } from "../../../bridge/core/yjs-sync.ts";
+import { managedBaseDir, managedDocDir, stamp, YjsDiskSync, type SyncProblem } from "../../../bridge/core/yjs-sync.ts";
+import { assets, folders } from "../../../document/model/content.ts";
 import { defineOracle, differs, pass, scheduleFrom } from "../index.ts";
-import { flushTurns, VirtualYjsRoom, withControlledTimers, withFetchStub, withTempDir, withVirtualWebSocket } from "./helpers.ts";
+import {
+  createVirtualWatcher,
+  flushTurns,
+  VirtualYjsRoom,
+  withControlledTimers,
+  withFetchStub,
+  withTempDir,
+  withVirtualWebSocket,
+} from "./helpers.ts";
 
 // ================================================================ 1. Managed directory path confinement (F8b)
 
@@ -128,7 +137,14 @@ defineOracle({
                 await withVirtualWebSocket(
                   { onConnect: (ws) => room.onWsConnect(ws), onSend: (ws, data) => room.onWsSend(ws, data) },
                   async () => {
-                    const sync = new YjsDiskSync({ origin, docId: "doc-1", dir, base, token: async () => "tok" });
+                    const sync = new YjsDiskSync({
+                      origin,
+                      docId: "doc-1",
+                      dir,
+                      base,
+                      token: async () => "tok",
+                      watch: createVirtualWatcher().watch,
+                    });
                     try {
                       await sync.start();
                       await sync.flush();
@@ -164,7 +180,14 @@ defineOracle({
                 await withVirtualWebSocket(
                   { onConnect: (ws) => room.onWsConnect(ws), onSend: (ws, data) => room.onWsSend(ws, data) },
                   async () => {
-                    const sync = new YjsDiskSync({ origin, docId: "doc-1", dir, base, token: async () => "tok" });
+                    const sync = new YjsDiskSync({
+                      origin,
+                      docId: "doc-1",
+                      dir,
+                      base,
+                      token: async () => "tok",
+                      watch: createVirtualWatcher().watch,
+                    });
                     try {
                       await sync.start();
                       await flushTurns(4);
@@ -192,7 +215,14 @@ defineOracle({
                 await withVirtualWebSocket(
                   { onConnect: (ws) => room.onWsConnect(ws), onSend: (ws, data) => room.onWsSend(ws, data) },
                   async () => {
-                    const sync = new YjsDiskSync({ origin, docId: "doc-1", dir, base, token: async () => "tok" });
+                    const sync = new YjsDiskSync({
+                      origin,
+                      docId: "doc-1",
+                      dir,
+                      base,
+                      token: async () => "tok",
+                      watch: createVirtualWatcher().watch,
+                    });
                     try {
                       await sync.start();
                       await flushTurns(4);
@@ -231,6 +261,7 @@ defineOracle({
                     dir,
                     base,
                     token: async () => "tok",
+                    watch: createVirtualWatcher().watch,
                     onProblem: (p) => problems.push(p.lost),
                   });
                   try {
@@ -352,6 +383,7 @@ defineOracle<RaceHistory>({
                         dir,
                         base,
                         token: async () => "tok",
+                        watch: createVirtualWatcher().watch,
                         onStatus: (s) => statuses.push(s),
                       });
                       try {
@@ -407,6 +439,7 @@ defineOracle<RaceHistory>({
                     docId: "doc-1",
                     dir,
                     base,
+                    watch: createVirtualWatcher().watch,
                     token: () => {
                       tokenCalls++;
                       if (tokenCalls === 3) {
@@ -452,6 +485,345 @@ defineOracle<RaceHistory>({
         trace.map((o) =>
           o.checkpoint === "result"
             ? { ...o, value: { sawReconnecting: false, scheduledRetry: false, recoveredSocket: false, recoveredText: "v2" } }
+            : o
+        ),
+    },
+  ],
+});
+
+// ================================================================ 4. Watcher, ignored patterns, 3-way rebase, offline adopt, lost mount & unsynced
+
+defineOracle<string>({
+  id: "bridge-sync-watcher-offline-and-lifecycle",
+  owns: ["bridge/core/yjs-sync.ts"],
+  law: {
+    id: "bridge.sync.watcher_offline_lifecycle",
+    statement:
+      "YjsDiskSync ignores local tool artifacts, mirrors nested folders/binary assets/remote deletes, handles watcher & null-rescan events and watch-failure fallback, rebases concurrent local+remote edits, merges/keeps-aside offline changes cleanly, reports unsynced files, deletes <=50% removals, and halts without remote deletion on a lost mount.",
+    authority: "bridge/core/yjs-sync.ts",
+  },
+  states: ["live-sync-and-watcher", "offline-adopt-and-keepaside", "lost-mount-and-unsynced"],
+  histories: {
+    fixed: [
+      {
+        name: "all-yjs-sync-lifecycle",
+        history: "all",
+        enters: ["live-sync-and-watcher", "offline-adopt-and-keepaside", "lost-mount-and-unsynced"],
+      },
+    ],
+  },
+  targets: [
+    {
+      name: "real",
+      kind: "real",
+      async drive(_h, observe) {
+        const origin = "https://erga.example.com";
+        const stampOk = /^\d{8}-\d{6}$/.test(stamp());
+
+        // 1. Live sync: ignored files, nested dirs, folders(doc), binary download/delete, remote delete, watcher & rebase, <=50% delete
+        let liveChecks: Record<string, unknown> = {};
+        await withTempDir("erga-sync-live-", async (home) => {
+          const dir = join(home, "docs");
+          const base = join(home, "base");
+          const room = new VirtualYjsRoom("doc-live");
+          room.setText("a.md", "hello world");
+          room.setText("b.md", "keep b");
+          room.setText("c.md", "keep c");
+          room.setAsset("img/pic.png", new Uint8Array([1, 2, 3, 4]));
+          room.doc.transact(() => folders(room.doc).set("empty-dir", true));
+
+          await withControlledTimers(async (timers) => {
+            await withFetchStub(
+              (input, init) => room.handleFetch(input, init),
+              async () => {
+                await withVirtualWebSocket(
+                  { onConnect: (ws) => room.onWsConnect(ws), onSend: (ws, data) => room.onWsSend(ws, data) },
+                  async () => {
+                    const vw = createVirtualWatcher();
+                    const statuses: string[] = [];
+                    const sync = new YjsDiskSync({
+                      origin,
+                      docId: "doc-live",
+                      dir,
+                      base,
+                      token: async () => "tok",
+                      watch: vw.watch,
+                      onStatus: (s) => statuses.push(s),
+                    });
+                    try {
+                      await sync.start();
+                      await sync.flush();
+
+                      // Write EVERY ignored artifact type + a real nested file
+                      mkdirSync(join(dir, ".git"), { recursive: true });
+                      mkdirSync(join(dir, "node_modules"), { recursive: true });
+                      mkdirSync(join(dir, ".erga"), { recursive: true });
+                      mkdirSync(join(dir, ".erga-attachments"), { recursive: true });
+                      mkdirSync(join(dir, "sub"), { recursive: true });
+                      writeFileSync(join(dir, ".git", "HEAD"), "ref");
+                      writeFileSync(join(dir, "node_modules", "x.js"), "x");
+                      writeFileSync(join(dir, ".erga", "cfg"), "c");
+                      writeFileSync(join(dir, ".erga-attachments", "att.txt"), "a");
+                      writeFileSync(join(dir, ".DS_Store"), "ds");
+                      writeFileSync(join(dir, "a.swp"), "s");
+                      writeFileSync(join(dir, "a.swo"), "s");
+                      writeFileSync(join(dir, "a.tmp"), "s");
+                      writeFileSync(join(dir, "a~"), "s");
+                      writeFileSync(join(dir, ".#lock"), "s");
+                      writeFileSync(join(dir, "a.md.offline-20261201-203105"), "offline");
+                      writeFileSync(join(dir, "sub", "deep.md"), "deep text");
+
+                      // Drive watcher with specific filename, ignored filename, and null (rescan)
+                      vw.emit("change", ".git/HEAD");
+                      vw.emit("change", "sub/deep.md");
+                      timers.fireAll();
+                      await flushTurns(6);
+                      writeFileSync(join(dir, "rescan.md"), "rescanned");
+                      vw.emit("change", null);
+                      timers.fireAll();
+                      await flushTurns(6);
+                      await sync.flush();
+
+                      // Remote edit drains to disk, then local edit syncs back cleanly
+                      room.setText("a.md", "hello world!");
+                      await sync.flush();
+                      await flushTurns(4);
+                      writeFileSync(join(dir, "a.md"), "HELLO world!");
+                      await sync.flush();
+                      await flushTurns(4);
+
+                      // Remote delete of text & binary removes local disk files
+                      room.deleteText("c.md");
+                      room.binaryFiles.delete("img/pic.png");
+                      room.doc.transact(() => assets(room.doc).delete("img/pic.png"), "server");
+                      await flushTurns(6);
+                      await sync.flush();
+
+                      // Delete 1 of 4 files (<= 50%) -> allowed & deletes remotely!
+                      rmSync(join(dir, "rescan.md"));
+                      await sync.flush();
+                      await flushTurns(4);
+
+                      const unsyncedWhileKept = await sync.unsynced();
+                      const syncedPaths = sync.paths();
+                      const remoteKeys = Object.keys(room.snapshotTexts()).sort();
+
+                      liveChecks = {
+                        syncedStatus: statuses.includes("synced"),
+                        emptyFolderCreated: existsSync(join(dir, "empty-dir")),
+                        deepSynced: room.snapshotTexts()["sub/deep.md"] === "deep text",
+                        noIgnoredSynced: !remoteKeys.some(
+                          (k) =>
+                            k.includes(".git") ||
+                            k.includes("node_modules") ||
+                            k.includes(".erga") ||
+                            k.includes(".DS_Store") ||
+                            k.endsWith(".swp") ||
+                            k.endsWith(".swo") ||
+                            k.endsWith(".tmp") ||
+                            k.endsWith("~") ||
+                            k.includes(".#") ||
+                            k.includes(".offline-")
+                        ),
+                        rebasedText: room.snapshotTexts()["a.md"] === "HELLO world!",
+                        remoteTextDeletedDisk: !existsSync(join(dir, "c.md")),
+                        remoteBinDeletedDisk: !existsSync(join(dir, "img/pic.png")),
+                        singleDeletePropagated: !("rescan.md" in room.snapshotTexts()),
+                        pathsSorted: JSON.stringify(syncedPaths) === JSON.stringify(["a.md", "b.md", "sub/deep.md"]),
+                        unsyncedReportsKept: Array.isArray(unsyncedWhileKept) && unsyncedWhileKept.includes("a.md.offline-20261201-203105"),
+                      };
+                    } finally {
+                      await sync.stop();
+                    }
+                    liveChecks.unsyncedAfterStopNull = (await sync.unsynced()) === null;
+                  }
+                );
+              }
+            );
+          });
+        });
+        observe("reach", "live-sync-and-watcher");
+
+        // 2. Offline adoptDisk: known base merges text + adds new text + uploads binary + drops remotely deleted; unknown base keeps aside!
+        let offlineChecks: Record<string, unknown> = {};
+        await withTempDir("erga-sync-offline-", async (home) => {
+          const dir = join(home, "docs");
+          const base = join(home, "base");
+          const room = new VirtualYjsRoom("doc-off");
+          room.setText("shared.md", "base line\nremote line");
+          room.setText("stay.md", "stay");
+          mkdirSync(dir, { recursive: true });
+          mkdirSync(join(base, "text"), { recursive: true });
+          writeFileSync(join(base, "assets.json"), "{}");
+          writeFileSync(join(base, "text", "shared.md"), "base line\n");
+          writeFileSync(join(base, "text", "gone-remote.md"), "old");
+          writeFileSync(join(dir, "shared.md"), "local line\nbase line\n");
+          writeFileSync(join(dir, "new-offline.md"), "added offline");
+          writeFileSync(join(dir, "gone-remote.md"), "old"); // unchanged locally -> removed because remote dropped it!
+          writeFileSync(join(dir, "new.bin"), new Uint8Array([9, 8, 7, 0, 255]));
+
+          await withFetchStub(
+            (input, init) => room.handleFetch(input, init),
+            async () => {
+              await withVirtualWebSocket(
+                { onConnect: (ws) => room.onWsConnect(ws), onSend: (ws, data) => room.onWsSend(ws, data) },
+                async () => {
+                  const sync = new YjsDiskSync({
+                    origin,
+                    docId: "doc-off",
+                    dir,
+                    base,
+                    token: async () => "tok",
+                    watch: createVirtualWatcher({ throwOnWatch: true }).watch, // exercises watch() catch fallback!
+                  });
+                  try {
+                    await sync.start();
+                    await flushTurns(4);
+                    offlineChecks = {
+                      mergedContainsAll:
+                        sync.merged.includes("shared.md") && sync.merged.includes("new-offline.md") && sync.merged.includes("new.bin"),
+                      sharedMergedHasBoth:
+                        room.snapshotTexts()["shared.md"]?.includes("local line") &&
+                        room.snapshotTexts()["shared.md"]?.includes("remote line"),
+                      newOfflineUploaded: room.snapshotTexts()["new-offline.md"] === "added offline",
+                      newBinUploaded: room.binaryFiles.has("new.bin"),
+                      goneRemoteCleaned: !existsSync(join(dir, "gone-remote.md")),
+                      stayWritten: readFileSync(join(dir, "stay.md"), "utf8") === "stay",
+                    };
+                  } finally {
+                    await sync.stop();
+                  }
+
+                  // Unknown base (no assets.json) + differing local file -> kept aside!
+                  const dir2 = join(home, "docs2");
+                  const base2 = join(home, "base2");
+                  mkdirSync(dir2, { recursive: true });
+                  writeFileSync(join(dir2, "stay.md"), "conflicting unknown local");
+                  const sync2 = new YjsDiskSync({
+                    origin,
+                    docId: "doc-off",
+                    dir: dir2,
+                    base: base2,
+                    token: async () => "tok",
+                    watch: createVirtualWatcher().watch,
+                  });
+                  try {
+                    await sync2.start();
+                    offlineChecks.unknownKeptAside =
+                      sync2.kept.length === 1 &&
+                      sync2.kept[0]!.startsWith("stay.md.offline-") &&
+                      existsSync(join(dir2, sync2.kept[0]!)) &&
+                      readFileSync(join(dir2, "stay.md"), "utf8") === "stay";
+                  } finally {
+                    await sync2.stop();
+                  }
+                }
+              );
+            }
+          );
+        });
+        observe("reach", "offline-adopt-and-keepaside");
+
+        // 3. Lost mount (dir replaced with new inode): stops sync, reports lost:true, deletes NOTHING remotely!
+        let lostChecks: Record<string, unknown> = {};
+        await withTempDir("erga-sync-lost-", async (home) => {
+          const dir = join(home, "docs");
+          const base = join(home, "base");
+          const room = new VirtualYjsRoom("doc-lost");
+          room.setText("keep.md", "precious");
+          const problems: SyncProblem[] = [];
+          await withFetchStub(
+            (input, init) => room.handleFetch(input, init),
+            async () => {
+              await withVirtualWebSocket(
+                { onConnect: (ws) => room.onWsConnect(ws), onSend: (ws, data) => room.onWsSend(ws, data) },
+                async () => {
+                  const sync = new YjsDiskSync({
+                    origin,
+                    docId: "doc-lost",
+                    dir,
+                    base,
+                    token: async () => "tok",
+                    watch: createVirtualWatcher().watch,
+                    onProblem: (p) => problems.push(p),
+                  });
+                  try {
+                    await sync.start();
+                    await sync.flush();
+                    // Replace dir with a fresh directory at the same path (different inode!)
+                    renameSync(dir, join(home, "docs-moved"));
+                    mkdirSync(dir, { recursive: true });
+                    await sync.flush();
+                    await flushTurns(4);
+                    lostChecks = {
+                      reportedLost: problems.length === 1 && problems[0]!.lost === true && problems[0]!.text.includes("was replaced"),
+                      remotePreserved: room.snapshotTexts()["keep.md"] === "precious",
+                      unsyncedNullBecauseStopped: (await sync.unsynced()) === null,
+                    };
+                  } finally {
+                    await sync.stop();
+                  }
+                }
+              );
+            }
+          );
+        });
+        observe("reach", "lost-mount-and-unsynced");
+
+        observe("result", { stampOk, liveChecks, offlineChecks, lostChecks });
+      },
+    },
+  ],
+  model: () => ({
+    stampOk: true,
+    liveChecks: {
+      syncedStatus: true,
+      emptyFolderCreated: true,
+      deepSynced: true,
+      noIgnoredSynced: true,
+      rebasedText: true,
+      remoteTextDeletedDisk: true,
+      remoteBinDeletedDisk: true,
+      singleDeletePropagated: true,
+      pathsSorted: true,
+      unsyncedReportsKept: true,
+      unsyncedAfterStopNull: true,
+    },
+    offlineChecks: {
+      mergedContainsAll: true,
+      sharedMergedHasBoth: true,
+      newOfflineUploaded: true,
+      newBinUploaded: true,
+      goneRemoteCleaned: true,
+      stayWritten: true,
+      unknownKeptAside: true,
+    },
+    lostChecks: {
+      reportedLost: true,
+      remotePreserved: true,
+      unsyncedNullBecauseStopped: true,
+    },
+  }),
+  check: (_h, trace, expected) => {
+    const obs = trace.find((o) => o.checkpoint === "result")?.value;
+    return differs("bridge.sync.watcher_offline_lifecycle", "result", obs, expected) ?? pass;
+  },
+  determinism: false,
+  calibrations: [
+    {
+      name: "rejects-lost-mount-remote-wipe",
+      law: "bridge.sync.watcher_offline_lifecycle",
+      history: "all-yjs-sync-lifecycle",
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === "result"
+            ? {
+                ...o,
+                value: {
+                  ...(o.value as Record<string, any>),
+                  lostChecks: { ...(o.value as Record<string, any>).lostChecks, remotePreserved: false },
+                },
+              }
             : o
         ),
     },

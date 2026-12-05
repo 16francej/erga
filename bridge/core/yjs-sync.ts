@@ -89,6 +89,8 @@ export interface YjsSyncOptions {
   onProblem?: (problem: SyncProblem) => void;
   /** Optional log callback. */
   log?: (line: string) => void;
+  /** Optional fs.watch override for deterministic testing. */
+  watch?: typeof watch;
 }
 
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
@@ -581,7 +583,7 @@ export class YjsDiskSync {
 
   private startWatching(): void {
     try {
-      this.watcher = watch(this.opts.dir, { recursive: true }, (_event, name) => {
+      this.watcher = (this.opts.watch ?? watch)(this.opts.dir, { recursive: true }, (_event, name) => {
         if (typeof name != "string") {
           this.rescan = true;
         } else {

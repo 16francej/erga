@@ -240,33 +240,42 @@ export async function runMcpServer(opts: McpServerOptions): Promise<void> {
   const dec = new TextDecoder();
   const inFlight = new Set<Promise<void>>();
   let buf = "";
+  const dispatchLine = (line: string) => {
+    if (!line.trim()) return;
+    let raw: unknown;
+    try {
+      raw = JSON.parse(line);
+    } catch {
+      write({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
+      return;
+    }
+    if (!raw || typeof raw != "object" || Array.isArray(raw)) {
+      write({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } });
+      return;
+    }
+    const parsed = raw as JsonRpcReq;
+    const task = handleRequest(parsed)
+      .then((reply) => {
+        if (reply) write(reply);
+      })
+      .catch((e) => {
+        if (parsed.id !== undefined && parsed.id !== null) {
+          write({ jsonrpc: "2.0", id: parsed.id, error: { code: -32603, message: e instanceof Error ? e.message : String(e) } });
+        }
+      })
+      .finally(() => inFlight.delete(task));
+    inFlight.add(task);
+  };
+
   while (true) {
     const { value, done } = await reader.read();
     if (done) break;
     buf += dec.decode(value, { stream: true });
     const lines = buf.split("\n");
     buf = lines.pop() ?? "";
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      let parsed: JsonRpcReq;
-      try {
-        parsed = JSON.parse(line) as JsonRpcReq;
-      } catch {
-        write({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
-        continue;
-      }
-      const task = handleRequest(parsed)
-        .then((reply) => {
-          if (reply) write(reply);
-        })
-        .catch((e) => {
-          if (parsed.id !== undefined && parsed.id !== null) {
-            write({ jsonrpc: "2.0", id: parsed.id, error: { code: -32603, message: e instanceof Error ? e.message : String(e) } });
-          }
-        })
-        .finally(() => inFlight.delete(task));
-      inFlight.add(task);
-    }
+    for (const line of lines) dispatchLine(line);
   }
+  buf += dec.decode();
+  if (buf.trim()) dispatchLine(buf);
   if (inFlight.size) await Promise.allSettled(inFlight);
 }

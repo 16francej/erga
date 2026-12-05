@@ -371,10 +371,18 @@ export function driveSignIn(engine: GateEngine): OracleTarget<SignInHistory> {
             rAg.do === "respond" &&
             rAg.status === 401;
         }
+        const loc = ans.do === "respond" ? (ans.headers.location ?? null) : null;
+        const projLoc =
+          loc && plan.idpMode !== "access" && /^https?:\/\//.test(loc)
+            ? (() => {
+                const u = new URL(loc);
+                return `${u.origin}${u.pathname}?client_id=${u.searchParams.get("client_id") ?? ""}`;
+              })()
+            : loc;
         observe("result", {
           do: ans.do,
           status: ans.do === "respond" ? ans.status : null,
-          location: ans.do === "respond" ? (ans.headers.location ?? null) : null,
+          location: projLoc,
           cookies: ans.do === "respond" ? cookieMetaList(ans.cookies) : [],
           negOk,
         });

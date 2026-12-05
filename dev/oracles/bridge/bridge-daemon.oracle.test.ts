@@ -21,6 +21,7 @@ import { sha256Hex, writePinnedOrigin } from "../../../bridge/core/updater.ts";
 import { defineOracle, differs, pass, scheduleFrom } from "../index.ts";
 import {
   createStubDriver,
+  createVirtualWatcher,
   flushTurns,
   type VirtualWebSocket,
   VirtualYjsRoom,
@@ -441,6 +442,7 @@ defineOracle({
                         attachIO,
                         attachPollMs: 60_000,
                         attachLivenessMs: 60_000,
+                        watch: createVirtualWatcher().watch,
                         onRestart: (v) => restarts.push(v),
                         log: () => {},
                       });
@@ -507,6 +509,7 @@ defineOracle({
                         home,
                         defaultOrigin: origin,
                         driverFactory: () => stub.driver,
+                        watch: createVirtualWatcher().watch,
                         log: () => {},
                       });
                       try {

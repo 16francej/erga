@@ -16,7 +16,7 @@
 // 5. Keep the event log (~/.erga/state/bridge.log): each message, turn end, connect
 //    and disconnect, with its time and no message text.
 
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, type watch } from "node:fs";
 import { hostname } from "node:os";
 import { realpath, rm } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -252,6 +252,7 @@ export interface DaemonOptions {
   attachIO?: AttachIO;
   attachPollMs?: number;
   attachLivenessMs?: number;
+  watch?: typeof watch;
   log?: (line: string) => void;
   onRestart?: (nextVersion: string) => void;
 }
@@ -516,6 +517,7 @@ export class ErgaDaemon {
             return t;
           },
           log: this.log,
+          watch: this.opts.watch,
           onProblem: (problem) => void this.syncProblem(origin, meta.id, problem),
         });
         await sync.start();
@@ -647,6 +649,7 @@ export class ErgaDaemon {
         livenessMs: this.opts.attachLivenessMs,
         connectionId: id,
         log: this.log,
+        watch: this.opts.watch,
       });
     } else {
       driver =

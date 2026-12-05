@@ -144,33 +144,42 @@ export function readLines(
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
-      const text = dec.decode(value).trim();
+      const text = dec.decode(value, { stream: true }).trim();
       if (text) log?.(`[${name} stderr] ${text.slice(0, 400)}`);
     }
+    const tail = dec.decode().trim();
+    if (tail) log?.(`[${name} stderr] ${tail.slice(0, 400)}`);
   })().catch(() => {});
 
   void (async () => {
     const reader = proc.stdout.getReader();
     const dec = new TextDecoder();
     let buf = "";
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      const lines = buf.split("\n");
-      buf = lines.pop() ?? "";
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        let msg: Record<string, unknown>;
-        try {
-          msg = JSON.parse(line) as Record<string, unknown>;
-        } catch {
-          continue;
-        }
-        onMessage(msg);
+    const dispatch = (line: string) => {
+      if (!line.trim()) return;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(line);
+      } catch {
+        return;
       }
+      if (!parsed || typeof parsed != "object" || Array.isArray(parsed)) return;
+      onMessage(parsed as Record<string, unknown>);
+    };
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const lines = buf.split("\n");
+        buf = lines.pop() ?? "";
+        for (const line of lines) dispatch(line);
+      }
+      buf += dec.decode();
+      if (buf.trim()) dispatch(buf);
+    } finally {
+      onEnd();
     }
-    onEnd();
   })().catch(() => {});
 }
 
