@@ -109,7 +109,7 @@ export class Deploys {
     if (this.repoCache && now - this.repoCache.at < 60_000) return this.repoCache.value;
     const [row] = await this.sql.all<{ spec: string }>("SELECT spec FROM deploy_spec WHERE id = 1").catch(() => []);
     const value = read(Schema.Struct({ repo: Schema.String }), row?.spec)?.repo ?? null;
-    if (value) this.repoCache = { at: now, value };
+    if (value && Number.isFinite(now)) this.repoCache = { at: now, value };
     return value;
   }
 

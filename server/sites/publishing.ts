@@ -200,6 +200,7 @@ export class Publishing implements SiteObject {
       ([path, data]) => [`${FILE}${gen}:${path}`, typeof data == "string" ? encoder.encode(data) : data] as const
     );
     for (let i = 0; i < entries.length; i += 64) await this.deps.storage.put(Object.fromEntries(entries.slice(i, i + 64)));
+    const retiredBefore = (await this.deps.storage.get<Retired[]>(RETIRED)) ?? [];
     // The domain's document changed meanwhile: this run is thrown away, with its files.
     if (epoch != this.s.epoch) {
       await this.remove(entries.map(([key]) => key));
@@ -216,8 +217,14 @@ export class Publishing implements SiteObject {
       at: Date.now(),
       version: now.version,
     };
-    const { keep, retired } = kept(gen, this.live?.gen ?? null, (await this.deps.storage.get<Retired[]>(RETIRED)) ?? [], live.at);
+    const { keep, retired } = kept(gen, this.live?.gen ?? null, retiredBefore, live.at);
     await this.deps.storage.put({ [LIVE]: live, [RETIRED]: retired });
+    if (epoch != this.s.epoch) {
+      if (this.live) await this.deps.storage.put({ [LIVE]: this.live, [RETIRED]: retiredBefore });
+      else await this.deps.storage.delete([LIVE, RETIRED]);
+      await this.remove(entries.map(([key]) => key));
+      return null;
+    }
     this.live = live;
     await this.prune(keep);
     return live;

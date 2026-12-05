@@ -23,6 +23,7 @@ import {
   type Account,
 } from "../pages/index.ts";
 import { esc } from "../../shared/html.ts";
+import { REDIRECTS } from "./addresses.ts";
 import { TOKEN_SLOT } from "./llm-token.ts";
 import { headOf, tabTitle } from "../../shared/page-head.ts";
 
@@ -129,6 +130,7 @@ export async function renderSite(opts: {
   if (raw == null) throw new Error(`The document's page (${index}) isn't there.`);
   const source = typeof raw == "string" ? raw : new TextDecoder().decode(raw);
   const files = new Set(Object.keys(opts.files));
+  files.delete(REDIRECTS);
   const prefix = `${LIVE_FILES}${gen}/`;
   let base = new URL(`https://site.invalid/${index.includes("/") ? index.slice(0, index.lastIndexOf("/") + 1) : ""}`);
   const to = (v: string) => fileUrl(v, base, files, prefix);
@@ -141,7 +143,8 @@ export async function renderSite(opts: {
   });
   // Its own head: the tab's title as the viewer gives it (the page's own <title>, else the document's title).
   const head = /<head[\s>]/i.test(source);
-  const headPart = source.slice(0, Math.max(0, source.search(/<body[\s>]/i)) || source.length);
+  const bodyAt = source.search(/<body[\s>]/i);
+  const headPart = bodyAt >= 0 ? source.slice(0, bodyAt) : source;
   const titled = /<title[\s>]/i.test(headPart);
   const title = tabTitle(headOf(source), opts.title);
   // And first, window.ergaLLM and window.erga before any script of its own (client/inline/site-llm.ts), with the slot
@@ -219,7 +222,7 @@ export async function renderSite(opts: {
 }
 
 /** The published page (renderSite's `before`) with its page token (llm-token.ts) in the slot. */
-export const withToken = (before: string, token: string) => before.replace(JSON.stringify(TOKEN_SLOT), JSON.stringify(token));
+export const withToken = (before: string, token: string) => before.replace(JSON.stringify(TOKEN_SLOT), () => JSON.stringify(token));
 
 /** The published page (renderSite's `before`) for a site with Erga's bars: it starts below their band. */
 export const withBand = (before: string) => before.replace(BAND_SLOT, BAND_RULE);

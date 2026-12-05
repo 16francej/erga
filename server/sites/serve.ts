@@ -24,7 +24,7 @@ import { pageToken } from "./llm-token.ts";
 import { actingAdmin, isAccessMode } from "../identity/index.ts";
 import { bridgeInstallUrl } from "../../shared/bridge-install.ts";
 import { githubRepo } from "../../shared/release-run.ts";
-import { fileOf, NOT_FOUND, redirectOf } from "./addresses.ts";
+import { fileOf, NOT_FOUND, redirectOf, REDIRECTS } from "./addresses.ts";
 import { localLibraries } from "../../shared/page-html.ts";
 import { pageAddress } from "../../document/model/pages.ts";
 import { domainOf, ERGA } from "./domains.ts";
@@ -32,6 +32,8 @@ import { domainOf, ERGA } from "./domains.ts";
 /** What this isolate last had of each domain, and when it last asked whether it's still current. */
 const memo = new Map<string, Copy>();
 const refreshing = new Map<string, Promise<Served | null>>();
+/** Bumped by forgetSite so a stale in-flight refresh never resurrects a forgotten/unpublished snapshot. */
+const generations = new Map<string, number>();
 
 /** Where the edge keeps a domain's copy: an address of the domain's own (the edge's cache holds only its own zone's). */
 function cacheKey(url: URL, domain: string): string {
@@ -42,6 +44,8 @@ function cacheKey(url: URL, domain: string): string {
 
 /** Forgets what this isolate and its edge remember of a domain (after its state changed, through this isolate). */
 export async function forgetSite(platform: Platform, url: URL, domain: string): Promise<void> {
+  generations.set(domain, (generations.get(domain) ?? 0) + 1);
+  refreshing.delete(domain);
   memo.delete(domain);
   await platform.edge.cache?.delete(cacheKey(url, domain)).catch(() => false);
 }
@@ -50,11 +54,13 @@ export async function forgetSite(platform: Platform, url: URL, domain: string): 
 function refresh(platform: Platform, url: URL, domain: string): Promise<Served | null> {
   const running = refreshing.get(domain);
   if (running) return running;
+  const gen = generations.get(domain) ?? 0;
   const run = (async () => {
     const known = memo.get(domain)?.served ?? null;
     const copy = settle(known, await platform.site(domain).served(known && tagOf(known)), Date.now());
     const cache = platform.edge.cache;
     if (copy == "keep") return memo.get(domain)?.served ?? null;
+    if ((generations.get(domain) ?? 0) != gen) return copy?.served ?? null;
     if (copy) memo.set(domain, copy);
     else memo.delete(domain);
     if (!copy) await cache?.delete(cacheKey(url, domain)).catch(() => false);
@@ -68,7 +74,9 @@ function refresh(platform: Platform, url: URL, domain: string): Promise<Served |
         )
         .catch(() => {});
     return copy?.served ?? null;
-  })().finally(() => refreshing.delete(domain));
+  })().finally(() => {
+    if (refreshing.get(domain) === run) refreshing.delete(domain);
+  });
   refreshing.set(domain, run);
   return run;
 }
@@ -215,7 +223,14 @@ async function liveFile(request: Request, platform: Platform): Promise<Response>
   } catch {
     path = null;
   }
-  if ((request.method != "GET" && request.method != "HEAD") || !gen || !path) return new Response("Not found", { status: 404 });
+  if (
+    (request.method != "GET" && request.method != "HEAD") ||
+    !gen ||
+    !path ||
+    path == REDIRECTS ||
+    path.split("/").some((p) => p == ".." || p == "." || p == "")
+  )
+    return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store" } });
   const cache = platform.edge.cache;
   const key = url.origin + url.pathname;
   const hit = await cache?.match(key).catch(() => undefined);
@@ -267,7 +282,10 @@ async function siteAnswer(request: Request, platform: Platform, domain: string, 
   if ((redirect || found) && o.taken && (await o.taken())) return null;
   if (redirect) return new Response(null, { status: redirect.status, headers: { Location: redirect.to, "Cache-Control": "no-cache" } });
   if (found && "slash" in found)
-    return new Response(null, { status: 301, headers: { Location: found.slash + url.search, "Cache-Control": "no-cache" } });
+    return new Response(null, {
+      status: 301,
+      headers: { Location: `/${found.slash.replace(/^\/+/, "")}${url.search}`, "Cache-Control": "no-cache" },
+    });
   if (found) return siteFile(request, platform, domain, served, found.file, 200);
   if (o.notFound && has(NOT_FOUND)) return siteFile(request, platform, domain, served, NOT_FOUND, 404);
   return null;

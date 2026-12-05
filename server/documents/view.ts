@@ -89,6 +89,9 @@ const decisions = new Map<string, { at: number; d: Decision }>();
 const changed = new Map<string, number>();
 /** When every decision made before stopped holding (public sharing went on or off). */
 let allChanged = 0;
+/** Monotonic invalidation counters: prevent an in-flight docs.view started before forgetDecisions from poisoning the cache, even within 1 ms. */
+let allEpoch = 0;
+const docEpoch = new Map<string, number>();
 /** Addresses with a decision kept here, and when: `locating` asks for no row that a kept decision makes needless. */
 const keptAt = new Map<string, number>();
 
@@ -110,7 +113,8 @@ async function keptDecision(platform: Platform, key: string): Promise<Decision |
   return kept.d;
 }
 
-function keepDecision(platform: Platform, key: string, d: Decision): void {
+function keepDecision(platform: Platform, key: string, d: Decision, stamp: { all: number; doc: number }): void {
+  if (allEpoch != stamp.all || (docEpoch.get(d.id) ?? 0) != stamp.doc) return;
   const kept = { at: Date.now(), d };
   if (decisions.size > 5000) decisions.clear();
   decisions.set(key, kept);
@@ -130,12 +134,21 @@ function keepDecision(platform: Platform, key: string, d: Decision): void {
 export function forgetDecisions(id?: string): void {
   if (id == null) {
     allChanged = Date.now();
+    allEpoch++;
     decisions.clear();
+    keptAt.clear();
     return;
   }
   if (changed.size > 5000) changed.clear();
   changed.set(id, Date.now());
-  for (const [key, { d }] of decisions) if (d.id == id) decisions.delete(key);
+  if (docEpoch.size > 5000) docEpoch.clear();
+  docEpoch.set(id, (docEpoch.get(id) ?? 0) + 1);
+  for (const [key, { d }] of decisions) {
+    if (d.id == id) {
+      decisions.delete(key);
+      keptAt.delete(key.slice(0, key.indexOf("?who=")));
+    }
+  }
 }
 
 /** Whether two paths are the same address, however each is percent-encoded. */
@@ -248,6 +261,7 @@ async function address(
   let d = await keptDecision(platform, key);
   let answer: ViewAnswer | null = null;
   if (!d) {
+    const stampAll = allEpoch;
     // The document at the address: by id straight from its host; by slug, the directory finds it.
     let row: DocRow | null = null;
     if (first == "d") {
@@ -258,6 +272,7 @@ async function address(
       if (!row) return nothing();
     }
     const id = row?.id ?? second;
+    const stamp = { all: stampAll, doc: docEpoch.get(id) ?? 0 };
     answer = await platform.docs.view(id, whoOf(session), { page: wanted });
     if (!answer) return nothing();
     if (!answer.role) {
@@ -285,7 +300,7 @@ async function address(
       head: answer.head,
       ...(row?.scratch ? { scratch: { expires: row.expires } } : {}),
     };
-    if (answer.quiet) keepDecision(platform, key, d);
+    if (answer.quiet) keepDecision(platform, key, d, stamp);
   }
   const canonical = `${addressOf(d)}${suffix(d.canonical)}`;
   if (!samePath(url.pathname, canonical) && !samePath(url.pathname, `${canonical}/`))
@@ -315,9 +330,11 @@ async function publicView(
   const key = decisionKey(url, "");
   let d = await keptDecision(platform, key);
   if (!d) {
+    const stampAll = allEpoch;
     const row = (await (located ?? platform.directory.locate(first, second)))?.doc ?? null;
     // The default homepage is public.
     if (!row || (row.owner != HOME_OWNER && !(await platform.directory.isPublic(row.id)))) return null;
+    const stamp = { all: stampAll, doc: docEpoch.get(row.id) ?? 0 };
     const answer = await platform.docs.view(row.id, null, { page: wanted, anyone: true });
     if (!answer) return null;
     if (answer.file == null && FILE.test(wanted))
@@ -335,7 +352,7 @@ async function publicView(
       shares: answer.shares,
       head: answer.head,
     };
-    if (answer.quiet) keepDecision(platform, key, d);
+    if (answer.quiet) keepDecision(platform, key, d, stamp);
   }
   const canonical = `${addressOf(d)}${suffix(d.canonical)}`;
   if (!samePath(url.pathname, canonical) && !samePath(url.pathname, `${canonical}/`))

@@ -28,7 +28,8 @@ export type Said = { changed: { key: string; v: number }[] } | { reset: true };
 
 /** How long a key's last version is kept: a page away longer starts over. */
 export const KEEP_MS = 30 * 24 * 3600_000;
-const ADMINS = "admins";
+/** Distinct from every valid login (`[a-z0-9-]`), so a non-admin user named "admins" never receives admin news. */
+const ADMINS = ":admins";
 
 export class Hub {
   private last: number;
@@ -49,7 +50,7 @@ export class Hub {
     const v = (this.last = Math.max(this.last + 1, this.now()));
     const keys = new Map<string, Set<string>>();
     for (const n of news)
-      for (const scope of n.to == "admins" ? [ADMINS] : n.to.map((l) => l.toLowerCase())) {
+      for (const scope of n.to === "admins" ? [ADMINS] : n.to.map((l) => l.toLowerCase())) {
         this.sql.exec(
           "INSERT INTO news (scope, key, v) VALUES (?1, ?2, ?3) ON CONFLICT (scope, key) DO UPDATE SET v = ?3",
           scope,
@@ -62,7 +63,8 @@ export class Hub {
       }
     this.sql.exec("DELETE FROM news WHERE v < ?1", this.now() - KEEP_MS);
     for (const l of this.listeners()) {
-      const mine = [...(keys.get(l.login) ?? []), ...(l.admin ? (keys.get(ADMINS) ?? []) : [])];
+      const login = l.login.toLowerCase();
+      const mine = [...(keys.get(login) ?? []), ...(l.admin ? (keys.get(ADMINS) ?? []) : [])];
       if (mine.length) send(l, { changed: [...new Set(mine)].map((key) => ({ key, v })) });
     }
     return v;
@@ -71,10 +73,11 @@ export class Hub {
   /** What changed for `l`'s person after version `since`; or, away longer than the hub keeps, start over. */
   since(l: Pick<Listener, "login" | "admin">, since: number): Said {
     if (!(since > this.now() - KEEP_MS)) return { reset: true };
+    const login = l.login.toLowerCase();
     const rows = this.sql.exec<{ key: string; v: number }>(
       "SELECT key, MAX(v) AS v FROM news WHERE (scope = ?1 OR scope = ?2) AND v > ?3 GROUP BY key ORDER BY v",
-      l.login,
-      l.admin ? ADMINS : l.login,
+      login,
+      l.admin ? ADMINS : login,
       since
     );
     return { changed: rows.map((r) => ({ key: r.key, v: Number(r.v) })) };

@@ -55,8 +55,10 @@ export const isSecureOrigin = (url: URL) => url.protocol == "https:" || url.host
  */
 export function isSameSite(url: URL, shell: string): boolean {
   try {
+    const shellUrl = new URL(shell);
+    if (url.protocol != shellUrl.protocol) return false;
     const host = url.hostname.toLowerCase(),
-      shellHost = new URL(shell).hostname.toLowerCase();
+      shellHost = shellUrl.hostname.toLowerCase();
     if (host == shellHost) return true;
     if (host.endsWith(".localhost")) return false;
     return host.endsWith(`.${shellHost}`);
@@ -179,7 +181,9 @@ async function sealPerson(secret: string, d: string, login: string, until: numbe
 /** The login a pass's `u` seals for the document `d`, or null if it doesn't open. */
 async function openPerson(secret: string, d: string, sealed: string): Promise<string | null> {
   try {
-    const [iv, data] = sealed.split(".").map(fromBase64url);
+    const parts = sealed.split(".");
+    if (parts.length != 2) return null;
+    const [iv, data] = parts.map(fromBase64url);
     return new TextDecoder().decode(
       await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: enc.encode(d) }, await personKey(secret), data)
     );
@@ -249,7 +253,8 @@ async function decodeClaims(
   const login = c.u ? await openPerson(secret, c.d, c.u) : undefined;
   if (login === null) return null;
   try {
-    return new URL(c.s).origin == c.s
+    const u = new URL(c.s);
+    return (u.protocol == "https:" || u.protocol == "http:") && u.origin == c.s
       ? { shell: c.s, address: c.a, ...(c.w === 1 ? { edit: true } : {}), shares: c.n ?? 0, ...(login ? { login } : {}) }
       : null;
   } catch {
@@ -341,6 +346,17 @@ function appOrigin(url: URL, platform: Platform): string | null {
  * Redirects HTML pages AND non-HTML files alike (view.ts serves raw files directly on the app host, so there is no loop).
  * Null for non-document requests (frames, scripts, styles, fetches, sockets, POST/HEAD) or when the app host is unknown.
  */
+function isErgaParam(pair: string): boolean {
+  const eq = pair.indexOf("=");
+  const key = eq >= 0 ? pair.slice(0, eq) : pair;
+  if (key.startsWith("erga-")) return true;
+  try {
+    return decodeURIComponent(key.replace(/\+/g, " ")).startsWith("erga-");
+  } catch {
+    return false;
+  }
+}
+
 export function tabAddress(request: Request, url: URL, platform: Platform): string | null {
   if (request.method != "GET" || request.headers.get("sec-fetch-dest") != "document") return null;
   const app = appOrigin(url, platform);
@@ -348,7 +364,7 @@ export function tabAddress(request: Request, url: URL, platform: Platform): stri
   const query = url.search
     .slice(1)
     .split("&")
-    .filter((q) => q && !q.startsWith("erga-"));
+    .filter((q) => q && !isErgaParam(q));
   return `${app}${url.pathname}${query.length ? `?${query.join("&")}` : ""}`;
 }
 

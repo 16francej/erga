@@ -106,6 +106,7 @@ export class Feedback {
   /** The feedback with `status`, the newest first (admins only). */
   async list(by: Actor, status: FeedbackStatus = "unresolved", limit = 100): Promise<FeedbackRow[]> {
     await this.users.mustAdmin(by);
-    return (await this.sql.all<Stored>(`${SELECT} WHERE f.status = ?1 ORDER BY f.at DESC LIMIT ?2`, status, limit)).map(rowOf);
+    const safeLimit = Number.isFinite(limit) ? Math.max(0, Math.min(1000, Math.trunc(limit))) : 100;
+    return (await this.sql.all<Stored>(`${SELECT} WHERE f.status = ?1 ORDER BY f.at DESC LIMIT ?2`, status, safeLimit)).map(rowOf);
   }
 }
