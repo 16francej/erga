@@ -124,7 +124,7 @@ async function build(dir: string, settings: Omit<Config, "key">, n: number) {
 
 /** The world's gate, as a distribution: every request through the functions. */
 export async function distribution(world: World): Promise<(request: Request) => Promise<Response>> {
-  const dir = mkdtempSync(join(realpathSync(tmpdir()), "erga-synthesis-"));
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), "erga-gate-model-"));
   // The runtime's `cloudfront` module: the KeyValueStore.
   mkdirSync(join(dir, "node_modules", "cloudfront"), { recursive: true });
   writeFileSync(join(dir, "node_modules", "cloudfront", "package.json"), '{"name":"cloudfront","type":"module","main":"index.js"}');

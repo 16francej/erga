@@ -10,6 +10,9 @@
 // they were one process (30 s on a quiet machine, 47 s beside the browser tests: the longest step of the suite).
 //
 // A file's output shows only when it fails. `limitMs` stops the run: the files that did not end are `unfinished`.
+//
+// The gate model's check (dev/machines/gate/model/) is three files more, in the suite only (`MODEL`): about 8 s each.
+// One of them, the inputs' agreement, uses a thread for each of the model's 8 deployments.
 
 import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
@@ -26,6 +29,12 @@ export interface UnitRun {
   /** Each finished file's time. */
   ms: Record<string, number>;
 }
+
+/**
+ * The gate model's check, in every run of the suite: the nine inputs against the model's table, the table against the
+ * gate's code, and one known failure for each listed bug.
+ */
+export const MODEL = ["agreement", "model", "bugs"].map((f) => `dev/machines/gate/model/${f}.test.ts`);
 
 /** The files that read the one release in .build/release: a build beside one of them takes the files that it reads. */
 const SHARED = /\.build\/release|helpers\/(deploys|release)/;

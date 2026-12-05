@@ -1,5 +1,5 @@
 // The one vocabulary that the nine tables are compared in (the eight agents' and the earlier design's), and that the
-// synthesized table is written in. It is dev/machines/VOCABULARY.md with the agents' additions, each under one name.
+// model's table is written in. It is dev/machines/VOCABULARY.md with the agents' additions, each under one name.
 // inputs/views.ts says how each agent's own words read these.
 //
 // A situation is all that a decision may depend on: the deployment (`Setup`), what the request carries that is valid

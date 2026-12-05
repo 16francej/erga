@@ -1,7 +1,7 @@
-// The synthesis as a page: the bug list, the machine, the disagreements, the checks and the questions. It runs the
+// The model as a page: the bug list, the machine, the disagreements, the checks and the questions. It runs the
 // suite, the agreement and the comparison, and writes what they saw: no number on the page is typed by hand.
 //
-//   bun dev/machines/gate/synthesis/page.ts <folder>     writes index.html and clusters.html there (about a minute)
+//   bun dev/machines/gate/model/page.ts <folder>     writes index.html and clusters.html there (about a minute)
 
 import { IN_CHROMIUM } from "./browser.ts";
 import { agreement, agreementOf } from "./agreement.ts";
@@ -49,9 +49,9 @@ function bugCard(b: Bug): string {
 <h3>${pill(b.severity)} ${t(b.title)}</h3>
 <p>${t(b.what)}</p>
 <dl>
-<dt>Reproduce</dt><dd>${t(b.repro)}<code class="cmd">bun test dev/machines/gate/synthesis/bugs.test.ts -t ${b.id}</code></dd>
+<dt>Reproduce</dt><dd>${t(b.repro)}<code class="cmd">bun test dev/machines/gate/model/bugs.test.ts -t ${b.id}</code></dd>
 <dt>Where</dt><dd>${t(b.where)}</dd>
-<dt>Found by</dt><dd><b>${found(b)} of 8</b> reports: ${who}.${b.added ? ` The synthesis added: ${t(b.added)}` : ""}</dd>
+<dt>Found by</dt><dd><b>${found(b)} of 8</b> reports: ${who}.${b.added ? ` The model added: ${t(b.added)}` : ""}</dd>
 <dt>On main ${MAIN}</dt><dd>Confirmed: the test fails. <details><summary>What the suite saw (${plural(saw.length, "line")})</summary><pre class="saw">${saw
     .slice(0, 14)
     .map((line) => e(cut(line)))
@@ -306,11 +306,11 @@ const head = (title: string) => `<!doctype html>
 <body>
 <main class="page">`;
 
-const page = `${head("The Gate's Machine, Synthesized")}
+const page = `${head("The Gate's Model")}
 
 <header>
-<p class="kicker">Gate machines · synthesis · main ${MAIN} · 3 December 2026</p>
-<h1>The gate's machine, synthesized</h1>
+<p class="kicker">Gate machines · the model · main ${MAIN} · 3 December 2026</p>
+<h1>The gate's model</h1>
 <p class="lede">Nine designs of the gate's machine, run over the same ${n(c.situations)} situations, give one table of ${c.rows} rows. That table and its checks, run against the gate's code on main, show ${BUGS.length} bugs and open questions: ${counts}.</p>
 <p>The nine are the eight agents' tables (four on Opus 5.5, four on Neon) and my earlier one. Nothing in the gate, the server or the deploy code was changed. Everything here was observed by running the gate's real code (<code>gate/core.ts</code>, the Worker's mount and the CloudFront functions and Lambda) with a stand-in for Erga, a model of a browser's cookies, and a model of Access. Nothing was run on a live deployment.</p>
 <p>The model of a browser was then checked against a real Chromium (153, headless, third-party cookies allowed and blocked), with the same world served over local HTTPS: 623 runs of the journeys, properties and attacks, 5,916 requests. Chromium differs from the model somewhere in 15 of the 22 browser rules the model assumes, and all 623 verdicts are the same. (10 differed at first: the suite sent a JSON POST from a document's script, which a real browser asks about first and never sends. The attack is a text/plain POST now.) Each bug that rests on a browser rule says what Chromium did. Access and the CloudFront edge are still models.</p>
@@ -339,14 +339,14 @@ ${bySeverity
 
 <section id="not-bugs">
 <h2>Findings that are not bugs</h2>
-<p>The eight reports have ${numbered} numbered findings. Each is one of the bugs above (often several reports' findings are one bug), or it is here with the reason. The test <code>synthesis.test.ts</code> fails if a report's finding is in neither list.</p>
+<p>The eight reports have ${numbered} numbered findings. Each is one of the bugs above (often several reports' findings are one bug), or it is here with the reason. The test <code>model.test.ts</code> fails if a report's finding is in neither list.</p>
 ${verdicts}
 </section>
 
 <section id="machine">
-<h2>The synthesized machine</h2>
+<h2>The model's table</h2>
 <p>${c.rows} rows in three lists: a request (${Object.values(GROUPS).flat().length} rows), the end of a sign-in (${SIGNED.length}), and what Erga's answer asks (${AFTER.length}). The first row that fits answers. Every one of the ${n(c.situations)} situations is answered by a row, and every row answers some.</p>
-<p>Each row has its intent, the requirements it serves, how sure the synthesis is, and how many of the nine designs give the row's decision in at least 90% of the situations the row answers ("partly": in some of them; "silent": the design has no answer there). ${agreeCount(9)} rows have all nine, ${agreeCount(7, 8)} have seven or eight, ${agreeCount(0, 6)} have six or fewer. The rows for Access have none: all nine designs were written before today's merge changed what the gate does behind Access, and the table follows the merge.</p>
+<p>Each row has its intent, the requirements it serves, how sure the model is, and how many of the nine designs give the row's decision in at least 90% of the situations the row answers ("partly": in some of them; "silent": the design has no answer there). ${agreeCount(9)} rows have all nine, ${agreeCount(7, 8)} have seven or eight, ${agreeCount(0, 6)} have six or fewer. The rows for Access have none: all nine designs were written before today's merge changed what the gate does behind Access, and the table follows the merge.</p>
 <p>Main gives the row's whole answer in ${n(c.same)} situations, the row's decision with another status or other cookies in ${n(c.offWhole)}, and another decision in ${n(c.offDecision)}. Every one of those differences is at a row that a bug above names (${differs.size} rows).</p>
 <h3>Requirements</h3>
 ${requirements}
@@ -378,11 +378,11 @@ ${questions}
 
 <section id="run">
 <h2>Run it</h2>
-<p>Branch <code>gate-machine-synthesis</code>, local only, in <code>worktrees/gate-machine-synthesis</code>. Everything is under <code>dev/machines/gate/synthesis/</code>.</p>
-<code class="cmd">bun dev/machines/gate/synthesis/suite.ts                    # the whole suite: about 7 seconds
-bun test dev/machines/gate/synthesis/synthesis.test.ts      # passes: the table, the bug list and the reports agree
-bun test dev/machines/gate/synthesis/bugs.test.ts           # ${BUGS.length} tests, one for each bug: all fail on main
-bun dev/machines/gate/synthesis/compare.ts                  # the nine designs, cluster by cluster</code>
+<p>Everything is under <code>dev/machines/gate/model/</code>, on main.</p>
+<code class="cmd">bun dev/machines/gate/model/suite.ts                    # the whole suite: about 7 seconds
+bun test dev/machines/gate/model/model.test.ts      # passes: the table, the bug list and the reports agree
+bun test dev/machines/gate/model/bugs.test.ts           # ${BUGS.length} tests, one for each bug: all fail on main
+bun dev/machines/gate/model/compare.ts                  # the nine designs, cluster by cluster</code>
 <p>What is not done: no bug is fixed, nothing was pushed, and nothing was checked on a live deployment. The removal bugs and the Access dead end are the two that most need a live check, and both need an admin's sign-in that I do not have.</p>
 </section>
 
@@ -407,7 +407,7 @@ const clusterCard = (x: Cluster) => `<div class="row">
 const sorted = [...compared.clusters].sort((a, b) => (a.level == b.level ? b.count - a.count : a.level == "decision" ? -1 : 1));
 const clusters = `${head("Every Disagreement of the Nine Designs")}
 <header>
-<p class="kicker"><a href="index.html">The gate's machine, synthesized</a></p>
+<p class="kicker"><a href="index.html">The gate's model</a></p>
 <h1>Every disagreement</h1>
 <p>${compared.clusters.length} clusters: the situations where the nine designs give different answers, grouped by the host, the route, and who says what. First the ${compared.clusters.filter((x) => x.level == "decision").length} where the decision differs (${n(compared.disagreeDecision)} situations), largest first; then those where only a status or a cookie differs (${n(compared.disagreeWhole)}). Each line under a cluster is one answer, with the count of designs that give it. "main" is what the gate's code does there.</p>
 </header>
@@ -420,7 +420,7 @@ ${sorted.map(clusterCard).join("\n")}
 `;
 
 const folder = process.argv[2];
-if (!folder) throw new Error("usage: bun dev/machines/gate/synthesis/page.ts <folder>");
+if (!folder) throw new Error("usage: bun dev/machines/gate/model/page.ts <folder>");
 await Bun.write(`${folder}/index.html`, page);
 await Bun.write(`${folder}/clusters.html`, clusters);
 console.log(`${folder}/index.html ${page.length} bytes; clusters.html ${clusters.length} bytes`);

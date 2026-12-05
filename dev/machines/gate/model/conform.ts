@@ -1,6 +1,6 @@
-// The synthesized table against the gate's code, over every situation of every deployment (situations.ts).
+// The model's table against the gate's code, over every situation of every deployment (situations.ts).
 //
-//   bun dev/machines/gate/synthesis/conform.ts     the differences, by row
+//   bun dev/machines/gate/model/conform.ts     the differences, by row
 //
 // The table says what the gate should do, so a difference is not a mistake of the table's by itself: it is a place
 // where the code does something else than the nine designs settled on. Each such row is in DIFFERENCES with the bug

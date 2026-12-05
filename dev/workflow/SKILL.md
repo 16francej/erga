@@ -41,8 +41,9 @@ branch, and auto-deploy mode configured via `bun erga track`.
    `bun run test:e2e tests/e2e/editor/typing.e2e.ts`. Run the journeys that
    your change touches this way before the push.
 
-   The suite (`bun run test`: format, lint, typecheck, unit tests and
-   browser tests, all at once, in under one minute) runs one time for a
+   The suite (`bun run test`: format, lint, typecheck, unit tests with
+   the gate model's check (`dev/machines/gate/model/`), and browser
+   tests, all at once, in under one minute) runs one time for a
    change, on this machine: the gate's run, on the tree that the merge
    puts on main. After the push:
 

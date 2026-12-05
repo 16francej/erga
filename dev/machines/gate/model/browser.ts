@@ -2,7 +2,7 @@
 // local HTTPS and drives Playwright's Chromium (153, headless) through the suite's journeys, properties and attacks,
 // with third-party cookies allowed and blocked. Access stays a model there, and no real CloudFront edge was run.
 //
-//   bun dev/machines/gate/synthesis/real/run.ts      about 8 minutes; .build/gate-real/results.md has what it saw
+//   bun dev/machines/gate/model/real/run.ts      about 8 minutes; .build/gate-real/results.md has what it saw
 //
 // A bug that is not here has no browser rule in its evidence, and was not run there.
 

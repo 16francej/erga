@@ -1,4 +1,4 @@
-// The gate's machine, synthesized from nine designs: the eight agents' tables and the earlier design's (inputs/).
+// The gate's model: one table, made from nine designs (inputs/: the eight agents' tables and the earlier design's).
 // It says what the gate should do, in the shared vocabulary (vocabulary.ts). It is not a copy of the code: where the
 // rows and gate/core.ts differ, conform.ts lists it, and bugs.ts says which differences are bugs.
 //
@@ -7,7 +7,7 @@
 //
 //   intent   why the gate answers so, in a sentence
 //   req      the requirements it serves (REQUIREMENTS)
-//   sure     how sure the synthesis is: "sure" (a requirement or an RFC settles it), "likely" (the argument is good and
+//   sure     how sure the model is: "sure" (a requirement or an RFC settles it), "likely" (the argument is good and
 //            some inputs differ), "judgment" (a question for Pete: QUESTIONS in settled.ts)
 //
 // How many of the nine inputs agree with each row is counted, not written: agreement.ts runs the nine tables over

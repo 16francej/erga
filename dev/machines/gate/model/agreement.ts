@@ -1,18 +1,19 @@
-// The nine inputs against the synthesized table: for each row, how many inputs give its decision; and for each theme
+// The nine inputs against the model's table: for each row, how many inputs give its decision; and for each theme
 // of disagreement, who is on which side.
 //
-//   bun dev/machines/gate/synthesis/agreement.ts            prints both
-//   bun dev/machines/gate/synthesis/agreement.ts --json     and writes .build/agreement.json
+//   bun dev/machines/gate/model/agreement.ts            prints both
+//   bun dev/machines/gate/model/agreement.ts --json     and writes .build/agreement.json
 //
 // An input "agrees" with a row when it gives the row's decision (vocabulary.ts, `decision`) in 9 of 10 of the row's
 // situations that it answers, "differs" when it does in fewer than 1 of 10, else "partly". It is "silent" when its
 // words reach none of the row's situations.
 
+import { Worker } from "node:worker_threads";
 import { INPUTS, NAMES } from "./compare.ts";
 import { ask, MODES, situations } from "./situations.ts";
 import { GATE, NAMED } from "./table.ts";
 import { answer } from "./view.ts";
-import { decision, type Situation } from "./vocabulary.ts";
+import { decision, type Setup, type Situation } from "./vocabulary.ts";
 
 /** A theme: a region of situations where the inputs split for one reason. The first that fits a situation has it. */
 export const THEMES: readonly { id: string; title: string; fits: (s: Situation, row: string) => boolean }[] = [
@@ -99,7 +100,7 @@ export interface Agreement {
   situations: number;
   /** By row: the situations it answers, how often main gives its decision, and each input's tally and side. */
   rows: Record<string, { count: number; main: number; inputs: Record<string, Tally>; sides: Record<string, Side>; agree: number }>;
-  /** By theme: the situations where the inputs split, and how each input and main stand to the synthesized table there. */
+  /** By theme: the situations where the inputs split, and how each input and main stand to the model's table there. */
   themes: Record<
     string,
     {
@@ -118,9 +119,10 @@ const sideOf = (t: Tally): Side =>
   !t.answered ? "silent" : t.agree >= 0.9 * t.answered ? "agrees" : t.agree < 0.1 * t.answered ? "differs" : "partly";
 const blank = () => Object.fromEntries(NAMES.map((n) => [n, { answered: 0, agree: 0 }])) as Record<string, Tally>;
 
-export async function agreement(): Promise<Agreement> {
+/** One deployment's part: its counts, with no side yet. */
+export async function part(m: Setup): Promise<Agreement> {
   const out: Agreement = { situations: 0, rows: {}, themes: {} };
-  for (const m of MODES) {
+  {
     let n = 0;
     for (const s of situations(m)) {
       const real = await ask(s, n++);
@@ -157,6 +159,34 @@ export async function agreement(): Promise<Agreement> {
       }
     }
   }
+  return out;
+}
+
+/** Adds the counts of `b` to those of `a`: both are trees of numbers (and a theme's title). */
+function add(a: Record<string, unknown>, b: Record<string, unknown>) {
+  for (const [k, v] of Object.entries(b))
+    if (typeof v == "number") a[k] = ((a[k] as number | undefined) ?? 0) + v;
+    else if (v && typeof v == "object") add((a[k] ??= {}) as Record<string, unknown>, v as Record<string, unknown>);
+    else a[k] = v;
+}
+
+/**
+ * Every deployment, each in a thread of its own (agreement-part.ts): one after another they take 30 s of one core, and
+ * the suite runs this for every change (dev/unit.ts, MODEL). The parts add up in the deployments' order.
+ */
+export async function agreement(): Promise<Agreement> {
+  const parts = await Promise.all(
+    MODES.map(
+      (_, i) =>
+        new Promise<Agreement>((done, fail) => {
+          const w = new Worker(new URL("./agreement-part.ts", import.meta.url), { workerData: i });
+          w.once("message", done);
+          w.once("error", fail);
+        })
+    )
+  );
+  const out: Agreement = { situations: 0, rows: {}, themes: {} };
+  for (const p of parts) add(out as unknown as Record<string, unknown>, p as unknown as Record<string, unknown>);
   for (const r of Object.values(out.rows)) {
     for (const name of NAMES) r.sides[name] = sideOf(r.inputs[name]);
     r.agree = NAMES.filter((n) => r.sides[n] == "agrees").length;

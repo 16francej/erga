@@ -1,6 +1,6 @@
 # The suite's browser model against a real Chromium
 
-`bun dev/machines/gate/synthesis/real/run.ts` (about 8 minutes) serves the synthesis suite's world (`../world.ts`: the gate's real code in the Worker's mount and in the CloudFront functions, a stand-in Erga and provider, a model of Access) over local HTTPS and drives Playwright's Chromium through the suite's journeys, properties and attacks, beside the suite's own model of a browser. `.build/gate-real/results.md` has everything it saw. `--only <text>` runs a part and writes over that file.
+`bun dev/machines/gate/model/real/run.ts` (about 8 minutes) serves the model's world (`../world.ts`: the gate's real code in the Worker's mount and in the CloudFront functions, a stand-in Erga and provider, a model of Access) over local HTTPS and drives Playwright's Chromium through the suite's journeys, properties and attacks, beside the suite's own model of a browser. `.build/gate-real/results.md` has everything it saw. `--only <text>` runs a part and writes over that file.
 
 Observed on 2026-12-03, Chromium 153.0.8010.12, headless, a throwaway profile, third-party cookies allowed (its default) and blocked (`profile.cookie_controls_mode`), in two full runs with the same totals:
 

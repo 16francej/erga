@@ -1,8 +1,8 @@
-// The whole synthesized suite against the gate's code: the table over every situation, then every property, attacker's
+// The model's whole suite against the gate's code: the table over every situation, then every property, attacker's
 // move, parity check and journey.
 //
-//   bun dev/machines/gate/synthesis/suite.ts            what it sees, and the bug list against it
-//   bun dev/machines/gate/synthesis/suite.ts --json     the same, and .build/suite.json for the page
+//   bun dev/machines/gate/model/suite.ts            what it sees, and the bug list against it
+//   bun dev/machines/gate/model/suite.ts --json     the same, and .build/suite.json for the page
 //
 // One process, one check at a time: it takes about a minute and one core.
 

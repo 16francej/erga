@@ -1,10 +1,10 @@
 // The suite's model of a browser, held to a real Chromium.
 //
-//   bun dev/machines/gate/synthesis/real/run.ts                  every probe and case, third-party cookies allowed, then blocked
-//   bun dev/machines/gate/synthesis/real/run.ts --only framed    the probes and cases with the text in their name
-//   bun dev/machines/gate/synthesis/real/run.ts --oidc           only the four deployments with the gate's own sign-in, in the Worker
-//   bun dev/machines/gate/synthesis/real/run.ts --mode blocked   one of the two cookie settings
-//   bun dev/machines/gate/synthesis/real/run.ts --all-slow       the case that waits 130 seconds, in every place it applies
+//   bun dev/machines/gate/model/real/run.ts                  every probe and case, third-party cookies allowed, then blocked
+//   bun dev/machines/gate/model/real/run.ts --only framed    the probes and cases with the text in their name
+//   bun dev/machines/gate/model/real/run.ts --oidc           only the four deployments with the gate's own sign-in, in the Worker
+//   bun dev/machines/gate/model/real/run.ts --mode blocked   one of the two cookie settings
+//   bun dev/machines/gate/model/real/run.ts --all-slow       the case that waits 130 seconds, in every place it applies
 //
 // It starts one HTTPS server on this machine (serve.ts) and one headless Chromium at a time (chromium.ts), with a new
 // profile, and stops both. It writes .build/gate-real/results.json and results.md, which REPORT.md is written from.

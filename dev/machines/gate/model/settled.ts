@@ -2,7 +2,7 @@
 //
 // compare.ts lists every situation where the inputs differ (630 clusters), and agreement.ts sorts them into themes.
 // A settlement here is for one region: the deployments, what the request carries, and the request. It says who is on
-// each side, what the synthesized table says, and the reason: a requirement (table.ts, REQUIREMENTS), an RFC's
+// each side, what the model's table says, and the reason: a requirement (table.ts, REQUIREMENTS), an RFC's
 // section, or the threat model. Never "the code does this": `main` only records what the code does.
 //
 // The sides were read from agreement.ts's output for the rows named (an input is on the table's side where it gives
@@ -405,7 +405,7 @@ export const QUESTIONS: Question[] = [
       "Open, documents on another site: a signed-in person's document goes on as nobody (no hand-off starts), and on the shell's site as a member. Does the difference matter?",
     recommend: 'No: Erga never reads "member". Say so in the code, or stop sending "member" where anyone may come in.',
     why: 'Observed in the journeys: open same-site forwards a member, open cross-site forwards nobody. A search of server/ finds no reader of the caller kind "member".',
-    asked: "the synthesis",
+    asked: "the model",
     decided:
       'In open deployments, the gate labels document requests "nobody" in both cases. Then (5 December 2026) the label "member" went: a caller is nobody, a person or an agent. Where only members come in, a document\'s request goes on as the person whom the member cookie names. It proves no sign-in, so Erga makes no session of it.',
   },
@@ -424,7 +424,7 @@ export const QUESTIONS: Question[] = [
       "The suite's Access is a model: which paths Access leaves open, and what it sends. May I check it against a real deployment behind Access?",
     recommend: "Yes, once: the cold link behind Access (the bug cold-link-access) is the case to run.",
     why: "The model follows gate/access.ts and ACCESS_OPEN. I have no deployment behind Access to run it on, and no sign-in for one.",
-    asked: "the synthesis",
+    asked: "the model",
     decided: "No live check against Access for now.",
   },
 ];

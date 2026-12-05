@@ -1,13 +1,13 @@
-// The synthesized suite, held to what it sees in the gate's code. This file passes: it says that the table answers
+// The model's suite, held to what it sees in the gate's code. This file passes: it says that the table answers
 // every situation, that the code differs from it only where bugs.ts says, and that every finding of the eight reports
 // is a bug that the suite shows or has a verdict. bugs.test.ts is the other half: one test for each bug, a known failure.
 //
-//   bun test dev/machines/gate/synthesis/synthesis.test.ts     about 40 seconds, one process
+//   bun test dev/machines/gate/model/model.test.ts     about 8 seconds, one process
 //
-// It is not part of `bun run test` (tests/): it is a design's check, and it would take most of that suite's budget.
+// `bun run test` runs it in every run, with bugs.test.ts and agreement.test.ts (the nine inputs against the table),
+// beside the suite's other steps (dev/unit.ts, MODEL).
 
 import { expect, test } from "bun:test";
-import { agreement } from "./agreement.ts";
 import { AGENTS, accounted, BUGS, FIXED, partsOf, REPORTED, VERDICTS } from "./bugs.ts";
 import { NAMES } from "./compare.ts";
 import { QUESTIONS, SETTLED } from "./settled.ts";
@@ -117,18 +117,7 @@ test("the lists name each other rightly", () => {
     if (s.question) expect(QUESTIONS.map((q) => q.id)).toContain(s.question);
     for (const [, names] of s.sides) for (const n of names) expect(NAMES).toContain(n);
   }
-  // A row that the synthesis is not sure of is a question, or a settlement says why.
+  // A row that the model is not sure of is a question, or a settlement says why.
   for (const r of ROWS.filter((x) => x.sure == "judgment"))
     expect(SETTLED.filter((s) => s.question).flatMap((s) => s.rows)).toContain(r.id);
 });
-
-test("a settlement's first side is the inputs that agree with its first row", async () => {
-  const a = await agreement();
-  expect(a.situations).toBe(869_728);
-  // Four settlements are about a part of their rows (a token at the device addresses, the cookie's holder, Access's
-  // agents, an open deployment behind Access), where the row's count says nothing.
-  for (const s of SETTLED.filter((x) => !["device", "sign-out", "access-agents", "open-access"].includes(x.theme))) {
-    const r = a.rows[s.rows[0]];
-    expect([s.rows[0], NAMES.filter((n) => r.sides[n] == "agrees").sort()]).toEqual([s.rows[0], [...s.sides[0][1]].sort()]);
-  }
-}, 240_000);

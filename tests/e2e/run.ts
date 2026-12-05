@@ -5,6 +5,8 @@
 //                              for each file, dev/unit.ts) and the browser tests (tests/e2e/COVERAGE.md has the map). One run
 //                              at a time on this machine (dev/turn.ts): a second run waits for its turn. A change
 //                              runs it one time: the gate's run, on its merge onto main (dev/workflow/test-run.ts).
+//                              The unit tests have the gate model's check among them, in every run (dev/unit.ts,
+//                              MODEL): the three test files of dev/machines/gate/model/, beside the rest.
 //   bun run test:e2e [ARGS]    browser tests only, with no turn; ARGS go to `e2e run`: files or folders, --grep,
 //                              --workers 2, --headed, --trace on ...; with no files, the suite's
 //
@@ -25,7 +27,7 @@ import { Glob } from "bun";
 import { ergaDir } from "../../deploy/cli/config";
 import { noteRun, takeTurn, type Turn } from "../../dev/turn";
 import { scratchRoot } from "../../deploy/root";
-import { runUnit } from "../../dev/unit";
+import { MODEL, runUnit } from "../../dev/unit";
 import { budgets, overBudget } from "./budget";
 import { buildWorker } from "./helpers/worker-build";
 
@@ -182,9 +184,11 @@ const VITE_CONFIG = ["node", "--no-experimental-webstorage", "-e", "import('vite
 const tsc = ["tsconfig.json", "tsconfig.workers.json", "tsconfig.browser.json"].map((p) => ["node_modules/.bin/tsc", "-p", p]);
 const unit = async (): Promise<Step> => {
   const t = Date.now();
-  const files = [...new Glob("tests/**/*.test.ts").scanSync(ROOT)].sort();
+  // The gate model's check, first: its files are the longest.
+  const files = [...MODEL, ...[...new Glob("tests/**/*.test.ts").scanSync(ROOT)].sort()];
   const r = await runUnit(files, { env });
-  const out = r.failed.length ? r.failed.map((f) => f.out).join("\n\n") : `${r.passed} pass in ${files.length} files`;
+  const said = `the gate model's check among them (${MODEL.map((f) => `${f.split("/").pop()?.split(".")[0]} ${Math.round((r.ms[f] ?? 0) / 1000)} s`).join(", ")})`;
+  const out = r.failed.length ? r.failed.map((f) => f.out).join("\n\n") : `${r.passed} pass in ${files.length} files, ${said}`;
   return { name: "unit tests", ok: !r.failed.length, seconds: seconds(t), out };
 };
 /** The steps that are not the browser tests, all at once. */

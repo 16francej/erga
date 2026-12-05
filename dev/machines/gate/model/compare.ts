@@ -1,7 +1,7 @@
 // The nine tables over the same situations: where they give different answers, and how many say what.
 //
-//   bun dev/machines/gate/synthesis/compare.ts            the numbers, and the clusters of disagreement
-//   bun dev/machines/gate/synthesis/compare.ts --json     the same as JSON (.build/compare.json)
+//   bun dev/machines/gate/model/compare.ts            the numbers, and the clusters of disagreement
+//   bun dev/machines/gate/model/compare.ts --json     the same as JSON (.build/compare.json)
 //
 // Each table answers through its view (inputs/<name>/view.ts) in the shared vocabulary. Two tables disagree on a
 // situation when both answer it and their decisions differ (`decision`: who goes on, or how the gate answers). Where

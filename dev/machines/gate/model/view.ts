@@ -1,4 +1,4 @@
-// The synthesized table, asked: the row that answers a situation, and what it gives. The first row that fits answers
+// The model's table, asked: the row that answers a situation, and what it gives. The first row that fits answers
 // (no row has a `when`: the shared vocabulary says each fact that a row needs).
 
 import { rowsFor } from "../../check.ts";

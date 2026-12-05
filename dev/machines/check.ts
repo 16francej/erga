@@ -8,7 +8,7 @@
 //   apart       two rows that nothing fits both: rows of two groups that are read alone
 //   taken       one step of the code, and the row that it took (a diagram's frame)
 //
-// The gate's tests use the same `conform` and `reach` (dev/machines/gate/synthesis/).
+// The gate's tests use the same `conform` and `reach` (dev/machines/gate/model/).
 
 import { type AnyRow, fits } from "../../shared/machine.ts";
 

@@ -13,7 +13,8 @@ with requests.
    editor, press real keys and look at the screenshot:
    `bun run look 'type:- Milk' Enter Tab`. A passing test alone is not
    proof.
-2. One suite, `bun run test`: under 60 seconds (`tests/e2e/COVERAGE.md`). It
+2. One suite, `bun run test`: under 60 seconds (`tests/e2e/COVERAGE.md`),
+   with the gate model's check (`dev/machines/gate/model/`). It
    runs one time for a change, on this machine: the gate
    (`bun erga test <branch>`), on the branch's merge onto main. No push
    and no GitHub run has it. While you work, and at each push:

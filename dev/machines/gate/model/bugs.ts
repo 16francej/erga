@@ -1,9 +1,9 @@
-// The bugs that the synthesized suite finds in the gate on main, and the eight reports' findings against them. A bug
+// The bugs that the model's suite finds in the gate on main, and the eight reports' findings against them. A bug
 // that a fix closed moves to FIXED.
 //
 // A bug names the checks that show it (`by`). A check is general (conform.ts, properties.ts, attackers.ts, parity.ts,
 // journeys.ts): none was written for a bug. bugs.test.ts has one test for each bug, which fails while the bug is there;
-// synthesis.test.ts holds this list to what the suite sees, both ways.
+// model.test.ts holds this list to what the suite sees, both ways.
 //
 //   by    "conform:<row>"              main differs from the table at the row
 //         "pages:unframed"             a page of the gate's own has no word on who may frame it
@@ -27,7 +27,7 @@ export interface Bug {
   fix: string;
   /** The reports that have it, with their own number for it. */
   found: Partial<Record<Agent, string>>;
-  /** Only the synthesis found it, or found more of it. */
+  /** Only the model found it, or found more of it. */
   added?: string;
   by: string[];
   /** A question for Pete decides it (settled.ts, QUESTIONS). */
@@ -87,7 +87,7 @@ export const BUGS: Bug[] = [
 /** A finding of a report that is no bug, with the reason; or that today's merges changed. */
 /**
  * A bug that a fix closed. It left BUGS, its rows left DIFFERENCES (conform.ts), and the checks that showed it hold
- * now: synthesis.test.ts fails if one of them breaks again. Its regression test is in tests/unit/gate/.
+ * now: model.test.ts fails if one of them breaks again. Its regression test is in tests/unit/gate/.
  */
 export interface Fixed extends Pick<Bug, "id" | "severity" | "title" | "found" | "by"> {
   /** What the fix does, and the branch that has it. */
@@ -465,7 +465,7 @@ export const VERDICTS: Verdict[] = [
   },
 ];
 
-/** Every numbered finding of each report. Each is in a bug's `found` or in a verdict (synthesis.test.ts). */
+/** Every numbered finding of each report. Each is in a bug's `found` or in a verdict (model.test.ts). */
 const numbered = (prefix: string, from: number, to: number, skip: number[] = []) =>
   Array.from({ length: to - from + 1 }, (_, i) => from + i)
     .filter((n) => !skip.includes(n))
