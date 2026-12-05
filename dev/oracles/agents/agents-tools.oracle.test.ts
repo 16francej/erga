@@ -111,6 +111,7 @@ interface GatingObs {
 
 defineOracle<GatingPlan, GatingPlan, GatingObs>({
   id: "agents.tools.permission-gating",
+  owns: ["agents/tools.ts"],
   law: {
     id: "AGENTS-TOOLS-GATE-01",
     statement:
@@ -314,7 +315,7 @@ const DispatchScenarioSchema = Schema.Union([
   }),
   Schema.Struct({
     kind: Schema.Literal("page-path-split"),
-    refStyle: Schema.Literals(["owner-slug-file", "url-encoded-file", "home-file", "owner-slug-only"]),
+    refStyle: Schema.Literals(["owner-slug-file", "url-encoded-file", "home-file", "owner-slug-only", "malformed-percent"]),
     explicitPath: Schema.NullOr(Schema.Literals(["explicit.html"])),
   }),
   Schema.Struct({
@@ -356,7 +357,7 @@ function makePayload(kind: "string" | "object" | "content-array" | "empty-array"
   }
 }
 
-function refForStyle(style: "owner-slug-file" | "url-encoded-file" | "home-file" | "owner-slug-only"): string {
+function refForStyle(style: "owner-slug-file" | "url-encoded-file" | "home-file" | "owner-slug-only" | "malformed-percent"): string {
   switch (style) {
     case "owner-slug-file":
       return "/ada/plan/notes/index.html";
@@ -366,6 +367,8 @@ function refForStyle(style: "owner-slug-file" | "url-encoded-file" | "home-file"
       return "/_home/index.html";
     case "owner-slug-only":
       return "/ada/plan";
+    case "malformed-percent":
+      return "/ada/plan/100%.html";
   }
 }
 
@@ -548,7 +551,14 @@ async function runRealDispatch(scenario: DispatchScenario, observe: (checkpoint:
         docId: sent?.docId ?? null,
         sentPath: (sent?.body.path as string | undefined) ?? null,
       });
-      observe("reach", scenario.refStyle === "home-file" ? "home-path-split" : "page-path-split");
+      observe(
+        "reach",
+        scenario.refStyle === "home-file"
+          ? "home-path-split"
+          : scenario.refStyle === "malformed-percent" && scenario.explicitPath == null
+            ? "malformed-percent-400"
+            : "page-path-split"
+      );
       return;
     }
 
@@ -744,7 +754,14 @@ function runToyDispatch(scenario: DispatchScenario, observe: (checkpoint: string
         docId,
         sentPath: r.ok ? ((r.args.path as string | undefined) ?? null) : null,
       });
-      observe("reach", scenario.refStyle === "home-file" ? "home-path-split" : "page-path-split");
+      observe(
+        "reach",
+        scenario.refStyle === "home-file"
+          ? "home-path-split"
+          : scenario.refStyle === "malformed-percent" && scenario.explicitPath == null
+            ? "malformed-percent-400"
+            : "page-path-split"
+      );
       return;
     }
 
@@ -793,14 +810,12 @@ function runToyDispatch(scenario: DispatchScenario, observe: (checkpoint: string
 
 defineOracle<DispatchScenario, DispatchScenario, unknown>({
   id: "agents.tools.dispatch-and-envelope",
+  owns: ["agents/tools.ts"],
   law: {
     id: "AGENTS-TOOLS-DISPATCH-01",
     statement:
-      "runTool and agentTools enforce authorization (403) before argument validation (400), resolve kind ops with first-op default, split document file paths (including /_home and URLs), route /erga/shared read-only, enforce checks & NOBODY, delegate asks & guard, and normalize toolResult.",
+      "runTool and agentTools enforce authorization (403) before argument validation (400), resolve kind ops with first-op default, split document file paths (including /_home, URLs, and 400 on malformed % escapes), route /erga/shared read-only, enforce checks & NOBODY, delegate asks & guard, and normalize toolResult.",
     authority: "agents/tools.ts and tests/unit/agents/agent-tools.test.ts",
-    limits: [
-      "Known finding: agents/tools.ts:267 throws uncaught URIError on malformed `%` escapes in document paths; enforced in agents.findings.oracle.test.ts.",
-    ],
   },
   arbitrary: Arbitrary.schema(DispatchScenarioSchema),
   histories: {
@@ -854,6 +869,11 @@ defineOracle<DispatchScenario, DispatchScenario, unknown>({
         enters: ["home-path-split"],
         build: () => ({ kind: "page-path-split", refStyle: "home-file", explicitPath: null }),
       },
+      {
+        name: "malformed-percent-400",
+        enters: ["malformed-percent-400"],
+        build: () => ({ kind: "page-path-split", refStyle: "malformed-percent", explicitPath: null }),
+      },
       { name: "shared-doc-edit-403", enters: ["shared-doc-read"], build: () => ({ kind: "shared-doc", op: "edit-refused" }) },
       {
         name: "null-caller-nobody-500",
@@ -893,6 +913,7 @@ defineOracle<DispatchScenario, DispatchScenario, unknown>({
     "loose-skips-schema",
     "page-path-split",
     "home-path-split",
+    "malformed-percent-400",
     "shared-doc-read",
     "null-caller-nobody",
     "asks-gated",

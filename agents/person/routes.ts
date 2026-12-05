@@ -12,7 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpApiBuilder } from "effect/http-api";
 import { AgentApi, AGENT_SIGN_IN, routeFor, STREAM, type RouteRow } from "../../contracts/http/index.ts";
-import { apiHandler, call, ctx, fromWeb, json, statusOf, type Route } from "../../server/http.ts";
+import { apiHandler, call, ctx, fromWeb, json, toWeb, type Route } from "../../server/http.ts";
 import type { Platform } from "../../server/platform.ts";
 import { docOf } from "./sessions.ts";
 
@@ -141,7 +141,7 @@ const agentRoutes = (origin: string): Route =>
     if (ws) return yield* ws.route.run(asked);
     const normalized = url.pathname == path ? request : new Request(`${url.origin}${path}${url.search}`, request);
     const res = yield* serveAgent(normalized, Context.make(AgentCall, asked));
-    return statusOf(res) == 404 ? json({ error: "Not found" }, 404) : res;
+    return toWeb(res).status == 404 ? json({ error: "Not found" }, 404) : res;
   });
 
 /** The agent panel's WebSocket routes (its JSON endpoints are in contracts/http/agent.ts). */

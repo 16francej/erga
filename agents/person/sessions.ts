@@ -442,7 +442,8 @@ export class PersonAgents {
     let log = this.localLogs.get(scope);
     if (!log) {
       const stored = this.chats.load(scope);
-      log = stored ? restoredLog(stored) : emptyLog();
+      const live = this.bridgesOf(login).bridges.some((b) => b.id == bridgeId);
+      log = !stored ? emptyLog() : live ? { items: stored.log, busy: stored.state.meta.busy == "1", undoable: 0 } : restoredLog(stored);
       this.localLogs.set(scope, log);
     }
     return log;
@@ -461,7 +462,7 @@ export class PersonAgents {
         model: localChoice(bridgeId),
         bound: null,
         stable: log.items.length,
-        meta: { login, bridge: bridgeId, thread: threadId, ...(doc ? { doc } : {}) },
+        meta: { login, bridge: bridgeId, thread: threadId, ...(doc ? { doc } : {}), ...(log.busy ? { busy: "1" } : {}) },
         at: Date.now(),
       },
     });
@@ -492,7 +493,7 @@ export class PersonAgents {
     this.setBridgeState(login, res.state);
     if (had) {
       for (const d of had.docs) this.clearLocalBusy(login, d, bridgeId, bridgeThreadId(had, d));
-      if (!had.docs.length) this.clearLocalBusy(login, null, bridgeId, had.threadId);
+      if (had.global) this.clearLocalBusy(login, null, bridgeId, bridgeThreadId(had, null));
     }
     for (const [k, d] of Object.entries(res.state.disconnected)) {
       if (d.id == bridgeId && k != "*") this.clearLocalBusy(login, k || null, bridgeId, d.threadId);
@@ -781,7 +782,7 @@ export class PersonAgents {
     const had = prev.bridges.find((b) => b.id == id);
     if (had) {
       for (const d of had.docs) this.clearLocalBusy(login, d, id, bridgeThreadId(had, d));
-      if (!had.docs.length) this.clearLocalBusy(login, null, id, had.threadId);
+      if (had.global) this.clearLocalBusy(login, null, id, bridgeThreadId(had, null));
     }
     this.sendBridge(login, id, { type: "disconnect" });
     const sock = this.bridgeSockets.get(bridgeKey(login, id));
@@ -933,6 +934,20 @@ export class PersonAgents {
       this.saveLocalLog(info.login, msg.doc, bridgeId, tid, log);
       if (activeBridge(bState, msg.doc)?.id == bridgeId) {
         this.event({ type: "agent", thread: localThreadKey(bridgeId, tid), ev }, info.login, scopeOf(info.login, msg.doc));
+      }
+      return Promise.resolve();
+    }
+
+    if (msg.type == "log") {
+      if (info.onlyDoc && msg.doc != info.onlyDoc) return Promise.resolve();
+      const bState = this.bridgesOf(info.login);
+      const b = bState.bridges.find((x) => x.id == bridgeId);
+      if (!b) return Promise.resolve();
+      const tid = bridgeThreadId(b, msg.doc);
+      const next: Log = { items: [...msg.log.items], busy: msg.log.busy, undoable: msg.log.undoable };
+      this.saveLocalLog(info.login, msg.doc, bridgeId, tid, next);
+      if (activeBridge(bState, msg.doc)?.id == bridgeId) {
+        this.event({ type: "log", thread: localThreadKey(bridgeId, tid), log: next }, info.login, scopeOf(info.login, msg.doc));
       }
       return Promise.resolve();
     }

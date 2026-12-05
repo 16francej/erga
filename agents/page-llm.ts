@@ -230,13 +230,28 @@ const askHandler = ({ payload: ask }: { readonly payload: LlmAskBody }) =>
     // The answer's text and the tokens it used, from the model's stream (as the agents read it: agents/run.ts).
     const answer = yield* LanguageModel.streamText({ prompt }).pipe(
       Stream.runFold(
-        () => ({ text: "", input: 0, output: 0 }),
+        () => ({ text: "", input: 0, output: 0, finished: false, reason: null as string | null, error: undefined as unknown }),
         (got, part) =>
           part.type == "text-delta"
             ? { ...got, text: got.text + part.delta }
             : part.type == "finish"
-              ? { ...got, input: part.usage.inputTokens.total ?? 0, output: part.usage.outputTokens.total ?? 0 }
-              : got
+              ? {
+                  ...got,
+                  finished: true,
+                  reason: part.reason,
+                  input: part.usage.inputTokens.total ?? 0,
+                  output: part.usage.outputTokens.total ?? 0,
+                }
+              : part.type == "error"
+                ? { ...got, error: got.error ?? part.error }
+                : got
+      ),
+      Effect.flatMap((got) =>
+        got.error !== undefined
+          ? Effect.fail(got.error)
+          : !got.finished || got.reason == "error"
+            ? Effect.fail(new Error("The answer ended before it finished."))
+            : Effect.succeed(got)
       ),
       Effect.provide(layer),
       Effect.result

@@ -385,32 +385,58 @@ export function messagesFor<M extends { role: string; content: unknown }>(
     !/^(data:|https?:\/\/)/i.test(p.data)
       ? { ...p, data: `data:${p.mediaType};base64,${p.data}` }
       : p;
-  const id = (p: Sent): Sent =>
-    claude && p.id && (p.type == "tool-call" || p.type == "tool-result")
-      ? { ...p, id: p.id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) }
-      : p;
-  return messages.flatMap((m) => {
-    if (!Array.isArray(m.content)) return [m];
+  const ids = new Map<string, string>();
+  const used = new Set<string>();
+  const mapId = (raw: string): string => {
+    const seen = ids.get(raw);
+    if (seen) return seen;
+    const base = raw.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) || "call";
+    let nextId = base;
+    for (let n = 2; used.has(nextId); n++) {
+      const suffix = `_${n}`;
+      nextId = `${base.slice(0, 64 - suffix.length)}${suffix}`;
+    }
+    ids.set(raw, nextId);
+    used.add(nextId);
+    return nextId;
+  };
+  const id = (p: Sent): Sent => (claude && p.id && (p.type == "tool-call" || p.type == "tool-result") ? { ...p, id: mapId(p.id) } : p);
+  const out: M[] = [];
+  let pendingImages: Sent[] = [];
+  const flushImages = () => {
+    if (!pendingImages.length) return;
+    out.push({
+      role: "user",
+      content: [{ type: "text", text: "Attached image(s) from the tool result above:" }, ...pendingImages],
+    } as unknown as M);
+    pendingImages = [];
+  };
+  for (const m of messages) {
+    if (!Array.isArray(m.content)) {
+      if (typeof m.content == "string" && !m.content.trim()) continue;
+      if (m.role != "tool") flushImages();
+      out.push(m);
+      continue;
+    }
     const content = (m.content as Sent[])
       .filter(takes)
       .map((p) => id(filePart(p.modelOutput ? { ...p, modelOutput: p.modelOutput.filter(takes).map(filePart) } : p)));
     if (m.role == "assistant") while (content.at(-1)?.type == "reasoning") content.pop();
-    if (!content.length) return [];
-    const images =
-      chat && m.role == "tool"
-        ? content.flatMap((p) =>
-            p.type == "tool-result" && p.modelOutput
-              ? p.modelOutput.filter((o) => o.type == "file" && o.mediaType?.startsWith("image/"))
-              : []
-          )
-        : [];
-    return images.length
-      ? [
-          { ...m, content },
-          { role: "user", content: [{ type: "text", text: "Attached image(s) from the tool result above:" }, ...images] } as unknown as M,
-        ]
-      : [{ ...m, content }];
-  });
+    if (!content.length) continue;
+    if (m.role != "tool") flushImages();
+    out.push({ ...m, content });
+    if (chat && m.role == "tool") {
+      for (const p of content) {
+        if (p.type == "tool-result" && p.modelOutput) {
+          for (const o of p.modelOutput) {
+            if (o.type == "file" && o.mediaType?.startsWith("image/")) pendingImages.push(o);
+          }
+        }
+      }
+    }
+  }
+  flushImages();
+  return out;
 }
 
 /**
@@ -637,12 +663,28 @@ const scriptStep = Effect.fnUntraced(function* (prompt: Prompt.Prompt, model: st
   return [...thought, ...said(step.text ?? "", step.tokens, step.more)];
 });
 
+function toParts(stream: readonly Part[]): Response.PartEncoded[] {
+  const out: Response.PartEncoded[] = [];
+  let text = "";
+  let reasoning = "";
+  for (const p of stream) {
+    if (p.type == "text-start") text = "";
+    else if (p.type == "text-delta") text += p.delta;
+    else if (p.type == "text-end") out.push({ type: "text", text });
+    else if (p.type == "reasoning-start") reasoning = "";
+    else if (p.type == "reasoning-delta") reasoning += p.delta;
+    else if (p.type == "reasoning-end") out.push({ type: "reasoning", text: reasoning });
+    else if (p.type == "tool-call" || p.type == "finish") out.push(p);
+  }
+  return out;
+}
+
 /** The scripted model, standing in for `model` (its name, for the step "model"). */
 const scriptModel = (model: string) =>
   Layer.effect(
     LanguageModel.LanguageModel,
     LanguageModel.make({
-      generateText: (options) => Effect.map(scriptStep(options.prompt, model), (parts) => parts as Response.PartEncoded[]),
+      generateText: (options) => Effect.map(scriptStep(options.prompt, model), toParts),
       streamText: (options) => Stream.unwrap(Effect.map(scriptStep(options.prompt, model), (parts) => Stream.fromIterable(parts))),
     })
   );

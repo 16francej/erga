@@ -326,7 +326,6 @@ export function startLoop(opts: LoopOptions): AgentLoop {
     return side?.tools.find((t) => t.name == call.name)?.asks?.(argsOf(call)) ?? null;
   };
   const toolEnded = (id: string, name: string, out: ToolOutput, isError: boolean) => {
-    hooks.toolEnded?.();
     emit({
       t: "tool",
       id,
@@ -364,6 +363,7 @@ export function startLoop(opts: LoopOptions): AgentLoop {
           messages = [...messages, message];
         })
       );
+      hooks.toolEnded?.();
       toolEnded(call.id, call.name, out, isError);
     }).pipe(Effect.uninterruptible);
 
@@ -508,11 +508,18 @@ export function startLoop(opts: LoopOptions): AgentLoop {
     Effect.onExit((exit) =>
       Effect.promise(async () => {
         run = null;
-        hooks.busy?.(false);
-        emit({ t: "busy", busy: false });
         await checkpoints.ended();
         const asking = Exit.isSuccess(exit) ? exit.value : null;
-        step({ e: "ended", steered: steering.length > 0, ...(asking ? { asking } : {}) });
+        const ev: TurnEvent = { e: "ended", steered: steering.length > 0, ...(asking ? { asking } : {}) };
+        const asked = now.at == "asking" ? now.id : (asking ?? null);
+        const [t, effects] = next(now, ev);
+        now = t;
+        hooks.busy?.(false);
+        emit({ t: "busy", busy: false });
+        for (const fx of effects) {
+          if (fx == "start" && now.at == "stopping") step({ e: "ended", steered: false });
+          else if (fx != "start" || now.at == "running") effect(fx, undefined, asked);
+        }
       })
     ),
     Effect.asVoid
@@ -549,7 +556,11 @@ export function startLoop(opts: LoopOptions): AgentLoop {
   const effect = (fx: TurnEffect, message: ChatMessage | undefined, asked: string | null) => {
     switch (fx) {
       case "steer":
-        if (message) steering.push(message);
+        if (message) {
+          // Kept until the model has it: a restart before then doesn't lose it.
+          checkpoints.queue(message);
+          steering.push(message);
+        }
         return;
       case "start":
         run = Effect.runFork(runLoop);
@@ -637,8 +648,6 @@ export function startLoop(opts: LoopOptions): AgentLoop {
         // so none of it reads as the person's words.
         content: messageContent(context ? `<${opts.tag}>\n${noMarks(context)}\n</${opts.tag}>\n\n${text}` : text, files),
       };
-      // Kept until the model has it: a restart before then doesn't lose it.
-      checkpoints.queue(message);
       step({ e: "prompt" }, message);
     },
     answer(id, approve) {

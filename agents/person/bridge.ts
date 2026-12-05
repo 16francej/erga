@@ -24,7 +24,9 @@ export interface ConnectedBridge {
   readonly version: string;
   readonly grantId: string;
   readonly onlyDoc: string | null;
-  /** Documents explicitly bound to this bridge; empty means available on every allowed document. */
+  /** True when the bridge is global (connected without a document and never explicitly bound). */
+  readonly global: boolean;
+  /** Documents explicitly bound to this bridge. */
   readonly docs: readonly string[];
   /** Optional per-document display label override. */
   readonly docLabels: Readonly<Record<string, string>>;
@@ -80,8 +82,7 @@ export const EMBEDDED_PICK = "embedded";
 export const threadKey = (doc: string | null): string => doc ?? "";
 
 /** Thread identity of `bridge` on `doc`. */
-export const bridgeThreadId = (bridge: ConnectedBridge, doc: string | null): string =>
-  (doc != null ? bridge.docThreads[doc] : undefined) ?? bridge.threadId;
+export const bridgeThreadId = (bridge: ConnectedBridge, doc: string | null): string => bridge.docThreads[threadKey(doc)] ?? bridge.threadId;
 
 /** Stable wire/client thread identifier for the active agent on `doc`. */
 export const threadKeyFor = (bridge: ConnectedBridge | null, doc: string | null): string =>
@@ -94,7 +95,7 @@ export const localScopeOf = (login: string, doc: string | null, bridgeId: string
 export type BridgeEvent =
   | {
       readonly on: "connect";
-      readonly bridge: Omit<ConnectedBridge, "docs" | "docLabels" | "docThreads" | "threadId"> & {
+      readonly bridge: Omit<ConnectedBridge, "global" | "docs" | "docLabels" | "docThreads" | "threadId"> & {
         readonly doc?: string | null;
         readonly threadId?: string | null;
       };
@@ -129,7 +130,7 @@ export interface BridgeStepResult {
 /** Whether `bridge` may serve `doc`. */
 export function allowsDoc(bridge: ConnectedBridge, doc: string | null): boolean {
   if (bridge.onlyDoc != null && bridge.onlyDoc != doc) return false;
-  if (bridge.docs.length == 0) return true;
+  if (bridge.global) return true;
   return doc != null && bridge.docs.includes(doc);
 }
 
@@ -252,6 +253,7 @@ export function bridgeStep(state: BridgeState, ev: BridgeEvent): BridgeStepResul
       }
       const bridge: ConnectedBridge = {
         ...rest,
+        global: docs.length == 0,
         docs,
         docLabels: prev?.docLabels ?? {},
         docThreads,
@@ -275,7 +277,7 @@ export function bridgeStep(state: BridgeState, ev: BridgeEvent): BridgeStepResul
       for (const [k, d] of Object.entries(disconnected)) {
         // Back by itself, with no document in its hello: each document that it left keeps its thread (its bind may
         // name it after). Was a bug: until the bind, the document's pane was on a new thread, with an empty log.
-        if (ev.reconnect && d.id == bridge.id && k && k != "*") docThreads[k] ??= d.threadId;
+        if (ev.reconnect && d.id == bridge.id && k != "*") docThreads[k] ??= d.threadId;
         if (d.id == bridge.id || !ev.reconnect) delete disconnected[k];
       }
       if (!ev.reconnect) {
@@ -299,8 +301,10 @@ export function bridgeStep(state: BridgeState, ev: BridgeEvent): BridgeStepResul
         (ev.reconnect ? (target.docThreads[ev.doc] ?? prevDisc?.threadId) : undefined) ||
         ev.fallbackThreadId;
       const docThreads = { ...target.docThreads, [ev.doc]: nextThread };
+      const wasGlobal = target.global;
       const updated: ConnectedBridge = {
         ...target,
+        global: false,
         docs,
         docLabels,
         docThreads,
@@ -309,10 +313,17 @@ export function bridgeStep(state: BridgeState, ev: BridgeEvent): BridgeStepResul
         ...(ev.attached !== undefined ? (ev.attached ? { attached: true } : { attached: undefined }) : {}),
       };
       const bridges = state.bridges.map((b) => (b.id == ev.id ? updated : b));
-      const picks = ev.reconnect ? state.picks : { ...state.picks, [key]: localChoice(ev.id) };
+      const choice = localChoice(ev.id);
+      const picks = { ...state.picks };
+      if (wasGlobal) {
+        for (const [k, v] of Object.entries(picks)) {
+          if (v == choice && k != key) delete picks[k];
+        }
+      }
+      if (!ev.reconnect) picks[key] = choice;
       const disconnected = { ...state.disconnected };
       if (!ev.reconnect || disconnected[key]?.id == ev.id) delete disconnected[key];
-      return { state: { ...state, bridges, picks, disconnected }, notify: [ev.doc], ok: true };
+      return { state: { ...state, bridges, picks, disconnected }, notify: wasGlobal ? ["*"] : [ev.doc], ok: true };
     }
     case "unbind": {
       const target = state.bridges.find((b) => b.id == ev.id);
@@ -345,12 +356,10 @@ export function bridgeStep(state: BridgeState, ev: BridgeEvent): BridgeStepResul
     case "reset": {
       const target = state.bridges.find((b) => b.id == ev.id);
       if (!target) return { state, notify: null, ok: false };
-      const updated: ConnectedBridge =
-        ev.doc != null
-          ? { ...target, docThreads: { ...target.docThreads, [ev.doc]: ev.nextThreadId } }
-          : { ...target, threadId: ev.nextThreadId };
+      const key = threadKey(ev.doc);
+      const updated: ConnectedBridge = { ...target, docThreads: { ...target.docThreads, [key]: ev.nextThreadId } };
       const bridges = state.bridges.map((b) => (b.id == ev.id ? updated : b));
-      return { state: { ...state, bridges }, notify: [ev.doc ?? ""], ok: true };
+      return { state: { ...state, bridges }, notify: [key], ok: true };
     }
     case "disconnect": {
       const had = state.bridges.find((b) => b.id == ev.id);
@@ -376,11 +385,11 @@ export function bridgeStep(state: BridgeState, ev: BridgeEvent): BridgeStepResul
         if (activeBridge(state, d)?.id == had.id) record(d);
       }
       for (const [k, v] of Object.entries(state.picks)) {
-        if (v == choice && !disconnected[k]) record(k || null);
+        if (v == choice && !disconnected[k] && allowsDoc(had, k || null)) record(k || null);
       }
-      if (had.docs.length == 0) {
+      if (had.global) {
         if (activeBridge(state, null)?.id == had.id) record(null);
-        if (had.onlyDoc == null && !bridges.some((b) => b.docs.length == 0 && b.onlyDoc == null)) {
+        if (had.onlyDoc == null && !bridges.some((b) => b.global && b.onlyDoc == null)) {
           disconnected["*"] = {
             id: had.id,
             agent: had.agent,
@@ -391,7 +400,7 @@ export function bridgeStep(state: BridgeState, ev: BridgeEvent): BridgeStepResul
           };
         }
       }
-      return { state: { ...state, bridges, picks, disconnected }, notify: had.docs.length ? had.docs : ["*"], ok: true };
+      return { state: { ...state, bridges, picks, disconnected }, notify: had.global ? ["*"] : had.docs, ok: true };
     }
     case "dismiss": {
       // The person disconnects it from the page: connected, or kept on a thread after it dropped. Each thread that

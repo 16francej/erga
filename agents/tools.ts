@@ -264,7 +264,15 @@ function withPagePath(args: Record<string, unknown>, known: string[]): Record<st
   const parts = at.split("/").filter(Boolean);
   const cut = parts[0] == "_home" ? 1 : 2;
   if (parts.length <= cut) return args;
-  return { ...args, document: `/${parts.slice(0, cut).join("/")}`, path: parts.slice(cut).map(decodeURIComponent).join("/") };
+  const decoded: string[] = [];
+  for (const seg of parts.slice(cut)) {
+    try {
+      decoded.push(decodeURIComponent(seg));
+    } catch {
+      throw new OperationError({ message: `Invalid percent-encoding in document path "${ref}".`, status: 400 });
+    }
+  }
+  return { ...args, document: `/${parts.slice(0, cut).join("/")}`, path: decoded.join("/") };
 }
 
 /** What a tool that needs no one runs with: nothing of the directory. */

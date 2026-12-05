@@ -151,7 +151,7 @@ export function stretches(log: Log): Stretch[] {
   let cur: Stretch | null = null;
   const close = (next: LogItem | undefined) => {
     if (!cur) return;
-    const steps = log.items.slice(cur.from, cur.to);
+    const steps = log.items.slice(cur.from, cur.to).filter((_, offset) => role(log, cur!.from + offset) != "none");
     const first = steps[0].at;
     const last = Math.max(...steps.map((x) => (x.kind == "tool" ? x.end : undefined) ?? x.at ?? Number.NaN));
     const end = (next && next.kind != "user" ? next.at : undefined) ?? (Number.isNaN(last) ? undefined : last);

@@ -74,8 +74,8 @@ export function next(t: Turn, ev: TurnEvent): [Turn, TurnEffect[]] {
       if (ev.e == "ran") return ev.id == t.approved ? [RUNNING, []] : [t, []];
       // A message that came as the run ended: a new run answers it.
       // A message that came before the question counts as the answer: no.
-      if (ev.e == "ended" && ev.asking != null) return ev.steered ? [t, ["deny", "start"]] : [{ at: "asking", id: ev.asking }, []];
-      if (ev.e == "ended") return ev.steered ? [t, ["start"]] : [IDLE, []];
+      if (ev.e == "ended" && ev.asking != null) return ev.steered ? [RUNNING, ["deny", "start"]] : [{ at: "asking", id: ev.asking }, []];
+      if (ev.e == "ended") return ev.steered ? [RUNNING, ["start"]] : [IDLE, []];
       return [t, []];
     case "stopping":
       // (A message sent meanwhile goes with the conversation.)

@@ -36,11 +36,6 @@ interface TurnStepObs {
   readonly effects: readonly TurnEffect[];
 }
 
-/** Whether a step hits the known bug in `agents/turn.ts:77-78` (covered strictly in `agents.findings.oracle.test.ts`). */
-function isKnownApprovedLeakStep(before: Turn, ev: TurnEvent): boolean {
-  return before.at === "running" && before.approved !== undefined && ev.e === "ended" && ev.steered;
-}
-
 function driveTurn(
   stepFn: (t: Turn, ev: TurnEvent) => [Turn, TurnEffect[]],
   initial: Turn,
@@ -67,6 +62,9 @@ function driveTurn(
     if (after.at === "resuming" && after.reset) observe("reach", "resuming-reset");
     if (before.at === "resuming" && before.reset && ev.e === "reset") observe("reach", "resuming-reset-idempotent");
     if (before.at === "running" && ev.e === "ended" && ev.asking != null && ev.steered) observe("reach", "denied-by-steer");
+    if (before.at === "running" && before.approved !== undefined && ev.e === "ended" && ev.steered) {
+      observe("reach", "approved-cleared-on-steered-end");
+    }
     if (before.at === "asking" && (ev.e === "approve" || ev.e === "deny") && ev.id !== before.id) {
       observe("reach", "wrong-id-ignored");
     }
@@ -77,14 +75,12 @@ function driveTurn(
 
 defineOracle<readonly RawTurnEvent[], readonly RawTurnEvent[], readonly TurnStepObs[]>({
   id: "agents.turn.lifecycle",
+  owns: ["agents/turn.ts"],
   law: {
     id: "AGENTS-TURN-01",
     statement:
-      "Turn transitions preserve state/effect invariants across idle, running, stopping, asking, and resuming: messages steer running/non-reset resuming turns, reset waits in stopping until ended, approval matches only its exact call id until ran, and wrong-id answers are ignored.",
+      "Turn transitions preserve state/effect invariants across idle, running, stopping, asking, and resuming: messages steer running/non-reset resuming turns, reset waits in stopping until ended, approval matches only its exact call id until ran and clears on any ended event, and wrong-id answers are ignored.",
     authority: "agents/turn.ts (state contract & comments) and tests/unit/agents/agent-turn.test.ts",
-    limits: [
-      "Known finding: agents/turn.ts:77-78 retains `approved` across `ended(steered: true)`; enforced strictly in agents.findings.oracle.test.ts.",
-    ],
   },
   arbitrary: Arbitrary.schema(Schema.Array(TurnEventSchema).check(Schema.isMaxLength(16))),
   histories: {
@@ -132,6 +128,19 @@ defineOracle<readonly RawTurnEvent[], readonly RawTurnEvent[], readonly TurnStep
         ],
       },
       {
+        name: "approved-cleared-on-steered-end",
+        enters: ["approved", "approved-cleared-on-steered-end", "denied-by-steer", "running"],
+        build: () => [
+          { e: "prompt" },
+          { e: "ended", steered: false, asking: "c1" },
+          { e: "approve", id: "c1" },
+          { e: "ended", steered: true, asking: "c1" },
+          { e: "ended", steered: false, asking: "c2" },
+          { e: "approve", id: "c2" },
+          { e: "ended", steered: true, asking: null },
+        ],
+      },
+      {
         name: "resuming-steer-and-double-reset",
         enters: ["resuming", "resuming-reset", "resuming-reset-idempotent", "running", "idle"],
         build: () => [
@@ -165,6 +174,7 @@ defineOracle<readonly RawTurnEvent[], readonly RawTurnEvent[], readonly TurnStep
     "wrong-id-ignored",
     "asking-prompt-denies",
     "denied-by-steer",
+    "approved-cleared-on-steered-end",
     "resuming",
     "resuming-reset",
     "resuming-reset-idempotent",
@@ -198,7 +208,6 @@ defineOracle<readonly RawTurnEvent[], readonly RawTurnEvent[], readonly TurnStep
     const lenDiff = differs("AGENTS-TURN-01", "step-count", steps.length, expected.length, "step count mismatch");
     if (lenDiff) return lenDiff;
 
-    let trackedKnownLeak = false;
     for (let i = 0; i < steps.length; i++) {
       const act = steps[i]!;
       const exp = expected[i]!;
@@ -222,17 +231,15 @@ defineOracle<readonly RawTurnEvent[], readonly RawTurnEvent[], readonly TurnStep
           expected: exp,
         });
       }
+      if (act.before.at === "running" && act.event.e === "ended" && act.after.at === "running" && act.after.approved !== undefined) {
+        return violation("AGENTS-TURN-01", `step[${i}]`, "prior approved call id leaked across ended into a new run", {
+          actual: act.after,
+          expected: exp.after,
+        });
+      }
 
       const fxDiff = differs("AGENTS-TURN-01", `step[${i}].effects`, act.effects, exp.effects, "emitted effects differ from specification");
       if (fxDiff) return fxDiff;
-
-      if (isKnownApprovedLeakStep(act.before, act.event)) trackedKnownLeak = true;
-      if (trackedKnownLeak && act.after.at === "running" && exp.after.at === "running") {
-        // Known divergence in agents/turn.ts:77-78 (strictly checked in agents.findings.oracle.test.ts).
-        if (act.after.approved === undefined) trackedKnownLeak = false;
-        continue;
-      }
-      if (act.after.at !== "running") trackedKnownLeak = false;
 
       const stateDiff = differs("AGENTS-TURN-01", `step[${i}].after`, act.after, exp.after, "next state differs from specification");
       if (stateDiff) return stateDiff;
@@ -241,17 +248,6 @@ defineOracle<readonly RawTurnEvent[], readonly RawTurnEvent[], readonly TurnStep
   },
   differential: {
     against: ["real", "toy"],
-    allow: (events) => {
-      let t = TOY_IDLE;
-      for (const raw of events) {
-        const ev = toTurnEvent(raw);
-        if (isKnownApprovedLeakStep(t, ev)) {
-          return "agents/turn.ts:77-78 leaks approved across ended(steered: true); enforced in agents.findings.oracle.test.ts";
-        }
-        [t] = toyTurnNext(t, ev);
-      }
-      return null;
-    },
     project: (trace) =>
       trace
         .filter((o) => o.checkpoint === "step")
@@ -336,6 +332,7 @@ function driveSendGate(
 
 defineOracle<SendGateInput, SendGateInput, string | null>({
   id: "agents.send-gate.policy",
+  owns: ["client/agent/send-gate.ts"],
   law: {
     id: "AGENTS-SENDGATE-01",
     statement:
