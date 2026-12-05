@@ -506,7 +506,6 @@ export async function oauthDevice(
   }
 ): Promise<StoredToken> {
   const pending = await startDeviceLogin(rawOrigin, clientName, { fetch: opts.fetch, strictDiscovery: opts.strictDiscovery });
-  await opts.show(pending.verificationUriComplete, pending.userCode);
 
   const ac = new AbortController();
   const onAbort = () => ac.abort(opts.signal?.reason ?? new LoginCancelledError());
@@ -516,6 +515,7 @@ export async function oauthDevice(
   if (opts.handleSignals) process.once("SIGINT", onSigInt);
 
   try {
+    await opts.show(pending.verificationUriComplete, pending.userCode);
     return await waitForDeviceLogin(pending, {
       signal: ac.signal,
       timeoutMs: opts.timeoutMs,

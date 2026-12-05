@@ -14,6 +14,7 @@
 // The gate model's check (dev/machines/gate/model/) is three files more, in the suite only (`MODEL`): about 8 s each.
 // One of them, the inputs' agreement, uses a thread for each of the model's 8 deployments.
 
+import { Glob } from "bun";
 import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
@@ -36,8 +37,13 @@ export interface UnitRun {
  */
 export const MODEL = ["agreement", "model", "bugs"].map((f) => `dev/machines/gate/model/${f}.test.ts`);
 
+/** The Effect 4 behavioral oracles (dev/oracles/), run alongside unit tests in every suite run. */
+export const oracles = (root = ROOT) => [...new Glob("dev/oracles/**/*.oracle.test.ts").scanSync(root)].sort();
+
 /** The files that read the one release in .build/release: a build beside one of them takes the files that it reads. */
 const SHARED = /\.build\/release|helpers\/(deploys|release)/;
+/** Files that load Vite's build config (`resolveConfig(..., "build")` wipes .cloudflare/output mid-`cf build`). */
+const WIPES_BUILD = /resolveConfig\([^)]*["']build["']/;
 
 export async function runUnit(
   files: string[],
@@ -61,14 +67,16 @@ export async function runUnit(
     running.delete(p);
     return { a, b, code };
   };
-  // The release, built one time while the other files run. A file that reads it waits for it.
-  const shared = new Set(files.filter((f) => SHARED.test(readFileSync(join(ROOT, f), "utf8"))));
+  // The release, built one time while the other files run. A file that reads it (or wipes .cloudflare/output) waits for it.
+  const contents = new Map(files.map((f) => [f, readFileSync(join(ROOT, f), "utf8")]));
+  const shared = new Set(files.filter((f) => SHARED.test(contents.get(f)!)));
+  const waits = new Set(files.filter((f) => shared.has(f) || WIPES_BUILD.test(contents.get(f)!)));
   const release = shared.size ? run(["bun", "tests/helpers/release.ts"]) : null;
   let noRelease = false;
   const worker = async () => {
     for (let file = queue.shift(); file && !stopped; file = queue.shift()) {
-      const built = shared.has(file) ? await release : null;
-      if (built && built.code != 0 && !stopped) {
+      const built = release && waits.has(file) ? await release : null;
+      if (built && built.code != 0 && !stopped && shared.has(file)) {
         // No release: its files do not run, and the run fails one time with the build's words.
         if (!noRelease) out.failed.push({ file: "tests/helpers/release.ts", out: (built.a + built.b).trim() });
         noRelease = true;

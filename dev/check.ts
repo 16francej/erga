@@ -79,7 +79,7 @@ const step = async (name: string, f: () => Promise<{ ok: boolean; out: string; n
 };
 
 const all = sourceFiles();
-const tests = all.filter((f) => /^tests\/(?:unit\/.+\/|rules\/)[^/]+\.test\.ts$/.test(f));
+const tests = all.filter((f) => /^tests\/(?:unit\/.+\/|rules\/)[^/]+\.test\.ts$/.test(f) || /^dev\/oracles\/.+\.oracle\.test\.ts$/.test(f));
 const hit = reached(tests, changed);
 for (const f of RULES) if (!hit.has(f) && tests.includes(f)) hit.set(f, "a rule of the repository");
 const lintable = changed.filter((f) => /\.(ts|js|json|css)$/.test(f) && existsSync(join(ROOT, f)));

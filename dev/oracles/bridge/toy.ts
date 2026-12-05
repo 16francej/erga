@@ -1,0 +1,200 @@
+// Pure executable toy model for System 2: The Bridge (zero IO, zero production runtime imports).
+// 1. Bidirectional wire framing & local-agent addressing (contracts/bridge/protocol.ts).
+// 2. ACP turn & steering machine with strict submission-order FIFO on refusal (bridge/drivers/turn.ts).
+// 3. Turn-safe auto-updater & strict HTTPS/localhost pinned URL gate (bridge/core/updater.ts).
+
+import { createHash } from "node:crypto";
+import type { UpdateEffect, UpdateEvent, UpdateState } from "../../../bridge/core/updater.ts";
+import type { AcpTurnEffect, AcpTurnEvent } from "../../../bridge/drivers/turn.ts";
+import type { FromBridge, ToBridge } from "../../../contracts/bridge/protocol.ts";
+
+// ---------------------------------------------------------------- 1. Wire protocol & addressing
+
+export const TOY_LOCAL_PREFIX = "local:";
+export const TOY_EMBEDDED_THREAD = "embedded";
+
+export const toyLocalChoice = (bridgeId: string): string => `${TOY_LOCAL_PREFIX}${bridgeId}`;
+export const toyLocalThreadKey = (bridgeId: string, threadId: string): string => `${TOY_LOCAL_PREFIX}${bridgeId}:${threadId}`;
+export const toyIsLocalChoice = (choice: string | null | undefined): choice is string =>
+  typeof choice === "string" && choice.startsWith(TOY_LOCAL_PREFIX) && choice.length > TOY_LOCAL_PREFIX.length;
+export const toyBridgeIdOf = (choice: string): string | null => (toyIsLocalChoice(choice) ? choice.slice(TOY_LOCAL_PREFIX.length) : null);
+
+type Check = (v: unknown) => boolean;
+type Spec = { readonly req?: Readonly<Record<string, Check>>; readonly opt?: Readonly<Record<string, Check>> };
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const isStr = (v: unknown): v is string => typeof v === "string";
+const isDoc: Check = (v) => v === null || typeof v === "string";
+const isBool: Check = (v) => typeof v === "boolean";
+const isObjArr: Check = (v) => Array.isArray(v) && v.every(isObj);
+const isModels: Check = (v) => Array.isArray(v) && v.every((m) => isObj(m) && isStr(m.id) && isStr(m.label));
+const isLog: Check = (v) => isObj(v) && isObjArr(v.items) && isBool(v.busy) && typeof v.undoable === "number";
+
+const FROM_SPECS: Readonly<Record<string, Spec>> = {
+  hello: {
+    req: { id: isStr, agent: isStr, label: isStr },
+    opt: {
+      version: isStr,
+      doc: isDoc,
+      sessionId: isDoc,
+      threadId: isDoc,
+      cwd: isDoc,
+      model: isDoc,
+      models: isModels,
+      attached: isBool,
+      reconnect: isBool,
+    },
+  },
+  bind: { req: { doc: isStr }, opt: { label: isStr, sessionId: isDoc, threadId: isDoc, cwd: isDoc, attached: isBool, reconnect: isBool } },
+  unbind: { req: { doc: isStr } },
+  event: { req: { doc: isDoc, ev: isObj } },
+  log: { req: { doc: isDoc, log: isLog } },
+  turn_done: { req: { doc: isDoc } },
+};
+
+const TO_SPECS: Readonly<Record<string, Spec>> = {
+  prompt: { req: { doc: isDoc, text: isStr, context: isDoc }, opt: { docAddress: isDoc, files: isObjArr, id: isStr } },
+  reset: { req: { doc: isDoc } },
+  answer: { req: { doc: isDoc, id: isStr, approve: isBool }, opt: { choice: isStr } },
+  model: { req: { doc: isDoc, model: isStr } },
+  disconnect: {},
+  update: { req: { version: isStr, sha256: isStr } },
+};
+
+function parseFrame<T>(raw: string, table: Readonly<Record<string, Spec>>): T | null {
+  let obj: unknown;
+  try {
+    obj = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const spec = isObj(obj) && isStr(obj.type) ? table[obj.type] : undefined;
+  if (!spec || !isObj(obj)) return null;
+  const out: Record<string, unknown> = { type: obj.type };
+  for (const [k, ok] of Object.entries(spec.req ?? {})) {
+    if (!(k in obj) || !ok(obj[k])) return null;
+    if (k === "log") {
+      const l = obj[k] as Record<string, unknown>;
+      out[k] = { items: l.items, busy: l.busy, undoable: l.undoable };
+    } else out[k] = obj[k];
+  }
+  for (const [k, ok] of Object.entries(spec.opt ?? {})) {
+    if (!(k in obj)) continue;
+    if (!ok(obj[k])) return null;
+    out[k] = k === "models" ? (obj[k] as Array<{ id: string; label: string }>).map(({ id, label }) => ({ id, label })) : obj[k];
+  }
+  return out as T;
+}
+
+export const toyParseFromBridge = (raw: string): FromBridge | null => parseFrame<FromBridge>(raw, FROM_SPECS);
+export const toyParseToBridge = (raw: string): ToBridge | null => parseFrame<ToBridge>(raw, TO_SPECS);
+
+// ---------------------------------------------------------------- 2. ACP turn & steering machine
+
+export type ToyTurnSlot<P> = { readonly prompt: P; readonly seq: number };
+
+export type ToyAcpTurn<P> =
+  | { readonly at: "idle"; readonly nextSeq: number }
+  | {
+      readonly at: "working";
+      readonly inFlight: readonly ToyTurnSlot<P>[];
+      readonly held: readonly ToyTurnSlot<P>[];
+      readonly nextSeq: number;
+    };
+
+export const TOY_ACP_IDLE: ToyAcpTurn<never> = { at: "idle", nextSeq: 0 };
+
+/** Ideal ACP turn machine: tracks submission sequence so refused steers re-enter `held` in strict submission order. */
+export function toyAcpTurnStep<P>(t: ToyAcpTurn<P>, ev: AcpTurnEvent<P>): [ToyAcpTurn<P>, AcpTurnEffect<P>[]] {
+  if (ev.on === "prompt") {
+    const slot: ToyTurnSlot<P> = { prompt: ev.prompt, seq: t.nextSeq };
+    if (t.at === "idle") {
+      return [
+        { at: "working", inFlight: [slot], held: [], nextSeq: t.nextSeq + 1 },
+        [
+          { do: "busy", busy: true },
+          { do: "send", prompt: ev.prompt, alone: true },
+        ],
+      ];
+    }
+    if (t.held.length > 0) return [{ ...t, held: [...t.held, slot], nextSeq: t.nextSeq + 1 }, [{ do: "held" }]];
+    return [{ ...t, inFlight: [...t.inFlight, slot], nextSeq: t.nextSeq + 1 }, [{ do: "send", prompt: ev.prompt, alone: false }]];
+  }
+  if (t.at === "idle") return [t, []];
+  const idx = t.inFlight.findIndex((s) => s.prompt === ev.prompt);
+  const removed = idx >= 0 ? t.inFlight[idx]! : { prompt: ev.prompt, seq: t.nextSeq };
+  const remaining = idx >= 0 ? [...t.inFlight.slice(0, idx), ...t.inFlight.slice(idx + 1)] : t.inFlight.slice(1);
+  const refused = ev.error !== null && !ev.alone;
+  const held = refused ? [...t.held, removed].sort((a, b) => a.seq - b.seq) : t.held;
+  const effects: AcpTurnEffect<P>[] = refused
+    ? [{ do: "held" }]
+    : [...(ev.error !== null ? [{ do: "error", text: ev.error } as const] : []), { do: "settled", prompt: ev.prompt }];
+  if (remaining.length > 0) return [{ at: "working", inFlight: remaining, held, nextSeq: t.nextSeq }, effects];
+  const [first, ...rest] = held;
+  if (first !== undefined) {
+    return [
+      { at: "working", inFlight: [first], held: rest, nextSeq: t.nextSeq },
+      [...effects, { do: "send", prompt: first.prompt, alone: true }],
+    ];
+  }
+  return [{ at: "idle", nextSeq: t.nextSeq }, [...effects, { do: "busy", busy: false }, { do: "turn_done" }]];
+}
+
+// ---------------------------------------------------------------- 3. Turn-safe auto-updater & pinned URL policy
+
+/** Ideal turn-safe updater: `ready` is terminal, `downloading` rejects concurrent offers, and `pending_restart` is never dropped. */
+export function toyUpdateStep(state: UpdateState, ev: UpdateEvent): { state: UpdateState; effects: UpdateEffect[] } {
+  if (state.at === "ready") return { state, effects: [] };
+  const ready = (nextVersion: string, bundlePath: string) => ({
+    state: { at: "ready" as const, version: state.version, nextVersion, bundlePath },
+    effects: [{ do: "restart" as const, nextVersion }],
+  });
+  switch (ev.on) {
+    case "check":
+      return state.at === "idle" || state.at === "error"
+        ? { state: { at: "checking", version: state.version }, effects: [{ do: "fetch_manifest" }] }
+        : { state, effects: [] };
+    case "manifest":
+      if (state.at === "downloading") return { state, effects: [] };
+      if (!ev.manifest.version || !ev.manifest.sha256 || ev.manifest.version === state.version) {
+        return state.at === "pending_restart" ? { state, effects: [] } : { state: { at: "idle", version: state.version }, effects: [] };
+      }
+      if (state.at === "pending_restart" && state.nextVersion === ev.manifest.version) return { state, effects: [] };
+      return {
+        state: { at: "downloading", version: state.version, target: ev.manifest },
+        effects: [{ do: "download_and_swap", manifest: ev.manifest }],
+      };
+    case "up_to_date":
+      return state.at === "pending_restart" ? { state, effects: [] } : { state: { at: "idle", version: state.version }, effects: [] };
+    case "swapped":
+      return ev.busy
+        ? { state: { at: "pending_restart", version: state.version, nextVersion: ev.nextVersion, bundlePath: ev.bundlePath }, effects: [] }
+        : ready(ev.nextVersion, ev.bundlePath);
+    case "turn_idle":
+      return state.at === "pending_restart" ? ready(state.nextVersion, state.bundlePath) : { state, effects: [] };
+    case "fail":
+      return { state: { at: "error", version: state.version, message: ev.message }, effects: [] };
+  }
+}
+
+const TOY_LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+
+export function toyNormalizeUpdateSource(raw: string): string {
+  const u = new URL(raw);
+  const path = u.pathname.replace(/\/+$/, "");
+  return path ? `${u.origin}${path}` : u.origin;
+}
+
+/** Strict HTTPS/localhost pinned URL gate: only `https:` (any host) or `http:` (localhost only). */
+export function toyPinnedUrl(pinnedOrigin: string, path: string): string {
+  const clean = toyNormalizeUpdateSource(pinnedOrigin);
+  const u = new URL(clean);
+  if (!(u.protocol === "https:" || (u.protocol === "http:" && TOY_LOCAL_HOSTS.has(u.hostname)))) {
+    throw new Error(`Refusing non-HTTPS update origin "${u.origin}".`);
+  }
+  const asset = path === "/bridge/latest.json" ? "latest.json" : path === "/bridge/bridge.js" ? "bridge.js" : null;
+  if (asset) return u.pathname && u.pathname !== "/" ? `${clean}/${asset}` : `${u.origin}/bridge/${asset}`;
+  return `${u.origin}${path}`;
+}
+
+export const toySha256Hex = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");

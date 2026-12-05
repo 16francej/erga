@@ -1,0 +1,670 @@
+#!/usr/bin/env bun
+// On-demand Bun-native mutation gap checker for Erga oracles.
+//
+// Usage:
+//   bun dev/oracles/gaps.ts <target1.ts> [target2.ts ...] --oracle <oracle.test.ts> [--target real] [--timeout 15000] [--jobs 8] [--json]
+//
+// Strips TS via `Bun.Transpiler`, parses ESTree via `vite`'s `parseAst` (same Rust parser `gate/build.ts` uses),
+// instruments each target file once in memory with mutant switching (zero edits on disk), runs Phase A
+// (baseline + hit-site coverage), then Phase B (parallel batched workers flipping `globalThis.__ergaMutantId`)
+// and classifies each site: killed | survived | random-only | uncovered | timeout.
+
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { availableParallelism, tmpdir } from "node:os";
+import { join, relative, resolve } from "node:path";
+import { parseAst } from "vite";
+import { getRegisteredOracles } from "./core.ts";
+
+export interface MutantSite {
+  readonly id: number;
+  readonly file: string;
+  readonly line: number;
+  readonly col: number;
+  readonly op: string;
+  readonly original: string;
+  readonly mutated: string;
+}
+
+interface EstreeNode {
+  type: string;
+  start: number;
+  end: number;
+  [key: string]: unknown;
+}
+
+const BIN_SWAPS: Record<string, { swap: string; kind: string }> = {
+  "==": { swap: "!=", kind: "comparison-swap" },
+  "!=": { swap: "==", kind: "comparison-swap" },
+  "===": { swap: "!==", kind: "comparison-swap" },
+  "!==": { swap: "===", kind: "comparison-swap" },
+  "<": { swap: "<=", kind: "comparison-swap" },
+  "<=": { swap: "<", kind: "comparison-swap" },
+  ">": { swap: ">=", kind: "comparison-swap" },
+  ">=": { swap: ">", kind: "comparison-swap" },
+  "-": { swap: "+", kind: "arithmetic-step" },
+};
+
+const PREAMBLE = `
+const __gmHit = (id) => { const h = globalThis.__ergaMutantHits; if (h) h.add(id); };
+const __gmId = () => globalThis.__ergaMutantId ?? -1;
+const __gmBool = (id, v) => { __gmHit(id); return __gmId() === id ? !v : v; };
+const __gmNot = (id, v) => { __gmHit(id); return __gmId() === id ? Boolean(v) : !v; };
+const __gmIf = (tId, fId, v) => { __gmHit(tId); __gmHit(fId); const m = __gmId(); return m === tId ? true : m === fId ? false : Boolean(v); };
+const __gmRet = (id, v) => { __gmHit(id); return __gmId() === id ? undefined : v; };
+const __gmBin = (id, op, swap, a, b) => {
+  __gmHit(id);
+  const k = __gmId() === id ? swap : op;
+  switch (k) {
+    case "==": return a == b; case "!=": return a != b;
+    case "===": return a === b; case "!==": return a !== b;
+    case "<": return a < b; case "<=": return a <= b;
+    case ">": return a > b; case ">=": return a >= b;
+    case "+": return a + b; case "-": return a - b;
+    default: return a == b;
+  }
+};
+const __gmAdd = (id, a, b) => {
+  if (typeof a === "number" && typeof b === "number") {
+    __gmHit(id);
+    return __gmId() === id ? a - b : a + b;
+  }
+  return a + b;
+};
+const __gmLogic = (id, op, a, b) => {
+  __gmHit(id);
+  const k = __gmId() === id ? (op === "&&" ? "||" : "&&") : op;
+  return k === "&&" ? (a && b()) : (a || b());
+};
+const __gmNullish = (lId, rId, a, b) => {
+  __gmHit(lId); __gmHit(rId);
+  const m = __gmId();
+  if (m === lId) return a;
+  if (m === rId) return b();
+  return a ?? b();
+};
+const __gmTern = (aId, bId, cond, a, b) => {
+  __gmHit(aId); __gmHit(bId);
+  const m = __gmId();
+  if (m === aId) return a();
+  if (m === bId) return b();
+  return cond ? a() : b();
+};
+const __gmStr = (id, v) => { __gmHit(id); return __gmId() === id ? "" : v; };
+const __gmArr = (id, v) => { __gmHit(id); return __gmId() === id ? [] : v; };
+`;
+
+const transpiler = new Bun.Transpiler({ loader: "ts" });
+
+function isEstreeNode(v: unknown): v is EstreeNode {
+  return !!v && typeof v === "object" && typeof (v as EstreeNode).type === "string" && typeof (v as EstreeNode).start === "number";
+}
+
+function directChildren(node: EstreeNode): EstreeNode[] {
+  const out: EstreeNode[] = [];
+  for (const [k, v] of Object.entries(node)) {
+    if (k === "type" || k === "start" || k === "end") continue;
+    if (Array.isArray(v)) {
+      for (const item of v) if (isEstreeNode(item)) out.push(item);
+    } else if (isEstreeNode(v)) {
+      out.push(v);
+    }
+  }
+  out.sort((a, b) => a.start - b.start);
+  return out;
+}
+
+function containsAwaitOrYield(node: EstreeNode): boolean {
+  if (node.type === "AwaitExpression" || node.type === "YieldExpression") return true;
+  if (node.type === "FunctionExpression" || node.type === "ArrowFunctionExpression" || node.type === "FunctionDeclaration") return false;
+  for (const child of directChildren(node)) {
+    if (containsAwaitOrYield(child)) return true;
+  }
+  return false;
+}
+
+function lineIndexOf(text: string): number[] {
+  const starts = [0];
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) starts.push(i + 1);
+  return starts;
+}
+
+function posToLineCol(lineStarts: number[], pos: number): { line: number; col: number } {
+  let lo = 0;
+  let hi = lineStarts.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (lineStarts[mid]! <= pos) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  const lineIdx = Math.max(0, hi);
+  return { line: lineIdx + 1, col: pos - lineStarts[lineIdx]! + 1 };
+}
+
+/** Transforms one TypeScript source file into a single mutant-switched JS string with zero AST duplication. */
+export function instrumentFile(
+  filePath: string,
+  source: string,
+  startId = 0,
+  displayFile = filePath
+): { code: string; sites: MutantSite[]; nextId: number } {
+  const js = transpiler.transformSync(source);
+  const ast = parseAst(js) as unknown as EstreeNode;
+  const origLines = source.split("\n");
+  const jsLineStarts = lineIndexOf(js);
+  const sites: MutantSite[] = [];
+  let nextId = startId;
+  let searchLine = 0;
+  let searchCol = 0;
+  let lastJsPos = -1;
+  let lastLoc = { line: 1, col: 1 };
+
+  const mapLine = (jsPos: number, snippet: string): { line: number; col: number } => {
+    if (jsPos === lastJsPos) return lastLoc;
+    const lc = posToLineCol(jsLineStarts, jsPos);
+    const needle = snippet.replace(/\s+/g, " ").trim().slice(0, 32);
+    if (needle.length >= 4) {
+      for (let i = searchLine; i < origLines.length; i++) {
+        const from = i === searchLine ? searchCol : 0;
+        const col = origLines[i]!.indexOf(needle, from);
+        if (col >= 0) {
+          searchLine = i;
+          searchCol = col + 1;
+          lastJsPos = jsPos;
+          lastLoc = { line: i + 1, col: col + 1 };
+          return lastLoc;
+        }
+      }
+    }
+    lastJsPos = jsPos;
+    lastLoc = { line: Math.min(origLines.length, lc.line), col: lc.col };
+    return lastLoc;
+  };
+
+  const addSite = (node: EstreeNode, op: string, original: string, mutated: string): number => {
+    const id = nextId++;
+    const cleanOrig = original.slice(0, 80).replace(/\s+/g, " ");
+    const cleanMut = mutated.slice(0, 80).replace(/\s+/g, " ");
+    const { line, col } = mapLine(node.start, cleanOrig);
+    sites.push({ id, file: displayFile, line, col, op, original: cleanOrig, mutated: cleanMut });
+    return id;
+  };
+
+  const emit = (node: EstreeNode, parent: EstreeNode | null, keyInParent: string): string => {
+    const rebuildChildren = (): string => {
+      const children = directChildren(node);
+      if (children.length === 0) return js.slice(node.start, node.end);
+      const chunks: string[] = [];
+      let cursor = node.start;
+      for (const child of children) {
+        if (child.start < cursor || child.end > node.end) continue;
+        // Find property key for parent context
+        let childKey = "";
+        for (const [k, v] of Object.entries(node)) {
+          if (v === child || (Array.isArray(v) && v.includes(child))) {
+            childKey = k;
+            break;
+          }
+        }
+        chunks.push(js.slice(cursor, child.start));
+        chunks.push(emit(child, node, childKey));
+        cursor = child.end;
+      }
+      chunks.push(js.slice(cursor, node.end));
+      return chunks.join("");
+    };
+
+    // 1. Boolean literal flip (skip switch case test & property keys)
+    if (node.type === "Literal" && typeof node.value === "boolean") {
+      const isKey = parent && parent.type === "Property" && keyInParent === "key";
+      const isCase = parent && parent.type === "SwitchCase" && keyInParent === "test";
+      if (!isKey && !isCase) {
+        const val = node.value;
+        const id = addSite(node, "bool-flip", String(val), String(!val));
+        return `__gmBool(${id}, ${val})`;
+      }
+    }
+
+    // 1b. Non-empty string literal -> "" (skip imports, exports, keys, switch cases, directives)
+    if (node.type === "Literal" && typeof node.value === "string" && node.value.length > 0) {
+      const skip =
+        !parent ||
+        parent.type === "ImportDeclaration" ||
+        parent.type === "ExportNamedDeclaration" ||
+        parent.type === "ExportAllDeclaration" ||
+        parent.type === "ImportExpression" ||
+        parent.type === "ExpressionStatement" ||
+        (parent.type === "Property" && keyInParent === "key") ||
+        (parent.type === "MethodDefinition" && keyInParent === "key") ||
+        (parent.type === "PropertyDefinition" && keyInParent === "key") ||
+        (parent.type === "SwitchCase" && keyInParent === "test");
+      if (!skip) {
+        const raw = js.slice(node.start, node.end);
+        const id = addSite(node, "string-empty", raw, '""');
+        return `__gmStr(${id}, ${raw})`;
+      }
+    }
+
+    // 1c. Non-empty array literal -> []
+    if (node.type === "ArrayExpression" && Array.isArray(node.elements) && node.elements.length > 0) {
+      const inner = rebuildChildren();
+      const raw = js.slice(node.start, node.end);
+      const id = addSite(node, "array-empty", raw, "[]");
+      return `__gmArr(${id}, (${inner}))`;
+    }
+
+    // 2. Prefix `!expr` drop-not
+    if (node.type === "UnaryExpression" && node.operator === "!" && isEstreeNode(node.argument)) {
+      const inner = emit(node.argument, node, "argument");
+      const raw = js.slice(node.start, node.end);
+      const argRaw = js.slice(node.argument.start, node.argument.end);
+      const id = addSite(node, "drop-not", raw, `Boolean(${argRaw})`);
+      return `__gmNot(${id}, (${inner}))`;
+    }
+
+    // 3. IfStatement branch-force (true & false) — register site in pre-order before recursing into test
+    if (node.type === "IfStatement" && isEstreeNode(node.test) && isEstreeNode(node.consequent)) {
+      const rawCond = js.slice(node.test.start, node.test.end);
+      const tId = addSite(node, "branch-true", `if (${rawCond})`, "if (true)");
+      const fId = addSite(node, "branch-false", `if (${rawCond})`, "if (false)");
+      const condText = emit(node.test, node, "test");
+      const thenText = emit(node.consequent, node, "consequent");
+      const elseText = isEstreeNode(node.alternate) ? ` else ${emit(node.alternate, node, "alternate")}` : "";
+      return `if (__gmIf(${tId}, ${fId}, (${condText}))) ${thenText}${elseText}`;
+    }
+
+    // 4. ReturnStatement return-nullish
+    if (node.type === "ReturnStatement" && isEstreeNode(node.argument)) {
+      const raw = js.slice(node.argument.start, node.argument.end).trim();
+      if (raw !== "undefined" && raw !== "null" && raw !== "void 0") {
+        const id = addSite(node, "return-nullish", `return ${raw}`, "return undefined");
+        const exprText = emit(node.argument, node, "argument");
+        return `return __gmRet(${id}, (${exprText}));`;
+      }
+    }
+
+    // 5. BinaryExpression: comparison-swap & numeric arithmetic-step
+    if (node.type === "BinaryExpression" && isEstreeNode(node.left) && isEstreeNode(node.right) && typeof node.operator === "string") {
+      const swapInfo = BIN_SWAPS[node.operator];
+      if (swapInfo) {
+        const left = emit(node.left, node, "left");
+        const right = emit(node.right, node, "right");
+        const raw = js.slice(node.start, node.end);
+        const lRaw = js.slice(node.left.start, node.left.end);
+        const rRaw = js.slice(node.right.start, node.right.end);
+        const id = addSite(node, swapInfo.kind, raw, `${lRaw} ${swapInfo.swap} ${rRaw}`);
+        return `__gmBin(${id}, ${JSON.stringify(node.operator)}, ${JSON.stringify(swapInfo.swap)}, (${left}), (${right}))`;
+      }
+      if (node.operator === "+") {
+        const left = emit(node.left, node, "left");
+        const right = emit(node.right, node, "right");
+        const raw = js.slice(node.start, node.end);
+        const lRaw = js.slice(node.left.start, node.left.end);
+        const rRaw = js.slice(node.right.start, node.right.end);
+        const id = addSite(node, "arithmetic-step", raw, `${lRaw} - ${rRaw}`);
+        return `__gmAdd(${id}, (${left}), (${right}))`;
+      }
+    }
+
+    // 6. LogicalExpression: `&&` <-> `||` and `??` -> left / right (when RHS has no await/yield)
+    if (
+      node.type === "LogicalExpression" &&
+      (node.operator === "&&" || node.operator === "||") &&
+      isEstreeNode(node.left) &&
+      isEstreeNode(node.right) &&
+      !containsAwaitOrYield(node.right)
+    ) {
+      const op = node.operator;
+      const swap = op === "&&" ? "||" : "&&";
+      const left = emit(node.left, node, "left");
+      const right = emit(node.right, node, "right");
+      const raw = js.slice(node.start, node.end);
+      const lRaw = js.slice(node.left.start, node.left.end);
+      const rRaw = js.slice(node.right.start, node.right.end);
+      const id = addSite(node, "logic-swap", raw, `${lRaw} ${swap} ${rRaw}`);
+      return `__gmLogic(${id}, ${JSON.stringify(op)}, (${left}), () => (${right}))`;
+    }
+    if (
+      node.type === "LogicalExpression" &&
+      node.operator === "??" &&
+      isEstreeNode(node.left) &&
+      isEstreeNode(node.right) &&
+      !containsAwaitOrYield(node.right)
+    ) {
+      const left = emit(node.left, node, "left");
+      const right = emit(node.right, node, "right");
+      const raw = js.slice(node.start, node.end);
+      const lRaw = js.slice(node.left.start, node.left.end);
+      const rRaw = js.slice(node.right.start, node.right.end);
+      const lId = addSite(node, "nullish-left", raw, lRaw);
+      const rId = addSite(node, "nullish-right", raw, rRaw);
+      return `__gmNullish(${lId}, ${rId}, (${left}), () => (${right}))`;
+    }
+
+    // 7. ConditionalExpression (`cond ? a : b`) -> force consequent / alternate
+    if (
+      node.type === "ConditionalExpression" &&
+      isEstreeNode(node.test) &&
+      isEstreeNode(node.consequent) &&
+      isEstreeNode(node.alternate) &&
+      !containsAwaitOrYield(node.consequent) &&
+      !containsAwaitOrYield(node.alternate)
+    ) {
+      const testCode = emit(node.test, node, "test");
+      const consCode = emit(node.consequent, node, "consequent");
+      const altCode = emit(node.alternate, node, "alternate");
+      const raw = js.slice(node.start, node.end);
+      const aId = addSite(node, "ternary-then", raw, js.slice(node.consequent.start, node.consequent.end));
+      const bId = addSite(node, "ternary-else", raw, js.slice(node.alternate.start, node.alternate.end));
+      return `__gmTern(${aId}, ${bId}, (${testCode}), () => (${consCode}), () => (${altCode}))`;
+    }
+
+    return rebuildChildren();
+  };
+
+  const body = emit(ast, null, "");
+  return { code: `${PREAMBLE}\n${body}`, sites, nextId };
+}
+
+type SiteStatus = "killed" | "survived" | "random-only" | "uncovered" | "timeout";
+
+interface SiteResult {
+  readonly id: number;
+  readonly status: SiteStatus;
+  readonly killedBy?: string;
+}
+
+// ---------------------------------------------------------------- worker entry (invoked via Bun.spawn + --preload)
+
+async function runWorker(): Promise<void> {
+  const mode = process.env.ERGA_GAPS_MODE;
+  const oraclePath = process.env.ERGA_GAPS_ORACLE!;
+  const targetFilter = process.env.ERGA_GAPS_TARGET || "real";
+  const marker = "__ERGA_GAPS_JSON__";
+
+  await import(oraclePath);
+  const oracles = getRegisteredOracles();
+  if (oracles.length === 0) {
+    console.log(`${marker}${JSON.stringify({ error: `no oracles registered in ${oraclePath}` })}`);
+    return;
+  }
+
+  if (mode === "discover") {
+    const owned = [...new Set(oracles.flatMap((o) => o.owns))];
+    console.log(`${marker}${JSON.stringify({ ok: true, owns: owned })}`);
+    process.exit(0);
+  }
+
+  if (mode === "baseline") {
+    globalThis.__ergaMutantId = -1;
+    globalThis.__ergaMutantHits = new Set<number>();
+    for (const o of oracles) {
+      const r = await o.runReproducible(targetFilter);
+      if (!r.ok) {
+        console.log(`${marker}${JSON.stringify({ error: `baseline failed in ${o.id} (${r.unit}): ${r.failure?.message}` })}`);
+        return;
+      }
+    }
+    const hits1 = [...globalThis.__ergaMutantHits].sort((a, b) => a - b);
+    globalThis.__ergaMutantHits = new Set<number>();
+    for (const o of oracles) {
+      const r = await o.runReproducible(targetFilter);
+      if (!r.ok) {
+        console.log(`${marker}${JSON.stringify({ error: `second baseline pass failed in ${o.id} (${r.unit}): ${r.failure?.message}` })}`);
+        return;
+      }
+    }
+    console.log(`${marker}${JSON.stringify({ ok: true, hitSites: hits1, oracles: oracles.map((o) => o.id) })}`);
+    process.exit(0);
+  }
+
+  if (mode === "batch") {
+    const ids = (process.env.ERGA_GAPS_IDS ?? "").split(",").filter(Boolean).map(Number);
+    const results: SiteResult[] = [];
+    for (const id of ids) {
+      globalThis.__ergaMutantId = id;
+      globalThis.__ergaMutantHits = undefined;
+      let killedBy: string | undefined;
+      for (const o of oracles) {
+        const r = await o.runReproducible(targetFilter);
+        if (!r.ok) {
+          killedBy = `${o.id} [${r.route}:${r.unit}] ${r.failure?.classKey ?? "fail"}`;
+          break;
+        }
+      }
+      if (killedBy) {
+        results.push({ id, status: "killed", killedBy });
+        continue;
+      }
+      let randomKill = false;
+      for (const o of oracles) {
+        const r = await o.runRandom(targetFilter);
+        if (!r.ok) {
+          randomKill = true;
+          killedBy = `${o.id} [random] ${r.failure?.classKey ?? "fail"}`;
+          break;
+        }
+      }
+      results.push({ id, status: randomKill ? "random-only" : "survived", ...(killedBy ? { killedBy } : {}) });
+    }
+    console.log(`${marker}${JSON.stringify({ ok: true, results })}`);
+    process.exit(0);
+  }
+}
+
+// ---------------------------------------------------------------- coordinator CLI
+
+async function spawnWorker(
+  planPath: string,
+  oraclePath: string,
+  targetFilter: string,
+  envMore: Record<string, string>,
+  timeoutMs: number
+): Promise<{ timedOut: boolean; json?: any; raw: string }> {
+  const preload = resolve(import.meta.dir, "gaps-preload.ts");
+  const self = resolve(import.meta.dir, "gaps.ts");
+  const proc = Bun.spawn(["bun", "--preload", preload, self], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      ERGA_GAPS_PLAN: planPath,
+      ERGA_GAPS_ORACLE: oraclePath,
+      ERGA_GAPS_TARGET: targetFilter,
+      ...envMore,
+    },
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    proc.kill("SIGKILL");
+  }, timeoutMs);
+  const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  clearTimeout(timer);
+  const marker = "__ERGA_GAPS_JSON__";
+  const idx = out.lastIndexOf(marker);
+  if (idx >= 0) {
+    const line = out.slice(idx + marker.length).split("\n")[0]!;
+    return { timedOut, json: JSON.parse(line), raw: out + err };
+  }
+  return { timedOut, raw: (out + "\n" + err).trim() };
+}
+
+async function runCoordinator(): Promise<void> {
+  const args = process.argv.slice(2);
+  const targetFiles: string[] = [];
+  let oracleArg = "";
+  let targetFilter = "real";
+  let timeoutMs = 15_000;
+  let batchSize = 15;
+  let jobs = Math.max(1, Math.ceil(availableParallelism() / 2));
+  let asJson = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === "--oracle") oracleArg = args[++i] ?? "";
+    else if (a === "--target") targetFilter = args[++i] ?? "real";
+    else if (a === "--timeout") timeoutMs = Number(args[++i] ?? 15_000);
+    else if (a === "--batch-size") batchSize = Math.max(1, Number(args[++i] ?? 15));
+    else if (a === "--jobs") jobs = Math.max(1, Number(args[++i] ?? jobs));
+    else if (a === "--json") asJson = true;
+    else targetFiles.push(a);
+  }
+
+  if (!oracleArg) {
+    console.error(
+      "Usage: bun dev/oracles/gaps.ts [target.ts ...] --oracle <oracle.test.ts> [--target real] [--batch-size 15] [--timeout 15000] [--jobs N] [--json]"
+    );
+    process.exit(2);
+  }
+
+  const t0 = performance.now();
+  const oraclePath = realpathSync(resolve(oracleArg));
+  const tmpDir = mkdtempSync(join(tmpdir(), "erga-gaps-"));
+  const planPath = join(tmpDir, "plan.json");
+
+  try {
+    if (targetFiles.length === 0) {
+      writeFileSync(planPath, JSON.stringify({ targets: {} }), "utf8");
+      const disc = await spawnWorker(planPath, oraclePath, targetFilter, { ERGA_GAPS_MODE: "discover" }, 15_000);
+      const owned = (disc.json?.owns ?? []) as string[];
+      if (!disc.json?.ok || owned.length === 0) {
+        console.error(`No target files passed and no \`owns\` declared in ${oracleArg}.`);
+        process.exit(2);
+      }
+      targetFiles.push(...owned);
+    }
+
+    const targetsMap: Record<string, string> = {};
+    const allSites: MutantSite[] = [];
+    let nextId = 0;
+
+    for (const tf of targetFiles) {
+      const abs = realpathSync(resolve(tf));
+      const src = readFileSync(abs, "utf8");
+      const rel = relative(process.cwd(), abs);
+      const inst = instrumentFile(abs, src, nextId, rel);
+      targetsMap[abs] = inst.code;
+      allSites.push(...inst.sites);
+      nextId = inst.nextId;
+    }
+
+    writeFileSync(planPath, JSON.stringify({ targets: targetsMap }), "utf8");
+    const tBase = performance.now();
+    const baseline = await spawnWorker(planPath, oraclePath, targetFilter, { ERGA_GAPS_MODE: "baseline" }, Math.max(timeoutMs, 30_000));
+    const baselineMs = Math.max(500, Math.round((performance.now() - tBase) / 2));
+    if (baseline.timedOut || !baseline.json?.ok) {
+      console.error(`Baseline failed: ${baseline.json?.error ?? baseline.raw}`);
+      process.exit(1);
+    }
+
+    const hitSet = new Set<number>(baseline.json.hitSites as number[]);
+    const results = new Map<number, SiteResult>();
+    for (const s of allSites) {
+      if (!hitSet.has(s.id)) results.set(s.id, { id: s.id, status: "uncovered" });
+    }
+
+    const hitIds = allSites.filter((s) => hitSet.has(s.id)).map((s) => s.id);
+    const queue: number[][] = [];
+    for (let i = 0; i < hitIds.length; i += batchSize) queue.push(hitIds.slice(i, i + batchSize));
+    const singleTimeoutMs = Math.max(5_000, Math.min(timeoutMs, baselineMs * 4));
+
+    const runOneBatch = async (ids: number[]) => {
+      const r = await spawnWorker(planPath, oraclePath, targetFilter, { ERGA_GAPS_MODE: "batch", ERGA_GAPS_IDS: ids.join(",") }, timeoutMs);
+      if (!r.timedOut && r.json?.ok) {
+        for (const item of r.json.results as SiteResult[]) results.set(item.id, item);
+        return;
+      }
+      if (ids.length === 1) {
+        results.set(ids[0]!, {
+          id: ids[0]!,
+          status: r.timedOut ? "timeout" : "killed",
+          killedBy: r.timedOut ? undefined : "process-crash",
+        });
+        return;
+      }
+      for (const single of ids) {
+        const sr = await spawnWorker(
+          planPath,
+          oraclePath,
+          targetFilter,
+          { ERGA_GAPS_MODE: "batch", ERGA_GAPS_IDS: String(single) },
+          singleTimeoutMs
+        );
+        if (!sr.timedOut && sr.json?.ok && sr.json.results?.[0]) {
+          results.set(single, sr.json.results[0]);
+        } else {
+          results.set(single, {
+            id: single,
+            status: sr.timedOut ? "timeout" : "killed",
+            killedBy: sr.timedOut ? undefined : "process-crash",
+          });
+        }
+      }
+    };
+
+    const worker = async () => {
+      for (let batch = queue.shift(); batch; batch = queue.shift()) await runOneBatch(batch);
+    };
+    await Promise.all(Array.from({ length: Math.min(jobs, Math.max(1, queue.length)) }, worker));
+
+    const counts: Record<SiteStatus, number> = { killed: 0, survived: 0, "random-only": 0, uncovered: 0, timeout: 0 };
+    const perFile = new Map<string, { total: number; covered: number; counts: Record<SiteStatus, number> }>();
+    const gaps: (MutantSite & SiteResult)[] = [];
+    for (const s of allSites) {
+      const r = results.get(s.id) ?? { id: s.id, status: "uncovered" as const };
+      counts[r.status]++;
+      let pf = perFile.get(s.file);
+      if (!pf) {
+        pf = { total: 0, covered: 0, counts: { killed: 0, survived: 0, "random-only": 0, uncovered: 0, timeout: 0 } };
+        perFile.set(s.file, pf);
+      }
+      pf.total++;
+      if (r.status !== "uncovered") pf.covered++;
+      pf.counts[r.status]++;
+      if (r.status === "survived" || r.status === "random-only" || r.status === "timeout") {
+        gaps.push({ ...s, ...r });
+      }
+    }
+
+    const ms = Math.round(performance.now() - t0);
+    const covered = allSites.length - counts.uncovered;
+    const killRate = covered > 0 ? Math.round((counts.killed / covered) * 1000) / 10 : 100;
+    const filesReport = [...perFile.entries()].map(([file, pf]) => ({
+      file,
+      total: pf.total,
+      covered: pf.covered,
+      killRate: pf.covered > 0 ? Math.round((pf.counts.killed / pf.covered) * 1000) / 10 : 100,
+      counts: pf.counts,
+    }));
+
+    if (asJson) {
+      console.log(JSON.stringify({ ms, total: allSites.length, covered, killRate, counts, files: filesReport, gaps }, null, 2));
+      return;
+    }
+
+    console.log(
+      `gaps: ${allSites.length} sites (${covered} covered, ${counts.uncovered} uncovered) in ${ms} ms — ` +
+        `${counts.killed} killed (${killRate}% of covered), ${counts.survived} survived, ${counts["random-only"]} random-only, ${counts.timeout} timeout`
+    );
+    if (filesReport.length > 1) {
+      for (const f of filesReport) {
+        console.log(
+          `  file ${f.file}: ${f.counts.killed}/${f.covered} killed (${f.killRate}%), ${f.counts.survived} survived, ${f.counts.uncovered} uncovered`
+        );
+      }
+    }
+    for (const g of gaps.slice(0, 40)) {
+      console.log(`  [${g.status}] ${g.file}:${g.line}:${g.col} (${g.op})  ${g.original}  -->  ${g.mutated}`);
+    }
+    if (gaps.length > 40) console.log(`  ... and ${gaps.length - 40} more gaps`);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+if (import.meta.main) {
+  if (process.env.ERGA_GAPS_MODE) await runWorker();
+  else await runCoordinator();
+}

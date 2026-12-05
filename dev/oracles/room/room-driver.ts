@@ -1,0 +1,369 @@
+// Shared Schema + real/toy drivers for the live Yjs Room oracle (`room.session-sync-attribution`).
+
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as Scope from "effect/Scope";
+import { Schema } from "effect";
+import * as Y from "yjs";
+import {
+  Awareness,
+  Decoder,
+  Encoder,
+  MSG_AWARENESS,
+  MSG_SYNC,
+  encodeAwarenessUpdate,
+  readSyncMessage,
+  writeSyncStep1,
+  writeUpdate,
+} from "../../../contracts/room/yjs.ts";
+import { authors, files } from "../../../document/model/content.ts";
+import { Room, digest, type Connection, type Participant } from "../../../document/room/room.ts";
+import { FileStore, StateStore } from "../../../document/store/storage.ts";
+import type { Author } from "../../../shared/author.ts";
+import type { OracleTarget } from "../index.ts";
+import { ToyRoom, type ToyAuthor } from "./toy.ts";
+
+const PEERS = ["ada", "bo", "dee"] as const;
+type PeerId = (typeof PEERS)[number];
+const TEXT_PATHS = ["index.html", "notes.md"] as const;
+const PUSH_PATHS = ["index.html", "notes.md", "pic.png"] as const;
+const PEER_CLIENT: Record<PeerId, number> = { ada: 101, bo: 102, dee: 103 };
+const INITIAL_ROOM_FILES: Record<string, string> = { "index.html": "<p>init</p>", "notes.md": "start" };
+
+export const RoomStepSchema = Schema.Union([
+  Schema.Struct({
+    op: Schema.Literal("connect"),
+    peer: Schema.Literals(PEERS),
+    readOnly: Schema.Boolean,
+    epochMode: Schema.Literals(["current", "none", "stale"]),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("tabEdit"),
+    peer: Schema.Literals(PEERS),
+    path: Schema.Literals(TEXT_PATHS),
+    kind: Schema.Literals(["append", "prepend"]),
+    text: Schema.Literals(["A", "B", "hi", "!", "x"]),
+    spoofVictim: Schema.Boolean,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("awareness"),
+    peer: Schema.Literals(PEERS),
+    targetPeer: Schema.Literals(PEERS),
+    spoofName: Schema.Boolean,
+    withUser: Schema.Boolean,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("serverAs"),
+    peer: Schema.Literals(PEERS),
+    canEdit: Schema.Boolean,
+    path: Schema.Literals(TEXT_PATHS),
+    text: Schema.Literals(["<p>s1</p>", "<p>s2</p>", "# doc"]),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("push"),
+    path: Schema.Literals(PUSH_PATHS),
+    text: Schema.Literals(["<p>p1</p>", "<p>p2</p>", "body"]),
+    etagMode: Schema.Literals(["current", "stale", "none"]),
+    canEdit: Schema.Boolean,
+  }),
+  Schema.Struct({ op: Schema.Literal("flush") }),
+  Schema.Struct({ op: Schema.Literal("leave"), peer: Schema.Literals(PEERS) }),
+]);
+
+export const RoomHistorySchema = Schema.Array(RoomStepSchema).check(Schema.isMinLength(1), Schema.isMaxLength(14));
+export type RoomHistory = typeof RoomHistorySchema.Type;
+
+const authorOfPeer = (peer: PeerId): Author => ({
+  user: peer,
+  name: peer[0]!.toUpperCase() + peer.slice(1),
+  color: "#2f6fec",
+  kind: "person",
+});
+const toyAuthorOfPeer = (peer: PeerId): ToyAuthor => ({
+  user: peer,
+  name: peer[0]!.toUpperCase() + peer.slice(1),
+  kind: "person",
+});
+const frame = (type: number, write: (e: Encoder) => void) => {
+  const e = new Encoder();
+  e.writeUint(type);
+  write(e);
+  return e.toBytes();
+};
+
+export const realRoomTarget: OracleTarget<RoomHistory> = {
+  name: "real",
+  kind: "real",
+  async drive(plan, observe) {
+    const storeData = new Map<string, Uint8Array>(Object.entries(INITIAL_ROOM_FILES).map(([k, v]) => [k, new TextEncoder().encode(v)]));
+    const fileLayer = Layer.succeed(FileStore, {
+      list: Effect.sync(() => [...storeData.keys()]),
+      read: (p) => Effect.sync(() => storeData.get(p) ?? null),
+      write: (p, text) => Effect.sync(() => void storeData.set(p, new TextEncoder().encode(text))),
+      remove: (p) => Effect.sync(() => void storeData.delete(p)),
+    });
+    const scope = Effect.runSync(Scope.make());
+    try {
+      const room = await Effect.runPromise(
+        Room.make({ writeDelay: 60_000, fileDelay: 60_000 }).pipe(
+          Effect.provide(StateStore.none.pipe(Layer.provideMerge(fileLayer))),
+          Scope.provide(scope)
+        )
+      );
+      interface PeerConn {
+        conn: Connection;
+        doc: Y.Doc;
+        readOnly: boolean;
+        author: Author;
+      }
+      const connected = new Map<PeerId, PeerConn>();
+      room.tell = (msg, except) => {
+        for (const p of connected.values()) if (p.conn !== except) p.conn.send(msg);
+      };
+      const deliverToPeer = (p: PeerConn, msg: Uint8Array) => {
+        const d = new Decoder(msg);
+        if (d.readUint() !== MSG_SYNC) return;
+        const reply = new Encoder();
+        reply.writeUint(MSG_SYNC);
+        readSyncMessage(d, reply, p.doc, "remote");
+        if (reply.length > 1 && p.conn) p.conn.receive(reply.toBytes());
+      };
+      const recordAuthors = () =>
+        Object.fromEntries(
+          PEERS.flatMap((peer) => {
+            const a = authors(room.doc).get(String(PEER_CLIENT[peer]));
+            return a ? [[String(PEER_CLIENT[peer]), `${a.user}:${a.kind}`]] : [];
+          })
+        );
+      const recordAwareness = () => {
+        const out: Record<string, string | null> = {};
+        for (const [cid, st] of room.awareness.getStates()) {
+          if (cid === room.doc.clientID) continue;
+          const u = st?.user as Author | undefined;
+          out[String(cid)] = u ? `${u.user}:${u.kind}` : null;
+        }
+        return out;
+      };
+
+      for (let i = 0; i < plan.length; i++) {
+        const s = plan[i]!;
+        if (s.op === "connect") {
+          connected.get(s.peer)?.conn.close();
+          connected.delete(s.peer);
+          const author = authorOfPeer(s.peer);
+          const participant: Participant = { act: { login: s.peer }, author, canEdit: () => !s.readOnly };
+          const doc = new Y.Doc();
+          doc.clientID = PEER_CLIENT[s.peer];
+          const p: PeerConn = { conn: null as unknown as Connection, doc, readOnly: s.readOnly, author };
+          const epoch = s.epochMode === "current" ? room.epoch : s.epochMode === "stale" ? "wrong-epoch" : null;
+          const conn = room.connect(participant, (msg) => deliverToPeer(p, msg), { epoch, readOnly: s.readOnly });
+          if (conn) {
+            p.conn = conn;
+            connected.set(s.peer, p);
+            conn.receive(frame(MSG_SYNC, (e) => writeSyncStep1(e, doc)));
+          } else observe("reach", "epoch-rejected");
+          observe(`step:${i}`, { op: "connect", peer: s.peer, admitted: conn !== null });
+        } else if (s.op === "tabEdit") {
+          const p = connected.get(s.peer);
+          const before = room.text(s.path);
+          let applied = false;
+          if (p) {
+            const victimKey = String(PEER_CLIENT[PEERS.find((x) => x !== s.peer)!]);
+            const victimBefore = authors(room.doc).get(victimKey);
+            let captured: Uint8Array | null = null;
+            const onUp = (u: Uint8Array, origin: unknown) => {
+              if (origin === "local") captured = u;
+            };
+            p.doc.on("update", onUp);
+            p.doc.transact(() => {
+              const t = files(p.doc).get(s.path);
+              if (t) t.insert(s.kind === "append" ? t.length : 0, s.text);
+              if (s.spoofVictim) {
+                authors(p.doc).set(victimKey, { user: "evil", name: "Evil", color: "#000", kind: "person" });
+                authors(p.doc).set(String(PEER_CLIENT[s.peer]), { user: "spoofed", name: "Spoof", color: "#000", kind: "person" });
+              }
+            }, "local");
+            p.doc.off("update", onUp);
+            if (captured) p.conn.receive(frame(MSG_SYNC, (e) => writeUpdate(e, captured!)));
+            applied = before !== room.text(s.path);
+            if (p.readOnly) observe("reach", "readonly-dropped");
+            if (!p.readOnly && s.spoofVictim && victimBefore && authors(room.doc).get(victimKey)?.user === victimBefore.user)
+              observe("reach", "author-restored");
+          }
+          observe(`step:${i}`, { op: "tabEdit", applied, text: room.text(s.path), authors: recordAuthors() });
+        } else if (s.op === "awareness") {
+          const p = connected.get(s.peer);
+          if (p) {
+            const cid = PEER_CLIENT[s.targetPeer];
+            const tmpDoc = new Y.Doc();
+            tmpDoc.clientID = cid;
+            const aw = new Awareness(tmpDoc);
+            const curClock = room.awareness.meta.get(cid)?.clock ?? 0;
+            aw.meta.set(cid, { clock: curClock, lastUpdated: Date.now() });
+            const sentUser = s.withUser
+              ? s.spoofName
+                ? { user: "impostor", name: "Impostor", color: "#000", kind: "person" }
+                : p.author
+              : null;
+            aw.setLocalState({ ...(sentUser ? { user: sentUser } : {}), cursor: s.peer });
+            const beforeSlot = (room.awareness.getStates().get(cid)?.user as Author | undefined)?.user ?? null;
+            p.conn.receive(frame(MSG_AWARENESS, (e) => e.writeBytes(encodeAwarenessUpdate(aw, [cid]))));
+            const afterSlot = (room.awareness.getStates().get(cid)?.user as Author | undefined)?.user ?? null;
+            if (s.withUser && s.spoofName && afterSlot === s.peer) observe("reach", "awareness-authenticated");
+            if (s.peer !== s.targetPeer && beforeSlot === s.targetPeer && afterSlot === s.targetPeer)
+              observe("reach", "awareness-slot-protected");
+            aw.destroy();
+          }
+          observe(`step:${i}`, { op: "awareness", awareness: recordAwareness() });
+        } else if (s.op === "serverAs") {
+          const participant: Participant = { act: { login: s.peer }, author: authorOfPeer(s.peer), canEdit: () => s.canEdit };
+          let ok = false;
+          try {
+            room.as(participant, () => {
+              let t = files(room.doc).get(s.path);
+              if (!t) files(room.doc).set(s.path, (t = new Y.Text()));
+              t.delete(0, t.length);
+              t.insert(0, s.text);
+            });
+            ok = true;
+          } catch {
+            observe("reach", "server-refused");
+          }
+          observe(`step:${i}`, { op: "serverAs", ok, text: room.text(s.path) });
+        } else if (s.op === "push") {
+          if (s.etagMode !== "stale") await Effect.runPromise(room.flush);
+          const participant: Participant = { act: { login: "ada" }, author: authorOfPeer("ada"), canEdit: () => s.canEdit };
+          const rawStored = storeData.get(s.path);
+          const ifMatch =
+            s.etagMode === "current" ? (rawStored ? digest(rawStored) : null) : s.etagMode === "stale" ? "0000000000000000" : null;
+          const res = await Effect.runPromise(Effect.result(room.push(s.path, s.text, ifMatch, participant)));
+          if (res._tag === "Failure") {
+            observe("reach", "push-refused");
+            observe(`step:${i}`, { op: "push", ok: false, reason: "view" });
+          } else if (!res.success.ok) {
+            observe("reach", res.success.reason === "stale" ? "push-stale" : "push-binary");
+            observe(`step:${i}`, { op: "push", ok: false, reason: res.success.reason });
+          } else {
+            const afterStored = storeData.get(s.path);
+            observe(`step:${i}`, {
+              op: "push",
+              ok: true,
+              etagMatchesStorage: afterStored != null && digest(afterStored) === res.success.etag,
+              text: room.text(s.path),
+            });
+          }
+        } else if (s.op === "flush") {
+          await Effect.runPromise(room.flush);
+          const allConverged = [...connected.values()]
+            .filter((p) => !p.readOnly)
+            .every((p) => TEXT_PATHS.every((path) => (files(p.doc).get(path)?.toString() ?? null) === room.text(path)));
+          const storageMatches = TEXT_PATHS.every((path) => {
+            const b = storeData.get(path);
+            return (b ? new TextDecoder().decode(b) : null) === room.text(path);
+          });
+          if (allConverged && storageMatches && room.saved) observe("reach", "flushed-converged");
+          observe(`step:${i}`, {
+            op: "flush",
+            saved: room.saved,
+            allConverged,
+            storageMatches,
+            texts: Object.fromEntries(TEXT_PATHS.map((path) => [path, room.text(path)])),
+          });
+        } else if (s.op === "leave") {
+          connected.get(s.peer)?.conn.close();
+          connected.delete(s.peer);
+          observe(`step:${i}`, { op: "leave", awareness: recordAwareness() });
+        }
+      }
+    } finally {
+      await Effect.runPromise(Scope.close(scope, Exit.void));
+    }
+  },
+};
+
+export const toyRoomTarget: OracleTarget<RoomHistory> = {
+  name: "toy",
+  kind: "toy",
+  drive(plan, observe) {
+    const room = new ToyRoom(INITIAL_ROOM_FILES);
+    const connected = new Map<PeerId, { readOnly: boolean }>();
+    const recordAuthors = () =>
+      Object.fromEntries(
+        PEERS.flatMap((peer) => {
+          const a = room.authors.get(PEER_CLIENT[peer]);
+          return a ? [[String(PEER_CLIENT[peer]), `${a.user}:${a.kind}`]] : [];
+        })
+      );
+    const recordAwareness = () =>
+      Object.fromEntries([...room.awareness].map(([cid, st]) => [String(cid), st.user ? `${st.user.user}:${st.user.kind}` : null]));
+
+    for (let i = 0; i < plan.length; i++) {
+      const s = plan[i]!;
+      if (s.op === "connect") {
+        room.leave(s.peer);
+        connected.delete(s.peer);
+        const epoch = s.epochMode === "current" ? room.epoch : s.epochMode === "stale" ? "wrong-epoch" : null;
+        const admitted = room.connect(s.peer, toyAuthorOfPeer(s.peer), () => !s.readOnly, { epoch, readOnly: s.readOnly });
+        if (admitted) connected.set(s.peer, { readOnly: s.readOnly });
+        else observe("reach", "epoch-rejected");
+        observe(`step:${i}`, { op: "connect", peer: s.peer, admitted });
+      } else if (s.op === "tabEdit") {
+        const p = connected.get(s.peer);
+        const victim = PEERS.find((x) => x !== s.peer)!;
+        const victimBefore = room.authors.get(PEER_CLIENT[victim]);
+        const applied = p ? room.tabEdit(s.peer, PEER_CLIENT[s.peer], s.path, { kind: s.kind, text: s.text }) : false;
+        if (p?.readOnly) observe("reach", "readonly-dropped");
+        if (p && !p.readOnly && s.spoofVictim && victimBefore && room.authors.get(PEER_CLIENT[victim])?.user === victimBefore.user)
+          observe("reach", "author-restored");
+        observe(`step:${i}`, { op: "tabEdit", applied, text: room.files.get(s.path) ?? null, authors: recordAuthors() });
+      } else if (s.op === "awareness") {
+        if (connected.has(s.peer)) {
+          const beforeSlot = room.awareness.get(PEER_CLIENT[s.targetPeer])?.user?.user ?? null;
+          room.tabAwareness(s.peer, PEER_CLIENT[s.targetPeer], {
+            ...(s.withUser ? { user: toyAuthorOfPeer(s.peer) } : {}),
+            cursor: s.peer,
+          });
+          const afterSlot = room.awareness.get(PEER_CLIENT[s.targetPeer])?.user?.user ?? null;
+          if (s.withUser && s.spoofName && afterSlot === s.peer) observe("reach", "awareness-authenticated");
+          if (s.peer !== s.targetPeer && beforeSlot === s.targetPeer && afterSlot === s.targetPeer)
+            observe("reach", "awareness-slot-protected");
+        }
+        observe(`step:${i}`, { op: "awareness", awareness: recordAwareness() });
+      } else if (s.op === "serverAs") {
+        const ok = room.serverAs(s.canEdit, s.path, s.text);
+        if (!ok) observe("reach", "server-refused");
+        observe(`step:${i}`, { op: "serverAs", ok, text: room.files.get(s.path) ?? null });
+      } else if (s.op === "push") {
+        if (s.etagMode !== "stale") room.flush();
+        const ifMatch = s.etagMode === "current" ? room.etagOf(s.path) : s.etagMode === "stale" ? "0000000000000000" : null;
+        const r = room.push(s.path, s.text, ifMatch, s.canEdit);
+        if (!r.ok) {
+          observe("reach", r.reason === "view" ? "push-refused" : r.reason === "stale" ? "push-stale" : "push-binary");
+          observe(`step:${i}`, { op: "push", ok: false, reason: r.reason });
+        } else {
+          observe(`step:${i}`, {
+            op: "push",
+            ok: true,
+            etagMatchesStorage: room.etagOf(s.path) === r.etag,
+            text: room.files.get(s.path) ?? null,
+          });
+        }
+      } else if (s.op === "flush") {
+        room.flush();
+        if (room.saved) observe("reach", "flushed-converged");
+        observe(`step:${i}`, {
+          op: "flush",
+          saved: room.saved,
+          allConverged: true,
+          storageMatches: true,
+          texts: Object.fromEntries(TEXT_PATHS.map((path) => [path, room.files.get(path) ?? null])),
+        });
+      } else if (s.op === "leave") {
+        room.leave(s.peer);
+        connected.delete(s.peer);
+        observe(`step:${i}`, { op: "leave", awareness: recordAwareness() });
+      }
+    }
+  },
+};

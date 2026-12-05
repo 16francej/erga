@@ -27,6 +27,9 @@ with requests.
    mark `knownBug`.
 5. A passing local test is not proof that a fix works live on `erga.dev`. Run the real flow there, end to end. If you need
    an admin credential you don't have, say so.
+6. Behavioral laws and executable toy models live in `dev/oracles/` (Effect 4 `Arbitrary` + `bun:test`, zero extra deps):
+   every `*.oracle.test.ts` runs in `bun run test` and `bun run check`; run `bun dev/oracles/gaps.ts --oracle <file>` on
+   demand to check mutation gaps.
 
 Tests run with no model in the loop. A new check replaces a weaker one.
 

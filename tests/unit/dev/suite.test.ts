@@ -6,7 +6,7 @@ import { expect, test } from "bun:test";
 import { Glob } from "bun";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { MODEL } from "../../../dev/unit";
+import { MODEL, oracles } from "../../../dev/unit";
 import { budgets, overBudget, TOTAL_S } from "../../e2e/budget";
 
 const ROOT = resolve(import.meta.dir, "../../..");
@@ -18,11 +18,11 @@ test("the map names each file of the suite, with a budget, and no file that is g
   expect([...map.keys()].sort()).toEqual(suite);
 });
 
-// The unit tests are the files under tests/ and the gate model's check (dev/unit.ts, MODEL), in every run.
-test("the suite runs every test file of the gate's model, and dev/ has no other", () => {
-  expect([...MODEL].sort()).toEqual([...new Glob("dev/**/*.test.ts").scanSync(ROOT)].sort());
+// The unit tests are the files under tests/, the gate model's check (MODEL), and dev/oracles/ (oracles), in every run.
+test("the suite runs every test file of the gate's model and oracles, and dev/ has no other", () => {
+  expect([...MODEL, ...oracles(ROOT)].sort()).toEqual([...new Glob("dev/**/*.test.ts").scanSync(ROOT)].sort());
   expect(MODEL.length).toBe(3);
-  expect(readFileSync(join(ROOT, "tests/e2e/run.ts"), "utf8")).toContain("const files = [...MODEL, ");
+  expect(readFileSync(join(ROOT, "tests/e2e/run.ts"), "utf8")).toContain("const files = [...MODEL, ...oracles(ROOT), ");
 });
 
 test(`the budgets sum to at most ${TOTAL_S} s of test time`, () => {

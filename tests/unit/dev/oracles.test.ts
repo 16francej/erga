@@ -1,0 +1,412 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { Arbitrary, Effect, Schema } from "effect";
+import {
+  assertObservationData,
+  defineOracle,
+  differs,
+  encodeData,
+  evaluateOnce,
+  OracleDataError,
+  type OracleSpec,
+  pass,
+  sameData,
+  scheduleFrom,
+  violation,
+} from "../../../dev/oracles/index.ts";
+import { runCampaign } from "../../../dev/oracles/core.ts";
+import { instrumentFile } from "../../../dev/oracles/gaps.ts";
+
+describe("dev/oracles data encoding and validation", () => {
+  test("accepts valid data and distinguishes -0, NaN, bigint, undefined vs absent, Map, Set, Error", () => {
+    const sample = {
+      negZero: -0,
+      nan: Number.NaN,
+      inf: Number.POSITIVE_INFINITY,
+      big: 42n,
+      undef: undefined,
+      map: new Map<string, number>([
+        ["b", 2],
+        ["a", 1],
+      ]),
+      set: new Set(["x", "y"]),
+      err: new TypeError("boom"),
+      bytes: new Uint8Array([0, 15, 255]),
+    };
+    expect(() => assertObservationData(sample)).not.toThrow();
+    expect(sameData(new Uint8Array([1, 2]), new Uint8Array([1, 2]))).toBe(true);
+    expect(sameData(new Uint8Array([1, 2]), new Uint8Array([1, 3]))).toBe(false);
+    expect(sameData(-0, 0)).toBe(false);
+    expect(sameData(Number.NaN, Number.NaN)).toBe(true);
+    expect(sameData({ a: undefined }, {})).toBe(false);
+    expect(sameData({ a: 1, b: 2 }, { b: 2, a: 1 })).toBe(true);
+    expect(encodeData({ a: 1, b: 2 }) === encodeData({ b: 2, a: 1 })).toBe(false);
+  });
+
+  test("rejects Date, class instances, getters, functions, and cycles with path", () => {
+    expect(() => assertObservationData({ when: new Date() }, "obs")).toThrow(OracleDataError);
+    expect(() => assertObservationData({ fn: () => 1 }, "obs")).toThrow(/obs\.fn/);
+    const withGetter = Object.defineProperty({}, "x", { enumerable: true, get: () => 1 });
+    expect(() => assertObservationData(withGetter, "obs")).toThrow(/obs\.x/);
+    const cyc: Record<string, unknown> = {};
+    cyc.self = cyc;
+    expect(() => assertObservationData(cyc, "obs")).toThrow(/circular/);
+  });
+});
+
+describe("dev/oracles evaluation, law-latch shrinking, replay, and dual-target", () => {
+  test("partial trace violation beats subsequent driver throw", async () => {
+    const spec: OracleSpec<number, number, number> = {
+      id: "test:partial-trace",
+      law: { id: "double", statement: "output equals 2*n", authority: "self-test" },
+      histories: {},
+      model: (n) => n * 2,
+      targets: [
+        {
+          name: "broken",
+          kind: "real",
+          drive(n, observe) {
+            observe("result", n * 2 + 1);
+            throw new Error("late crash");
+          },
+        },
+      ],
+      check: (_n, trace, expected) => {
+        const got = trace.find((o) => o.checkpoint === "result")?.value;
+        return differs("double", "result", got, expected) ?? pass;
+      },
+    };
+    const res = await evaluateOnce(spec, spec.targets[0]!.drive, 5);
+    expect(res.ok).toBe(false);
+    expect(res.failure?.kind).toBe("violation");
+    expect(res.failure?.law).toBe("double");
+    expect(res.failure?.cause).toBeInstanceOf(Error);
+  });
+
+  test("law-latch shrinking stays on the initial failing law and Effect replay token reproduces it", async () => {
+    // n >= 20 breaks law-big; 1 <= n <= 5 breaks law-small.
+    // A naive shrinker starting at n=25 would shrink down to n=1 and switch to law-small!
+    const arb = Arbitrary.schema(Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 0, maximum: 50 }))));
+    const spec: OracleSpec<number, number, null> = {
+      id: "test:law-latch",
+      law: { id: "laws", statement: "no big or small failures", authority: "self-test" },
+      arbitrary: arb,
+      histories: { runs: 60, maxShrinks: 200 },
+      model: () => null,
+      targets: [
+        {
+          name: "target",
+          kind: "real",
+          drive(n, observe) {
+            observe("n", n);
+          },
+        },
+      ],
+      check: (n) => {
+        if (n >= 20) return violation("law-big", "n", `n=${n} >= 20`);
+        if (n >= 1 && n <= 5) return violation("law-small", "n", `n=${n} in [1,5]`);
+        return pass;
+      },
+    };
+
+    // Find a seed whose FIRST failure is law-big (n >= 20), then verify shrinking lands at n = 20 (NOT n = 1).
+    let tested = false;
+    for (let seed = 0; seed < 50; seed++) {
+      const res = await runCampaign(spec, spec.targets[0]!, { seed, runs: 80, unit: `seed-${seed}` });
+      if (!res.ok && res.failure.law === "law-big") {
+        expect(res.shrunkInput).toBe(20);
+        // Replay token must reproduce the exact same shrunk failure!
+        const replayed = await runCampaign(spec, spec.targets[0]!, { replay: res.replay, unit: "replay" });
+        expect(replayed.ok).toBe(false);
+        if (!replayed.ok) {
+          expect(replayed.failure.law).toBe("law-big");
+          expect(replayed.shrunkInput).toBe(20);
+        }
+        tested = true;
+        break;
+      }
+    }
+    expect(tested).toBe(true);
+  });
+
+  test("reach tracking catches missed required states and undeclared states", async () => {
+    const spec: OracleSpec<number, number, null> = {
+      id: "test:reach",
+      law: { id: "ok", statement: "always ok", authority: "self-test" },
+      histories: {},
+      states: ["entered-zero"],
+      model: () => null,
+      targets: [
+        {
+          name: "t",
+          kind: "real",
+          drive(n, observe) {
+            if (n === 0) observe("reach", "entered-zero");
+            if (n === 99) observe("reach", "typo-state");
+          },
+        },
+      ],
+      check: () => pass,
+    };
+    expect((await evaluateOnce(spec, spec.targets[0]!.drive, 0, ["entered-zero"])).ok).toBe(true);
+    const missed = await evaluateOnce(spec, spec.targets[0]!.drive, 1, ["entered-zero"]);
+    expect(missed.failure?.kind).toBe("missed-reach");
+    const undeclared = await evaluateOnce(spec, spec.targets[0]!.drive, 99);
+    expect(undeclared.failure?.kind).toBe("undeclared-reach");
+  });
+});
+
+// Register a live dual-target + calibration + determinism oracle so bun:test exercises defineOracle end-to-end.
+const ClampInput = Schema.Struct({
+  value: Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: -50, maximum: 50 }))),
+  min: Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: -20, maximum: 0 }))),
+  max: Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 0, maximum: 20 }))),
+});
+
+defineOracle({
+  id: "self-test:clamp-dual-target",
+  law: {
+    id: "clamp.bounds",
+    statement: "For every value and min <= max, clamp stays within [min, max] and preserves in-range values.",
+    authority: "self-test",
+  },
+  arbitrary: Arbitrary.schema(ClampInput),
+  histories: {
+    fixedSeeds: [0, 1],
+    runs: 30,
+    constructed: [
+      {
+        name: "below-min",
+        enters: ["clamped-low"],
+        bases: 2,
+        build: (h) => ({ ...h, value: h.min - 5 }),
+      },
+    ],
+    fixed: [{ name: "exact-boundary", history: { value: 0, min: 0, max: 0 } }],
+  },
+  states: ["clamped-low"],
+  measured: ["clamped-high", "in-range"],
+  model: (h) => Math.min(h.max, Math.max(h.min, h.value)),
+  targets: [
+    {
+      name: "real-clamp",
+      kind: "real",
+      drive(h, observe) {
+        const out = h.value < h.min ? h.min : h.value > h.max ? h.max : h.value;
+        observe("reach", h.value < h.min ? "clamped-low" : h.value > h.max ? "clamped-high" : "in-range");
+        observe("out", out);
+      },
+    },
+    {
+      name: "toy-clamp",
+      kind: "toy",
+      drive(h, observe) {
+        return Effect.sync(() => {
+          const out = Math.min(h.max, Math.max(h.min, h.value));
+          observe("reach", h.value < h.min ? "clamped-low" : h.value > h.max ? "clamped-high" : "in-range");
+          observe("out", out);
+        });
+      },
+    },
+  ],
+  differential: {
+    against: ["real-clamp", "toy-clamp"],
+    project: (trace) => trace.find((o) => o.checkpoint === "out")?.value,
+  },
+  check: (_h, trace, expected) => {
+    const out = trace.find((o) => o.checkpoint === "out")?.value;
+    return differs("clamp.bounds", "out", out, expected) ?? pass;
+  },
+  calibrations: [
+    {
+      name: "off-by-one-corrupt",
+      law: "clamp.bounds",
+      history: "below-min",
+      corrupt: (trace) => trace.map((o) => (o.checkpoint === "out" ? { ...o, value: (o.value as number) + 1 } : o)),
+    },
+  ],
+});
+
+describe("dev/oracles/gaps AST instrumentation and CLI", () => {
+  test("instrumentFile emits valid TS with mutant sites and gaps.ts classifies killed, survived, and uncovered", async () => {
+    const src = [
+      "export function absAdd(a: number, b: number, dead = false): number {",
+      "  if (dead) return -999;",
+      "  const x = a < 0 ? -a : a;",
+      "  return x + b;",
+      "}",
+    ].join("\n");
+    const inst = instrumentFile("sample.ts", src);
+    expect(inst.sites.length).toBeGreaterThan(3);
+    expect(inst.code).toContain("__gmBin(");
+    expect(inst.code).toContain("__gmIf(");
+
+    // End-to-end CLI check on a temporary target + oracle outside the repo
+    const dir = mkdtempSync(join(tmpdir(), "erga-gaps-selftest-"));
+    try {
+      const targetFile = join(dir, "math.ts");
+      const oracleFile = join(dir, "math.oracle.test.ts");
+      const indexImport = resolve(import.meta.dir, "../../../dev/oracles/index.ts");
+      writeFileSync(targetFile, src, "utf8");
+      writeFileSync(
+        oracleFile,
+        [
+          `import { defineOracle, differs, pass } from ${JSON.stringify(indexImport)};`,
+          `import { absAdd } from ${JSON.stringify(targetFile)};`,
+          "defineOracle({",
+          '  id: "selftest:absAdd",',
+          '  law: { id: "math.abs", statement: "returns |a| + b", authority: "self-test" },',
+          "  histories: {",
+          "    fixed: [",
+          '      { name: "neg", history: { a: -3, b: 4 } },',
+          '      { name: "pos", history: { a: 5, b: 2 } },',
+          '      { name: "zero", history: { a: 0, b: 1 } },',
+          "    ],",
+          "  },",
+          "  model: (h) => Math.abs(h.a) + h.b,",
+          '  targets: [{ name: "real", kind: "real", drive(h, observe) { observe("out", absAdd(h.a, h.b)); } }],',
+          '  check: (_h, t, exp) => differs("math.abs", "out", t[0]?.value, exp) ?? pass,',
+          "});",
+        ].join("\n"),
+        "utf8"
+      );
+
+      const gapsScript = resolve(import.meta.dir, "../../../dev/oracles/gaps.ts");
+      const proc = Bun.spawn(["bun", gapsScript, targetFile, "--oracle", oracleFile, "--json"], {
+        cwd: resolve(import.meta.dir, "../../.."),
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      expect(code, `gaps.ts stderr: ${err}`).toBe(0);
+      const report = JSON.parse(out) as { total: number; covered: number; counts: Record<string, number>; files: { file: string }[] };
+      expect(report.total).toBeGreaterThan(3);
+      expect(report.counts.killed).toBeGreaterThanOrEqual(4);
+      // `if (dead) return -999`: the return statement inside the dead branch is uncovered!
+      expect(report.counts.uncovered).toBeGreaterThanOrEqual(1);
+      expect(report.files.length).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("new mutation operators (nullish, ternary, string, array), monotonic mapLine, and owns auto-discovery", async () => {
+    const src = [
+      "export function pickLabel(x: string | null, items: string[]): string {",
+      '  const a = x ?? "fallback";',
+      '  const b = items.length > 0 ? a : "empty";',
+      '  const list = [b, "tag"];',
+      '  if (x != null) return list.join(":");',
+      '  if (x != null) return "dead";',
+      '  return list.join(":");',
+      "}",
+    ].join("\n");
+    const inst = instrumentFile("label.ts", src);
+    const ops = new Set(inst.sites.map((s) => s.op));
+    expect(ops.has("nullish-left")).toBe(true);
+    expect(ops.has("nullish-right")).toBe(true);
+    expect(ops.has("ternary-then")).toBe(true);
+    expect(ops.has("ternary-else")).toBe(true);
+    expect(ops.has("string-empty")).toBe(true);
+    expect(ops.has("array-empty")).toBe(true);
+
+    // Consecutive identical `if (x != null)` lines (5 and 6) must map to distinct line numbers!
+    const ifLines = inst.sites.filter((s) => s.op === "branch-true").map((s) => s.line);
+    expect(ifLines).toEqual([5, 6]);
+
+    // Auto-discovery via `owns` without passing target file on the CLI:
+    const dir = mkdtempSync(join(tmpdir(), "erga-gaps-owns-"));
+    try {
+      const targetFile = join(dir, "label.ts");
+      const oracleFile = join(dir, "label.oracle.test.ts");
+      const indexImport = resolve(import.meta.dir, "../../../dev/oracles/index.ts");
+      writeFileSync(targetFile, src, "utf8");
+      writeFileSync(
+        oracleFile,
+        [
+          `import { defineOracle, differs, pass } from ${JSON.stringify(indexImport)};`,
+          `import { pickLabel } from ${JSON.stringify(targetFile)};`,
+          "defineOracle({",
+          '  id: "selftest:owns",',
+          `  owns: [${JSON.stringify(targetFile)}],`,
+          '  law: { id: "label.ok", statement: "returns label:tag", authority: "self-test" },',
+          "  histories: {",
+          "    fixed: [",
+          '      { name: "with-x", history: { x: "hi", items: ["a"] } },',
+          '      { name: "null-x", history: { x: null, items: ["a"] } },',
+          '      { name: "empty-items", history: { x: "hi", items: [] } },',
+          "    ],",
+          "  },",
+          '  model: (h: { x: string | null; items: string[] }) => `${h.items.length > 0 ? (h.x ?? "fallback") : "empty"}:tag`,',
+          '  targets: [{ name: "real", kind: "real", drive(h, observe) { observe("out", pickLabel(h.x, h.items)); } }],',
+          '  check: (_h, t, exp) => differs("label.ok", "out", t[0]?.value, exp) ?? pass,',
+          "});",
+        ].join("\n"),
+        "utf8"
+      );
+
+      const gapsScript = resolve(import.meta.dir, "../../../dev/oracles/gaps.ts");
+      const proc = Bun.spawn(["bun", gapsScript, "--oracle", oracleFile, "--json"], {
+        cwd: resolve(import.meta.dir, "../../.."),
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      expect(code, `gaps.ts stderr: ${err}`).toBe(0);
+      const report = JSON.parse(out) as { total: number; counts: Record<string, number>; files: { file: string }[] };
+      expect(report.files.length).toBe(1);
+      expect(report.counts.killed).toBeGreaterThanOrEqual(8);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+// Verify expectFailureOn keeps an executable finding green in bun:test when toy passes and real still reproduces the bug.
+defineOracle({
+  id: "self-test:expect-failure-finding",
+  law: { id: "finding.positive", statement: "output must be > 0", authority: "self-test" },
+  expectFailureOn: ["real"],
+  histories: { fixed: [{ name: "zero-bug", history: 0 }] },
+  model: () => true,
+  targets: [
+    {
+      name: "real",
+      kind: "real",
+      drive(_h, observe) {
+        observe("ok", false);
+      },
+    },
+    {
+      name: "toy",
+      kind: "toy",
+      drive(_h, observe) {
+        observe("ok", true);
+      },
+    },
+  ],
+  check: (_h, t, exp) => differs("finding.positive", "ok", t[0]?.value, exp) ?? pass,
+});
+
+describe("dev/oracles/schedule deterministic promise interleaving", () => {
+  test("scheduleFrom replays exact queue orderings from plain number[] choices", async () => {
+    const run = async (choices: number[]) => {
+      const s = scheduleFrom(choices);
+      const order: string[] = [];
+      const p1 = s.schedule("A1", "net fetch1").then((v) => order.push(v));
+      const p2 = s.schedule("A2", "net fetch2").then((v) => order.push(v));
+      const p3 = s.schedule("B1", "disk read1").then((v) => order.push(v));
+      await s.waitIdle();
+      await Promise.all([p1, p2, p3]);
+      return { order, released: s.released() };
+    };
+    const r0 = await run([0, 0, 0]);
+    const r1 = await run([1, 0, 0]);
+    expect(r0.order).toEqual(["A1", "A2", "B1"]);
+    expect(r1.order).toEqual(["B1", "A1", "A2"]);
+    // Same choices produce identical deterministic release order
+    expect(await run([1, 0, 0])).toEqual(r1);
+  });
+});
