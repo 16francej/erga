@@ -173,7 +173,9 @@ export class Users {
   /** Whether the server has an admin: a user, a person an admin added as one, or a bootstrap admin. */
   async hasAdmin(): Promise<boolean> {
     if (this.admins.size) return true;
-    const rows = await this.sql.all("SELECT 1 FROM users WHERE role = 'admin' UNION ALL SELECT 1 FROM people WHERE role = 'admin' LIMIT 1");
+    const rows = await this.sql.all(
+      "SELECT 1 FROM users WHERE role = 'admin' UNION ALL SELECT 1 FROM people WHERE role = 'admin' AND login IS NULL LIMIT 1"
+    );
     return rows.length > 0;
   }
 
@@ -184,14 +186,28 @@ export class Users {
   async claim(login: string): Promise<boolean> {
     login = login.toLowerCase();
     if (await this.hasAdmin()) return false;
+    const [, at, by, changes, via] = this.logged({ login }, Date.now(), { login, event: "role", role: "admin" });
+    const noAdmin =
+      "NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin') AND NOT EXISTS (SELECT 1 FROM people WHERE role = 'admin' AND login IS NULL)";
     await this.sql.batch([
-      ["UPDATE users SET role = 'admin' WHERE login = ?1 AND NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin')", login],
-      this.logged({ login }, Date.now(), { login, event: "role", role: "admin" }),
+      [
+        `INSERT INTO server_config_versions (at, by, changes, via)
+         SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM users WHERE login = ?5) AND ${noAdmin}`,
+        at,
+        by,
+        changes,
+        via,
+        login,
+      ],
+      [`UPDATE users SET role = 'admin' WHERE login = ?1 AND ${noAdmin}`, login],
     ]);
     this.known.delete(login);
-    this.accessChanged();
-    await this.pagesChanged([`user:${login}`]);
-    return this.isAdmin(login);
+    const won = await this.isAdmin(login);
+    if (won) {
+      this.accessChanged();
+      await this.pagesChanged([`user:${login}`]);
+    }
+    return won;
   }
 
   /** Whether `login` is an admin. */

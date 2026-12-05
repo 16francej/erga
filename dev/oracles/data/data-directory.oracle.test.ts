@@ -10,7 +10,8 @@ import {
   ruleValue,
   sharingOn,
 } from "../../../server/directory/access.ts";
-import { Directory } from "../../../server/directory/directory.ts";
+import { HOME_OWNER, HOME_SLUG } from "../../../document/model/names.ts";
+import { Directory, roleMay } from "../../../server/directory/directory.ts";
 import { memory } from "../../../tests/helpers/memory-sql.ts";
 import { defineOracle, differs, pass } from "../index.ts";
 import {
@@ -202,6 +203,7 @@ function dirReaches(plan: DirHistory): Set<string> {
 
 defineOracle<DirHistory, DirHistory, { steps: unknown[] }>({
   id: "data.directory-access",
+  owns: ["server/directory/directory.ts", "server/directory/access.ts"],
   law: {
     id: "DATA.DIRECTORY_ACCESS_CONSISTENCY",
     statement:
@@ -472,6 +474,92 @@ defineOracle<DirHistory, DirHistory, { steps: unknown[] }>({
           if (c3.id !== r3.id || c3.value !== "z.com" || c3.access !== "read" || r1.value !== "zeta" || r4.value !== "a.com") {
             throw new Error("rules.change returned wrong rule");
           }
+
+          // Verify Directory.add prevents id/slug collision, openAs is case-insensitive, and takeHome guards invalid/non-HOME_OWNER ids
+          const colDir = new Directory(memory(), {
+            admins: ["admin"],
+            providers: ["github", "google"],
+            lookup: async (_p, h) => (h === "ghost" ? null : { subject: `gh-${h}`, handle: h }),
+          });
+          const d1 = await colDir.add({ id: "doc11111", owner: "ada", title: "First", slug: "doc22222", created: 1, expires: null });
+          const d2 = await colDir.add({ id: "doc22222", owner: "ada", title: "Second", created: 2, expires: null });
+          if (!d1.added || d2.added || d2.doc.id !== "doc11111") {
+            throw new Error("Directory.add allowed id/slug collision for same owner");
+          }
+          // Case-insensitive openAs on both 'D' and uppercase id
+          const oa1 = await colDir.openAs({ login: "ADA" }, "D", "doc11111");
+          const oa2 = await colDir.openAs({ login: "ada" }, "d", "DOC11111");
+          if (oa1?.doc.id !== "doc11111" || oa1.role !== "owner" || oa2?.doc.id !== "doc11111" || oa2.role !== "owner") {
+            throw new Error("Directory.openAs case-insensitive /d/<id> lookup failed");
+          }
+          // Directory.find across id, /d/<id>, URL, /<owner>/<slug>, /_home, invalid URL
+          if ((await colDir.find("doc11111"))?.id !== "doc11111") throw new Error("find(id) failed");
+          if ((await colDir.find("https://erga.example/d/doc11111"))?.id !== "doc11111") throw new Error("find(url) failed");
+          if ((await colDir.find("/ada/doc22222"))?.id !== "doc11111") throw new Error("find(slug) failed");
+          if ((await colDir.find("http://[bad")) !== null) throw new Error("find(bad url) must return null");
+          // takeHome must return false and preserve slug_history for missing or non-HOME_OWNER ids
+          await colDir.add({
+            id: "home1111",
+            owner: HOME_OWNER,
+            title: "Erga Home",
+            slug: "home1111",
+            slugSet: true,
+            created: 1,
+            expires: null,
+          });
+          await colDir.add({
+            id: "home2222",
+            owner: HOME_OWNER,
+            title: "Erga Home 2",
+            slug: "home2222",
+            slugSet: true,
+            created: 2,
+            expires: null,
+          });
+          const colSql = memory();
+          const hDir = new Directory(colSql, { admins: ["admin"] });
+          await hDir.add({ id: "ada11111", owner: "ada", title: "Ada Doc", created: 1, expires: null });
+          await colSql.run("INSERT INTO slug_history (owner, slug, doc_id) VALUES (?1, ?2, 'ada11111')", HOME_OWNER, HOME_SLUG);
+          if ((await hDir.takeHome("missing1")) !== false) throw new Error("takeHome(missing) must return false");
+          if ((await hDir.takeHome("ada11111")) !== false) throw new Error("takeHome(non-home) must return false");
+          const hHist = await colSql.all<{ n: number }>(
+            "SELECT COUNT(*) AS n FROM slug_history WHERE owner = ?1 AND slug = ?2",
+            HOME_OWNER,
+            HOME_SLUG
+          );
+          if (hHist[0]!.n !== 1) throw new Error("takeHome corrupted slug_history on invalid id");
+          // Valid HOME_OWNER takeHome succeeds for first doc and refuses second
+          if (!(await colDir.takeHome("home1111")) || (await colDir.takeHome("home2222"))) {
+            throw new Error("takeHome race invariant failed");
+          }
+          if ((await colDir.find("/_home"))?.id !== "home1111") throw new Error("find(/_home) failed after takeHome");
+          // homeRole: admin with admin power gets editor, without admin power or non-admin gets viewer
+          if ((await colDir.homeRole({ login: "admin", admin: true }, { owner: HOME_OWNER }, null)) !== "editor") {
+            throw new Error("homeRole for admin session must be editor");
+          }
+          if ((await colDir.homeRole({ login: "admin" }, { owner: HOME_OWNER }, null)) !== "viewer") {
+            throw new Error("homeRole without admin power must be viewer");
+          }
+          // edited, keep, setPages, setExpires, route, keepHealth, removedDomains, roleMay
+          const ed = await colDir.edited("doc11111", { modified: 10, pageTitle: "Updated Heading" });
+          if (!ed || ed.doc.title !== "Updated Heading" || ed.doc.modified !== 10) throw new Error("edited() failed");
+          await colDir.setPages("doc11111", 3);
+          await colDir.setExpires("doc11111", 999);
+          await colDir.keep("doc11111");
+          const kept = (await colDir.get("doc11111"))!;
+          if (kept.pages !== 3 || kept.expires !== null || kept.scratch) throw new Error("setPages/keep failed");
+          if ((await colDir.route("doc11111"))?.owner !== "ada") throw new Error("route() failed");
+          await colDir.keepHealth({ ok: true, version: "1.0", checks: { db: true } }, 100);
+          if (!roleMay("editor", "edit") || roleMay("viewer", "comment") || !roleMay("commenter", "comment")) {
+            throw new Error("roleMay matrix failed");
+          }
+          // addUser (bootstrap admin, github lookup waiting person, google email waiting person) + joining/mayJoin
+          const bootAdd = await colDir.addUser(admin, { provider: "github", handle: "admin" }, "admin");
+          if (!bootAdd.note?.includes("already an admin")) throw new Error("addUser bootstrap note missing");
+          const waitGh = await colDir.addUser(admin, { provider: "github", handle: "newdev" }, "write");
+          if (!waitGh.person || waitGh.person.subject !== "gh-newdev") throw new Error("addUser github waiting person failed");
+          const joined = await colDir.joining({ provider: "github", subject: "gh-newdev", handle: "newdev", name: "New", emails: [] });
+          if (!joined.may || joined.person?.id !== waitGh.person.id) throw new Error("joining() did not match waiting person");
         }
       },
     },

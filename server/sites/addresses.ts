@@ -41,7 +41,7 @@ export function redirectOf(site: Addresses, path: string, search: string): { to:
     let to: string | null = null;
     if (r.from.endsWith("*")) {
       const stem = r.from.slice(0, -1);
-      if (path.startsWith(stem)) to = r.to.replace(":splat", path.slice(stem.length));
+      if (path.startsWith(stem)) to = r.to.replace(":splat", () => path.slice(stem.length));
     } else if (path == r.from || path == `${r.from}/`) to = r.to;
     if (to != null) return { to: to.includes("?") ? to : to + search, status: r.status };
   }

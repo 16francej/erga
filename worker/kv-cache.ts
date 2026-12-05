@@ -30,8 +30,8 @@ const kvKey = (key: string | Request) => sha256Hex(typeof key == "string" ? key 
 /** How long a response may be kept, in seconds, as its Cache-Control says; null: not at all. */
 export function keepFor(response: Response): number | null {
   const cc = response.headers.get("cache-control") ?? "";
-  if (response.status != 200 || /\b(no-store|private)\b/.test(cc)) return null;
-  const age = Number(/\bs-maxage=(\d+)/.exec(cc)?.[1] ?? /\bmax-age=(\d+)/.exec(cc)?.[1]);
+  if (response.status != 200 || /\b(no-store|private)\b/i.test(cc)) return null;
+  const age = Number(/\bs-maxage=(\d+)/i.exec(cc)?.[1] ?? /\bmax-age=(\d+)/i.exec(cc)?.[1]);
   return Number.isFinite(age) && age > 0 ? Math.min(Math.max(age, MIN_TTL), MAX_TTL) : null;
 }
 

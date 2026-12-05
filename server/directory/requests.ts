@@ -52,12 +52,13 @@ export class Requests {
 
   /** The owner's answer (Directory.share): shared, the request goes; not shared, it stays as declined. */
   async answered(id: string, login: string, shared: boolean): Promise<void> {
-    if (shared) await this.sql.run("DELETE FROM access_requests WHERE doc_id = ?1 AND login = ?2", id, login);
+    const who = login.toLowerCase();
+    if (shared) await this.sql.run("DELETE FROM access_requests WHERE doc_id = ?1 AND login = ?2", id, who);
     else
       await this.sql.run(
         "UPDATE access_requests SET declined = ?3 WHERE doc_id = ?1 AND login = ?2 AND declined IS NULL",
         id,
-        login,
+        who,
         Date.now()
       );
   }

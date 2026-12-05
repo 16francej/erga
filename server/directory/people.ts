@@ -114,7 +114,7 @@ export class People {
   }
 
   async get(id: number): Promise<Person | null> {
-    const [row] = await this.sql.all<Row>("SELECT * FROM people WHERE id = ?1", id);
+    const [row] = await this.sql.all<Row>("SELECT * FROM people WHERE id = ?1 AND login IS NULL", id);
     return row ? fromRow(row) : null;
   }
 
@@ -206,7 +206,7 @@ export class People {
     const p = await this.get(id);
     if (!p) throw new NotAllowed({ message: `Nobody waits as ${id}: people lists them.` });
     await this.sql.batch([
-      ["UPDATE people SET role = ?2 WHERE id = ?1", id, role],
+      ["UPDATE people SET role = ?2 WHERE id = ?1 AND login IS NULL", id, role],
       logged(by, Date.now(), `${providerName(p.provider)} ${p.handle}`, "role", role),
     ]);
     await this.users.pagesChanged([`person:${id}`]);
@@ -218,7 +218,7 @@ export class People {
     const p = await this.get(id);
     if (!p) throw new NotAllowed({ message: `Nobody waits as ${id}: people lists them.` });
     await this.sql.batch([
-      ["DELETE FROM people WHERE id = ?1", id],
+      ["DELETE FROM people WHERE id = ?1 AND login IS NULL", id],
       logged(by, Date.now(), `${providerName(p.provider)} ${p.handle}`, "removed"),
     ]);
     await this.users.pagesChanged([`person:${id}`]);

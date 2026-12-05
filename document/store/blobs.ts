@@ -108,7 +108,7 @@ export function byteRange(header: string, size: number): { start: number; end: n
   if (!m || (m[1] == "" && m[2] == "")) return null;
   if (m[1] == "") {
     const n = Number(m[2]);
-    if (n == 0) return "unsatisfiable";
+    if (n == 0 || size <= 0) return "unsatisfiable";
     return { start: Math.max(0, size - n), end: size - 1 };
   }
   const start = Number(m[1]);

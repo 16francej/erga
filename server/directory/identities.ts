@@ -225,6 +225,7 @@ export class Identities {
         ...this.emailStatements(login, v, Date.now()),
         avatarStatement(login, v),
       ]);
+      this.users.forget(login);
     } catch {
       throw new NotAllowed({
         message: `${login} already signs in with ${label(v.provider)}, or this ${label(v.provider)} account signs in to another Erga account.`,
@@ -235,12 +236,13 @@ export class Identities {
   /** An identity signed in again: when, what the provider calls them now, and their picture now. */
   async used(v: Pick<Vouched, "provider" | "subject" | "handle" | "groups" | "picture">): Promise<void> {
     const at = Date.now();
-    await this.sql.run(
-      "UPDATE users SET avatar = ?3 WHERE login = (SELECT login FROM identities WHERE provider = ?1 AND subject = ?2)",
+    const [row] = await this.sql.all<{ login: string }>(
+      "UPDATE users SET avatar = ?3 WHERE login = (SELECT login FROM identities WHERE provider = ?1 AND subject = ?2) RETURNING login",
       v.provider,
       v.subject,
       v.picture ?? null
     );
+    if (row) this.users.forget(row.login);
     // Its groups, when the provider answered this time: recorded, the old answer replaced.
     await this.sql.run(
       "UPDATE identities SET last_used = ?3, handle = COALESCE(?4, handle), groups = COALESCE(?5, groups) WHERE provider = ?1 AND subject = ?2",
@@ -267,12 +269,13 @@ export class Identities {
 
   /** Whether a name is in use: an account, a bootstrap admin, an identity's account, a document's owner, a share, an old address. */
   async inUse(name: string): Promise<boolean> {
-    if (this.users.isBootstrapAdmin(name)) return true;
+    const login = name.trim().toLowerCase();
+    if (this.users.isBootstrapAdmin(login)) return true;
     const [row] = await this.sql.all<{ n: number }>(
       `SELECT (SELECT COUNT(*) FROM users WHERE login = ?1) + (SELECT COUNT(*) FROM identities WHERE login = ?1)
         + (SELECT COUNT(*) FROM documents WHERE owner = ?1) + (SELECT COUNT(*) FROM permissions WHERE login = ?1)
         + (SELECT COUNT(*) FROM slug_history WHERE owner = ?1) AS n`,
-      name
+      login
     );
     return Number(row?.n ?? 0) > 0;
   }

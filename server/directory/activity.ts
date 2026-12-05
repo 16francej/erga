@@ -68,19 +68,12 @@ export class Activity {
 
   /** The statements that add `counts` to `login`'s day of `at` (nobody's: null). */
   static statements(login: string | null, counts: Counts, at = Date.now()): Statement[] {
-    return Object.entries(counts).flatMap(([metric, n]): Statement[] =>
-      n && n > 0 && Number.isFinite(n)
-        ? [
-            [
-              `INSERT INTO activity_days (day, login, metric, n) VALUES (?1, ?2, ?3, ?4) ${ADD_COUNT}`,
-              dayOf(at),
-              loginOf(login),
-              metric,
-              Math.round(n),
-            ],
-          ]
-        : []
-    );
+    return Object.entries(counts).flatMap(([metric, n]): Statement[] => {
+      const v = n && Number.isFinite(n) ? Math.round(n) : 0;
+      return v > 0
+        ? [[`INSERT INTO activity_days (day, login, metric, n) VALUES (?1, ?2, ?3, ?4) ${ADD_COUNT}`, dayOf(at), loginOf(login), metric, v]]
+        : [];
+    });
   }
 
   /** Adds `counts` to `login`'s day of `at`. */
@@ -132,14 +125,16 @@ export class Activity {
    */
   async active(by: Actor, o: { days: number; offset: number; limit: number; now?: number }): Promise<PeoplePage> {
     await this.users.mustAdmin(by);
-    const first = dayOf(o.now ?? Date.now()) - o.days + 1;
+    const last = dayOf(o.now ?? Date.now()),
+      first = last - o.days + 1;
     const rows = await this.sql.all<Record<string, unknown>>(
       `SELECT u.login, u.name, u.avatar, u.created, u.last_seen, COUNT(DISTINCT a.day) AS days, ${SUMS},
          SUM(CASE WHEN metric LIKE 'in:%' OR metric LIKE 'out:%' THEN n ELSE 0 END) AS tokens
        FROM activity_days a JOIN users u ON u.login = a.login
-       WHERE a.day >= ?1 GROUP BY u.login
-       ORDER BY edits + views DESC, tokens DESC, u.login LIMIT ?2 OFFSET ?3`,
+       WHERE a.day BETWEEN ?1 AND ?2 GROUP BY u.login
+       ORDER BY edits + views DESC, tokens DESC, u.login LIMIT ?3 OFFSET ?4`,
       first,
+      last,
       o.limit + 1,
       o.offset
     );
@@ -149,14 +144,16 @@ export class Activity {
   /** The people who joined last, newest first, with what they did in the `days` days up to `now`'s. Admins only. */
   async newest(by: Actor, o: { days: number; offset: number; limit: number; now?: number }): Promise<PeoplePage> {
     await this.users.mustAdmin(by);
-    const first = dayOf(o.now ?? Date.now()) - o.days + 1;
+    const last = dayOf(o.now ?? Date.now()),
+      first = last - o.days + 1;
     const rows = await this.sql.all<Record<string, unknown>>(
       `SELECT u.login, u.name, u.avatar, u.created, u.last_seen, COUNT(DISTINCT a.day) AS days, ${SUMS},
          SUM(CASE WHEN metric LIKE 'in:%' OR metric LIKE 'out:%' THEN n ELSE 0 END) AS tokens
-       FROM (SELECT * FROM users WHERE created > 0 ORDER BY created DESC, login LIMIT ?2 OFFSET ?3) u
-       LEFT JOIN activity_days a ON a.login = u.login AND a.day >= ?1
+       FROM (SELECT * FROM users WHERE created > 0 ORDER BY created DESC, login LIMIT ?3 OFFSET ?4) u
+       LEFT JOIN activity_days a ON a.login = u.login AND a.day BETWEEN ?1 AND ?2
        GROUP BY u.login ORDER BY u.created DESC, u.login`,
       first,
+      last,
       o.limit + 1,
       o.offset
     );

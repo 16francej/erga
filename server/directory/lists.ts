@@ -40,13 +40,14 @@ export class Lists {
     const listed = rows.map((r) => ({ ...fromRow(r), role: r.role, shared: Number(r.shared) }));
     // An admin's list has the default homepage too, to edit (homeRole); no permission of theirs archives it.
     if (view != "documents" || listed.some((d) => d.owner == HOME_OWNER) || !(await this.users.isAdmin(login))) return listed;
-    const [home] = await this.sql.all<Row>(
-      `SELECT * FROM documents WHERE owner = ?1${only ? ` AND id IN (${only.map((_, i) => `?${i + 2}`).join(", ")})` : ""}`,
+    const [home] = await this.sql.all<Row & { shared: number }>(
+      `SELECT d.*, (SELECT COUNT(*) FROM permissions q WHERE q.doc_id = d.id AND q.role != 'owner') AS shared
+       FROM documents d WHERE d.owner = ?1${only ? ` AND d.id IN (${only.map((_, i) => `?${i + 2}`).join(", ")})` : ""}`,
       HOME_OWNER,
       ...(only ?? [])
     );
     if (!home) return listed;
-    const row = { ...fromRow(home), role: "editor" as Role, shared: 0 };
+    const row = { ...fromRow(home), role: "editor" as Role, shared: Number(home.shared) };
     const at = listed.findIndex((d) => (d.modified ?? d.created) < (row.modified ?? row.created));
     return at < 0 ? [...listed, row] : [...listed.slice(0, at), row, ...listed.slice(at)];
   }
@@ -74,7 +75,7 @@ export class Lists {
         `SELECT * FROM documents WHERE ${match} ORDER BY COALESCE(modified, created) DESC LIMIT ?3`,
         q,
         like,
-        Math.max(1, Math.min(100, Math.floor(limit)))
+        Math.max(1, Math.min(100, Math.floor(typeof limit == "number" && !Number.isNaN(limit) ? limit : 20)))
       ),
       this.sql.all<{ n: number }>(`SELECT COUNT(*) AS n FROM documents WHERE ${match}`, q, like),
     ]);

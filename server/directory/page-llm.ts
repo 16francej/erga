@@ -81,7 +81,7 @@ export function costOf(model: string, input: number, output: number): number {
 
 const DAY = 86_400_000;
 /** The start of `now`'s day: midnight UTC. */
-export const dayStart = (now: number) => now - (now % DAY);
+export const dayStart = (now: number) => Math.floor(now / DAY) * DAY;
 /** The start of `now`'s month: midnight UTC of its first day. */
 export const monthStart = (now: number) => Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), 1);
 

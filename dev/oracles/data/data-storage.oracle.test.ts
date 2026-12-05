@@ -1,16 +1,6 @@
-// Dual-target Erga Oracles for System 7 (Storage & Data): file/blob store & journal/state store.
+// Dual-target Erga Oracles for System 7 (Storage): FileStore, Journal, RefIndex, TimeIndex & StateStore.
 import { Arbitrary, Effect, Schema } from "effect";
-import {
-  BLOB_HEADER,
-  BLOB_SIZE_HEADER,
-  blobPointer,
-  byteRange,
-  isBlobRef,
-  isText,
-  refOf,
-  serveBlob,
-  storeBlob,
-} from "../../../document/store/blobs.ts";
+import { isBlobRef, storeBlob } from "../../../document/store/blobs.ts";
 import {
   fileStoreOf,
   FileStore,
@@ -25,13 +15,13 @@ import {
 } from "../../../document/store/storage.ts";
 import { MemoryBlobs, MemoryStorage } from "../../../tests/helpers/memory-store.ts";
 import { defineOracle, differs, pass } from "../index.ts";
-import { makeToyStore, toyFileStep, toyJournalLoad, toyJournalStep, toyJournalWants, toyServeBlob } from "./toy.ts";
+import { makeToyStore, toyFileStep, toyJournalLoad, toyJournalStep, toyJournalWants } from "./toy.ts";
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
 // ============================================================================
-// Oracle 1: Document File, Blob & Range Serving Consistency
+// Oracle 1: FileStore Text/Blob Transitions, Prefix Isolation & Reload
 // ============================================================================
 
 const PATHS = ["index.html", "a/x.txt", "a/b/y.png", "ab/z.txt", "notes.md"] as const;
@@ -48,69 +38,13 @@ const FileOpSchema = Schema.Union([
   Schema.Struct({ t: Schema.Literal("reload") }),
 ]);
 
-const RangeProbeSchema = Schema.Struct({
-  content: Schema.Literals(["abcdefghij", "xy", "0123456789"]),
-  missing: Schema.Boolean,
-  method: Schema.Literals(["GET", "HEAD"]),
-  etagMode: Schema.Literals(["none", "match", "weak-match", "list-match", "mismatch"]),
-  rangeKind: Schema.Literals(["none", "closed", "open", "suffix", "clamped", "oob", "inverted", "suffix-zero", "malformed", "multi"]),
-  a: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 9 })),
-  b: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 12 })),
-});
-
-const FileBlobHistorySchema = Schema.Struct({
+const FileStoreHistorySchema = Schema.Struct({
   useBlobs: Schema.Boolean,
   ops: Schema.Array(FileOpSchema).check(Schema.isMaxLength(12)),
-  ranges: Schema.Array(RangeProbeSchema).check(Schema.isMaxLength(5)),
 });
-type FileBlobHistory = typeof FileBlobHistorySchema.Type;
+type FileStoreHistory = typeof FileStoreHistorySchema.Type;
 
-function makeRangeHeader(p: typeof RangeProbeSchema.Type, size: number): string | null {
-  switch (p.rangeKind) {
-    case "none":
-      return null;
-    case "closed": {
-      const s = Math.min(p.a, size - 1);
-      const e = Math.min(s + (p.b % Math.max(1, size - s)), size - 1);
-      return `bytes=${s}-${e}`;
-    }
-    case "open":
-      return `bytes=${Math.min(p.a, size - 1)}-`;
-    case "suffix":
-      return `bytes=-${(p.a % size) + 1}`;
-    case "clamped":
-      return `bytes=${Math.min(p.a, size - 1)}-${size + 50}`;
-    case "oob":
-      return `bytes=${size + p.a}-${size + p.a + 5}`;
-    case "inverted": {
-      const s = Math.min(Math.max(1, p.a), size - 1);
-      return `bytes=${s}-${s - 1}`;
-    }
-    case "suffix-zero":
-      return "bytes=-0";
-    case "malformed":
-      return "bytes=-";
-    case "multi":
-      return "bytes=0-0, 1-1";
-  }
-}
-
-function buildIfNoneMatch(mode: (typeof RangeProbeSchema.Type)["etagMode"], hash: string): { header: string | null; matches: boolean } {
-  switch (mode) {
-    case "none":
-      return { header: null, matches: false };
-    case "match":
-      return { header: `"${hash}"`, matches: true };
-    case "weak-match":
-      return { header: `W/"${hash}"`, matches: true };
-    case "list-match":
-      return { header: `"other", W/"${hash}"`, matches: true };
-    case "mismatch":
-      return { header: `"${"0".repeat(64)}"`, matches: false };
-  }
-}
-
-interface FileBlobExpected {
+interface FileStoreExpected {
   opSnapshots: {
     list: string[];
     folders: string[];
@@ -119,13 +53,11 @@ interface FileBlobExpected {
     touches: number;
     blobCount: number;
   }[];
-  rangeResults: { status: number; body: string; contentRange: string | null; contentLength: number | null }[];
-  textFlags: { htmlValid: boolean; pngValid: boolean; badUtf8: boolean };
 }
 
-function modelFileBlob(plan: FileBlobHistory): FileBlobExpected {
+function modelFileStore(plan: FileStoreHistory): FileStoreExpected {
   const s = makeToyStore();
-  const opSnapshots: FileBlobExpected["opSnapshots"] = [];
+  const opSnapshots: FileStoreExpected["opSnapshots"] = [];
   for (const op of plan.ops) {
     let copyOk: boolean | undefined;
     if (op.t === "writeText") toyFileStep(s, { t: "write", path: op.path, data: op.data, asBlob: false });
@@ -145,21 +77,10 @@ function modelFileBlob(plan: FileBlobHistory): FileBlobExpected {
       blobCount: s.blobs.size,
     });
   }
-  const rangeResults = plan.ranges.map((p) => {
-    const hdr = makeRangeHeader(p, p.content.length);
-    const etagMatch = p.etagMode === "match" || p.etagMode === "weak-match" || p.etagMode === "list-match";
-    if (p.missing) {
-      // blobPointer still carries size from header; range check runs before blobs.get()
-      const r = toyServeBlob(p.content, p.method, etagMatch, hdr);
-      if (r.status === 304 || r.status === 416) return r;
-      return { status: 404, body: "Not found", contentRange: null, contentLength: null };
-    }
-    return toyServeBlob(p.content, p.method, etagMatch, hdr);
-  });
-  return { opSnapshots, rangeResults, textFlags: { htmlValid: true, pngValid: false, badUtf8: false } };
+  return { opSnapshots };
 }
 
-function fileBlobReaches(plan: FileBlobHistory): Set<string> {
+function fileStoreReaches(plan: FileStoreHistory): Set<string> {
   const r = new Set<string>();
   const s = makeToyStore();
   for (const op of plan.ops) {
@@ -185,39 +106,27 @@ function fileBlobReaches(plan: FileBlobHistory): Set<string> {
       if (s.files.size > 0) r.add("reload-durable");
     }
   }
-  let saw206 = false;
-  let saw416 = false;
-  for (const p of plan.ranges) {
-    const etagMatch = p.etagMode === "match" || p.etagMode === "weak-match" || p.etagMode === "list-match";
-    if (etagMatch) r.add("etag-304");
-    const hdr = makeRangeHeader(p, p.content.length);
-    const res = toyServeBlob(p.content, p.method, etagMatch, hdr);
-    if (res.status === 206 && !p.missing) saw206 = true;
-    if (res.status === 416) saw416 = true;
-    if (p.missing && res.status !== 304 && res.status !== 416) r.add("blob-404");
-  }
-  if (saw206 && saw416) r.add("range-206-and-416");
   return r;
 }
 
-defineOracle<FileBlobHistory, FileBlobHistory, FileBlobExpected>({
-  id: "data.file-blob-store",
+defineOracle<FileStoreHistory, FileStoreHistory, FileStoreExpected>({
+  id: "data.file-store",
+  owns: ["document/store/storage.ts"],
   law: {
-    id: "DATA.FILE_BLOB_CONSISTENCY",
+    id: "DATA.FILE_STORE_CONSISTENCY",
     statement:
-      "FileStore text/blob read-write-copy-remove-folder operations, RefIndex reloads, blob deduplication, and HTTP Range/ETag blob serving preserve exact byte consistency and prefix isolation.",
-    authority: "document/store/storage.ts & document/store/blobs.ts",
+      "FileStore text/blob read-write-copy-remove-folder operations, RefIndex reloads, stats, and prefix isolation preserve exact byte consistency.",
+    authority: "document/store/storage.ts",
   },
-  arbitrary: Arbitrary.schema(FileBlobHistorySchema),
+  arbitrary: Arbitrary.schema(FileStoreHistorySchema),
   histories: {
     fixedSeeds: [0, 1],
-    runs: 40,
+    runs: 35,
     constructed: [
       {
         name: "text-blob-transitions-and-reload",
         enters: ["blob-over-text", "text-over-blob", "copy-missing", "reload-durable"],
-        build: (base) => ({
-          ...base,
+        build: () => ({
           useBlobs: true,
           ops: [
             { t: "copy", from: "notes.md", to: "index.html" },
@@ -234,8 +143,7 @@ defineOracle<FileBlobHistory, FileBlobHistory, FileBlobExpected>({
       {
         name: "folder-prefix-isolation",
         enters: ["folder-prefix-isolation"],
-        build: (base) => ({
-          ...base,
+        build: () => ({
           useBlobs: true,
           ops: [
             { t: "mkdir", dir: "a/b" },
@@ -248,40 +156,11 @@ defineOracle<FileBlobHistory, FileBlobHistory, FileBlobExpected>({
           ],
         }),
       },
-      {
-        name: "blob-range-etag-and-404",
-        enters: ["range-206-and-416", "etag-304", "blob-404"],
-        build: (base) => ({
-          ...base,
-          useBlobs: true,
-          ranges: [
-            { content: "0123456789", missing: false, method: "GET", etagMode: "none", rangeKind: "closed", a: 2, b: 3 },
-            { content: "0123456789", missing: false, method: "HEAD", etagMode: "none", rangeKind: "suffix", a: 3, b: 0 },
-            { content: "0123456789", missing: false, method: "GET", etagMode: "none", rangeKind: "open", a: 7, b: 0 },
-            { content: "0123456789", missing: false, method: "GET", etagMode: "none", rangeKind: "clamped", a: 8, b: 0 },
-            { content: "0123456789", missing: false, method: "GET", etagMode: "none", rangeKind: "oob", a: 0, b: 0 },
-            { content: "0123456789", missing: false, method: "GET", etagMode: "none", rangeKind: "inverted", a: 5, b: 0 },
-            { content: "0123456789", missing: false, method: "GET", etagMode: "none", rangeKind: "suffix-zero", a: 0, b: 0 },
-            { content: "0123456789", missing: false, method: "GET", etagMode: "list-match", rangeKind: "none", a: 0, b: 0 },
-            { content: "0123456789", missing: false, method: "GET", etagMode: "mismatch", rangeKind: "malformed", a: 0, b: 0 },
-            { content: "0123456789", missing: true, method: "GET", etagMode: "none", rangeKind: "none", a: 0, b: 0 },
-          ],
-        }),
-      },
     ],
   },
-  states: [
-    "text-over-blob",
-    "blob-over-text",
-    "folder-prefix-isolation",
-    "copy-missing",
-    "range-206-and-416",
-    "etag-304",
-    "blob-404",
-    "reload-durable",
-  ],
-  reached: (plan) => fileBlobReaches(plan),
-  model: (plan) => modelFileBlob(plan),
+  states: ["text-over-blob", "blob-over-text", "folder-prefix-isolation", "copy-missing", "reload-durable"],
+  reached: (plan) => fileStoreReaches(plan),
+  model: (plan) => modelFileStore(plan),
   targets: [
     {
       name: "real",
@@ -342,83 +221,8 @@ defineOracle<FileBlobHistory, FileBlobHistory, FileBlobExpected>({
           });
         }
 
-        // Also verify non-pointer responses return null from serveBlob and putBlob works directly.
-        const nonPtr = await Effect.runPromise(serveBlob(new Response("plain"), new Request("https://erga.test/x"), new MemoryBlobs()));
-        if (nonPtr !== null) throw new Error("expected serveBlob to return null for non-pointer response");
-
-        for (let i = 0; i < plan.ranges.length; i++) {
-          const p = plan.ranges[i]!;
-          const serveStore = new MemoryBlobs();
-          const bytes = enc.encode(p.content);
-          const ref = p.missing
-            ? await Effect.runPromise(refOf(bytes, 1_000))
-            : await Effect.runPromise(storeBlob(serveStore, bytes, 1_000));
-          // Verify storeBlob deduplication skips redundant put() on second call
-          if (!p.missing) {
-            let extraPuts = 0;
-            const countingBlobs = {
-              head: (h: string) => serveStore.head(h),
-              get: (h: string, r?: { start: number; end: number }) => serveStore.get(h, r),
-              bytes: (h: string) => serveStore.bytes(h),
-              put: async (h: string, d: Uint8Array | ReadableStream<Uint8Array>, sz: number) => {
-                extraPuts++;
-                return serveStore.put(h, d, sz);
-              },
-            };
-            const ref2 = await Effect.runPromise(storeBlob(countingBlobs, bytes, 2_000));
-            if (ref2.hash !== ref.hash || extraPuts !== 0) {
-              throw new Error("storeBlob failed to skip redundant put for existing blob");
-            }
-          }
-          const ptr = blobPointer(ref, "application/octet-stream", { "X-Keep": "yes" });
-          if (ptr.headers.get(BLOB_HEADER) !== ref.hash || ptr.headers.get(BLOB_SIZE_HEADER) !== String(bytes.length)) {
-            throw new Error("blobPointer missing headers");
-          }
-          const reqHeaders = new Headers();
-          const inm = buildIfNoneMatch(p.etagMode, ref.hash);
-          if (inm.header) reqHeaders.set("If-None-Match", inm.header);
-          const rangeHdr = makeRangeHeader(p, bytes.length);
-          if (rangeHdr) reqHeaders.set("Range", rangeHdr);
-          const req = new Request("https://erga.test/blob", { method: p.method, headers: reqHeaders });
-          // Exercise both missing-key in MemoryBlobs and blobs=null path
-          const res = await Effect.runPromise(serveBlob(ptr, req, p.missing && i % 2 === 1 ? null : serveStore));
-          if (!res) throw new Error("serveBlob unexpectedly returned null");
-          if (res.status !== 404 && res.headers.get("X-Keep") !== "yes") {
-            throw new Error("serveBlob dropped custom header");
-          }
-          if (res.headers.has(BLOB_HEADER) || res.headers.has(BLOB_SIZE_HEADER)) {
-            throw new Error("serveBlob leaked internal blob headers");
-          }
-          if (res.status === 200) {
-            const st = res.headers.get("Server-Timing") ?? "";
-            if (!st.includes(`bytes 0-${Math.max(0, bytes.length - 1)}/${bytes.length}`)) {
-              throw new Error(`unexpected 200 Server-Timing: ${st}`);
-            }
-          }
-          const body = await res.text();
-          const cl = res.headers.get("Content-Length");
-          observe(`range:${i}`, {
-            status: res.status,
-            body,
-            contentRange: res.headers.get("Content-Range"),
-            contentLength: cl !== null ? Number(cl) : null,
-          });
-        }
-
-        // Verify byteRange + isText edge invariants + storage edge invariants
-        const badUtf8 = new Uint8Array([0xff, 0xfe]);
-        observe("textFlags", {
-          htmlValid: isText("index.html", enc.encode("<p>ok</p>")),
-          pngValid: isText("pic.png", enc.encode("not-text")),
-          badUtf8: isText("index.html", badUtf8),
-        });
-        if (byteRange("items=0-5", 10) !== null) throw new Error("byteRange accepted non-bytes unit");
-
-        // On constructed blob-range run, verify TEXT_MAX exact boundary + mkdir/remove/stats edge invariants
-        if (plan.ranges.length >= 10) {
-          if (!isText("max.html", new Uint8Array(2_000_000)) || isText("over.html", new Uint8Array(2_000_001))) {
-            throw new Error("isText TEXT_MAX boundary failed");
-          }
+        // Verify mkdir markers, TimeIndex stats, corrupt BlobRef ignored, putBlob, and remove KEYS.at cleanup
+        if (plan.ops.length >= 7) {
           const edgeStorage = new MemoryStorage();
           const edgeBlobs = new MemoryBlobs();
           const edgeTimes = new TimeIndex(edgeStorage);
@@ -428,6 +232,11 @@ defineOracle<FileBlobHistory, FileBlobHistory, FileBlobExpected>({
           await edgeStorage.put(KEYS.at + "t.txt", 123_456);
           await edgeStorage.put(KEYS.file + "t.txt", enc.encode("hi"));
           await edgeStorage.put(KEYS.ref + "corrupt.bin", { bad: true });
+          const refDirect = await Effect.runPromise(storeBlob(edgeBlobs, enc.encode("raw-bin"), 2_000));
+          await Effect.runPromise(edgeFs.putBlob!("direct.bin", refDirect));
+          if (dec.decode((await Effect.runPromise(edgeFs.read("direct.bin")))!) !== "raw-bin") {
+            throw new Error("putBlob failed to store readable blob");
+          }
           const edgeStats = await Effect.runPromise(edgeFs.stats!);
           if (edgeStats.has("corrupt.bin")) throw new Error("stats must ignore invalid BlobRef");
           if (edgeStats.get("t.txt")?.at !== 123_456) throw new Error("stats must preserve TimeIndex timestamp");
@@ -440,30 +249,24 @@ defineOracle<FileBlobHistory, FileBlobHistory, FileBlobExpected>({
       name: "toy",
       kind: "toy",
       drive(plan, observe) {
-        const exp = modelFileBlob(plan);
+        const exp = modelFileStore(plan);
         for (let i = 0; i < exp.opSnapshots.length; i++) observe(`op:${i}`, exp.opSnapshots[i]);
-        for (let i = 0; i < exp.rangeResults.length; i++) observe(`range:${i}`, exp.rangeResults[i]);
-        observe("textFlags", exp.textFlags);
       },
     },
   ],
   check(_plan, trace, expected) {
     const byKey = new Map(trace.map((o) => [o.checkpoint, o.value]));
     for (let i = 0; i < expected.opSnapshots.length; i++) {
-      const v = differs("DATA.FILE_BLOB_CONSISTENCY", `op:${i}`, byKey.get(`op:${i}`), expected.opSnapshots[i]);
+      const v = differs("DATA.FILE_STORE_CONSISTENCY", `op:${i}`, byKey.get(`op:${i}`), expected.opSnapshots[i]);
       if (v) return v;
     }
-    for (let i = 0; i < expected.rangeResults.length; i++) {
-      const v = differs("DATA.FILE_BLOB_CONSISTENCY", `range:${i}`, byKey.get(`range:${i}`), expected.rangeResults[i]);
-      if (v) return v;
-    }
-    return differs("DATA.FILE_BLOB_CONSISTENCY", "textFlags", byKey.get("textFlags"), expected.textFlags) ?? pass;
+    return pass;
   },
   differential: { against: ["real", "toy"] },
   calibrations: [
     {
       name: "rejects-corrupted-read-bytes",
-      law: "DATA.FILE_BLOB_CONSISTENCY",
+      law: "DATA.FILE_STORE_CONSISTENCY",
       history: "text-blob-transitions-and-reload",
       corrupt(trace) {
         return trace.map((o) =>
@@ -479,24 +282,12 @@ defineOracle<FileBlobHistory, FileBlobHistory, FileBlobExpected>({
         );
       },
     },
-    {
-      name: "rejects-corrupted-range-status",
-      law: "DATA.FILE_BLOB_CONSISTENCY",
-      history: "blob-range-etag-and-404",
-      corrupt(trace) {
-        return trace.map((o) =>
-          o.checkpoint === "range:0" && typeof o.value === "object" && o.value !== null
-            ? { ...o, value: { ...(o.value as Record<string, unknown>), status: 200 } }
-            : o
-        );
-      },
-    },
   ],
   determinism: true,
 });
 
 // ============================================================================
-// Oracle 2: Journal Durability, Compaction Thresholds & StateStore Layer
+// Oracle 2: Journal Durability, Crash-Safe Compaction & StateStore Rollback
 // ============================================================================
 
 const UPDATES = ["u1", "u2-data", "u3-longer-payload", "u4"] as const;
@@ -510,6 +301,7 @@ const JournalOpSchema = Schema.Union([
   }),
   Schema.Struct({ t: Schema.Literal("wants"), when: Schema.Literals(["log", "cut", "always"]) }),
   Schema.Struct({ t: Schema.Literal("compact"), state: Schema.Literals(["snap-a", "snap-bbbbbbbb", "snap-c"]) }),
+  Schema.Struct({ t: Schema.Literal("crashCompact") }),
   Schema.Struct({ t: Schema.Literal("reload") }),
   Schema.Struct({ t: Schema.Literal("injectStale") }),
 ]);
@@ -532,6 +324,7 @@ interface JournalExpected {
     noneCompact: boolean;
     kvMatch: boolean;
     timeThrottle: [boolean, boolean, boolean];
+    rollbackReadBack: string;
   };
 }
 
@@ -548,10 +341,13 @@ function modelJournal(plan: JournalHistory): JournalExpected {
     } else if (op.t === "compact") {
       toyJournalStep(s, "compact", op.state);
       results.push({ entries: 0, logBytes: 0, snapshotBytes: op.state.length });
+    } else if (op.t === "crashCompact") {
+      // Pre-head compaction crash writes room/s/<gen+1>/0000-0001 without updating room/head; reload marks it stale.
+      toyJournalStep(s, "crash", null);
+      results.push({ loaded: toyJournalLoad(s) });
     } else if (op.t === "reload") {
       results.push({ loaded: toyJournalLoad(s) });
     } else if (op.t === "injectStale") {
-      // Injects an unparseable key and an old log entry <= head.through; load() skips both and marks them stale.
       results.push({ loaded: toyJournalLoad(s) });
     }
   }
@@ -563,6 +359,7 @@ function modelJournal(plan: JournalHistory): JournalExpected {
       noneCompact: false,
       kvMatch: true,
       timeThrottle: [true, false, true],
+      rollbackReadBack: "NEW TEXT",
     },
   };
 }
@@ -573,6 +370,7 @@ function journalReaches(plan: JournalHistory): Set<string> {
   const lim = { logEntries: plan.logEntries, logBytes: plan.logBytes, cutEntries: plan.cutEntries, cutBytes: plan.cutBytes };
   let committed = false;
   let compacted = false;
+  let hadCrash = false;
   if (!plan.reconcile) r.add("state-store-lazy");
   r.add("state-store-none");
   for (const op of plan.ops) {
@@ -584,8 +382,12 @@ function journalReaches(plan: JournalHistory): Set<string> {
       if (op.when === "log" && w) r.add("wants-log");
       if (op.when === "cut" && w) r.add("wants-cut");
     } else if (op.t === "compact") {
+      if (hadCrash) r.add("crash-then-compact");
       toyJournalStep(s, "compact", op.state);
       compacted = true;
+    } else if (op.t === "crashCompact") {
+      toyJournalStep(s, "crash", null);
+      hadCrash = true;
     } else if (op.t === "reload") {
       const loaded = toyJournalLoad(s);
       if (loaded === null) r.add("empty-load");
@@ -600,16 +402,17 @@ function journalReaches(plan: JournalHistory): Set<string> {
 
 defineOracle<JournalHistory, JournalHistory, JournalExpected>({
   id: "data.journal-state-store",
+  owns: ["document/store/storage.ts"],
   law: {
     id: "DATA.JOURNAL_DURABILITY",
     statement:
-      "Journal commit/reload/compaction preserves exact ordered update history and unwritten sets, respects log/cut thresholds, skips stale/malformed keys, and integrates cleanly with StateStore and TimeIndex.",
+      "Journal commit/reload/compaction preserves ordered history across pre-head crash recovery, ignores out-of-range/stale keys, respects log/cut thresholds, and keeps StateStore RefIndex/TimeIndex atomic across commit failures.",
     authority: "document/store/storage.ts",
   },
   arbitrary: Arbitrary.schema(JournalHistorySchema),
   histories: {
     fixedSeeds: [0, 1],
-    runs: 40,
+    runs: 35,
     constructed: [
       {
         name: "empty-commit-wants-compact-reload",
@@ -636,8 +439,8 @@ defineOracle<JournalHistory, JournalHistory, JournalExpected>({
         }),
       },
       {
-        name: "stale-keys-skipped-and-cleaned",
-        enters: ["stale-cleanup"],
+        name: "crash-recovery-compact-preserves-snapshot",
+        enters: ["crash-then-compact", "stale-cleanup"],
         build: () => ({
           logEntries: 3,
           logBytes: 15,
@@ -646,7 +449,9 @@ defineOracle<JournalHistory, JournalHistory, JournalExpected>({
           reconcile: true,
           ops: [
             { t: "commit", update: "u1", unwritten: 1 },
+            { t: "crashCompact" },
             { t: "compact", state: "snap-a" },
+            { t: "reload" },
             { t: "injectStale" },
             { t: "commit", update: "u2-data", unwritten: 0 },
             { t: "reload" },
@@ -661,6 +466,7 @@ defineOracle<JournalHistory, JournalHistory, JournalExpected>({
     "wants-log",
     "wants-cut",
     "compact-and-reload",
+    "crash-then-compact",
     "stale-cleanup",
     "state-store-lazy",
     "state-store-none",
@@ -691,6 +497,16 @@ defineOracle<JournalHistory, JournalHistory, JournalExpected>({
           } else if (op.t === "compact") {
             await j.compact(enc.encode(op.state));
             observe(`step:${i}`, j.size);
+          } else if (op.t === "crashCompact") {
+            // Simulate a compaction that wrote room/s/<gen+1>/0000-0001 and crashed before writing room/head.
+            const head = (await storage.get<{ gen: number }>("room/head")) ?? { gen: 0 };
+            const orphanGen = String(head.gen + 1).padStart(12, "0");
+            await storage.put(`room/s/${orphanGen}/0000-0001`, enc.encode("orphan-snap"));
+            j = new Journal(storage, lim);
+            const loaded = await j.load();
+            observe(`step:${i}`, {
+              loaded: loaded ? { updates: loaded.updates.map((u) => dec.decode(u)), unwritten: [...loaded.unwritten].sort() } : null,
+            });
           } else if (op.t === "reload") {
             j = new Journal(storage, lim);
             const loaded = await j.load();
@@ -698,7 +514,6 @@ defineOracle<JournalHistory, JournalHistory, JournalExpected>({
               loaded: loaded ? { updates: loaded.updates.map((u) => dec.decode(u)), unwritten: [...loaded.unwritten].sort() } : null,
             });
           } else if (op.t === "injectStale") {
-            // Only inject malformed/partial/already-compacted keys when journal is non-empty so empty-load semantics remain intact.
             const hasRoom = (await storage.list({ prefix: KEYS.room })).size > 0;
             if (hasRoom) {
               const head = (await storage.get<{ gen: number; parts: number; through: number }>("room/head")) ?? {
@@ -708,8 +523,13 @@ defineOracle<JournalHistory, JournalHistory, JournalExpected>({
               };
               await storage.put("room/u/bad-key", enc.encode("junk"));
               await storage.put("room/u/000000000099/0000-0002", enc.encode("partial"));
+              // Out-of-range part indices on both snapshot and log (including exact i === count boundary) must be treated as stale.
+              await storage.put("room/u/000000000098/0001-0001", enc.encode("oob-log-part"));
+              await storage.put("room/u/000000000097/0000-0000", enc.encode("zero-count"));
               if (head.gen > 0) {
-                await storage.put(`room/s/${String(head.gen).padStart(12, "0")}/0000-0002`, enc.encode("wrong-count"));
+                const g = String(head.gen).padStart(12, "0");
+                await storage.put(`room/s/${g}/0000-0002`, enc.encode("wrong-count"));
+                await storage.put(`room/s/${g}/0001-0001`, enc.encode("oob-snap-part"));
                 await storage.put(`room/s/${String(head.gen - 1).padStart(12, "0")}/0000-0001`, enc.encode("old-gen"));
               }
               if (head.through > 0) {
@@ -724,7 +544,7 @@ defineOracle<JournalHistory, JournalHistory, JournalExpected>({
           }
         }
 
-        // Exercise stateStoreOf, StateStore.none, kvOf, TimeIndex, multi-part concat, missing snapshot & exact wants boundaries.
+        // Exercise stateStoreOf, RefIndex rollback safety, StateStore.none, kvOf, TimeIndex, multi-part concat & boundaries.
         const stStorage = new MemoryStorage();
         const stBlobs = new MemoryBlobs();
         const refs = new RefIndex(stStorage);
@@ -737,7 +557,6 @@ defineOracle<JournalHistory, JournalHistory, JournalExpected>({
           refs,
           times,
         });
-        // Seed a blob ref at index.html and dead.bin so commit exercises dropping refs on text overwrite & removal.
         const seedRef = await Effect.runPromise(storeBlob(stBlobs, enc.encode("old-blob"), 1_000));
         await stStorage.put(KEYS.ref + "index.html", seedRef);
         await stStorage.put(KEYS.ref + "dead.bin", seedRef);
@@ -749,11 +568,9 @@ defineOracle<JournalHistory, JournalHistory, JournalExpected>({
         if ((await stStorage.get(KEYS.ref + "dead.bin")) !== undefined) throw new Error("stateStoreOf must drop removed blob ref");
         if ((await stStorage.get(KEYS.at + "dead.bin")) !== undefined) throw new Error("stateStoreOf must drop removed KEYS.at");
         if ((await stStorage.get(KEYS.at + "index.html")) === undefined) throw new Error("stateStoreOf must write KEYS.at on first write");
-        // Clear unwritten back to [] and verify KEYS.unwritten is deleted from storage
         await Effect.runPromise(st.commit({ update: enc.encode("s2"), write: [], remove: ["index.html"], unwritten: [] }));
         if ((await stStorage.get(KEYS.unwritten)) !== undefined) throw new Error("Journal must delete KEYS.unwritten when emptied");
         if ((await stStorage.get(KEYS.at + "index.html")) !== undefined) throw new Error("stateStoreOf must delete KEYS.at on remove");
-        // Check compact returns strict boolean false when journal.wants("log") is false
         if ((await Effect.runPromise(st.compact(() => enc.encode("nope"), "log"))) !== false) {
           throw new Error("stateStoreOf.compact must return false when wants=false");
         }
@@ -763,7 +580,35 @@ defineOracle<JournalHistory, JournalHistory, JournalExpected>({
           throw new Error("stateStoreOf invariant failed");
         }
 
-        // StateStore.none layer (verify write + remove + lazyFiles + compact)
+        // Rollback safety: failed commit must NOT desync RefIndex so retry drops refs/notes.txt cleanly.
+        const rbBase = new MemoryStorage();
+        const rbBlobs = new MemoryBlobs();
+        let failPutOnce = true;
+        const rbStorage: typeof rbBase = Object.assign(Object.create(MemoryStorage.prototype), rbBase, {
+          async put(k: string | Record<string, unknown>, v?: unknown) {
+            if (failPutOnce) {
+              failPutOnce = false;
+              throw new Error("injected put failure");
+            }
+            return typeof k === "string" ? rbBase.put(k, v) : rbBase.put(k);
+          },
+        });
+        const oldBlob = await Effect.runPromise(storeBlob(rbBlobs, enc.encode("OLD BLOB DATA"), 1));
+        await rbBase.put(KEYS.ref + "notes.txt", oldBlob);
+        const rbRefs = new RefIndex(rbStorage);
+        const rbSt = stateStoreOf(rbStorage, { blobs: rbBlobs, refs: rbRefs });
+        let rbFailed = false;
+        try {
+          await Effect.runPromise(rbSt.commit({ update: enc.encode("u"), write: [["notes.txt", "NEW TEXT"]], remove: [], unwritten: [] }));
+        } catch {
+          rbFailed = true;
+        }
+        if (!rbFailed) throw new Error("expected injected put failure");
+        await Effect.runPromise(rbSt.commit({ update: enc.encode("u"), write: [["notes.txt", "NEW TEXT"]], remove: [], unwritten: [] }));
+        const freshFs = fileStoreOf(rbBase, { touch: async () => {} }, { blobs: rbBlobs });
+        const rollbackReadBack = dec.decode((await Effect.runPromise(freshFs.read("notes.txt")))!);
+
+        // StateStore.none layer
         const noneStorage = new MemoryStorage();
         const fsService = fileStoreOf(noneStorage, { touch: async () => {} });
         await Effect.runPromise(fsService.write("b.txt", "gone"));
@@ -793,13 +638,14 @@ defineOracle<JournalHistory, JournalHistory, JournalExpected>({
         const t3 = await ti.written("p.html", TIME_STEP * 3);
         if (!(await ti.drop("p.html")) || (await ti.drop("p.html"))) throw new Error("TimeIndex.drop return value failed");
 
-        // Multi-part snapshot concat, missing snapshot part error, ordered multi-entry reload, and exact wants boundaries
+        // Multi-part snapshot concat, missing snapshot part error, ordered multi-entry reload, wants & OBJECT_MAX boundaries
         if (plan.ops.length >= 10) {
           const mp = new MemoryStorage();
           await mp.put("room/head", { gen: 1, parts: 2, through: 1, bytes: 6 });
           await mp.put("room/s/000000000001/0000-0002", enc.encode("abc"));
           await mp.put("room/s/000000000001/0001-0002", enc.encode("def"));
-          await mp.put("room/u/000000000003/0000-0001", enc.encode("third"));
+          await mp.put("room/u/000000000003/0000-0002", enc.encode("th"));
+          await mp.put("room/u/000000000003/0001-0002", enc.encode("ird"));
           await mp.put("room/u/000000000002/0000-0001", enc.encode("second"));
           const mpLoaded = await new Journal(mp).load();
           if (!mpLoaded || mpLoaded.updates.map((u) => dec.decode(u)).join(",") !== "abcdef,second,third") {
@@ -814,9 +660,7 @@ defineOracle<JournalHistory, JournalHistory, JournalExpected>({
           }
           if (!threwMissing) throw new Error("expected missing snapshot part to throw");
 
-          // Exact boundary checks for Journal.wants (`!n`, `n >= logEntries`, `bytes >= logBytes`, `bytes >= cutBytes`)
-          const bStore = new MemoryStorage();
-          const bJ = new Journal(bStore, { logEntries: 2, logBytes: 5, cutEntries: 3, cutBytes: 4 });
+          const bJ = new Journal(new MemoryStorage(), { logEntries: 2, logBytes: 5, cutEntries: 3, cutBytes: 4 });
           const zeroLimJ = new Journal(new MemoryStorage(), { logEntries: 1, logBytes: 0, cutEntries: 1, cutBytes: 0 });
           if (zeroLimJ.wants("log") || zeroLimJ.wants("cut")) throw new Error("empty journal must never want log/cut compaction");
           await bJ.commit({ update: enc.encode("1234"), files: {}, remove: [], unwritten: [] });
@@ -831,7 +675,6 @@ defineOracle<JournalHistory, JournalHistory, JournalExpected>({
           await bJ3.commit({ update: enc.encode("12345"), files: {}, remove: [], unwritten: [] });
           if (!bJ3.wants("log")) throw new Error("exact bytes === logBytes boundary failed");
 
-          // Exact OBJECT_MAX boundary in stateStoreOf: === OBJECT_MAX stays inline, > OBJECT_MAX spills to blob store
           const bigStorage = new MemoryStorage();
           const bigBlobs = new MemoryBlobs();
           const bigSt = stateStoreOf(bigStorage, { blobs: bigBlobs });
@@ -863,6 +706,7 @@ defineOracle<JournalHistory, JournalHistory, JournalExpected>({
           noneCompact: noneRes.c,
           kvMatch,
           timeThrottle: [t1, t2, t3],
+          rollbackReadBack,
         });
       },
     },

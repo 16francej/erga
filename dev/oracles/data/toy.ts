@@ -134,6 +134,8 @@ function freeSlug(d: ToyDir, owner: string, id: string, base: string, explicit: 
 export function toyDirAdd(d: ToyDir, id: string, owner: string, title: string, slug?: string) {
   const ex = d.docs.get(id);
   if (ex) return { doc: { ...ex }, added: false };
+  const clash = [...d.docs.values()].find((x) => x.owner === owner && x.slug === id.toLowerCase());
+  if (clash) return { doc: { ...clash }, added: false };
   const s = freeSlug(d, owner, id, slugify(slug ?? title) || "untitled", false)!;
   d.history.delete(`${owner}/${s}`);
   const doc = { id, owner, slug: s, title: title.trim() || "Untitled", slugSet: slug !== undefined };
@@ -196,4 +198,166 @@ export function toyRedirect(rules: readonly { from: string; to: string; status: 
     return { to: to.includes("?") ? to : to + search, status: r.status };
   }
   return null;
+}
+
+// 3. Access Requests -----------------------------------------------------------
+
+export const makeToyRequests = (maxOpen = 10) => ({
+  maxOpen,
+  // key: `${docId}/${login}` -> "open" | "declined"
+  rows: new Map<string, { doc: string; login: string; state: "open" | "declined"; seq: number }>(),
+  seq: 0,
+});
+export type ToyRequests = ReturnType<typeof makeToyRequests>;
+
+export function toyReqAsk(r: ToyRequests, doc: string, login: string): { ok: boolean } {
+  const who = login.toLowerCase();
+  const k = `${doc}/${who}`;
+  if (r.rows.has(k)) return { ok: true };
+  let open = 0;
+  for (const row of r.rows.values()) if (row.login === who && row.state === "open") open++;
+  if (open >= r.maxOpen) return { ok: false };
+  r.rows.set(k, { doc, login: who, state: "open", seq: ++r.seq });
+  return { ok: true };
+}
+export const toyReqState = (r: ToyRequests, doc: string, login: string): "asked" | null =>
+  r.rows.has(`${doc}/${login.toLowerCase()}`) ? "asked" : null;
+export function toyReqAnswered(r: ToyRequests, doc: string, login: string, shared: boolean): void {
+  const k = `${doc}/${login.toLowerCase()}`;
+  if (shared) r.rows.delete(k);
+  else {
+    const row = r.rows.get(k);
+    if (row && row.state === "open") row.state = "declined";
+  }
+}
+export function toyReqWaiting(r: ToyRequests, docsByOwner: ReadonlyMap<string, string>, owner: string, docId?: string): string[] {
+  const o = owner.toLowerCase();
+  return [...r.rows.values()]
+    .filter((row) => row.state === "open" && docsByOwner.get(row.doc) === o && (!docId || row.doc === docId))
+    .map((row) => `${row.doc}:${row.login}`)
+    .sort();
+}
+
+// 4. ServerConfig Settings -----------------------------------------------------
+
+export const makeToyConfig = (defaults: Record<string, unknown>, locked: Record<string, unknown> = {}) => ({
+  defaults: { ...defaults },
+  locked: { ...locked },
+  stored: new Map<string, unknown>(),
+  versions: [] as { key: string; from: unknown; to: unknown; reset?: boolean }[],
+});
+export type ToyConfig = ReturnType<typeof makeToyConfig>;
+
+export function toyConfigGet(c: ToyConfig, key: string): { value: unknown; source: "default" | "set" | "locked" } {
+  if (Object.hasOwn(c.locked, key)) return { value: c.locked[key], source: "locked" };
+  if (c.stored.has(key)) return { value: c.stored.get(key), source: "set" };
+  return { value: c.defaults[key], source: "default" };
+}
+export function toyConfigSet(c: ToyConfig, key: string, value: unknown): boolean {
+  if (Object.hasOwn(c.locked, key)) return false;
+  const from = c.stored.has(key) ? c.stored.get(key) : c.defaults[key];
+  c.stored.set(key, value);
+  if (JSON.stringify(from) !== JSON.stringify(value)) c.versions.push({ key, from, to: value });
+  if (
+    key === "anyone_access" &&
+    value === "none" &&
+    toyConfigGet(c, "public_sharing").value === true &&
+    !Object.hasOwn(c.locked, "public_sharing")
+  ) {
+    toyConfigSet(c, "public_sharing", false);
+  }
+  return true;
+}
+export function toyConfigReset(c: ToyConfig, key: string): boolean {
+  if (Object.hasOwn(c.locked, key)) return false;
+  const from = c.stored.has(key) ? c.stored.get(key) : c.defaults[key];
+  const to = c.defaults[key];
+  c.stored.delete(key);
+  if (JSON.stringify(from) !== JSON.stringify(to)) c.versions.push({ key, from, to, reset: true });
+  if (
+    key === "anyone_access" &&
+    to === "none" &&
+    toyConfigGet(c, "public_sharing").value === true &&
+    !Object.hasOwn(c.locked, "public_sharing")
+  ) {
+    toyConfigSet(c, "public_sharing", false);
+  }
+  return true;
+}
+
+// 5. Document LLM Usage & Budget -----------------------------------------------
+
+const TOY_DAY = 86_400_000;
+const TOY_HOUR = 3_600_000;
+const TOY_KEEP = 32 * TOY_DAY;
+const TOY_PRICES: Record<string, { input: number; output: number }> = {
+  haiku: { input: 0.1, output: 0.5 },
+  sonnet: { input: 2, output: 10 },
+  opus: { input: 4, output: 20 },
+};
+const TOY_HIGHEST = { input: 16, output: 80 };
+export const toyCostOf = (model: string, input: number, output: number) => {
+  const p = Object.hasOwn(TOY_PRICES, model) ? TOY_PRICES[model]! : TOY_HIGHEST;
+  return (input * p.input + output * p.output) / 1_000_000;
+};
+export const toyDayStart = (now: number) => Math.floor(now / TOY_DAY) * TOY_DAY;
+
+export const makeToyPageLlm = () => ({
+  calls: [] as {
+    id: string;
+    login: string;
+    docId: string;
+    model: string;
+    at: number;
+    input: number;
+    output: number;
+    state: "started" | "finished" | "failed";
+  }[],
+  nextId: 0,
+});
+export type ToyPageLlm = ReturnType<typeof makeToyPageLlm>;
+
+export function toyPageLlmStart(
+  s: ToyPageLlm,
+  call: { login: string; docId: string; model: string; now: number; reserved: { input: number; output: number }; budget: number }
+): string | null {
+  s.calls = s.calls.filter((c) => c.at >= call.now - TOY_KEEP);
+  const since = toyDayStart(call.now);
+  const spent = s.calls.filter((c) => c.at >= since).reduce((sum, c) => sum + toyCostOf(c.model, c.input, c.output), 0);
+  if (!(spent < call.budget)) return null;
+  const id = `c${++s.nextId}`;
+  s.calls.push({
+    id,
+    login: call.login.toLowerCase(),
+    docId: call.docId,
+    model: call.model,
+    at: call.now,
+    input: call.reserved.input,
+    output: call.reserved.output,
+    state: "started",
+  });
+  return id;
+}
+export function toyPageLlmWrite(
+  s: ToyPageLlm,
+  id: string,
+  next: { state: "finished"; used: { input: number; output: number } } | { state: "failed"; counted: { input: number; output: number } }
+) {
+  const c = s.calls.find((x) => x.id === id);
+  if (!c || c.state !== "started") return;
+  c.state = next.state;
+  const t = next.state === "finished" ? next.used : next.counted;
+  c.input = t.input;
+  c.output = t.output;
+}
+export function toyPageLlmUsed(s: ToyPageLlm, now: number, login?: string) {
+  const since = now - TOY_HOUR;
+  const low = login?.toLowerCase();
+  const hit = s.calls.filter((c) => c.at > since && (!low || c.login === low));
+  return { requests: hit.length, tokens: hit.reduce((n, c) => n + c.input + c.output, 0) };
+}
+export function toyPageLlmGuests(s: ToyPageLlm, now: number) {
+  const since = now - TOY_HOUR;
+  const hit = s.calls.filter((c) => c.at > since && c.login.startsWith("ip:"));
+  return { requests: hit.length, tokens: hit.reduce((n, c) => n + c.input + c.output, 0) };
 }

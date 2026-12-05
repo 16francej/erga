@@ -248,12 +248,16 @@ export function fileStoreOf(
   };
   /** Makes `path` the blob `ref`. */
   const putBlob = async (path: string, ref: BlobRef) => {
-    await Promise.all([storage.put(REF + path, ref), storage.delete(FILE + path), refs.add(path)]);
+    await Promise.all([storage.put(REF + path, ref), storage.delete(FILE + path)]);
+    await refs.add(path);
     await hooks.touch();
   };
   /** Drops a file's ref (written as text now, or gone). */
   const dropRef = async (path: string) => {
-    if (await refs.drop(path)) await storage.delete(REF + path);
+    if (await refs.has(path)) {
+      await storage.delete(REF + path);
+      await refs.drop(path);
+    }
   };
   return FileStore.of({
     list: io(async () => [
@@ -279,7 +283,10 @@ export function fileStoreOf(
       io(async () => {
         const had = await refs.has(path);
         await dropRef(path);
-        if (await times.drop(path)) await storage.delete(AT + path);
+        if ((await times.load()).has(path)) {
+          await storage.delete(AT + path);
+          await times.drop(path);
+        }
         if ((await storage.delete(FILE + path)) || had) await hooks.touch();
       }),
     stats: io(async () => {
@@ -319,9 +326,7 @@ export function fileStoreOf(
     rmdir: (path) =>
       io(async () => {
         const inRefs = (await refs.all()).filter((p) => p.startsWith(path + "/"));
-        for (const p of inRefs) await refs.drop(p);
         const inTimes = [...(await times.load()).keys()].filter((p) => p.startsWith(path + "/"));
-        for (const p of inTimes) await times.drop(p);
         const keys = [
           ...(await storage.list({ prefix: FILE + path + "/" })).keys(),
           ...inRefs.map((p) => REF + p),
@@ -330,6 +335,8 @@ export function fileStoreOf(
           DIR + path,
         ];
         for (let i = 0; i < keys.length; i += BATCH) await storage.delete(keys.slice(i, i + BATCH));
+        for (const p of inRefs) await refs.drop(p);
+        for (const p of inTimes) await times.drop(p);
         await hooks.touch();
       }),
   });
@@ -452,14 +459,22 @@ export class Journal {
         continue;
       }
       const [n, i, count] = [Number(m[1]), Number(m[2]), Number(m[3])];
+      if (count == 0 || i >= count) {
+        stale.push(key);
+        continue;
+      }
       if (record == SNAP) {
-        if (n == head.gen && count == head.parts) {
+        if (n == head.gen && count == head.parts && !snap[i]) {
           snap[i] = value as Uint8Array;
           snapKeys.push(key);
         } else stale.push(key);
       } else if (n <= head.through) stale.push(key);
       else {
         const e = entries.get(n) ?? { parts: [], keys: [], count };
+        if (e.count != count || e.parts[i]) {
+          stale.push(key);
+          continue;
+        }
         e.parts[i] = value as Uint8Array;
         e.keys.push(key);
         entries.set(n, e);
@@ -540,8 +555,10 @@ export class Journal {
     const head: Head = { gen, parts: parts.length, through: this.seq, bytes: state.length };
     await writeAll(this.storage, Object.fromEntries(parts), []);
     await this.storage.put(HEAD, head);
-    const replaced = [...this.snapKeys, ...this.log.flatMap((e) => e.keys), ...this.stale];
-    Object.assign(this, { head, snapKeys: parts.map(([k]) => k), log: [], stale: replaced });
+    const snapKeys = parts.map(([k]) => k);
+    const kept = new Set(snapKeys);
+    const replaced = [...this.snapKeys, ...this.log.flatMap((e) => e.keys), ...this.stale].filter((k) => !kept.has(k));
+    Object.assign(this, { head, snapKeys, log: [], stale: replaced });
     await writeAll(this.storage, {}, replaced);
     this.stale = [];
   }
@@ -579,27 +596,53 @@ export function stateStoreOf(
         const files: Record<string, unknown> = {},
           drop: string[] = [];
         const now = Date.now();
+        const refAdd: string[] = [],
+          refDrop: string[] = [],
+          timeWrite: string[] = [],
+          timeDrop: string[] = [];
+        const knownRefs = await refs.load();
+        const knownTimes = await times.load();
+        const refState = new Set(knownRefs);
+        const timeState = new Map(knownTimes);
         for (const [path, text] of c.write) {
-          if (await times.written(path, now)) files[KEYS.at + path] = now;
+          if (now - (timeState.get(path) ?? 0) >= TIME_STEP) {
+            files[KEYS.at + path] = now;
+            timeState.set(path, now);
+            timeWrite.push(path);
+          }
           const bytes = encoder.encode(text);
           if (opts.blobs && bytes.length > OBJECT_MAX) {
             // Stored first: the ref goes in with the history, in one transaction.
             files[KEYS.ref + path] = await Effect.runPromise(storeBlob(opts.blobs, bytes));
             drop.push(KEYS.file + path);
-            await refs.add(path);
+            refState.add(path);
+            refAdd.push(path);
           } else {
             files[KEYS.file + path] = bytes;
-            if (await refs.drop(path)) drop.push(KEYS.ref + path);
+            if (refState.delete(path)) {
+              drop.push(KEYS.ref + path);
+              refDrop.push(path);
+            }
           }
         }
         for (const path of c.remove) {
-          if (await refs.drop(path)) drop.push(KEYS.ref + path);
-          if (await times.drop(path)) drop.push(KEYS.at + path);
+          if (refState.delete(path)) {
+            drop.push(KEYS.ref + path);
+            refDrop.push(path);
+          }
+          if (timeState.delete(path)) {
+            drop.push(KEYS.at + path);
+            timeDrop.push(path);
+          }
         }
         await journal.commit(
           { update: c.update, files, remove: c.remove, unwritten: c.unwritten, drop },
           c.write.length || c.remove.length ? opts.edited : undefined
         );
+        for (const path of timeWrite) knownTimes.set(path, now);
+        for (const path of refAdd) knownRefs.add(path);
+        for (const path of refDrop) knownRefs.delete(path);
+        for (const path of timeDrop) knownTimes.delete(path);
       }),
     compact: (state, when) =>
       io(async () => {

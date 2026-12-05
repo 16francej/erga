@@ -184,9 +184,13 @@ export class Directory {
     this.config = new ServerConfig(sql, this.users, {
       locked: opts.locked,
       defaults: opts.defaults,
-      changed: async (key) => {
+      changed: async (key, by) => {
         // Anyone's level is part of every account's access.
-        if (key == "anyone_access") this.rules.forget();
+        if (key == "anyone_access") {
+          this.rules.forget();
+          if ((await this.anyone()) == "none" && (await this.config.get("public_sharing")) && !this.config.isLocked("public_sharing"))
+            await this.config.set(by, "public_sharing", false);
+        }
         await opts.changed?.(key);
         // (The Access page's switch shows Anyone's level too: with none, it is off.)
         await this.adminChanged(key == "anyone_access" ? ["setting:anyone_access", "setting:public_sharing"] : [`setting:${key}`]);
@@ -283,8 +287,9 @@ export class Directory {
    * query, since a tool call needs both before it can answer.
    */
   async openAs(who: Who, owner: string, segment: string): Promise<{ doc: DocRow; role: Role | null } | null> {
+    const ownerLow = owner.toLowerCase();
     const found =
-      owner == "d"
+      ownerLow == "d"
         ? "SELECT d.*, 0 AS via FROM documents d WHERE d.id = ?2"
         : `SELECT d.*, 0 AS via FROM documents d WHERE d.owner = ?1 AND d.slug = ?2
          UNION ALL SELECT d.*, 1 AS via FROM documents d WHERE d.owner = ?1 AND d.id = ?2
@@ -295,8 +300,8 @@ export class Directory {
       `SELECT x.*, (SELECT p.role FROM permissions p WHERE p.doc_id = x.id AND p.login = ?3) AS own,
          (SELECT p.role FROM permissions p WHERE p.doc_id = x.id AND p.login = ?4) AS anyone
        FROM (${found}) x`,
-      owner.toLowerCase(),
-      owner == "d" ? segment : segment.toLowerCase(),
+      ownerLow,
+      segment.toLowerCase(),
       login,
       ANYONE
     );
@@ -316,6 +321,8 @@ export class Directory {
     const once = async (): Promise<{ doc: DocRow; added: boolean }> => {
       const existing = await this.get(doc.id);
       if (existing) return { doc: existing, added: false };
+      const [takenBySlug] = await this.sql.all<Row>("SELECT * FROM documents WHERE owner = ?1 AND slug = ?2", owner, doc.id.toLowerCase());
+      if (takenBySlug) return { doc: fromRow(takenBySlug), added: false };
       const base = slugify(doc.slug ?? title) || slugify(title) || "untitled";
       // Taken, it gets -2, -3..., even when it's fixed (slugSet: a folder's name, a test document's id).
       const slug = await this.free(owner, doc.id, base, false);
@@ -435,13 +442,20 @@ export class Directory {
   async takeHome(id: string): Promise<boolean> {
     try {
       await this.sql.batch([
-        ["DELETE FROM slug_history WHERE owner = ?1 AND slug = ?2", HOME_OWNER, HOME_SLUG],
+        [
+          "DELETE FROM slug_history WHERE owner = ?1 AND slug = ?2 AND EXISTS (SELECT 1 FROM documents WHERE id = ?3 AND owner = ?1)",
+          HOME_OWNER,
+          HOME_SLUG,
+          id,
+        ],
         ["UPDATE documents SET slug = ?2, slug_set = 1 WHERE id = ?1 AND owner = ?3", id, HOME_SLUG, HOME_OWNER],
       ]);
     } catch (e) {
       if (!unique(e)) throw e;
       return false;
     }
+    const doc = await this.get(id);
+    if (!doc || doc.owner != HOME_OWNER || doc.slug != HOME_SLUG) return false;
     await this.docChanged(id);
     return true;
   }
@@ -635,8 +649,6 @@ export class Directory {
     await this.users.mustAdmin(by);
     const to = anyoneValue(level);
     await this.config.set(by, "anyone_access", to);
-    if (to == "none" && (await this.config.get("public_sharing")) && !this.config.isLocked("public_sharing"))
-      await this.config.set(by, "public_sharing", false);
     return to;
   }
 

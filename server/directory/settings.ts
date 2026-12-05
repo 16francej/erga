@@ -368,7 +368,7 @@ const REMEMBER_MS = 10_000;
 export class ServerConfig<S extends Settings = typeof SETTINGS> {
   readonly settings: S;
   private locked: Record<string, unknown>;
-  private changed: (key: string) => Promise<void>;
+  private changed: (key: string, by: Actor) => Promise<void>;
   private rows: { at: number; byKey: Map<string, Row> } | null = null;
 
   /**
@@ -384,7 +384,7 @@ export class ServerConfig<S extends Settings = typeof SETTINGS> {
       settings?: S;
       locked?: Record<string, unknown>;
       defaults?: Record<string, unknown>;
-      changed?: (key: string) => Promise<void>;
+      changed?: (key: string, by: Actor) => Promise<void>;
     } = {}
   ) {
     const base = opts.settings ?? (SETTINGS as unknown as S);
@@ -392,7 +392,7 @@ export class ServerConfig<S extends Settings = typeof SETTINGS> {
       ...base,
       ...Object.fromEntries(
         Object.entries(opts.defaults ?? {})
-          .filter(([k]) => k in base)
+          .filter(([k]) => Object.hasOwn(base, k))
           .map(([k, v]) => [k, { ...base[k], default: base[k].parse(v) }])
       ),
     } as S;
@@ -401,9 +401,9 @@ export class ServerConfig<S extends Settings = typeof SETTINGS> {
   }
 
   /** Tells `changed`; a failure there is logged, never the setter's. */
-  private async tell(key: string): Promise<void> {
+  private async tell(key: string, by: Actor): Promise<void> {
     try {
-      await this.changed(key);
+      await this.changed(key, by);
     } catch (e) {
       console.log(`couldn't pass on the change to ${key}: ${e}`);
     }
@@ -486,7 +486,7 @@ export class ServerConfig<S extends Settings = typeof SETTINGS> {
     }
     await this.write(key, JSON.stringify(parsed), by.login.toLowerCase(), by.via ?? null);
     this.rows = null;
-    await this.tell(key);
+    await this.tell(key, by);
     return this.entry(key);
   }
 
@@ -506,7 +506,7 @@ export class ServerConfig<S extends Settings = typeof SETTINGS> {
       });
     await this.write(key, null, by.login.toLowerCase(), by.via ?? null);
     this.rows = null;
-    await this.tell(key);
+    await this.tell(key, by);
     return this.entry(key);
   }
 
@@ -517,11 +517,13 @@ export class ServerConfig<S extends Settings = typeof SETTINGS> {
    */
   async history(by: Actor, opts: { before?: number; limit?: number } = {}): Promise<{ versions: SettingsVersion[]; total: number }> {
     await this.users.mustAdmin(by);
-    const limit = Math.max(1, Math.min(Math.floor(opts.limit ?? 20), 1000));
+    const rawLimit = typeof opts.limit == "number" && !Number.isNaN(opts.limit) ? opts.limit : 20;
+    const limit = Math.max(1, Math.min(Math.floor(rawLimit), 1000));
+    const before = typeof opts.before == "number" && Number.isFinite(opts.before) ? opts.before : Number.MAX_SAFE_INTEGER;
     const [rows, [count]] = await Promise.all([
       this.sql.all<{ n: number; at: number; by: string; via?: string | null; changes: string }>(
         "SELECT * FROM server_config_versions WHERE n < ?1 ORDER BY n DESC LIMIT ?2",
-        opts.before ?? Number.MAX_SAFE_INTEGER,
+        before,
         limit
       ),
       this.sql.all<{ total: number }>("SELECT COUNT(*) AS total FROM server_config_versions"),
