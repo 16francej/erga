@@ -196,7 +196,9 @@ export class ToyApi {
     let p = ref.trim();
     try {
       p = new URL(p).pathname;
-    } catch {}
+    } catch {
+      p = p.replace(/[?#].*$/, "");
+    }
     const parts = p.split("/").filter(Boolean);
     if (`/${parts.join("/")}` === "/erga/shared") return { status: 200, shared: true };
     const all = [...this.docs.values()];
@@ -336,10 +338,10 @@ export class ToyApi {
     const idRaw = isObj(raw) ? raw.id : undefined;
     const validId =
       idRaw === undefined || idRaw === null || typeof idRaw === "string" || (typeof idRaw === "number" && Number.isFinite(idRaw));
-    if (!isObj(raw) || !validId || typeof raw.method !== "string")
+    if (!isObj(raw) || raw.jsonrpc !== "2.0" || !validId || typeof raw.method !== "string")
       return { jsonrpc: "2.0", id: validId ? (idRaw ?? null) : null, error: { code: -32600 } };
     const { id, method, params } = raw as { id?: string | number | null; method: string; params?: Record<string, unknown> };
-    if (id === undefined || id === null) return null;
+    if (id === undefined) return null;
     if (method === "ping") return { jsonrpc: "2.0", id, result: {} };
     if (method === "initialize")
       return {

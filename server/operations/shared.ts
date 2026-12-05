@@ -43,11 +43,16 @@ async function textOf(caller: Caller, path: string): Promise<string> {
 
 /** ls: the parts (all, or those under `path`, or those that `glob` matches). */
 export function lsShared(args: Record<string, unknown>, caller: Caller) {
-  const raw = typeof args.path == "string" ? args.path.replace(/^[./]+$/, "").replace(/^\.?\/+|\/+$/g, "") : "";
-  const dir = raw ? `${raw}/` : "";
+  const trimmed = typeof args.path == "string" ? args.path.trim() : "";
+  const raw = !trimmed || trimmed == "." || trimmed == "./" || /^\/+$/.test(trimmed) ? "" : trimmed.replace(/^\.\/+|^\/+|\/+$/g, "");
+  const dir = raw ? `${cleanFilePath(raw)}/` : "";
   const only = typeof args.glob == "string" && args.glob ? globToRegExp(args.glob) : null;
-  const entries = Object.entries(sharedParts())
-    .filter(([path]) => (!dir || path.startsWith(dir)) && (!only || only.test(path)))
+  const all = Object.entries(sharedParts());
+  const inDir = dir ? all.filter(([path]) => path.startsWith(dir)) : all;
+  if (dir && !inDir.length)
+    throw new OperationError({ message: `There's no folder ${dir.slice(0, -1)} among the shared parts.`, status: 404 });
+  const entries = inDir
+    .filter(([path]) => !only || only.test(path))
     .map(([path, p]) => ({
       path,
       type: "file",
@@ -57,7 +62,6 @@ export function lsShared(args: Record<string, unknown>, caller: Caller) {
       address: SHARED_PREFIX + path,
       ...(p.about ? { about: p.about } : {}),
     }));
-  if (dir && !entries.length) throw new OperationError({ message: `There's no folder ${raw} among the shared parts.`, status: 404 });
   return {
     title: "Erga's shared parts",
     address: SHARED_DOCUMENT,

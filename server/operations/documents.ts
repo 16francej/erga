@@ -18,6 +18,7 @@ import {
   described,
   findDocument,
   iso,
+  pageLimit,
   said,
   type Operation,
   OperationError,
@@ -100,7 +101,7 @@ export const DOCUMENT_OPERATIONS: Operation[] = [
       const { who, token, dir } = caller;
       // A document token reaches one document: not its person's tokens, keys or pages.
       const wide = who.onlyDoc == null;
-      const limit = Math.min(Math.max(Number(args.limit) || TOKENS_SHOWN, 1), 100),
+      const limit = pageLimit(args.limit, TOKENS_SHOWN, 100),
         offset = Math.max(Number(args.offset) || 0, 0);
       const mine = wide ? await platformOf(caller).grants.list(who.login, limit, offset) : null;
       return {
@@ -155,7 +156,7 @@ export const DOCUMENT_OPERATIONS: Operation[] = [
     run: async (args, caller) => {
       const { dir, who } = caller;
       const query = typeof args.query == "string" ? args.query : "";
-      const limit = Math.max(Number(args.limit) || DOCUMENTS_SHOWN, 1);
+      const limit = pageLimit(args.limit, DOCUMENTS_SHOWN);
       if (args.all === true) {
         if (!(await dir.users.actsAsAdmin(who)))
           throw new OperationError({ message: "Only an admin with admin power can list everyone's documents (all).", status: 403 });
@@ -353,7 +354,7 @@ export const DOCUMENT_OPERATIONS: Operation[] = [
       const platform = platformOf(caller);
       const files = decodeFiles(args.files, true);
       const remove = new Set<string>();
-      if (args.replace === true) for (const p of await platform.docs.paths(doc)) if (!(p in files)) remove.add(p);
+      if (args.replace === true) for (const p of await platform.docs.paths(doc)) if (!Object.hasOwn(files, p)) remove.add(p);
       if (!Object.keys(files).length && !remove.size) throw new OperationError({ message: "Nothing to do: files is empty.", status: 400 });
       // A file on the agent's own disk ({blob, size}) waits for its bytes, which come to the document's own address.
       const writer = caller.origin ? { who: caller.who, name: caller.name ?? caller.who.login, origin: caller.origin } : undefined;
@@ -536,14 +537,14 @@ export function addFile(out: Record<string, FileData>, rel: string, data: string
 /** The document's page among the files: the one named, else index.html. */
 function pageOf(files: Record<string, unknown>, named: unknown): string {
   if (named != null && typeof named != "string") throw new OperationError({ message: "index must be a path.", status: 400 });
-  const index = named ? cleanFilePath(named) : "index.html" in files ? "index.html" : null;
+  const index = named ? cleanFilePath(named) : Object.hasOwn(files, "index.html") ? "index.html" : null;
   if (!index)
     throw new OperationError({
       message: `There's no page: include index.html, or name the page with "index". The files: ${Object.keys(files).slice(0, 20).join(", ")}.`,
       status: 400,
     });
   if (!/\.html?$/i.test(index)) throw new OperationError({ message: `The page must be an .html file, not ${index}.`, status: 400 });
-  if (!(index in files)) throw new OperationError({ message: `${index} isn't among the files.`, status: 400 });
+  if (!Object.hasOwn(files, index)) throw new OperationError({ message: `${index} isn't among the files.`, status: 400 });
   return index;
 }
 

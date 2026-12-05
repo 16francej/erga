@@ -22,7 +22,7 @@ import { routeFor, type RouteRow } from "../contracts/http/routes.ts";
 import { allTools, jsonSchemaOf, runTool, toolsFor, type Tool } from "../agents/tools";
 import { addFile, type Caller, cleanFilePath, guideFor, OperationError } from "./operations/index.ts";
 import { keyedOp } from "./documents/index.ts";
-import type { ToolContent } from "../contracts/tools/index.ts";
+import { KINDS, type ToolContent } from "../contracts/tools/index.ts";
 import { authOps, type Grant, isAccessMode } from "./identity/index.ts";
 import { Base64 } from "effect/encoding";
 import { RESOURCE } from "../gate/core.ts";
@@ -60,13 +60,21 @@ const refuse = (message: string, status = 400) => Effect.fail(new OperationError
  * pages call the operations so); its answer as it is. A failure the caller can act on is an OperationError; any other a 500's.
  */
 const runNamed = Effect.fnUntraced(function* (name: string, args: unknown, ctx: Caller) {
-  const tool = allTools().find((t) => t.name == name);
-  if (!tool)
+  const all = allTools().find((t) => t.name == name);
+  if (!all)
     return yield* refuse(`There's no tool named "${name}". The tools are: ${(yield* listed(ctx)).map((t) => t.name).join(", ")}.`, 404);
   if (args == null) args = {};
   if (typeof args != "object" || Array.isArray(args)) return yield* refuse("The arguments must be a JSON object.");
+  let tool = all;
+  let callArgs = args as Record<string, unknown>;
+  const kind = KINDS.find((k) => k.name == name);
+  if (kind) {
+    const offeredKind = (yield* listed(ctx)).find((t) => t.name == name);
+    if (!offeredKind) callArgs = {};
+    else if (typeof callArgs.op != "string" || !kind.ops.includes(callArgs.op)) tool = offeredKind;
+  }
   return yield* Effect.tryPromise({
-    try: () => runTool(tool, args as Record<string, unknown>, ctx, true),
+    try: () => runTool(tool, callArgs, ctx, true),
     catch: (e) => {
       if (e instanceof OperationError) return e;
       // (In the server's log: the answer alone, a 500, does not say what failed.)
@@ -154,14 +162,20 @@ const runOne = ({ request, origin, platform, session }: Asked, { name }: Record<
     // A person's session acts only from this site's own pages.
     // (A form another site posts as text/plain carries an Origin too: only this site's own is let through.)
     if (!session.agent && request.headers.get("origin") != origin) return failure("Only this site's own pages may do this.", 403);
-    const args = yield* body(Schema.Unknown);
-    if (args._tag == "None" && request.headers.get("content-length") != "0")
-      return failure("The body must be the tool's arguments, as JSON.", 400);
-    return yield* runNamed(
-      decodeURIComponent(name),
-      args._tag == "Some" ? args.value : undefined,
-      callerOf(platform, session, origin)
-    ).pipe(
+    let decodedName: string;
+    try {
+      decodedName = decodeURIComponent(name);
+    } catch {
+      return failure("That tool address isn't valid.", 400);
+    }
+    const raw = yield* call(() => request.text());
+    let args: unknown;
+    if (raw.trim() != "") {
+      const parsed = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))(raw);
+      if (parsed._tag == "None") return failure("The body must be the tool's arguments, as JSON.", 400);
+      args = parsed.value;
+    }
+    return yield* runNamed(decodedName, args, callerOf(platform, session, origin)).pipe(
       Effect.map((result) => json({ ok: true, result })),
       Effect.catchTag("OperationError", (e) => Effect.succeed(failure(e.message, e.status)))
     );
@@ -208,7 +222,7 @@ const fromPage = Effect.fnUntraced(function* (
 });
 
 /** The upload's fields that aren't files, in a multipart body. */
-const FIELDS = ["title", "slug", "index", "document", "template"];
+const FIELDS = ["title", "slug", "index", "document"];
 
 /**
  * POST /api/upload: a folder of files as a new document, or into an
@@ -220,7 +234,7 @@ const upload = Effect.fnUntraced(function* (ctx: ToolContext) {
   const request = yield* webRequest;
   const type = request.headers.get("content-type") ?? "";
   let args: Record<string, unknown>;
-  if (type.startsWith("multipart/form-data")) {
+  if (type.toLowerCase().startsWith("multipart/form-data")) {
     const form = yield* Effect.tryPromise({
       try: () => request.formData(),
       catch: () => new OperationError({ message: "That multipart body didn't parse.", status: 400 }),
@@ -273,12 +287,11 @@ const MCP_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
  * once; here both are each token's own, so the server answers MCP itself.)
  */
 const RpcMessage = Schema.Struct({
-  jsonrpc: Schema.optionalKey(Schema.String),
+  jsonrpc: Schema.Literal("2.0"),
   id: Schema.optionalKey(Schema.NullOr(Schema.Union([Schema.String, Schema.Finite]))),
   method: Schema.optionalKey(Schema.String),
   params: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
 });
-type RpcMessage = typeof RpcMessage.Type;
 const decodeRpc = Schema.decodeUnknownOption(RpcMessage);
 
 /**
@@ -294,6 +307,8 @@ const mcp = Effect.fnUntraced(function* (ctx: ToolContext | null, origin: string
   const parsed = yield* body(Schema.Unknown);
   if (parsed._tag == "None") return json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
   const batch = Array.isArray(parsed.value);
+  if (batch && !(parsed.value as unknown[]).length)
+    return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } });
   const answers = (yield* Effect.forEach(batch ? (parsed.value as unknown[]) : [parsed.value], (m) => rpc(m, ctx), {
     concurrency: "unbounded",
   })).filter((a) => a != null);
@@ -307,14 +322,16 @@ const contentOf = (out: unknown) =>
     ? (out as ToolContent[])
     : [{ type: "text", text: typeof out == "string" ? out : JSON.stringify(out, null, 2) }];
 
+const rpcId = (v: unknown): string | number | null => (typeof v == "string" || (typeof v == "number" && Number.isFinite(v)) ? v : null);
+
 const rpc = Effect.fnUntraced(function* (raw: unknown, ctx: ToolContext) {
   const decoded = decodeRpc(raw);
-  const id = (raw as RpcMessage | null)?.id;
+  const rawId = raw && typeof raw == "object" && !Array.isArray(raw) ? (raw as { id?: unknown }).id : undefined;
   if (decoded._tag == "None" || decoded.value.method === undefined)
-    return { jsonrpc: "2.0", id: id ?? null, error: { code: -32600, message: "Invalid request" } } as object;
+    return { jsonrpc: "2.0", id: rpcId(rawId), error: { code: -32600, message: "Invalid request" } } as object;
   const m = decoded.value;
-  // Notifications (initialized, cancelled...) need no answer.
-  if (m.id === undefined || m.id === null) return null;
+  // Notifications (initialized, cancelled...) omit `id` and need no answer.
+  if (m.id === undefined) return null;
   const ok = (result: unknown): object => ({ jsonrpc: "2.0", id: m.id, result });
   switch (m.method) {
     case "initialize": {

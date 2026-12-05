@@ -72,6 +72,11 @@ async function copyFiles(caller: Caller, args: Record<string, unknown>, move: bo
   const other = args.to_document != null && String(args.to_document).trim() != "";
   const src = await findDocument(caller, args.document, move || !other ? "edit" : "open");
   const dst = other ? await findDocument({ ...caller, here: undefined }, args.to_document, "edit") : src;
+  if (move && dst.id == src.id) {
+    const r = await platform.docs.treeOp(src, { op: "move", from: String(args.from ?? ""), to: String(args.to ?? "") }, actOf(caller));
+    if (!r.ok) throw new OperationError({ message: r.error, status: r.status });
+    return { document: described(src, caller), entries: r.entries };
+  }
   const raw = String(args.from ?? "").trim();
   const from = raw == "." || raw == "./" ? "" : cleanFilePath(raw);
   const snap = await platform.docs.snapshot(src);
@@ -100,7 +105,7 @@ async function copyFiles(caller: Caller, args: Record<string, unknown>, move: bo
   const r = await platform.docs.write(dst, files, [], by);
   const removed = move && !r.refused.length ? (await platform.docs.write(src, {}, under, by)).removed : [];
   // A folder that moved goes whole, empty folders in it too.
-  if (move && removed.length && !(from in snap.files)) await platform.docs.treeOp(src, { op: "delete", path: from }, by);
+  if (move && removed.length && !Object.hasOwn(snap.files, from)) await platform.docs.treeOp(src, { op: "delete", path: from }, by);
   return {
     from: described(src, caller),
     to: described(dst, caller),
@@ -121,9 +126,10 @@ export const EDITOR_OPERATIONS: Operation[] = [
       const [tree, list, owner] = await Promise.all([docs.tree(doc), docs.files(doc), caller.dir.may(caller.who, "share", doc)]);
       const canEdit = !tree?.single && (await mayEdit(caller, doc));
       if (!tree || !list) throw new OperationError({ message: "There's no such document.", status: 404 });
-      const raw = typeof args.path == "string" ? args.path.replace(/^[./]+$/, "").replace(/^\.?\/+|\/+$/g, "") : "";
+      const trimmed = typeof args.path == "string" ? args.path.trim() : "";
+      const raw = !trimmed || trimmed == "." || trimmed == "./" || /^\/+$/.test(trimmed) ? "" : trimmed.replace(/^\.\/+|^\/+|\/+$/g, "");
       const dir = raw ? `${cleanFilePath(raw)}/` : "";
-      if (dir && !tree.entries.some((e) => e.path.startsWith(dir) || e.path == dir.slice(0, -1)))
+      if (dir && !tree.entries.some((e) => e.path.startsWith(dir) || (e.type == "folder" && e.path == dir.slice(0, -1))))
         throw new OperationError({ message: `There's no folder ${dir.slice(0, -1)}.`, status: 404 });
       const only = typeof args.glob == "string" && args.glob ? globToRegExp(args.glob) : null;
       const stats = new Map(list.files.map((f) => [f.path, f]));

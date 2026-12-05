@@ -31,6 +31,7 @@ import { TOY_MCP_VERSIONS } from "./toy.ts";
 
 defineOracle({
   id: "api.rule1-authz-lifecycle",
+  owns: ["server/api.ts", "server/operations/operation.ts"],
   law: {
     id: "rule1-authz",
     statement:
@@ -193,6 +194,7 @@ defineOracle({
 
 defineOracle({
   id: "api.document-resolution-and-ops",
+  owns: ["server/api.ts", "server/operations/operation.ts", "server/operations/documents.ts"],
   law: {
     id: "doc-resolution-ops",
     statement:
@@ -388,6 +390,7 @@ defineOracle({
 
 defineOracle({
   id: "api.mcp-protocol-and-parity",
+  owns: ["server/api.ts"],
   law: {
     id: "mcp-protocol",
     statement:
@@ -506,6 +509,7 @@ defineOracle({
 
 defineOracle({
   id: "api.route-dispatch-contract",
+  owns: ["contracts/http/routes.ts", "server/api.ts"],
   law: {
     id: "route-dispatch",
     statement:

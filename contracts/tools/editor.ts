@@ -27,12 +27,13 @@ export const TreeOpResult = Schema.Struct({
 });
 
 export const CopyResult = Schema.Struct({
-  from: Schema.Union([DescribedDoc, Schema.String]),
+  from: Schema.Union([DescribedDoc, Schema.Struct({ title: Schema.String, address: Schema.String })]),
   to: DescribedDoc,
   written: Schema.Array(Schema.String),
   replaced: Schema.Array(Schema.String),
   refused: Schema.optionalKey(Schema.Array(RefusedFileSchema)),
   removed: Schema.optionalKey(Schema.Array(Schema.String)),
+  note: Schema.optionalKey(Schema.String),
 });
 
 export const VersionsListResult = Schema.Struct({

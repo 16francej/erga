@@ -116,6 +116,8 @@ export const DEPLOY_OPERATIONS: Operation[] = [
           : `Deploy ${args.commit ? `the commit ${said(args.commit)}` : "the head of its branch"} to this server`,
     run: async (args, caller) => {
       const { dir, who } = caller;
+      if (args.action !== "deploy" && args.action !== "rollback" && args.action !== "auto")
+        throw new OperationError({ message: "action: deploy, rollback or auto.", status: 400 });
       const why = blocked((await deployerNow(caller.platform, true)).at, hostOf(caller));
       if (why) throw new OperationError({ message: why, status: 409 });
       if (args.action == "auto") {

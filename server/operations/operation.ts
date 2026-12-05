@@ -151,6 +151,23 @@ export const said = (v: unknown) => (typeof v == "string" ? v : (JSON.stringify(
 
 export const iso = (t: number | null | undefined) => (t ? new Date(t).toISOString() : null);
 
+/** Monotonic pagination limit: finite integer clamped to [1, max], falling back when omitted or non-finite. */
+export function pageLimit(raw: unknown, fallback: number, max?: number): number {
+  const n = raw != null && raw !== "" ? Number(raw) : Number.NaN;
+  const clamped = Number.isFinite(n) ? Math.max(Math.floor(n), 1) : fallback;
+  return max != null ? Math.min(clamped, max) : clamped;
+}
+
+/** Extracts the pathname from a URL or strips query/hash from a relative document reference. */
+function refPath(raw: string): string {
+  const s = raw.trim();
+  try {
+    return new URL(s).pathname;
+  } catch {
+    return s.replace(/[?#].*$/, "");
+  }
+}
+
 /** The platform, for the operations that need it. */
 export function platformOf(caller: Caller): Platform {
   if (!caller.platform) throw new OperationError({ message: "That isn't reachable from here.", status: 501 });
@@ -167,13 +184,7 @@ export const SHARED_READ_ONLY = `${SHARED_DOCUMENT} is Erga's shared parts, whic
 /** Whether a caller names the shared parts as the document (/erga/shared, or that address's URL: shared.ts). */
 export function isSharedDocument(ref: unknown): boolean {
   if (typeof ref != "string") return false;
-  let path = ref.trim();
-  try {
-    path = new URL(path).pathname;
-  } catch {
-    /* not a URL */
-  }
-  return `/${path.split("/").filter(Boolean).join("/")}` == SHARED_DOCUMENT;
+  return `/${refPath(ref).split("/").filter(Boolean).join("/")}` == SHARED_DOCUMENT;
 }
 
 /**
@@ -186,13 +197,7 @@ async function named(caller: Caller, ref: unknown): Promise<{ doc: DocRow; role:
   if ((ref == null || ref === "") && caller.here) ref = caller.here;
   if (typeof ref != "string" || !ref.trim())
     throw new OperationError({ message: "Name the document: its address (/<owner>/<slug>), URL or id.", status: 400 });
-  let path = ref.trim();
-  try {
-    path = new URL(path).pathname;
-  } catch {
-    /* not a URL */
-  }
-  const parts = path.split("/").filter(Boolean);
+  const parts = refPath(ref).split("/").filter(Boolean);
   // The document and the caller's role on it, in one query.
   const byId = (id: string) => (ID.test(id) ? dir.openAs(who, "d", id) : null);
   const at = (owner: string, segment: string) => (OWNER.test(owner) ? dir.openAs(who, owner, segment) : null);

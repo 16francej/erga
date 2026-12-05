@@ -410,7 +410,7 @@ const route = (url: URL, outside: Outside): Route =>
     // Live pages: an open page's socket, and the rows it asks for when they change.
     if (path == "/api/news" || path.startsWith("/api/news/")) return yield* newsRoutes;
     // The server's one API (the pages' and every agent's), its guide, and people's agent tokens.
-    if (path == "/llms.txt" || path == "/mcp" || path == "/api" || path.startsWith("/api/")) return yield* serverApi;
+    if (path == "/llms.txt" || path.replace(/\/+$/, "") == "/mcp" || path == "/api" || path.startsWith("/api/")) return yield* serverApi;
     if (path == "/tokens" || path.startsWith("/tokens/")) return yield* tokensRoutes;
     // The rest of the Erga domain's published site (server/sites/addresses.ts): its redirects, its files at clean
     // addresses, its 404 page. Erga's paths win: its own pages, and every address of a document that's there.

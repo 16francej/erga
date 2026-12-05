@@ -76,7 +76,12 @@ export const documentRoutes: HttpRoute = Effect.gen(function* () {
     return doc ? yield* pagesRoutes({ ...doc, shared: true }) : text("Not found", 404, { "Cache-Control": "private, no-store" });
   }
   const list = routeAt(PAGES, path);
-  if (list) return yield* list.run;
+  if (list) {
+    const allowsPost = list.path == "/new" || list.path == "/scratch";
+    if (request.method != "GET" && request.method != "HEAD" && !(allowsPost && request.method == "POST"))
+      return text("Method not allowed", 405, { Allow: allowsPost ? "GET, HEAD, POST" : "GET, HEAD" });
+    return yield* list.run;
+  }
   if (isAdminPath(path)) return yield* adminRoutes;
 
   // The default homepage's address, /_home[/<page>], is its row's /<HOME_OWNER>/<HOME_SLUG> (document/model/names.ts).
@@ -108,7 +113,7 @@ export const documentRoutes: HttpRoute = Effect.gen(function* () {
   if (!route) return text("No such document", 404);
   // A document's operations are the server's one API's (POST /api/tools/<name>, with "document"): the document's own
   // route for them is the server's to call (forwardedAs), never reached from outside; so is an agent's "turn done".
-  if (/^\/api\/(operations|tools)(\/|$)|^\/api\/turn-done$/.test(rest))
+  if (/^\/api\/(operations|tools|turn-done)(\/|$)/.test(rest))
     return plainJson(
       {
         ok: false,
@@ -279,7 +284,7 @@ export const ROUTES: readonly RouteRow<(a: Asked) => HttpRoute>[] = [
       Effect.gen(function* () {
         const { request, url, platform, session } = a;
         const origin = request.headers.get("origin");
-        if (session.agent || (origin && origin != url.origin)) return text("Not allowed", 403);
+        if (session.agent || origin != url.origin) return text("Not allowed", 403);
         const doc = yield* openable(a);
         if (!doc) return text("Not allowed", 403);
         const who = whoOf(session);

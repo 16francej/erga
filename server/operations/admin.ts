@@ -35,7 +35,7 @@ import {
 import { SSO } from "../../shared/sign-in.ts";
 import { ADMIN_TOOL_SPECS } from "../../contracts/tools/index.ts";
 import { aboutOf, aboutRead, analytics, analyticsList, isSpan, pageLlmUsage } from "../admin/index.ts";
-import { type Caller, iso, type Operation, OperationError, said } from "./operation.ts";
+import { type Caller, iso, type Operation, OperationError, pageLimit, said } from "./operation.ts";
 
 const OAUTH = Object.keys(PROVIDERS) as Provider[];
 /** What an agent's question says of it. */
@@ -58,7 +58,7 @@ export const ADMIN_OPERATIONS: Operation[] = [
     run: async (args, { dir, who, platform }) => {
       if (args.changes === true) {
         const { versions, total } = await dir.config.history(who, {
-          limit: Math.min(100, Number(args.limit) || 20),
+          limit: pageLimit(args.limit, 20, 100),
           ...(args.before != null ? { before: Number(args.before) } : {}),
         });
         return {
@@ -140,12 +140,29 @@ export const ADMIN_OPERATIONS: Operation[] = [
         else return dir.config.set(who, key, value);
         return dir.config.entry(key);
       };
-      if (args.reset === true)
-        return entryOf(
-          key == "anyone_access" || key == "public_sharing"
-            ? await set((await dir.config.entry(key)).default)
-            : await dir.config.reset(who, key)
-        );
+      if (args.reset === true) {
+        if (key == "anyone_access") {
+          const def = (await dir.config.entry(key)).default;
+          return entryOf(
+            await keepsUsernames(
+              caller,
+              args.proceed,
+              (f) => ({ ...f, anyone: anyoneValue(def) }),
+              async () => {
+                const entry = await dir.config.reset(who, key);
+                if (entry.value == "none" && (await dir.config.get("public_sharing")) && !(await dir.config.entry("public_sharing")).locked)
+                  await dir.setPublicSharing(who, false);
+                return entry;
+              }
+            )
+          );
+        }
+        if (key == "public_sharing") {
+          const def = (await dir.config.entry(key)).default;
+          if (def === true && (await dir.anyone()) == "none") await dir.setPublicSharing(who, true);
+        }
+        return entryOf(await dir.config.reset(who, key));
+      }
       if (args.value === undefined)
         throw new OperationError({ message: "Give the value to set it to, or reset: true to put back its default.", status: 400 });
       try {
@@ -253,13 +270,7 @@ export const ADMIN_OPERATIONS: Operation[] = [
     ...ADMIN_TOOL_SPECS.analytics,
     run: async (args, { dir, who }) => {
       if (args.list === "active" || args.list === "newest")
-        return analyticsList(
-          dir,
-          who,
-          args.list,
-          Math.max(0, Number(args.offset) || 0),
-          Math.min(50, Math.max(1, Number(args.limit) || 10))
-        );
+        return analyticsList(dir, who, args.list, Math.max(0, Number(args.offset) || 0), pageLimit(args.limit, 10, 50));
       return {
         ...(await analytics(dir, who, isSpan(args.days) ? args.days : 30)),
         note: "Days are UTC. Active: opened a document, edited one (a version: a burst of edits), or used a model (their agent, the Document LLM API). Tokens: input and output of every model, by the server's keys or the user's own. Each list's more: true means list with an offset gives the next.",

@@ -140,7 +140,8 @@ export const COMMENT_OPERATIONS: Operation[] = [
       else if (action == "resolve" || action == "reopen")
         call = { op: action, thread: need(args, "thread", action), by, own: !(await caller.dir.may(caller.who, "edit", doc)) };
       else if (action == "edit") call = { op: "edit", comment: need(args, "comment", action), text: textOf(args, action), by };
-      else call = { op: "delete", comment: need(args, "comment", action), by };
+      else if (action == "delete") call = { op: "delete", comment: need(args, "comment", action), by };
+      else throw new OperationError({ message: `action: ${COMMENT_ACTIONS.join(", ")}.`, status: 400 });
       const answer = await ask(caller, doc, call);
       if ((call.op == "add" || call.op == "reply") && !via && "thread" in answer && answer.thread && asksAgent(call.text))
         return { ...answer, agent: await agentFor(caller, doc, answer.thread) };

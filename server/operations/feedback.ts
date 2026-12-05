@@ -19,7 +19,7 @@ export function pageOf(page: unknown): string | null {
   } catch {
     /* a path already */
   }
-  return path.startsWith("/") ? path.slice(0, 300) : null;
+  return path.startsWith("/") && !path.startsWith("//") ? path.slice(0, 300) : null;
 }
 
 /** What the sender hears when their feedback went with its context. */
