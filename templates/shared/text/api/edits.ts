@@ -11,7 +11,7 @@
 // of its input, and `apply`. A page with its own editor gives one the same way.
 
 import * as M from "../../../../shared/manuscript";
-import { findInSource } from "../../../../shared/source-select";
+import { findInSource, selectInSource } from "../../../../shared/source-select";
 import { rules, type Page } from "./rules";
 import { applyLink, clearStyles, hasStyle, toggleStyle } from "./format";
 import { setBlockType } from "./block-type";
@@ -54,9 +54,13 @@ function scope(page: Page, path: string, selector: unknown): { units: M.Unit[]; 
   const found = findInSource(page.src, path, { selector });
   if (typeof found == "string") return found;
   let units = page.units.filter((u) => u.from >= found.from && u.to <= found.to);
-  // An element inside a block of text (a <strong> in a paragraph): that block, its range the element's.
-  if (!units.length) units = page.units.filter((u) => u.from <= found.from && found.to <= u.to);
-  return units.length ? { units, from: found.from, to: found.to } : `"${selector}" holds no text a person can edit.`;
+  if (units.length) return { units, from: found.from, to: found.to };
+  // An element inside a block of text (a <strong> in a paragraph): that block, its range the element's inner content.
+  units = page.units.filter((u) => u.from <= found.from && found.to <= u.to);
+  if (!units.length) return `"${selector}" holds no text a person can edit.`;
+  const els = selectInSource(page.src, selector);
+  const inner = Array.isArray(els) && els.length == 1 ? { from: els[0].openTo, to: els[0].closeFrom } : found;
+  return { units, from: inner.from, to: inner.to };
 }
 
 /** The text of a scope as a person reads it (its blocks one per line), and the source position of each place in it. */

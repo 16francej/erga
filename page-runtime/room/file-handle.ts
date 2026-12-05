@@ -51,12 +51,14 @@ function changesOf(delta: Y.YTextEvent["delta"]): FileChange[] {
 export function filePathOf(page: string, path: string): string | null {
   if (typeof path != "string" || !path || /^[a-z][a-z0-9+.-]*:|^\/\//i.test(path)) return null;
   const out = path.startsWith("/") ? [] : page.split("/").slice(0, -1);
-  for (const part of path.split(/[?#]/)[0].split("/")) {
-    if (!part || part == ".") continue;
-    if (part == "..") {
-      if (!out.length) return null;
-      out.pop();
-    } else out.push(decodePart(part));
+  for (const raw of path.split(/[?#]/)[0].split("/")) {
+    for (const part of decodePart(raw).split(/[\\/]/)) {
+      if (!part || part == ".") continue;
+      if (part == "..") {
+        if (!out.length) return null;
+        out.pop();
+      } else out.push(part);
+    }
   }
   return out.join("/") || null;
 }

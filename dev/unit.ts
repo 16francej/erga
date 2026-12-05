@@ -45,12 +45,33 @@ const SHARED = /\.build\/release|helpers\/(deploys|release)/;
 /** Files that load Vite's build config (`resolveConfig(..., "build")` wipes .cloudflare/output mid-`cf build`). */
 const WIPES_BUILD = /resolveConfig\([^)]*["']build["']/;
 
+/** Groups `dev/oracles/<sys>/*.oracle.test.ts` by system folder so one Bun process loads Effect once per system. */
+function batchJobs(files: string[]): string[][] {
+  const jobs: string[][] = [];
+  const groups = new Map<string, string[]>();
+  for (const f of files) {
+    const m = /^(dev\/oracles\/[^/]+)\/.+\.oracle\.test\.ts$/.exec(f);
+    if (!m) {
+      jobs.push([f]);
+      continue;
+    }
+    let group = groups.get(m[1]!);
+    if (!group) {
+      group = [];
+      groups.set(m[1]!, group);
+      jobs.push(group);
+    }
+    group.push(f);
+  }
+  return jobs;
+}
+
 export async function runUnit(
   files: string[],
   o: { jobs?: number; limitMs?: number; env?: Record<string, string | undefined> } = {}
 ): Promise<UnitRun> {
   const out: UnitRun = { failed: [], unfinished: [], passed: 0, ms: {} };
-  const queue = [...files];
+  const queue = batchJobs(files);
   const running = new Set<ReturnType<typeof Bun.spawn>>();
   let stopped = false;
   const timer = o.limitMs
@@ -74,27 +95,32 @@ export async function runUnit(
   const release = shared.size ? run(["bun", "tests/helpers/release.ts"]) : null;
   let noRelease = false;
   const worker = async () => {
-    for (let file = queue.shift(); file && !stopped; file = queue.shift()) {
-      const built = release && waits.has(file) ? await release : null;
-      if (built && built.code != 0 && !stopped && shared.has(file)) {
+    for (let batch = queue.shift(); batch && !stopped; batch = queue.shift()) {
+      const needsWait = batch.some((f) => waits.has(f));
+      const needsRelease = batch.some((f) => shared.has(f));
+      const built = release && needsWait ? await release : null;
+      if (built && built.code != 0 && !stopped && needsRelease) {
         // No release: its files do not run, and the run fails one time with the build's words.
         if (!noRelease) out.failed.push({ file: "tests/helpers/release.ts", out: (built.a + built.b).trim() });
         noRelease = true;
         continue;
       }
       const t = performance.now();
-      const { a, b, code } = stopped ? { a: "", b: "", code: 1 } : await run(["bun", "test", `./${file}`], { ERGA_RELEASE_READY: "1" });
+      const { a, b, code } = stopped
+        ? { a: "", b: "", code: 1 }
+        : await run(["bun", "test", ...batch.map((f) => `./${f}`)], { ERGA_RELEASE_READY: "1" });
       if (stopped && code != 0) {
-        out.unfinished.push(file);
+        out.unfinished.push(...batch);
         break;
       }
-      out.ms[file] = Math.round(performance.now() - t);
+      const elapsed = Math.round(performance.now() - t);
+      for (const f of batch) out.ms[f] = elapsed;
       out.passed += Number(/^\s*(\d+) pass$/m.exec(b)?.[1] ?? 0);
-      if (code != 0) out.failed.push({ file, out: (a + b).trim() });
+      if (code != 0) out.failed.push({ file: batch.join(", "), out: (a + b).trim() });
     }
   };
   await Promise.all(Array.from({ length: Math.min(o.jobs ?? Math.ceil(availableParallelism() / 2), queue.length) }, worker));
   if (timer) clearTimeout(timer);
-  out.unfinished.push(...queue);
+  for (const batch of queue) out.unfinished.push(...batch);
   return out;
 }

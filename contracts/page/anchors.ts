@@ -57,12 +57,12 @@ export function resolveAnchor(text: Y.Text, anchor: Anchor): Resolved {
     to = place(text, anchor.end);
   // Positions lost (a rename, a new room): the quote, the first time it's in the text.
   if (from == null || to == null) {
-    const at = nearest(s, q, 0, s.length);
-    return at == null ? { kind: "deleted" } : found(text, at, at + q.length);
+    const at = q ? s.indexOf(q) : -1;
+    return at < 0 ? { kind: "deleted" } : found(text, at, at + q.length);
   }
   if (to > from && s.slice(from, to) == q) return { kind: "found", from, to, anchor: null };
-  // The quote at the old place: an undo put the text back, as new characters.
-  const at = nearest(s, q, from, Math.max(from, to));
+  // The quote covering the old place: an undo put the text (or the deleted part of it) back, as new characters.
+  const at = covering(s, q, from, Math.max(from, to));
   if (at != null) return found(text, at, at + q.length);
   if (to <= from) return { kind: "deleted" };
   const now = s.slice(from, to);
@@ -85,11 +85,11 @@ function place(text: Y.Text, bytes: Uint8Array): number | null {
   return abs && abs.type === text ? abs.index : null;
 }
 
-/** Where `q` is in `s`, touching [lo, hi], closest to lo; null if it isn't there. */
-function nearest(s: string, q: string, lo: number, hi: number): number | null {
+/** Where `q` is in `s`, covering [lo, hi], closest to lo; null if it isn't there. */
+function covering(s: string, q: string, lo: number, hi: number): number | null {
   if (!q) return null;
   let best: number | null = null;
-  for (let i = s.indexOf(q, Math.max(0, lo - q.length)); i >= 0 && i <= hi; i = s.indexOf(q, i + 1))
+  for (let i = s.indexOf(q, Math.max(0, hi - q.length)); i >= 0 && i <= lo; i = s.indexOf(q, i + 1))
     if (best == null || Math.abs(i - lo) < Math.abs(best - lo)) best = i;
   return best;
 }

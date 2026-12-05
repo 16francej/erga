@@ -1,25 +1,8 @@
-// Dual-target Erga Oracles (`real` <-> `toy`) for System 4: Page & Editor.
-// Owns:
-//   - client/shell/editor-state.ts
+// Dual-target Erga Oracles (`real` <-> `toy`) for System 4 Document Model:
 //   - document/model/pages.ts
 //   - document/model/merge.ts
-//
-// All oracles here must PASS on both `real` and `toy` targets so `dev/oracles/gaps.ts`
-// can mutate the owned production files against this suite. Known real bugs live in
-// `page.findings.oracle.test.ts`.
 
 import { Arbitrary, Schema } from "effect";
-import {
-  type EditorEvent,
-  type EditorState,
-  type Effects,
-  type Held,
-  initial as realEditorInitial,
-  RENEW_MS,
-  RETRY_MS,
-  runs as realEditorRuns,
-  step as realEditorStep,
-} from "../../../client/shell/editor-state.ts";
 import { changesBetween, rebase, rebaseOnce } from "../../../document/model/merge.ts";
 import {
   checkNewName,
@@ -43,15 +26,11 @@ import {
   probeRealPagesHelpers,
 } from "./probes.ts";
 import {
-  TOY_RENEW_MS,
-  TOY_RETRY_MS,
   toyApply,
   toyChangesBetween,
   toyCheckNewName,
   toyCleanPath,
   toyCleanTreePath,
-  toyEditorInitial,
-  toyEditorStep,
   toyIsPage,
   toyPageAddress,
   toyPageCandidates,
@@ -61,325 +40,23 @@ import {
   toyTreeEntries,
 } from "./toy.ts";
 
-function obsOf(trace: readonly Observation[], checkpoint: string): unknown {
-  return trace.find((o) => o.checkpoint === checkpoint)?.value;
-}
+const obsOf = (trace: readonly Observation[], checkpoint: string) => trace.find((o) => o.checkpoint === checkpoint)?.value;
 
 // ===========================================================================
-// ORACLE 1: Shell editor state machine (`client/shell/editor-state.ts`)
-// ===========================================================================
-
-const BASE_NOW = 1_000_000_000;
-
-const EditorStepInputSchema = Schema.Struct({
-  dt: Schema.Literals([0, 1_000, 60_000, RENEW_MS, RENEW_MS + 1_000, 3_600_000]),
-  ev: Schema.Union([
-    Schema.Struct({ type: Schema.Literal("editing"), on: Schema.Boolean }),
-    Schema.Struct({ type: Schema.Literal("full"), on: Schema.Boolean }),
-    Schema.Struct({
-      type: Schema.Literal("key"),
-      keyId: Schema.Literals(["k1", "k2", "k3"]),
-      ttl: Schema.Literals([RENEW_MS - 1_000, RENEW_MS, RENEW_MS + 60_000, 3_600_000]),
-    }),
-    Schema.Struct({ type: Schema.Literal("refused") }),
-    Schema.Struct({ type: Schema.Literal("unreachable") }),
-    Schema.Struct({ type: Schema.Literal("retry") }),
-    Schema.Struct({ type: Schema.Literal("online") }),
-    Schema.Struct({ type: Schema.Literal("signed-out") }),
-    Schema.Struct({ type: Schema.Literal("tick") }),
-  ]),
-});
-
-const EditorHistorySchema = Schema.Struct({
-  editing: Schema.Boolean,
-  full: Schema.Boolean,
-  initKey: Schema.Literals(["none", "fresh", "soon", "expired"]),
-  steps: Schema.Array(EditorStepInputSchema).check(Schema.isMinLength(1), Schema.isMaxLength(10)),
-});
-
-type EditorHistory = typeof EditorHistorySchema.Type;
-
-interface EditorPlan {
-  readonly editing: boolean;
-  readonly full: boolean;
-  readonly held: Held | null;
-  readonly steps: readonly { readonly now: number; readonly event: EditorEvent }[];
-}
-
-function resolveEditorHistory(h: EditorHistory): EditorPlan {
-  const held: Held | null =
-    h.initKey === "none"
-      ? null
-      : h.initKey === "fresh"
-        ? { key: "k0", expires: BASE_NOW + 3_600_000 }
-        : h.initKey === "soon"
-          ? { key: "k0", expires: BASE_NOW + RENEW_MS - 1 }
-          : { key: "k0", expires: BASE_NOW - 1 };
-  let now = BASE_NOW;
-  let signedOut = false;
-  const steps: { now: number; event: EditorEvent }[] = [];
-  for (const s of h.steps) {
-    now += s.dt;
-    // Operational domain: ignore late `key` after `signed-out` (tested separately in findings).
-    if (signedOut && s.ev.type === "key") continue;
-    if (s.ev.type === "signed-out") signedOut = true;
-    const event: EditorEvent = s.ev.type === "key" ? { type: "key", held: { key: s.ev.keyId, expires: now + s.ev.ttl } } : s.ev;
-    steps.push({ now, event });
-  }
-  return { editing: h.editing, full: h.full, held, steps };
-}
-
-interface EditorStepRecord {
-  readonly eventType: EditorEvent["type"];
-  readonly now: number;
-  readonly state: EditorState;
-  readonly effects: Effects;
-  readonly runs: boolean;
-}
-
-function driveEditor(
-  plan: EditorPlan,
-  observe: (checkpoint: string, value: unknown) => void,
-  initFn: typeof realEditorInitial,
-  stepFn: typeof realEditorStep,
-  runsFn: (s: EditorState) => boolean,
-  consts: { renew: number; retry: number }
-): void {
-  observe("consts", consts);
-  let state = initFn(plan.editing, plan.full, plan.held);
-  const records: EditorStepRecord[] = [];
-  for (const { now, event } of plan.steps) {
-    const prev = state;
-    const { state: next, effects } = stepFn(state, event, now);
-    state = next;
-    const running = runsFn(state);
-    records.push({ eventType: event.type, now, state, effects, runs: running });
-    if (effects.ask) observe("reach", "asking");
-    if (state.told.mode === "edit" && state.told.key !== "") observe("reach", "editing");
-    if (state.told.mode === "standby") observe("reach", "standby");
-    if (state.told.mode === "view") observe("reach", "view");
-    if (effects.note === "failed") observe("reach", "refused-noted");
-    if (event.type === "refused" && !effects.note && prev.key.status !== "out") observe("reach", "refused-silent");
-    if (effects.note === "started") observe("reach", "recovered-started");
-    if (state.key.status === "offline" && state.told.mode === "edit") observe("reach", "offline-fallback");
-    if (prev.key.held && state.key.held && state.key.held.key !== prev.key.held.key) observe("reach", "renewed");
-    if (state.key.status === "out") observe("reach", "signed-out");
-  }
-  observe("steps", records);
-}
-
-defineOracle({
-  id: "page.editor-state",
-  law: {
-    id: "editor-state-machine",
-    statement:
-      "The shell editor state machine runs edit mode only when editing && !full, dedupes page words, keeps key asks single-flight, retries refusals/offline with RETRY_MS, renews within RENEW_MS, and stays silent once signed out.",
-    authority: "client/shell/editor-state.ts",
-  },
-  arbitrary: Arbitrary.schema(EditorHistorySchema),
-  resolve: resolveEditorHistory,
-  states: [
-    "asking",
-    "editing",
-    "standby",
-    "view",
-    "refused-noted",
-    "refused-silent",
-    "recovered-started",
-    "offline-fallback",
-    "renewed",
-    "signed-out",
-  ],
-  histories: {
-    fixedSeeds: [0, 1],
-    runs: 40,
-    constructed: [
-      {
-        name: "refused-retry-then-recover",
-        enters: ["asking", "refused-noted", "recovered-started", "editing"],
-        build: (): EditorHistory => ({
-          editing: true,
-          full: false,
-          initKey: "none",
-          steps: [
-            { dt: 0, ev: { type: "tick" } },
-            { dt: 1_000, ev: { type: "refused" } },
-            { dt: 1_000, ev: { type: "retry" } },
-            { dt: 1_000, ev: { type: "key", keyId: "k1", ttl: 3_600_000 } },
-          ],
-        }),
-      },
-      {
-        name: "offline-fallback-and-online-recovery",
-        enters: ["asking", "offline-fallback", "editing"],
-        build: (): EditorHistory => ({
-          editing: true,
-          full: false,
-          initKey: "none",
-          steps: [
-            { dt: 0, ev: { type: "tick" } },
-            { dt: 1_000, ev: { type: "unreachable" } },
-            { dt: 1_000, ev: { type: "online" } },
-            { dt: 1_000, ev: { type: "key", keyId: "k2", ttl: 3_600_000 } },
-          ],
-        }),
-      },
-      {
-        name: "standby-renewal-and-fullscreen-toggle",
-        enters: ["standby", "asking", "renewed", "editing", "view"],
-        build: (): EditorHistory => ({
-          editing: false,
-          full: true,
-          initKey: "soon",
-          steps: [
-            { dt: 0, ev: { type: "tick" } },
-            { dt: 1_000, ev: { type: "key", keyId: "k1", ttl: RENEW_MS } },
-            { dt: 0, ev: { type: "tick" } },
-            { dt: 1_000, ev: { type: "key", keyId: "k2", ttl: 3_600_000 } },
-            { dt: 1_000, ev: { type: "editing", on: true } },
-            { dt: 1_000, ev: { type: "full", on: false } },
-            { dt: 3_600_000, ev: { type: "editing", on: false } },
-          ],
-        }),
-      },
-      {
-        name: "silent-refusal-while-key-holds-and-signed-out",
-        enters: ["asking", "refused-silent", "signed-out"],
-        build: (): EditorHistory => ({
-          editing: true,
-          full: false,
-          initKey: "soon",
-          steps: [
-            { dt: 0, ev: { type: "tick" } },
-            { dt: 1_000, ev: { type: "refused" } },
-            { dt: 1_000, ev: { type: "retry" } },
-            { dt: 1_000, ev: { type: "signed-out" } },
-            { dt: 1_000, ev: { type: "refused" } },
-            { dt: 1_000, ev: { type: "unreachable" } },
-            { dt: 1_000, ev: { type: "retry" } },
-            { dt: 1_000, ev: { type: "online" } },
-            { dt: 1_000, ev: { type: "tick" } },
-          ],
-        }),
-      },
-    ],
-  },
-  model: (plan) => {
-    let state = toyEditorInitial(plan.editing, plan.full, plan.held);
-    const expected: EditorStepRecord[] = [];
-    for (const { now, event } of plan.steps) {
-      const r = toyEditorStep(state, event, now);
-      state = r.state;
-      expected.push({ eventType: event.type, now, state, effects: r.effects, runs: state.editing && !state.full });
-    }
-    return { consts: { renew: TOY_RENEW_MS, retry: TOY_RETRY_MS }, steps: expected };
-  },
-  targets: [
-    {
-      name: "real",
-      kind: "real",
-      drive: (plan, observe) =>
-        driveEditor(plan, observe, realEditorInitial, realEditorStep, realEditorRuns, { renew: RENEW_MS, retry: RETRY_MS }),
-    },
-    {
-      name: "toy",
-      kind: "toy",
-      drive: (plan, observe) =>
-        driveEditor(plan, observe, toyEditorInitial, toyEditorStep, (s) => s.editing && !s.full, {
-          renew: TOY_RENEW_MS,
-          retry: TOY_RETRY_MS,
-        }),
-    },
-  ],
-  check: (_plan, trace, expected) => {
-    const constsErr = differs("editor-state-machine", "consts", obsOf(trace, "consts"), expected.consts, "RENEW_MS / RETRY_MS mismatch");
-    if (constsErr) return constsErr;
-    const steps = obsOf(trace, "steps") as readonly EditorStepRecord[];
-    for (let i = 0; i < steps.length; i++) {
-      const cur = steps[i]!;
-      const prev = i > 0 ? steps[i - 1]!.state : undefined;
-      if (cur.state.told.mode === "edit" && cur.effects.say?.mode === "edit" && !cur.runs) {
-        return violation("editor-state-machine", `steps[${i}]`, "told page edit while !runs (editing && !full)", {
-          actual: cur.effects.say,
-          expected: "standby or view",
-        });
-      }
-      if (prev && prev.key.status === "out" && (cur.effects.ask || cur.effects.retry || cur.effects.note)) {
-        return violation("editor-state-machine", `steps[${i}]`, "emitted ask/retry/note after signed-out", {
-          actual: cur.effects,
-          expected: {},
-        });
-      }
-      if (cur.effects.say && prev && cur.effects.say.mode === prev.told.mode) {
-        const sameKey = cur.effects.say.mode === "view" || (prev.told.mode !== "view" && cur.effects.say.key === prev.told.key);
-        if (sameKey) {
-          return violation("editor-state-machine", `steps[${i}]`, "emitted duplicate say effect", {
-            actual: cur.effects.say,
-            expected: undefined,
-          });
-        }
-      }
-    }
-    return differs("editor-state-machine", "steps", steps, expected.steps, "editor step trace diverged from model") ?? pass;
-  },
-  calibrations: [
-    {
-      name: "edit-word-during-fullscreen-caught",
-      law: "editor-state-machine",
-      difference: "told page edit while !runs",
-      history: "standby-renewal-and-fullscreen-toggle",
-      corrupt: (trace) =>
-        trace.map((o) =>
-          o.checkpoint === "steps"
-            ? {
-                checkpoint: o.checkpoint,
-                value: (o.value as EditorStepRecord[]).map((r, idx) =>
-                  idx === 4
-                    ? {
-                        ...r,
-                        state: { ...r.state, told: { mode: "edit", key: "k2" } },
-                        effects: { ...r.effects, say: { mode: "edit", key: "k2" } },
-                      }
-                    : r
-                ),
-              }
-            : o
-        ),
-    },
-    {
-      name: "ask-after-signed-out-caught",
-      law: "editor-state-machine",
-      difference: "after signed-out",
-      history: "silent-refusal-while-key-holds-and-signed-out",
-      corrupt: (trace) =>
-        trace.map((o) =>
-          o.checkpoint === "steps"
-            ? {
-                checkpoint: o.checkpoint,
-                value: (o.value as EditorStepRecord[]).map((r, idx) => (idx === 4 ? { ...r, effects: { ...r.effects, ask: true } } : r)),
-              }
-            : o
-        ),
-    },
-  ],
-  determinism: true,
-  differential: {
-    against: ["real", "toy"],
-    project: (trace) => ({ consts: obsOf(trace, "consts"), steps: obsOf(trace, "steps") }),
-  },
-});
-
-// ===========================================================================
-// ORACLE 2: Document file tree, names & page routing (`document/model/pages.ts`)
+// ORACLE 1: Document file tree, names & page routing (`document/model/pages.ts`)
 // ===========================================================================
 
 const TreeFileSchema = Schema.Literals([
   "index.html",
   "home.html",
   "about.html",
+  "about.HTML",
+  "INDEX.HTML",
   "blog.html",
   "blog/index.html",
+  "blog/INDEX.HTML",
   "blog/post.html",
+  "blog/post.HTML",
   "blog/post-2.html",
   "blog/post-10.html",
   "blog/my post.html",
@@ -397,20 +74,27 @@ const AddrQuerySchema = Schema.Literals([
   "///",
   "index",
   "index.html",
+  "INDEX.HTML",
   "about",
   "about.html",
+  "about.HTML",
   "blog",
   "blog/",
   "blog/index",
   "blog/index.html",
+  "blog/INDEX.HTML",
   "blog/post",
   "blog/post.html",
+  "blog/post.HTML",
   "blog/my%20post",
   "caf%C3%A9",
   "style.css",
   "../etc/passwd",
+  "..%5csecret",
+  "a\\..\\b",
   "./about",
   ".git/config",
+  ".git\\config",
   "node_modules/a",
   "%E0%A4%A",
   "missing",
@@ -444,10 +128,24 @@ const PagesHistorySchema = Schema.Struct({
   cleanProbes: Schema.Array(CleanProbeSchema).check(Schema.isMinLength(1), Schema.isMaxLength(4)),
   nameChecks: Schema.Array(
     Schema.Struct({
-      path: Schema.Literals(["api", "api.html", "API.html", "doc", "doc.html", "api.json", "blog/api", "edit.html", "docs"]),
+      path: Schema.Literals([
+        "api",
+        "api.html",
+        "API.html",
+        "api/index.html",
+        "API/post.html",
+        "doc",
+        "doc.html",
+        "doc/sub",
+        "DOC/index.html",
+        "api.json",
+        "blog/api",
+        "edit.html",
+        "docs",
+      ]),
       type: Schema.Literals(["page", "folder", "file"]),
     })
-  ).check(Schema.isMinLength(1), Schema.isMaxLength(4)),
+  ).check(Schema.isMinLength(1), Schema.isMaxLength(5)),
 });
 
 type PagesHistory = typeof PagesHistorySchema.Type;
@@ -462,18 +160,10 @@ interface PagesPlan {
 }
 
 function resolvePagesHistory(h: PagesHistory): PagesPlan {
-  // Deduplicate files and folders to model a real filesystem tree.
   const files: string[] = [...new Set(h.files)];
   const fileSet = new Set<string>(files);
-  const folders = [...new Set<string>(h.folders)].filter((d) => !fileSet.has(d));
-  return {
-    files,
-    folders,
-    index: h.index,
-    queries: h.queries,
-    cleanProbes: h.cleanProbes,
-    nameChecks: h.nameChecks,
-  };
+  const folders = [...new Set(h.folders)].filter((d) => !fileSet.has(d));
+  return { files, folders, index: h.index, queries: h.queries, cleanProbes: h.cleanProbes, nameChecks: h.nameChecks };
 }
 
 function driveRealPages(plan: PagesPlan, observe: (checkpoint: string, value: unknown) => void): void {
@@ -490,12 +180,18 @@ function driveRealPages(plan: PagesPlan, observe: (checkpoint: string, value: un
     const full = resolvePage(has, q, plan.index);
     const viaCandidates = resolvePage((p) => candSet.has(p) && has(p), q, plan.index);
     if (q.includes("%") && full) observe("reach", "percent-decoded");
+    if (q.includes("\\") || q.includes("%5c")) observe("reach", "backslash-checked");
     if (full && q.startsWith("blog") && fileSet.has("blog.html") && fileSet.has("blog/index.html")) observe("reach", "shadowed-index");
     return { query: q, candidates, full, viaCandidatesFile: viaCandidates?.file ?? null };
   });
   observe("resolved", resolved);
 
-  const addresses = plan.files.filter(isPage).map((f) => ({ file: f, address: pageAddress(f) }));
+  const addresses = plan.files.filter(isPage).map((f) => {
+    const address = pageAddress(f);
+    const solo = resolvePage((p) => p === f, address);
+    if (f.endsWith(".HTML")) observe("reach", "uppercase-html-roundtrip");
+    return { file: f, address, soloFile: solo?.file ?? null };
+  });
   observe("addresses", addresses);
 
   const cleaned = plan.cleanProbes.map((raw) => {
@@ -523,7 +219,6 @@ function driveRealPages(plan: PagesPlan, observe: (checkpoint: string, value: un
     return { path, type, ok };
   });
   observe("names", names);
-
   observe("helpers", probeRealPagesHelpers(plan.files));
 }
 
@@ -541,6 +236,7 @@ function driveToyPages(plan: PagesPlan, observe: (checkpoint: string, value: unk
     const full = toyResolvePage(has, q, plan.index);
     const viaCandidates = toyResolvePage((p) => candSet.has(p) && has(p), q, plan.index);
     if (q.includes("%") && full) observe("reach", "percent-decoded");
+    if (q.includes("\\") || q.includes("%5c")) observe("reach", "backslash-checked");
     if (full && q.startsWith("blog") && fileSet.has("blog.html") && fileSet.has("blog/index.html")) observe("reach", "shadowed-index");
     return { query: q, candidates, full, viaCandidatesFile: viaCandidates?.file ?? null };
   });
@@ -548,7 +244,12 @@ function driveToyPages(plan: PagesPlan, observe: (checkpoint: string, value: unk
 
   observe(
     "addresses",
-    plan.files.filter(toyIsPage).map((f) => ({ file: f, address: toyPageAddress(f) }))
+    plan.files.filter(toyIsPage).map((f) => {
+      const address = toyPageAddress(f);
+      const solo = toyResolvePage((p) => p === f, address);
+      if (f.endsWith(".HTML")) observe("reach", "uppercase-html-roundtrip");
+      return { file: f, address, soloFile: solo?.file ?? null };
+    })
   );
   observe(
     "cleaned",
@@ -570,31 +271,51 @@ function driveToyPages(plan: PagesPlan, observe: (checkpoint: string, value: unk
 
 defineOracle({
   id: "page.document-tree",
+  owns: ["document/model/pages.ts"],
   law: {
     id: "document-tree-and-routing",
     statement:
-      "Document paths reject traversal/ignored/illegal names, top-level reserved api/doc names are refused, pageCandidates covers resolvePage file lookup, pageAddress round-trips for unshadowed pages, and treeEntries orders folders before files.",
+      "Document paths reject traversal/backslash/ignored/illegal names, top-level and nested reserved api/doc paths are refused, pageCandidates covers resolvePage, every isPage file (including .HTML) round-trips through pageAddress -> resolvePage, and treeEntries orders folders before files.",
     authority: "document/model/pages.ts",
   },
   arbitrary: Arbitrary.schema(PagesHistorySchema),
   resolve: resolvePagesHistory,
-  states: ["shadowed-index", "reserved-rejected", "traversal-rejected", "percent-decoded", "tree-sorted", "custom-index"],
+  states: [
+    "shadowed-index",
+    "reserved-rejected",
+    "traversal-rejected",
+    "backslash-checked",
+    "uppercase-html-roundtrip",
+    "percent-decoded",
+    "tree-sorted",
+    "custom-index",
+  ],
   histories: {
     fixedSeeds: [0, 1],
     runs: 40,
     constructed: [
       {
-        name: "shadowed-blog-and-percent-encoding",
-        enters: ["shadowed-index", "percent-decoded", "tree-sorted", "reserved-rejected", "traversal-rejected"],
+        name: "shadowed-blog-uppercase-html-and-reserved-prefixes",
+        enters: [
+          "shadowed-index",
+          "percent-decoded",
+          "tree-sorted",
+          "reserved-rejected",
+          "traversal-rejected",
+          "backslash-checked",
+          "uppercase-html-roundtrip",
+        ],
         build: (): PagesHistory => ({
-          files: ["index.html", "blog.html", "blog/index.html", "blog/post.html", "café.html", "blog/my post.html", "style.css"],
+          files: ["index.html", "blog.html", "blog/index.html", "about.HTML", "INDEX.HTML", "blog/INDEX.HTML", "café.html", "style.css"],
           folders: ["drafts", "blog/old"],
           index: "index.html",
-          queries: ["", "blog", "blog/index", "blog/index.html", "caf%C3%A9", "blog/my%20post", "../etc/passwd"],
+          queries: ["", "blog", "blog/index", "caf%C3%A9", "../etc/passwd", "..%5csecret"],
           cleanProbes: ["/blog//post.html/", "../x.html", "a/.hidden", "trailing."],
           nameChecks: [
             { path: "api", type: "folder" },
-            { path: "doc.html", type: "page" },
+            { path: "api/index.html", type: "page" },
+            { path: "DOC/index.html", type: "page" },
+            { path: "doc/sub", type: "folder" },
             { path: "api.json", type: "file" },
           ],
         }),
@@ -625,7 +346,10 @@ defineOracle({
         const viaCandidates = toyResolvePage((p) => candSet.has(p) && has(p), q, plan.index);
         return { query: q, candidates, full, viaCandidatesFile: viaCandidates?.file ?? null };
       }),
-      addresses: plan.files.filter(toyIsPage).map((f) => ({ file: f, address: toyPageAddress(f) })),
+      addresses: plan.files.filter(toyIsPage).map((f) => {
+        const address = toyPageAddress(f);
+        return { file: f, address, soloFile: toyResolvePage((p) => p === f, address)?.file ?? null };
+      }),
       cleaned: plan.cleanProbes.map((raw) => ({ raw, pathRes: toyCleanPath(raw), treeOk: toyCleanTreePath(raw) })),
       names: plan.nameChecks.map(({ path, type }) => ({ path, type, ok: toyCheckNewName(path, type) })),
     };
@@ -643,9 +367,23 @@ defineOracle({
           expected: r.full?.file ?? null,
         });
       }
+      if ((r.query.includes("..") || r.query.includes("%5c")) && r.candidates.length > 0) {
+        return violation("document-tree-and-routing", "traversal-query", `pageCandidates accepted traversal query ${r.query}`, {
+          actual: r.candidates,
+          expected: [],
+        });
+      }
+    }
+    const addresses = obsOf(trace, "addresses") as typeof expected.addresses;
+    for (const a of addresses) {
+      if (a.soloFile !== a.file) {
+        return violation("document-tree-and-routing", "address-roundtrip", `pageAddress(${a.file}) did not round-trip via resolvePage`, {
+          actual: a,
+          expected: a.file,
+        });
+      }
     }
     const tree = obsOf(trace, "tree") as typeof expected.tree;
-    // Every ancestor folder must appear before its descendants, and folders before sibling files at the same parent.
     const seenFolders = new Set<string>();
     const seenNonFolderInParent = new Set<string>();
     for (const entry of tree) {
@@ -682,7 +420,7 @@ defineOracle({
     return (
       differs("document-tree-and-routing", "tree", tree, expected.tree, "treeEntries diverged from model") ??
       differs("document-tree-and-routing", "resolved", resolved, expected.resolved, "resolvePage/pageCandidates diverged from model") ??
-      differs("document-tree-and-routing", "addresses", obsOf(trace, "addresses"), expected.addresses, "pageAddress diverged from model") ??
+      differs("document-tree-and-routing", "addresses", addresses, expected.addresses, "pageAddress diverged from model") ??
       differs("document-tree-and-routing", "cleaned", obsOf(trace, "cleaned"), expected.cleaned, "cleanPath/cleanTreePath diverged") ??
       differs("document-tree-and-routing", "names", obsOf(trace, "names"), expected.names, "checkNewName diverged") ??
       pass
@@ -693,7 +431,7 @@ defineOracle({
       name: "candidates-miss-caught",
       law: "document-tree-and-routing",
       difference: "pageCandidates missed",
-      history: "shadowed-blog-and-percent-encoding",
+      history: "shadowed-blog-uppercase-html-and-reserved-prefixes",
       corrupt: (trace) =>
         trace.map((o) =>
           o.checkpoint === "resolved"
@@ -708,15 +446,10 @@ defineOracle({
       name: "folder-after-file-caught",
       law: "document-tree-and-routing",
       difference: "appeared after a file",
-      history: "shadowed-blog-and-percent-encoding",
+      history: "shadowed-blog-uppercase-html-and-reserved-prefixes",
       corrupt: (trace) =>
         trace.map((o) =>
-          o.checkpoint === "tree"
-            ? {
-                checkpoint: o.checkpoint,
-                value: [...(o.value as { path: string; type: string }[])].reverse(),
-              }
-            : o
+          o.checkpoint === "tree" ? { checkpoint: o.checkpoint, value: [...(o.value as { path: string; type: string }[])].reverse() } : o
         ),
     },
   ],
@@ -734,7 +467,7 @@ defineOracle({
 });
 
 // ===========================================================================
-// ORACLE 3: HTML-aware diff, rebase, and duplicate-free rebaseOnce (`document/model/merge.ts`)
+// ORACLE 2: HTML-aware diff, rebase & rebaseOnce (`document/model/merge.ts`)
 // ===========================================================================
 
 const BlockTagSchema = Schema.Literals(["p", "li", "section", "div"]);
@@ -762,6 +495,19 @@ const MergeScenarioSchema = Schema.Union([
     extra: MergeBlockSchema,
   }),
   Schema.Struct({
+    kind: Schema.Literal("rebase-tag-conflict"),
+    mode: Schema.Literals(["attr-edit-vs-remove", "attr-remove-vs-edit", "delete-vs-retag-and-insert"]),
+    tag: Schema.Literals(["p", "li", "div", "section"]),
+    body: Schema.Literals(["x", "item"]),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("rebase-once-disjoint-block"),
+    a: Schema.Literals(["a", "first"]),
+    b: Schema.Literals(["b", "keep"]),
+    c: Schema.Literals(["c", "cur"]),
+    d: Schema.Literals(["d", "inc"]),
+  }),
+  Schema.Struct({
     kind: Schema.Literal("rebase-once-text"),
     title: Schema.Literals(["Launch notes", "Spring plan", "Field guide"]),
     sharedSuffix: Schema.Literals([" offline", ", twice", " draft"]),
@@ -782,6 +528,7 @@ interface MergePlan {
   readonly current: string;
   readonly incoming: string;
   readonly expectBlockSound: boolean;
+  readonly mustKeepOnce?: string;
   readonly expectSharedNoDup?: string;
 }
 
@@ -842,6 +589,47 @@ function resolveMergeScenario(sc: MergeScenario): MergePlan {
       expectBlockSound: false,
     };
   }
+  if (sc.kind === "rebase-tag-conflict") {
+    if (sc.mode === "attr-edit-vs-remove") {
+      return {
+        kind: sc.kind,
+        editLabel: sc.mode,
+        base: `<${sc.tag} class="old">${sc.body}</${sc.tag}>`,
+        current: `<${sc.tag} class="new">${sc.body}</${sc.tag}>`,
+        incoming: `<${sc.tag}>${sc.body}</${sc.tag}>`,
+        expectBlockSound: false,
+      };
+    }
+    if (sc.mode === "attr-remove-vs-edit") {
+      return {
+        kind: sc.kind,
+        editLabel: sc.mode,
+        base: `<${sc.tag} class="old">${sc.body}</${sc.tag}>`,
+        current: `<${sc.tag}>${sc.body}</${sc.tag}>`,
+        incoming: `<${sc.tag} class="new">${sc.body}</${sc.tag}>`,
+        expectBlockSound: false,
+      };
+    }
+    return {
+      kind: sc.kind,
+      editLabel: sc.mode,
+      base: `<h2 id="a">${sc.body}</h2>\n<h2>${sc.body}</h2>`,
+      current: `<h2>${sc.body}</h2>`,
+      incoming: `<div id="a">${sc.body}</div>\n<p>done.</p>\n<h2>${sc.body}</h2>`,
+      expectBlockSound: false,
+    };
+  }
+  if (sc.kind === "rebase-once-disjoint-block") {
+    return {
+      kind: sc.kind,
+      editLabel: "rebase-once-disjoint",
+      base: `<p>${sc.a}</p>\n<p>${sc.b}</p>`,
+      current: `<p>${sc.b}</p>\n<p>${sc.c}</p>`,
+      incoming: `<p>${sc.a}</p>\n<p>${sc.b}</p>\n<p>${sc.d}</p>`,
+      expectBlockSound: false,
+      mustKeepOnce: `<p>${sc.b}</p>`,
+    };
+  }
   if (sc.mode === "disjoint-para") {
     return {
       kind: sc.kind,
@@ -895,13 +683,14 @@ function driveRealMerge(plan: MergePlan, observe: (checkpoint: string, value: un
   if (plan.editLabel === "insert-block") observe("reach", "block-insert");
   if (plan.editLabel === "append-word-and-block" || plan.editLabel === "prepend-block-and-attr") observe("reach", "split-beside-edit");
   if (plan.kind === "rebase-concurrent") observe("reach", "block-delete-concurrent");
+  if (plan.kind === "rebase-tag-conflict") observe("reach", "tag-conflict");
+  if (plan.kind === "rebase-once-disjoint-block") observe("reach", "rebase-once-disjoint");
   if (plan.kind === "rebase-once-text") observe("reach", "rebase-once-dedup");
 
   const markBase = 'x ⟦a.1⟧⟦b.2⟧ <meta ch⟦p1.49⟧arset⟦p1.51⟧="utf-8">';
   const markCur = 'x ⟦a.1⟧⟦b.2⟧ <meta charset⟦p1.51⟧="utf-8">';
   const markInc = 'x ⟦a.1⟧⟦pub.3⟧⟦b.2⟧ <meta ch⟦p1.49⟧ar⟦pub.9⟧set⟦p1.51⟧="utf-8">';
   const markMerged = applyCm(markCur, rebase(markBase, markCur, markInc));
-  const quality = probeRealMergeQuality();
 
   observe("diff", {
     empty: cs.empty,
@@ -912,7 +701,7 @@ function driveRealMerge(plan: MergePlan, observe: (checkpoint: string, value: un
   });
   observe("rebase", { rebased, rebaseIdBase, rebaseNoop, balanced: isBalancedHtml(rebased), markMerged });
   observe("rebaseOnce", { onceSame, onceFromBase, onceNoop, onceMerged, balanced: isBalancedHtml(onceMerged) });
-  observe("quality", quality);
+  observe("quality", probeRealMergeQuality());
 }
 
 function driveToyMerge(plan: MergePlan, observe: (checkpoint: string, value: unknown) => void): void {
@@ -934,6 +723,8 @@ function driveToyMerge(plan: MergePlan, observe: (checkpoint: string, value: unk
   if (plan.editLabel === "insert-block") observe("reach", "block-insert");
   if (plan.editLabel === "append-word-and-block" || plan.editLabel === "prepend-block-and-attr") observe("reach", "split-beside-edit");
   if (plan.kind === "rebase-concurrent") observe("reach", "block-delete-concurrent");
+  if (plan.kind === "rebase-tag-conflict") observe("reach", "tag-conflict");
+  if (plan.kind === "rebase-once-disjoint-block") observe("reach", "rebase-once-disjoint");
   if (plan.kind === "rebase-once-text") observe("reach", "rebase-once-dedup");
 
   observe("diff", { empty: cs.length === 0, applied, revApplied, hunksSound: true, revHunksSound: true });
@@ -949,15 +740,25 @@ function driveToyMerge(plan: MergePlan, observe: (checkpoint: string, value: unk
 
 defineOracle({
   id: "page.html-merge",
+  owns: ["document/model/merge.ts"],
   law: {
     id: "html-diff-and-rebase",
     statement:
-      "changesBetween exactly reconstructs b from a in both directions with tag-sound block hunks; rebase satisfies base/noop identities and preserves balanced HTML on concurrent block insert/delete/word edits; rebaseOnce deduplicates shared edits.",
+      "changesBetween reconstructs b from a in both directions with tag-sound hunks; rebase satisfies base/noop identities and keeps HTML balanced across concurrent block/attr/tag edits; rebaseOnce preserves unchanged blocks and deduplicates shared edits without resurrecting deleted blocks.",
     authority: "document/model/merge.ts",
   },
   arbitrary: Arbitrary.schema(MergeScenarioSchema),
   resolve: resolveMergeScenario,
-  states: ["empty-diff", "word-tidy", "block-insert", "split-beside-edit", "block-delete-concurrent", "rebase-once-dedup"],
+  states: [
+    "empty-diff",
+    "word-tidy",
+    "block-insert",
+    "split-beside-edit",
+    "block-delete-concurrent",
+    "tag-conflict",
+    "rebase-once-disjoint",
+    "rebase-once-dedup",
+  ],
   histories: {
     fixedSeeds: [0, 1],
     runs: 40,
@@ -1015,19 +816,6 @@ defineOracle({
         }),
       },
       {
-        name: "split-prepend-block-beside-attr-change",
-        enters: ["split-beside-edit"],
-        build: (): MergeScenario => ({
-          kind: "diff-and-block",
-          blocks: [
-            { tag: "section", id: "a", w1: "alpha", w2: "done." },
-            { tag: "section", id: "b", w1: "beta", w2: "review." },
-          ],
-          edit: "prepend-block-and-attr",
-          extra: { tag: "section", id: "", w1: "gamma", w2: "notes" },
-        }),
-      },
-      {
         name: "concurrent-delete-and-insert-sibling",
         enters: ["block-delete-concurrent"],
         build: (): MergeScenario => ({
@@ -1040,6 +828,21 @@ defineOracle({
           incOp: "insert-before-last",
           extra: { tag: "section", id: "", w1: "gamma", w2: "notes" },
         }),
+      },
+      {
+        name: "attr-edit-vs-remove-keeps-balanced-tag",
+        enters: ["tag-conflict"],
+        build: (): MergeScenario => ({ kind: "rebase-tag-conflict", mode: "attr-edit-vs-remove", tag: "p", body: "x" }),
+      },
+      {
+        name: "delete-vs-retag-and-insert-keeps-balanced-html",
+        enters: ["tag-conflict"],
+        build: (): MergeScenario => ({ kind: "rebase-tag-conflict", mode: "delete-vs-retag-and-insert", tag: "div", body: "item" }),
+      },
+      {
+        name: "rebase-once-keeps-unchanged-block",
+        enters: ["rebase-once-disjoint"],
+        build: (): MergeScenario => ({ kind: "rebase-once-disjoint-block", a: "a", b: "b", c: "c", d: "d" }),
       },
       {
         name: "rebase-once-shared-edit-dedup",
@@ -1097,12 +900,11 @@ defineOracle({
         actual: d.revApplied,
         expected: expected.revApplied,
       });
-    if (plan.expectBlockSound && (!d.hunksSound || !d.revHunksSound)) {
+    if (plan.expectBlockSound && (!d.hunksSound || !d.revHunksSound))
       return violation("html-diff-and-rebase", "diff.hunksSound", "block change cut an HTML tag", {
         actual: { forward: d.hunksSound, reverse: d.revHunksSound },
         expected: { forward: true, reverse: true },
       });
-    }
     if (r.rebaseIdBase !== expected.rebaseIdBase)
       return violation("html-diff-and-rebase", "rebase.idBase", "rebase(base, base, inc) != inc", {
         actual: r.rebaseIdBase,
@@ -1143,6 +945,11 @@ defineOracle({
         actual: o.onceMerged,
         expected: "balanced HTML",
       });
+    if (plan.mustKeepOnce && !o.onceMerged.includes(plan.mustKeepOnce))
+      return violation("html-diff-and-rebase", "rebaseOnce.keep", `rebaseOnce dropped unchanged block ${plan.mustKeepOnce}`, {
+        actual: o.onceMerged,
+        expected: plan.mustKeepOnce,
+      });
     const q = obsOf(trace, "quality");
     if (q !== undefined) {
       const qErr = differs("html-diff-and-rebase", "quality", q, EXPECTED_MERGE_QUALITY, "merge hunk quality/preservation diverged");
@@ -1153,12 +960,11 @@ defineOracle({
       const inner = firstLine.slice(4, -5);
       const baseInner = plan.base.split("\n")[0]!.slice(4, -5);
       const dup = plan.expectSharedNoDup.slice(baseInner.length);
-      if (dup && inner.indexOf(dup) !== inner.lastIndexOf(dup)) {
+      if (dup && inner.indexOf(dup) !== inner.lastIndexOf(dup))
         return violation("html-diff-and-rebase", "rebaseOnce.dedup", "rebaseOnce duplicated shared suffix", {
           actual: o.onceMerged,
           expected: `single ${dup}`,
         });
-      }
     }
     return pass;
   },
@@ -1177,11 +983,11 @@ defineOracle({
       name: "unbalanced-html-rebase-caught",
       law: "html-diff-and-rebase",
       difference: "unbalanced HTML",
-      history: "concurrent-delete-and-insert-sibling",
+      history: "attr-edit-vs-remove-keeps-balanced-tag",
       corrupt: (trace) =>
         trace.map((o) =>
           o.checkpoint === "rebase"
-            ? { checkpoint: o.checkpoint, value: { ...(o.value as object), rebased: "<main><p>broken</main>", balanced: false } }
+            ? { checkpoint: o.checkpoint, value: { ...(o.value as object), rebased: "<pb>x</p>", balanced: false } }
             : o
         ),
     },
@@ -1192,8 +998,10 @@ defineOracle({
     allow: (plan) =>
       plan.editLabel === "delete-last+edit-last-word"
         ? "same-block delete vs word-edit conflict: CodeMirror retains only the typed word while toy retains the whole edited block"
-        : null,
-    project: (trace, plan) => {
+        : plan.editLabel === "delete-vs-retag-and-insert"
+          ? "retag+insert vs delete differs on leading newline placement while both preserve balanced HTML and <p>done.</p>"
+          : null,
+    project: (trace) => {
       const d = obsOf(trace, "diff") as { empty: boolean; applied: string; revApplied: string };
       const r = obsOf(trace, "rebase") as { rebased: string; rebaseIdBase: string; rebaseNoop: string; balanced: boolean };
       const o = obsOf(trace, "rebaseOnce") as {
@@ -1210,8 +1018,7 @@ defineOracle({
           onceSame: o.onceSame,
           onceFromBase: o.onceFromBase,
           onceNoop: o.onceNoop,
-          // Known real bug: rebaseOnce resurrects deleted adjacent blocks in rebase-concurrent (tested in page.findings.oracle.test.ts).
-          ...(plan.kind === "rebase-concurrent" ? {} : { onceMerged: o.onceMerged }),
+          onceMerged: o.onceMerged,
           balanced: o.balanced,
         },
       };

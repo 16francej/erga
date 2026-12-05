@@ -121,7 +121,7 @@ export const same = (a: string, b: string) => a == b || norm(a) == norm(b);
  * (M.textStart, M.textEnd).
  */
 export function balanceWhitespace(text: string): string {
-  let out = text.replace(/(?<![\s]) {2,}(?![\s])/g, (run) => run.replace(/ ( )/g, " \u00a0"));
+  let out = text.replace(/(?<![\t\n\r\f\v ]) {2,}(?![\t\n\r\f\v ])/g, (run) => run.replace(/ ( )/g, " \u00a0"));
   const lead = /^\s+/.exec(out);
   if (lead && /^[ \u00a0]+$/.test(lead[0])) out = out.replace(" ", "\u00a0");
   const trail = /\s+$/.exec(out);
@@ -168,10 +168,10 @@ export function todoBox(src: string, u: M.Unit): { from: number; to: number; tag
 }
 
 /** A checkbox's tag, checked or not. */
-export const setChecked = (tag: string, on: boolean) =>
-  on
-    ? tag.replace(/\s*\/?>$/, (end) => ` checked${end.trim() == "/>" ? " />" : ">"}`)
-    : tag.replace(/\s+checked(\s*=\s*("[^"]*"|'[^']*'|[^\s>]*))?/gi, "");
+export function setChecked(tag: string, on: boolean): string {
+  const bare = tag.replace(/\s+checked(?=\s|=|\/?>)(\s*=\s*("[^"]*"|'[^']*'|[^\s>]*))?/gi, "");
+  return on ? bare.replace(/\s*\/?>$/, (end) => ` checked${end.trim() == "/>" ? " />" : ">"}`) : bare;
+}
 
 /** Whether [from, to) of a unit holds nothing the reader sees: no text (a no-break space counts), no <br>, no image. */
 export function emptyIn(src: string, u: M.Unit, from: number, to: number): boolean {
@@ -573,7 +573,7 @@ export interface DetectedUrl {
 const URL_BOUNDARY = /[\s([{"'«“]/;
 const URL_START = /^(?:https?:\/\/|www\.|mailto:)[^\s<>]+/i;
 const URL_IN_TEXT = /(^|[\s([{"'«“])((?:https?:\/\/|www\.|mailto:)[^\s<>]+)/gi;
-const TRAIL_PUNCT = /[.,;:!?'”’»>]$/;
+const TRAIL_PUNCT = /[.,;:!?'"”’»>]$/;
 const CLOSE_PAIR: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
 
 /** Strips trailing sentence punctuation and unbalanced closing brackets from a candidate URL. */

@@ -48,7 +48,7 @@ export function replicaStep(r: Replica, e: ReplicaEvent): { state: Replica; effe
     case "started": {
       if (r.at != "starting") return same;
       const merge: ReplicaDo[] = e.kept ? ["merge"] : [];
-      if (e.got) return { state: { at: "room" }, effects: [...merge, "greet", "ready", "ask"] };
+      if (e.got) return { state: { at: "room" }, effects: [...merge, "greet", ...(r.synced ? [] : (["ready"] as const)), "ask"] };
       if (r.synced) return { state: { at: "room" }, effects: [...merge, "ask"] };
       // Nothing from the room, and the socket failed: the replica opens from what this browser kept.
       if (r.failed && e.kept && e.connecting) return { state: { at: "kept" }, effects: ["openKept", "ready"] };
@@ -59,7 +59,7 @@ export function replicaStep(r: Replica, e: ReplicaEvent): { state: Replica; effe
       if (r.at != "empty") return same;
       return r.kept ? { state: { at: "kept" }, effects: ["openKept", "ready"] } : { state: { ...r, failed: true }, effects: [] };
     case "synced":
-      if (r.at == "starting") return { state: { ...r, synced: true }, effects: ["ready"] };
+      if (r.at == "starting") return r.synced ? same : { state: { ...r, synced: true }, effects: ["ready"] };
       if (r.at == "empty") return { state: { at: "room" }, effects: [...(r.kept ? (["merge"] as const) : []), "ready"] };
       return r.at == "kept" ? { state: { at: "room" }, effects: [] } : same;
   }

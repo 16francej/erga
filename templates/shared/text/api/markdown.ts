@@ -16,6 +16,7 @@ import {
   todoBox,
   type TypedSpan,
 } from "../../../../contracts/page/source";
+import { safeLink } from "./format";
 import { listNeighbors, trimEnd } from "./lists";
 import { editableAt, type Page, type Step } from "./rules";
 
@@ -176,7 +177,7 @@ export function inputRule(page: Page, pos: number): Step | null {
   }
   // [text](url), not ![alt](url) (no picture from typed text), nor inside a link.
   const link = /(^|[^!\\\]])\[([^[\]]*[^[\]\s][^[\]]*)\]\(([^\s()]+)\)$/.exec(text);
-  if (link && safeHref(link[3]) && !stack.some((t) => t.tag == "a")) {
+  if (link && safeLink(link[3]) && !stack.some((t) => t.tag == "a")) {
     const open = link.index + link[1].length,
       close = open + 1 + link[2].length;
     return markdownEdit(src, pos, starts[open], ends[open], starts[close], pos, `<a href="${escapeAttr(link[3])}">`, "</a>");
@@ -317,9 +318,6 @@ function textBefore(src: string, u: M.Unit, pos: number): { text: string; starts
   }
   return { text, starts, ends };
 }
-
-/** An address a typed link may have: a web or mail address, or one in the document; never a script. */
-const safeHref = (url: string) => /^(https?:|mailto:|tel:|#|\/|\.)/i.test(url) || !/^[a-z][a-z\d+.-]*:/i.test(url);
 
 /**
  * The inline elements open at `pos`, opened again: a block's Markdown marker (its text before `pos`) goes with their open

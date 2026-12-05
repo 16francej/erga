@@ -105,10 +105,13 @@ export function step(s: EditorState, e: EditorEvent, now: number): { state: Edit
     case "full":
       s = { ...s, full: e.on };
       break;
-    case "key":
-      if (key.noted) effects.note = "started";
-      key = { status: "idle", held: e.held, noted: false };
+    case "key": {
+      if (key.status == "out") break;
+      const fresh = usable(e.held, now);
+      if (key.noted && fresh) effects.note = "started";
+      key = { status: "idle", held: e.held, noted: fresh ? false : key.noted };
       break;
+    }
     case "signed-out":
       key = { ...key, status: "out" };
       break;
@@ -140,6 +143,11 @@ export function step(s: EditorState, e: EditorEvent, now: number): { state: Edit
   }
   s = { ...s, key };
   const w = word(s, now);
+  // Offline fallback starts the editor after a refusal: clear the "can't start" note.
+  if (w?.mode == "edit" && s.key.noted) {
+    effects.note = "started";
+    s = { ...s, key: { ...s.key, noted: false } };
+  }
   if (w && (w.mode != s.told.mode || (w.mode != "view" && s.told.mode != "view" && w.key != s.told.key))) {
     effects.say = w;
     s = { ...s, told: w };

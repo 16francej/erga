@@ -56,6 +56,8 @@ export interface State {
   errors: Record<string, string>;
   /** The thread just resolved, while Undo can reopen it; `n` counts resolves, for the timer's end. */
   resolved: { thread: Thread; n: number } | null;
+  /** Monotonic resolve counter so stale timers from undone or failed resolves never match a newer resolve. */
+  resolveSeq: number;
   /**
    * Each thread whose agent this tab's person asked (@erga): their comment; why there is no reply (it didn't start, or
    * its turn ended); and, while the threads are read again after the turn's end, why that would be.
@@ -112,6 +114,7 @@ export const initial = (shown = true): State => ({
   sending: {},
   errors: {},
   resolved: null,
+  resolveSeq: 0,
   asked: {},
 });
 
@@ -168,7 +171,14 @@ export function step(s: State, e: CommentEvent): { state: State; effects: Effect
     case "show":
       return done({ ...s, shown: e.on, active: e.on ? s.active : null });
     case "compose":
-      return done({ ...s, draft: { anchor: e.anchor }, sending: without(s.sending, ""), errors: without(s.errors, ""), active: null });
+      return done({
+        ...s,
+        draft: { anchor: e.anchor },
+        sending: without(s.sending, ""),
+        errors: without(s.errors, ""),
+        active: null,
+        editing: null,
+      });
     case "cancel":
       if (s.editing) {
         const key = editKey(s.editing.comment);
@@ -199,7 +209,7 @@ export function step(s: State, e: CommentEvent): { state: State; effects: Effect
     case "resolve": {
       const thread = s.threads.find((t) => t.id == e.id);
       if (!thread) return done(s);
-      const n = (s.resolved?.n ?? 0) + 1;
+      const n = s.resolveSeq + 1;
       return done(
         {
           ...s,
@@ -207,6 +217,7 @@ export function step(s: State, e: CommentEvent): { state: State; effects: Effect
           active: s.active == e.id ? null : s.active,
           editing: s.editing?.thread == e.id ? null : s.editing,
           resolved: { thread, n },
+          resolveSeq: n,
         },
         [{ do: "call", action: "resolve", thread }, { do: "timer", n }, { do: "focus" }]
       );
@@ -232,7 +243,13 @@ export function step(s: State, e: CommentEvent): { state: State; effects: Effect
       if (e.action == "add")
         return done({ ...s, threads, asked, draft: null, sending: without(s.sending, ""), active: e.thread.id }, [{ do: "focus" }]);
       if (e.action == "reply") return done({ ...s, threads, asked, sending: without(s.sending, e.card ?? e.thread.id) });
-      if (e.action == "edit" && e.card) return done({ ...s, threads, editing: null, sending: without(s.sending, e.card) });
+      if (e.action == "edit" && e.card)
+        return done({
+          ...s,
+          threads,
+          editing: s.editing && editKey(s.editing.comment) == e.card ? null : s.editing,
+          sending: without(s.sending, e.card),
+        });
       return done({ ...s, threads });
     }
     case "ended": {

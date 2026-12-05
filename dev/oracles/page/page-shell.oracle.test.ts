@@ -1,0 +1,899 @@
+// Erga Oracles for System 4 Shell & Common State Machines:
+//   - client/shell/editor-state.ts (dual real <-> toy differential)
+//   - client/shell/reload-state.ts
+//   - client/common/edit-phase.ts
+//   - client/common/comment-box-state.ts
+
+import { Arbitrary, Schema } from "effect";
+import {
+  initial as boxInitial,
+  step as boxStep,
+  type Ask,
+  type BoxEvent,
+  type Effect as BoxEffect,
+  type State as BoxState,
+} from "../../../client/common/comment-box-state.ts";
+import { looks, next as editNext, start as editStart, type EditEvent, type EditState } from "../../../client/common/edit-phase.ts";
+import {
+  initial as realEditorInitial,
+  RENEW_MS,
+  RETRY_MS,
+  runs as realEditorRuns,
+  step as realEditorStep,
+  type EditorEvent,
+  type EditorState,
+  type Effects,
+  type Held,
+} from "../../../client/shell/editor-state.ts";
+import {
+  initial as reloadInitial,
+  MAX_RELOADS,
+  pageForNav,
+  RELOAD_WINDOW_MS,
+  step as reloadStep,
+  type ReloadEvent,
+  type ReloadState,
+} from "../../../client/shell/reload-state.ts";
+import { defineOracle, differs, type Observation, pass, violation } from "../index.ts";
+import { TOY_RENEW_MS, TOY_RETRY_MS, toyEditorInitial, toyEditorStep } from "./toy.ts";
+
+const obsOf = (trace: readonly Observation[], checkpoint: string) => trace.find((o) => o.checkpoint === checkpoint)?.value;
+
+// ===========================================================================
+// ORACLE 1: Shell editor state machine (`client/shell/editor-state.ts`)
+// ===========================================================================
+
+const BASE_NOW = 1_000_000_000;
+
+const EditorStepInputSchema = Schema.Struct({
+  dt: Schema.Literals([0, 1_000, 60_000, RENEW_MS, RENEW_MS + 1_000, 3_600_000]),
+  ev: Schema.Union([
+    Schema.Struct({ type: Schema.Literal("editing"), on: Schema.Boolean }),
+    Schema.Struct({ type: Schema.Literal("full"), on: Schema.Boolean }),
+    Schema.Struct({
+      type: Schema.Literal("key"),
+      keyId: Schema.Literals(["k1", "k2", "k3"]),
+      // Includes expired keys (<= 0) to verify expired keys never falsely emit note="started".
+      ttl: Schema.Literals([-1, 0, RENEW_MS - 1_000, RENEW_MS, RENEW_MS + 60_000, 3_600_000]),
+    }),
+    Schema.Struct({ type: Schema.Literal("refused") }),
+    Schema.Struct({ type: Schema.Literal("unreachable") }),
+    Schema.Struct({ type: Schema.Literal("retry") }),
+    Schema.Struct({ type: Schema.Literal("online") }),
+    Schema.Struct({ type: Schema.Literal("signed-out") }),
+    Schema.Struct({ type: Schema.Literal("tick") }),
+  ]),
+});
+
+const EditorHistorySchema = Schema.Struct({
+  editing: Schema.Boolean,
+  full: Schema.Boolean,
+  initKey: Schema.Literals(["none", "fresh", "soon", "expired"]),
+  steps: Schema.Array(EditorStepInputSchema).check(Schema.isMinLength(1), Schema.isMaxLength(12)),
+});
+
+type EditorHistory = typeof EditorHistorySchema.Type;
+
+interface EditorPlan {
+  readonly editing: boolean;
+  readonly full: boolean;
+  readonly held: Held | null;
+  readonly steps: readonly { readonly now: number; readonly event: EditorEvent }[];
+}
+
+function resolveEditorHistory(h: EditorHistory): EditorPlan {
+  const held: Held | null =
+    h.initKey === "none"
+      ? null
+      : h.initKey === "fresh"
+        ? { key: "k0", expires: BASE_NOW + 3_600_000 }
+        : h.initKey === "soon"
+          ? { key: "k0", expires: BASE_NOW + RENEW_MS - 1 }
+          : { key: "k0", expires: BASE_NOW - 1 };
+  let now = BASE_NOW;
+  const steps: { now: number; event: EditorEvent }[] = [];
+  for (const s of h.steps) {
+    now += s.dt;
+    const event: EditorEvent = s.ev.type === "key" ? { type: "key", held: { key: s.ev.keyId, expires: now + s.ev.ttl } } : s.ev;
+    steps.push({ now, event });
+  }
+  return { editing: h.editing, full: h.full, held, steps };
+}
+
+interface EditorStepRecord {
+  readonly eventType: EditorEvent["type"];
+  readonly now: number;
+  readonly state: EditorState;
+  readonly effects: Effects;
+  readonly runs: boolean;
+}
+
+function driveEditor(
+  plan: EditorPlan,
+  observe: (checkpoint: string, value: unknown) => void,
+  initFn: typeof realEditorInitial,
+  stepFn: typeof realEditorStep,
+  runsFn: (s: EditorState) => boolean,
+  consts: { renew: number; retry: number }
+): void {
+  observe("consts", consts);
+  let state = initFn(plan.editing, plan.full, plan.held);
+  const records: EditorStepRecord[] = [];
+  for (const { now, event } of plan.steps) {
+    const prev = state;
+    const { state: next, effects } = stepFn(state, event, now);
+    state = next;
+    const running = runsFn(state);
+    records.push({ eventType: event.type, now, state, effects, runs: running });
+    if (effects.ask) observe("reach", "asking");
+    if (state.told.mode === "edit" && state.told.key !== "") observe("reach", "editing");
+    if (state.told.mode === "standby") observe("reach", "standby");
+    if (state.told.mode === "view") observe("reach", "view");
+    if (effects.note === "failed") observe("reach", "refused-noted");
+    if (event.type === "refused" && !effects.note && prev.key.status !== "out") observe("reach", "refused-silent");
+    if (effects.note === "started") observe("reach", "recovered-started");
+    if (state.key.status === "offline" && state.told.mode === "edit") observe("reach", "offline-fallback");
+    if (prev.key.held && state.key.held && state.key.held.key !== prev.key.held.key) observe("reach", "renewed");
+    if (state.key.status === "out") observe("reach", "signed-out");
+  }
+  observe("steps", records);
+}
+
+defineOracle({
+  id: "page.editor-state",
+  owns: ["client/shell/editor-state.ts"],
+  law: {
+    id: "editor-state-machine",
+    statement:
+      "The shell editor state machine runs edit mode only when editing && !full, dedupes page words, keeps key asks single-flight, retries refusals/offline with RETRY_MS, renews within RENEW_MS, clears noted on offline start, ignores expired keys for note='started', and absorbs all key/network events once signed out.",
+    authority: "client/shell/editor-state.ts",
+  },
+  arbitrary: Arbitrary.schema(EditorHistorySchema),
+  resolve: resolveEditorHistory,
+  states: [
+    "asking",
+    "editing",
+    "standby",
+    "view",
+    "refused-noted",
+    "refused-silent",
+    "recovered-started",
+    "offline-fallback",
+    "renewed",
+    "signed-out",
+  ],
+  histories: {
+    fixedSeeds: [0, 1],
+    runs: 40,
+    constructed: [
+      {
+        name: "refused-expired-key-then-recover",
+        enters: ["asking", "refused-noted", "recovered-started", "editing"],
+        build: (): EditorHistory => ({
+          editing: true,
+          full: false,
+          initKey: "none",
+          steps: [
+            { dt: 0, ev: { type: "tick" } },
+            { dt: 1_000, ev: { type: "refused" } },
+            { dt: 1_000, ev: { type: "retry" } },
+            { dt: 1_000, ev: { type: "key", keyId: "k1", ttl: -1 } },
+            { dt: 1_000, ev: { type: "key", keyId: "k2", ttl: 3_600_000 } },
+          ],
+        }),
+      },
+      {
+        name: "refused-then-offline-fallback-clears-noted",
+        enters: ["asking", "refused-noted", "offline-fallback", "recovered-started", "editing"],
+        build: (): EditorHistory => ({
+          editing: true,
+          full: false,
+          initKey: "none",
+          steps: [
+            { dt: 0, ev: { type: "tick" } },
+            { dt: 1_000, ev: { type: "refused" } },
+            { dt: 1_000, ev: { type: "retry" } },
+            { dt: 1_000, ev: { type: "unreachable" } },
+            { dt: 1_000, ev: { type: "online" } },
+            { dt: 1_000, ev: { type: "key", keyId: "k2", ttl: 3_600_000 } },
+          ],
+        }),
+      },
+      {
+        name: "standby-renewal-and-fullscreen-toggle",
+        enters: ["standby", "asking", "renewed", "editing", "view"],
+        build: (): EditorHistory => ({
+          editing: false,
+          full: true,
+          initKey: "soon",
+          steps: [
+            { dt: 0, ev: { type: "tick" } },
+            { dt: 1_000, ev: { type: "key", keyId: "k1", ttl: RENEW_MS } },
+            { dt: 0, ev: { type: "tick" } },
+            { dt: 1_000, ev: { type: "key", keyId: "k2", ttl: 3_600_000 } },
+            { dt: 1_000, ev: { type: "editing", on: true } },
+            { dt: 1_000, ev: { type: "full", on: false } },
+            { dt: 3_600_000, ev: { type: "editing", on: false } },
+          ],
+        }),
+      },
+      {
+        name: "signed-out-absorbs-late-key-and-retries",
+        enters: ["asking", "refused-silent", "signed-out"],
+        build: (): EditorHistory => ({
+          editing: true,
+          full: false,
+          initKey: "soon",
+          steps: [
+            { dt: 0, ev: { type: "tick" } },
+            { dt: 1_000, ev: { type: "refused" } },
+            { dt: 1_000, ev: { type: "retry" } },
+            { dt: 1_000, ev: { type: "signed-out" } },
+            { dt: 1_000, ev: { type: "key", keyId: "k3", ttl: 3_600_000 } },
+            { dt: 1_000, ev: { type: "refused" } },
+            { dt: 1_000, ev: { type: "unreachable" } },
+            { dt: 1_000, ev: { type: "retry" } },
+            { dt: 1_000, ev: { type: "online" } },
+            { dt: 1_000, ev: { type: "tick" } },
+          ],
+        }),
+      },
+    ],
+  },
+  model: (plan) => {
+    let state = toyEditorInitial(plan.editing, plan.full, plan.held);
+    const expected: EditorStepRecord[] = [];
+    for (const { now, event } of plan.steps) {
+      const r = toyEditorStep(state, event, now);
+      state = r.state;
+      expected.push({ eventType: event.type, now, state, effects: r.effects, runs: state.editing && !state.full });
+    }
+    return { consts: { renew: TOY_RENEW_MS, retry: TOY_RETRY_MS }, steps: expected };
+  },
+  targets: [
+    {
+      name: "real",
+      kind: "real",
+      drive: (plan, observe) =>
+        driveEditor(plan, observe, realEditorInitial, realEditorStep, realEditorRuns, { renew: RENEW_MS, retry: RETRY_MS }),
+    },
+    {
+      name: "toy",
+      kind: "toy",
+      drive: (plan, observe) =>
+        driveEditor(plan, observe, toyEditorInitial, toyEditorStep, (s) => s.editing && !s.full, {
+          renew: TOY_RENEW_MS,
+          retry: TOY_RETRY_MS,
+        }),
+    },
+  ],
+  check: (_plan, trace, expected) => {
+    const constsErr = differs("editor-state-machine", "consts", obsOf(trace, "consts"), expected.consts, "RENEW_MS / RETRY_MS mismatch");
+    if (constsErr) return constsErr;
+    const steps = obsOf(trace, "steps") as readonly EditorStepRecord[];
+    for (let i = 0; i < steps.length; i++) {
+      const cur = steps[i]!;
+      const prev = i > 0 ? steps[i - 1]!.state : undefined;
+      if (cur.state.told.mode === "edit" && cur.effects.say?.mode === "edit" && !cur.runs) {
+        return violation("editor-state-machine", `steps[${i}]`, "told page edit while !runs (editing && !full)", {
+          actual: cur.effects.say,
+          expected: "standby or view",
+        });
+      }
+      if (prev && prev.key.status === "out") {
+        if (cur.state.key.status !== "out") {
+          return violation("editor-state-machine", `steps[${i}]`, "resurrected status out of signed-out", {
+            actual: cur.state.key.status,
+            expected: "out",
+          });
+        }
+        if (cur.effects.ask || cur.effects.retry || cur.effects.note) {
+          return violation("editor-state-machine", `steps[${i}]`, "emitted ask/retry/note after signed-out", {
+            actual: cur.effects,
+            expected: {},
+          });
+        }
+      }
+      if (
+        cur.effects.note === "started" &&
+        cur.state.told.mode === "view" &&
+        !(cur.state.key.held && cur.state.key.held.expires > cur.now)
+      ) {
+        return violation("editor-state-machine", `steps[${i}]`, "emitted note='started' with no usable key and editor still in view", {
+          actual: cur,
+          expected: "no started note",
+        });
+      }
+      if ((cur.effects.say?.mode === "edit" || (cur.state.key.status === "offline" && cur.runs)) && cur.state.key.noted) {
+        return violation("editor-state-machine", `steps[${i}]`, "noted stayed true while editor started in edit mode", {
+          actual: cur.state.key,
+          expected: "noted=false",
+        });
+      }
+      if (cur.effects.say && prev && cur.effects.say.mode === prev.told.mode) {
+        const sameKey = cur.effects.say.mode === "view" || (prev.told.mode !== "view" && cur.effects.say.key === prev.told.key);
+        if (sameKey) {
+          return violation("editor-state-machine", `steps[${i}]`, "emitted duplicate say effect", {
+            actual: cur.effects.say,
+            expected: undefined,
+          });
+        }
+      }
+    }
+    return differs("editor-state-machine", "steps", steps, expected.steps, "editor step trace diverged from model") ?? pass;
+  },
+  calibrations: [
+    {
+      name: "edit-word-during-fullscreen-caught",
+      law: "editor-state-machine",
+      difference: "told page edit while !runs",
+      history: "standby-renewal-and-fullscreen-toggle",
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === "steps"
+            ? {
+                checkpoint: o.checkpoint,
+                value: (o.value as EditorStepRecord[]).map((r, idx) =>
+                  idx === 4
+                    ? {
+                        ...r,
+                        state: { ...r.state, told: { mode: "edit", key: "k2" } },
+                        effects: { ...r.effects, say: { mode: "edit", key: "k2" } },
+                      }
+                    : r
+                ),
+              }
+            : o
+        ),
+    },
+    {
+      name: "late-key-resurrection-caught",
+      law: "editor-state-machine",
+      difference: "resurrected status out of signed-out",
+      history: "signed-out-absorbs-late-key-and-retries",
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === "steps"
+            ? {
+                checkpoint: o.checkpoint,
+                value: (o.value as EditorStepRecord[]).map((r, idx) =>
+                  idx === 4 ? { ...r, state: { ...r.state, key: { ...r.state.key, status: "idle" } } } : r
+                ),
+              }
+            : o
+        ),
+    },
+  ],
+  determinism: true,
+  differential: {
+    against: ["real", "toy"],
+    project: (trace) => ({ consts: obsOf(trace, "consts"), steps: obsOf(trace, "steps") }),
+  },
+});
+
+// ===========================================================================
+// ORACLE 2: Frame reload-loop guard & nav tracking (`client/shell/reload-state.ts`)
+// ===========================================================================
+
+const ReloadHistorySchema = Schema.Struct({
+  steps: Schema.Array(
+    Schema.Struct({
+      dt: Schema.Literals([0, 1_000, RELOAD_WINDOW_MS - 1, RELOAD_WINDOW_MS, RELOAD_WINDOW_MS + 1_000]),
+      kind: Schema.Literals(["reload", "reset"]),
+    })
+  ).check(Schema.isMinLength(1), Schema.isMaxLength(12)),
+  navs: Schema.Array(
+    Schema.Struct({
+      editing: Schema.Boolean,
+      cur: Schema.Literals(["index.html", "about.html", "blog/post.html"]),
+      nav: Schema.Literals(["", "index.html", "about.html", "blog/post.html"]),
+      def: Schema.Literals(["index.html", "home.html"]),
+    })
+  ).check(Schema.isMinLength(1), Schema.isMaxLength(6)),
+});
+
+type ReloadHistory = typeof ReloadHistorySchema.Type;
+
+defineOracle({
+  id: "page.reload-state",
+  owns: ["client/shell/reload-state.ts"],
+  law: {
+    id: "reload-loop-guard",
+    statement:
+      "reload-state allows at most MAX_RELOADS retries inside RELOAD_WINDOW_MS before stopping once and refusing further asks until reset; pageForNav follows navigation only while editing.",
+    authority: "client/shell/reload-state.ts",
+  },
+  arbitrary: Arbitrary.schema(ReloadHistorySchema),
+  states: ["counting", "window-reset", "stopped", "refused", "reset"],
+  histories: {
+    fixedSeeds: [0, 1],
+    runs: 35,
+    constructed: [
+      {
+        name: "burst-stop-refuse-and-reset",
+        enters: ["counting", "window-reset", "stopped", "refused", "reset"],
+        build: (): ReloadHistory => ({
+          steps: [
+            { dt: 0, kind: "reload" },
+            { dt: RELOAD_WINDOW_MS, kind: "reload" },
+            { dt: 1_000, kind: "reload" },
+            { dt: 1_000, kind: "reload" },
+            { dt: 1_000, kind: "reload" },
+            { dt: 0, kind: "reset" },
+            { dt: 0, kind: "reload" },
+          ],
+          navs: [
+            { editing: true, cur: "index.html", nav: "about.html", def: "index.html" },
+            { editing: false, cur: "index.html", nav: "about.html", def: "index.html" },
+            { editing: true, cur: "about.html", nav: "", def: "home.html" },
+          ],
+        }),
+      },
+    ],
+  },
+  model: (h) => {
+    let phase: "idle" | "counting" | "stopped" = "idle";
+    let tries = 0;
+    let lastAt = 0;
+    let now = 10_000;
+    const trace = h.steps.map((s) => {
+      now += s.dt;
+      if (s.kind === "reset") {
+        phase = "idle";
+        tries = 0;
+        return { state: { phase: "idle" } as ReloadState, effects: [] as string[] };
+      }
+      if (phase === "stopped") return { state: { phase: "stopped", tries, lastAt } as ReloadState, effects: ["refuse"] };
+      if (phase === "idle" || now - lastAt >= 15_000) {
+        phase = "counting";
+        tries = 1;
+        lastAt = now;
+        return { state: { phase: "counting", tries, lastAt } as ReloadState, effects: ["reload"] };
+      }
+      if (tries < 2) {
+        tries += 1;
+        lastAt = now;
+        return { state: { phase: "counting", tries, lastAt } as ReloadState, effects: ["reload"] };
+      }
+      phase = "stopped";
+      lastAt = now;
+      return { state: { phase: "stopped", tries, lastAt } as ReloadState, effects: ["stop"] };
+    });
+    const navs = h.navs.map((n) => {
+      if (!n.editing) return { path: n.cur, changed: false };
+      const path = n.nav || n.def;
+      return { path, changed: path !== n.cur };
+    });
+    return { max: 2, win: 15_000, trace, navs };
+  },
+  targets: [
+    {
+      name: "real",
+      kind: "real",
+      drive: (h, observe) => {
+        let s = reloadInitial;
+        let now = 10_000;
+        const trace = h.steps.map((step) => {
+          now += step.dt;
+          const prev = s;
+          const ev: ReloadEvent = step.kind === "reset" ? { type: "reset" } : { type: "reload", now };
+          const r = reloadStep(s, ev);
+          s = r.state;
+          if (s.phase === "counting" && prev.phase === "counting" && s.tries === 1) observe("reach", "window-reset");
+          if (s.phase === "counting") observe("reach", "counting");
+          if (r.effects.includes("stop")) observe("reach", "stopped");
+          if (r.effects.includes("refuse")) observe("reach", "refused");
+          if (step.kind === "reset") observe("reach", "reset");
+          return r;
+        });
+        observe("consts", { max: MAX_RELOADS, win: RELOAD_WINDOW_MS });
+        observe("trace", trace);
+        observe(
+          "navs",
+          h.navs.map((n) => pageForNav(n.editing, n.cur, n.nav, n.def))
+        );
+      },
+    },
+  ],
+  check: (_h, trace, exp) =>
+    differs("reload-loop-guard", "consts", obsOf(trace, "consts"), { max: exp.max, win: exp.win }, "reload constants mismatch") ??
+    differs("reload-loop-guard", "trace", obsOf(trace, "trace"), exp.trace, "reload step trace diverged") ??
+    differs("reload-loop-guard", "navs", obsOf(trace, "navs"), exp.navs, "pageForNav diverged") ??
+    pass,
+  calibrations: [
+    {
+      name: "infinite-reload-caught",
+      law: "reload-loop-guard",
+      difference: "diverged",
+      history: "burst-stop-refuse-and-reset",
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === "trace"
+            ? {
+                checkpoint: o.checkpoint,
+                value: (o.value as { effects: string[] }[]).map((r, i) => (i === 3 ? { ...r, effects: ["reload"] } : r)),
+              }
+            : o
+        ),
+    },
+  ],
+  determinism: true,
+});
+
+// ===========================================================================
+// ORACLE 3: Viewer edit-boot phase (`client/common/edit-phase.ts`)
+// ===========================================================================
+
+const EditPhaseHistorySchema = Schema.Struct({
+  initEditing: Schema.Boolean,
+  initRestored: Schema.Boolean,
+  events: Schema.Array(
+    Schema.Union([
+      Schema.Struct({ type: Schema.Literal("edit"), on: Schema.Boolean, motion: Schema.Boolean }),
+      Schema.Struct({ type: Schema.Literal("warm") }),
+      Schema.Struct({ type: Schema.Literal("ready") }),
+      Schema.Struct({ type: Schema.Literal("failed") }),
+      Schema.Struct({ type: Schema.Literal("closed") }),
+      Schema.Struct({ type: Schema.Literal("restore-timeout") }),
+    ])
+  ).check(Schema.isMinLength(1), Schema.isMaxLength(12)),
+});
+
+type EditPhaseHistory = typeof EditPhaseHistorySchema.Type;
+
+defineOracle({
+  id: "page.edit-phase",
+  owns: ["client/common/edit-phase.ts"],
+  law: {
+    id: "edit-phase-load-once",
+    statement:
+      "The editor code loads at most once per page load; warm loads ahead out of sight; reduced motion skips closing; failed boots drop ?edit and retry reloads on pencil; looks() matches phase invariants.",
+    authority: "client/common/edit-phase.ts",
+  },
+  arbitrary: Arbitrary.schema(EditPhaseHistorySchema),
+  states: ["booting", "editing", "closing", "failed", "warm-ready", "restore-timeout"],
+  histories: {
+    fixedSeeds: [0, 1],
+    runs: 35,
+    constructed: [
+      {
+        name: "warm-edit-close-reopen",
+        enters: ["warm-ready", "editing", "closing"],
+        build: (): EditPhaseHistory => ({
+          initEditing: false,
+          initRestored: false,
+          events: [
+            { type: "warm" },
+            { type: "ready" },
+            { type: "edit", on: true, motion: true },
+            { type: "edit", on: false, motion: true },
+            { type: "edit", on: true, motion: true },
+            { type: "edit", on: false, motion: true },
+            { type: "closed" },
+            { type: "edit", on: true, motion: false },
+            { type: "edit", on: false, motion: false },
+          ],
+        }),
+      },
+      {
+        name: "restored-timeout-and-failure",
+        enters: ["booting", "restore-timeout", "failed"],
+        build: (): EditPhaseHistory => ({
+          initEditing: true,
+          initRestored: true,
+          events: [{ type: "restore-timeout" }, { type: "failed" }, { type: "edit", on: true, motion: true }],
+        }),
+      },
+    ],
+  },
+  model: (h) => {
+    let s: EditState = h.initEditing ? { phase: "booting", restored: h.initRestored } : { phase: "viewing", editor: "none" };
+    let loads = h.initEditing ? 1 : 0;
+    const steps: { state: EditState; effects: string[]; looks: ReturnType<typeof looks> }[] = [];
+    const lks = (st: EditState) => {
+      const running = st.phase === "editing" || st.phase === "closing" || (st.phase === "viewing" && st.editor === "ready");
+      return {
+        editing: st.phase === "booting" || st.phase === "editing" || st.phase === "closing",
+        closing: st.phase === "closing",
+        ready: running || (st.phase === "booting" && st.restored),
+        live: st.phase === "editing" || st.phase === "closing",
+        failed: st.phase === "failed",
+      };
+    };
+    for (const ev of h.events as EditEvent[]) {
+      let effects: string[] = [];
+      if (s.phase === "viewing") {
+        if (ev.type === "warm" && s.editor === "none") {
+          s = { phase: "viewing", editor: "loading" };
+          effects = ["load"];
+        } else if (ev.type === "edit" && ev.on) {
+          if (s.editor === "ready") {
+            s = { phase: "editing" };
+            effects = ["editor-on"];
+          } else if (s.editor === "failed") {
+            effects = ["retry"];
+          } else {
+            effects = s.editor === "none" ? ["load"] : [];
+            s = { phase: "booting", restored: false };
+          }
+        } else if (s.editor === "loading" && ev.type === "ready") {
+          s = { phase: "viewing", editor: "ready" };
+          effects = ["unrestore"];
+        } else if (s.editor === "loading" && ev.type === "failed") {
+          s = { phase: "viewing", editor: "failed" };
+        }
+      } else if (s.phase === "booting") {
+        if (ev.type === "edit" && !ev.on) {
+          effects = s.restored ? ["unrestore"] : [];
+          s = { phase: "viewing", editor: "loading" };
+        } else if (ev.type === "ready") {
+          s = { phase: "editing" };
+          effects = ["unrestore"];
+        } else if (ev.type === "failed") {
+          s = { phase: "failed" };
+          effects = ["unrestore", "drop-edit"];
+        } else if (ev.type === "restore-timeout" && s.restored) {
+          s = { phase: "booting", restored: false };
+          effects = ["unrestore"];
+        }
+      } else if (s.phase === "editing") {
+        if (ev.type === "edit" && !ev.on) {
+          s = ev.motion ? { phase: "closing" } : { phase: "viewing", editor: "ready" };
+          effects = ev.motion ? ["take-title", "editor-off", "close-later"] : ["take-title", "editor-off"];
+        }
+      } else if (s.phase === "closing") {
+        if (ev.type === "edit" && ev.on) {
+          s = { phase: "editing" };
+          effects = ["cancel-close", "editor-on"];
+        } else if (ev.type === "closed") {
+          s = { phase: "viewing", editor: "ready" };
+        }
+      } else if (s.phase === "failed") {
+        if (ev.type === "edit" && ev.on) effects = ["retry"];
+      }
+      if (effects.includes("load")) loads++;
+      steps.push({ state: s, effects, looks: lks(s) });
+    }
+    return { initEffects: h.initEditing ? ["load"] : [], loads, steps };
+  },
+  targets: [
+    {
+      name: "real",
+      kind: "real",
+      drive: (h, observe) => {
+        const init = editStart(h.initEditing, h.initRestored);
+        let s = init.state;
+        let loads = init.effects.filter((x) => x === "load").length;
+        if (s.phase === "booting") observe("reach", "booting");
+        const steps = (h.events as EditEvent[]).map((ev) => {
+          const prev = s;
+          const r = editNext(s, ev);
+          s = r.state;
+          loads += r.effects.filter((x) => x === "load").length;
+          if (s.phase === "booting") observe("reach", "booting");
+          if (s.phase === "editing") observe("reach", "editing");
+          if (s.phase === "closing") observe("reach", "closing");
+          if (s.phase === "failed") observe("reach", "failed");
+          if (s.phase === "viewing" && s.editor === "ready") observe("reach", "warm-ready");
+          if (prev.phase === "booting" && prev.restored && ev.type === "restore-timeout") observe("reach", "restore-timeout");
+          return { state: s, effects: r.effects, looks: looks(s) };
+        });
+        observe("out", { initEffects: init.effects, loads, steps });
+      },
+    },
+  ],
+  check: (_h, trace, exp) => {
+    const out = obsOf(trace, "out") as typeof exp;
+    if (out.loads > 1) {
+      return violation("edit-phase-load-once", "loads", "editor loaded more than once", { actual: out.loads, expected: "<= 1" });
+    }
+    return differs("edit-phase-load-once", "out", out, exp, "edit-phase diverged from model") ?? pass;
+  },
+  calibrations: [
+    {
+      name: "double-load-caught",
+      law: "edit-phase-load-once",
+      difference: "more than once",
+      history: "warm-edit-close-reopen",
+      corrupt: (trace) =>
+        trace.map((o) => (o.checkpoint === "out" ? { checkpoint: o.checkpoint, value: { ...(o.value as object), loads: 2 } } : o)),
+    },
+  ],
+  determinism: true,
+});
+
+// ===========================================================================
+// ORACLE 4: Shell comment box state machine (`client/common/comment-box-state.ts`)
+// ===========================================================================
+
+const BOX_ASKS: readonly (Ask | null)[] = [
+  null,
+  { card: "", act: "add", anchor: { start: "AQ==", end: "Ag==", quote: "hi" } },
+  { card: "t1", act: "reply", thread: "t1" },
+  { card: "e:c1", act: "edit", comment: "c1" },
+];
+
+const BoxEventSchema = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("asked"), askIdx: Schema.Literals([0, 1, 2, 3]), focus: Schema.Boolean }),
+  Schema.Struct({ type: Schema.Literal("loaded"), card: Schema.Literals(["e:c1", "e:c2"]), text: Schema.Literals(["old", "v1"]) }),
+  Schema.Struct({ type: Schema.Literal("send"), text: Schema.Literals(["", " ", "old", "new note"]) }),
+  Schema.Struct({ type: Schema.Literal("cancel") }),
+  Schema.Struct({
+    type: Schema.Literal("answered"),
+    card: Schema.Literals(["", "t1", "e:c1"]),
+    action: Schema.Literals(["add", "reply", "edit"]),
+    busy: Schema.Boolean,
+  }),
+  Schema.Struct({ type: Schema.Literal("ended"), why: Schema.Literals(["done", "stopped"]) }),
+  Schema.Struct({
+    type: Schema.Literal("failed"),
+    card: Schema.Literals(["", "t1", "e:c1"]),
+    action: Schema.Literals(["add", "reply", "edit"]),
+    text: Schema.Literals(["retry me"]),
+  }),
+]);
+
+const BoxHistorySchema = Schema.Struct({
+  events: Schema.Array(BoxEventSchema).check(Schema.isMinLength(1), Schema.isMaxLength(10)),
+});
+
+type BoxHistory = typeof BoxHistorySchema.Type;
+
+function resolveBoxEvents(h: BoxHistory): readonly BoxEvent[] {
+  return h.events.map((e) => {
+    if (e.type === "asked") return { type: "asked", ask: BOX_ASKS[e.askIdx]!, focus: e.focus };
+    if (e.type === "answered") return { type: "answered", card: e.card, action: e.action, thread: { id: "t1" }, busy: e.busy };
+    if (e.type === "failed") return { type: "failed", card: e.card, action: e.action, message: "No.", text: e.text };
+    return e;
+  });
+}
+
+defineOracle({
+  id: "page.comment-box-state",
+  owns: ["client/common/comment-box-state.ts"],
+  law: {
+    id: "comment-box-lifecycle",
+    statement:
+      "comment-box-state loads edit text before sending, cancels unchanged edits without network calls, prevents canceling in-flight edits, restores failed edit text via held, and defers agent turn-ended notices until in-flight sends complete.",
+    authority: "client/common/comment-box-state.ts",
+  },
+  arbitrary: Arbitrary.schema(BoxHistorySchema),
+  resolve: resolveBoxEvents,
+  states: ["add-sent", "edit-loaded", "edit-unchanged-cancel", "edit-held-restore", "ended-deferred"],
+  histories: {
+    fixedSeeds: [0, 1],
+    runs: 35,
+    constructed: [
+      {
+        name: "add-deferred-end-and-edit-restore",
+        enters: ["add-sent", "edit-loaded", "edit-unchanged-cancel", "edit-held-restore", "ended-deferred"],
+        build: (): BoxHistory => ({
+          events: [
+            { type: "asked", askIdx: 1, focus: true },
+            { type: "send", text: "new note" },
+            { type: "ended", why: "done" },
+            { type: "answered", card: "", action: "add", busy: false },
+            { type: "asked", askIdx: 3, focus: true },
+            { type: "loaded", card: "e:c1", text: "old" },
+            { type: "send", text: "old" },
+            { type: "asked", askIdx: 3, focus: true },
+            { type: "loaded", card: "e:c1", text: "old" },
+            { type: "send", text: "new note" },
+            { type: "asked", askIdx: 0, focus: false },
+            { type: "failed", card: "e:c1", action: "edit", text: "retry me" },
+            { type: "asked", askIdx: 3, focus: true },
+          ],
+        }),
+      },
+    ],
+  },
+  model: (events) => {
+    let s: BoxState = { ask: null, was: null, busy: [], held: null, ended: null };
+    return events.map((e) => {
+      let effects: BoxEffect[] = [];
+      if (e.type === "asked") {
+        if (e.ask && JSON.stringify(e.ask) === JSON.stringify(s.ask)) {
+          effects = e.focus ? [{ do: "focus" }] : [];
+        } else if (!e.ask) {
+          s = { ...s, ask: null, was: null };
+          effects = [{ do: "page" }];
+        } else if (s.held?.card === e.ask.card && !s.busy.includes(e.ask.card)) {
+          const held = s.held;
+          s = { ...s, ask: e.ask, was: held.was, held: null };
+          effects = [{ do: "fill", text: held.text }, { do: e.focus ? "focus" : "page" }];
+        } else {
+          const read: BoxEffect[] = e.ask.act === "edit" ? [{ do: "read", card: e.ask.card, comment: e.ask.comment }] : [];
+          s = { ...s, ask: e.ask, was: null };
+          effects = [{ do: "fill", text: "" }, ...read, { do: e.focus ? "focus" : "page" }];
+        }
+      } else if (e.type === "loaded") {
+        if (s.ask?.card === e.card && s.ask.act === "edit" && s.was === null) {
+          s = { ...s, was: e.text };
+          effects = [{ do: "fill", text: e.text }];
+        }
+      } else if (e.type === "send") {
+        const text = e.text.trim();
+        const ask = s.ask;
+        if (ask && text && !s.busy.includes(ask.card) && (ask.act !== "edit" || s.was !== null)) {
+          if (ask.act === "edit" && text === s.was) {
+            s = { ...s, ask: null, was: null };
+            effects = [{ do: "tell", message: { type: "erga-comment-cancel", card: ask.card } }, { do: "page" }];
+          } else {
+            s = { ...s, busy: [...s.busy, ask.card], held: ask.act === "edit" ? { card: ask.card, text, was: s.was! } : s.held };
+            effects = [
+              { do: "tell", message: { type: "erga-comment-sent", card: ask.card, text } },
+              ...(ask.act === "edit" ? [] : [{ do: "fill", text: "" } as const]),
+              { do: "call", ask, text },
+            ];
+          }
+        }
+      } else if (e.type === "cancel") {
+        if (s.ask && !(s.ask.act === "edit" && s.busy.includes(s.ask.card))) {
+          const card = s.ask.card;
+          s = { ...s, ask: null, was: null };
+          effects = [{ do: "tell", message: { type: "erga-comment-cancel", card } }, { do: "page" }];
+        }
+      } else if (e.type === "answered") {
+        const busy = s.busy.filter((c) => c !== e.card);
+        const turn: BoxEffect[] =
+          s.ended !== null && !busy.length && !e.busy ? [{ do: "tell", message: { type: "erga-comment-turn", why: s.ended } }] : [];
+        s = { ...s, busy, ended: busy.length ? s.ended : null, held: s.held?.card === e.card ? null : s.held };
+        effects = [{ do: "tell", message: { type: "erga-comment-answered", card: e.card, action: e.action, thread: e.thread } }, ...turn];
+      } else if (e.type === "ended") {
+        if (s.busy.length) s = { ...s, ended: e.why };
+        else effects = [{ do: "tell", message: { type: "erga-comment-turn", why: e.why } }];
+      } else if (e.type === "failed") {
+        const back: BoxEffect[] = s.ask?.card === e.card && e.action !== "edit" ? [{ do: "fill", text: e.text }] : [];
+        s = { ...s, busy: s.busy.filter((c) => c !== e.card), ended: s.busy.length > 1 ? s.ended : null };
+        effects = [{ do: "tell", message: { type: "erga-comment-failed", card: e.card, action: e.action, message: e.message } }, ...back];
+      }
+      return { state: s, effects };
+    });
+  },
+  targets: [
+    {
+      name: "real",
+      kind: "real",
+      drive: (events, observe) => {
+        let s = boxInitial;
+        const trace = events.map((e) => {
+          const prev = s;
+          const r = boxStep(s, e);
+          s = r.state;
+          if (e.type === "send" && r.effects.some((x) => x.do === "call" && x.ask.act === "add")) observe("reach", "add-sent");
+          if (e.type === "loaded" && prev.was === null && s.was !== null) observe("reach", "edit-loaded");
+          if (
+            e.type === "send" &&
+            prev.ask?.act === "edit" &&
+            r.effects.some((x) => x.do === "tell" && x.message.type === "erga-comment-cancel")
+          )
+            observe("reach", "edit-unchanged-cancel");
+          if (e.type === "asked" && prev.held && !s.held && s.ask?.act === "edit") observe("reach", "edit-held-restore");
+          if (e.type === "ended" && prev.busy.length > 0) observe("reach", "ended-deferred");
+          return r;
+        });
+        observe("trace", trace);
+      },
+    },
+  ],
+  check: (_events, trace, exp) =>
+    differs("comment-box-lifecycle", "trace", obsOf(trace, "trace"), exp, "comment-box-state diverged") ?? pass,
+  calibrations: [
+    {
+      name: "unchanged-edit-call-caught",
+      law: "comment-box-lifecycle",
+      difference: "diverged",
+      history: "add-deferred-end-and-edit-restore",
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === "trace"
+            ? {
+                checkpoint: o.checkpoint,
+                value: (o.value as { effects: BoxEffect[] }[]).map((r, i) => (i === 6 ? { ...r, effects: [] } : r)),
+              }
+            : o
+        ),
+    },
+  ],
+  determinism: true,
+});

@@ -130,12 +130,11 @@ export function cleanTreePath(raw: unknown, what = "path"): string {
 /** Refuses a name for a new page or folder that would collide with the document's own addresses (see RESERVED_TOP). */
 export function checkNewName(path: string, type: "page" | "folder" | "file"): void {
   const parts = path.split("/");
-  const last = parts[parts.length - 1];
-  const stem = type == "page" ? last.replace(PAGE, "") : last;
-  const named = (n: string) => stem.toLowerCase() == n;
-  if (parts.length == 1 && (type != "file" || !last.includes(".")) && [...RESERVED_TOP].some(named)) {
+  const top = parts[0];
+  const stem = parts.length == 1 && type == "page" ? top.replace(PAGE, "") : top;
+  if ((parts.length > 1 || type != "file" || !top.includes(".")) && RESERVED_TOP.has(stem.toLowerCase())) {
     throw new TreeError(
-      `"${last}" can't be a page or folder at the top of a document: /api and /doc are the document's own addresses. Pick another name.`
+      `"${top}" can't be a page or folder at the top of a document: /api and /doc are the document's own addresses. Pick another name.`
     );
   }
 }
@@ -222,7 +221,8 @@ function compareTree(a: TreeEntry, b: TreeEntry): number {
  * blog/post.html.
  */
 export function pageAddress(file: string): string {
-  const stem = file.replace(PAGE, "");
+  if (!file.endsWith(".html")) return file;
+  const stem = file.slice(0, -".html".length);
   if (stem == "index") return "";
   return stem.endsWith("/index") ? stem.slice(0, -"/index".length) : stem;
 }
@@ -246,7 +246,7 @@ export function pageCandidates(address: string, index = "index.html"): string[] 
   } catch {
     return [];
   }
-  const parts = rest.split("/").filter(Boolean);
+  const parts = rest.split(/[\\/]/).filter(Boolean);
   if (parts.some((p) => p == ".." || p == "." || ignoredName(p))) return [];
   rest = parts.join("/");
   if (!rest) return index == "index.html" ? ["index.html"] : [index, "index.html"];
@@ -271,7 +271,7 @@ export function resolvePage(
   } catch {
     return null;
   }
-  const parts = rest.split("/").filter(Boolean);
+  const parts = rest.split(/[\\/]/).filter(Boolean);
   if (parts.some((p) => p == ".." || p == "." || ignoredName(p))) return null;
   rest = parts.join("/");
   /** The page an address is by the rule above (no file names). */

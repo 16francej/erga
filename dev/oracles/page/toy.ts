@@ -1,9 +1,22 @@
-// Pure executable toy model for Erga System 4 (Page & Editor):
-// client/shell/editor-state.ts, document/model/pages.ts, and document/model/merge.ts.
+// Pure executable toy models for Erga System 4 stateful subsystems:
+//   1. client/shell/editor-state.ts
+//   2. document/model/pages.ts
+//   3. document/model/merge.ts
+//   4. page-runtime/room/comments-state.ts
+//   5. page-runtime/room/replica-state.ts
+//   6. page-runtime/room/history.ts
 // ZERO production runtime imports (`import type` only) and ZERO IO.
 
 import type { EditorEvent, EditorState, Effects, Held, Word } from "../../../client/shell/editor-state.ts";
 import type { TreeEntry } from "../../../document/model/pages.ts";
+import type {
+  Box as CommentBox,
+  CommentEvent,
+  Effect as CommentEffect,
+  State as CommentState,
+  Thread as CommentThread,
+} from "../../../page-runtime/room/comments-state.ts";
+import type { Replica, ReplicaDo, ReplicaEvent } from "../../../page-runtime/room/replica-state.ts";
 
 // --- 1. Editor state machine (client/shell/editor-state.ts) ---
 
@@ -54,6 +67,10 @@ export function toyEditorStep(state: EditorState, event: EditorEvent, now: numbe
       : s.key.status === "offline"
         ? { mode: "edit", key: h?.key ?? "" }
         : null;
+  if (w?.mode === "edit" && s.key.noted) {
+    effects.note = "started";
+    s = { ...s, key: { ...s.key, noted: false } };
+  }
   if (w && (w.mode !== s.told.mode || (w.mode !== "view" && s.told.mode !== "view" && w.key !== s.told.key))) {
     effects.say = w;
     s = { ...s, told: w };
@@ -85,12 +102,13 @@ export const toyCheckNewName = (path: string, type: "page" | "folder" | "file"):
   return (type === "file" && top.includes(".")) || !RESERVED_TOP.has(stem.toLowerCase());
 };
 export const toyPageAddress = (file: string): string => {
-  const stem = file.replace(PAGE_EXT, "");
-  return stem.toLowerCase() === "index" ? "" : stem.toLowerCase().endsWith("/index") ? stem.slice(0, -6) : stem;
+  if (!file.endsWith(".html")) return file;
+  const stem = file.slice(0, -5);
+  return stem === "index" ? "" : stem.endsWith("/index") ? stem.slice(0, -6) : stem;
 };
 function decodeAddr(address: string): string | null {
   try {
-    const parts = decodeURIComponent(address).split("/").filter(Boolean);
+    const parts = decodeURIComponent(address).split(/[\\/]/).filter(Boolean);
     return parts.some((p) => p === ".." || p === "." || IGNORED(p)) ? null : parts.join("/");
   } catch {
     return null;
@@ -105,11 +123,12 @@ export function toyPageCandidates(address: string, index = "index.html"): string
 export function toyResolvePage(has: (p: string) => boolean, address: string, index = "index.html") {
   const rest = decodeAddr(address);
   if (rest === null) return null;
-  const byRule = (r: string) =>
-    (!r ? [index, "index.html", "INDEX.HTML"] : [`${r}.html`, `${r}/index.html`, `${r}.HTML`, `${r}/INDEX.HTML`]).find(has) ?? null;
+  const byRule = (r: string) => (!r ? [index, "index.html"] : [`${r}.html`, `${r}/index.html`]).find(has) ?? null;
   let file = byRule(rest) ?? (toyIsPage(rest) && has(rest) ? rest : null);
-  if (!file && (rest === "index" || rest.endsWith("/index")))
-    file = [`${rest.slice(0, -5)}index.html`, `${rest.slice(0, -5)}INDEX.HTML`].find(has) ?? null;
+  if (!file && (rest === "index" || rest.endsWith("/index"))) {
+    const cand = `${rest.slice(0, -5)}index.html`;
+    file = has(cand) ? cand : null;
+  }
   if (!file) return null;
   const own = toyPageAddress(file);
   return { file, canonical: byRule(own) === file ? own : rest };
@@ -163,9 +182,9 @@ function mergeSpan(base: string, cur: string, inc: string, dedup = false): strin
   }
   const [[hc], [hi]] = [toyChangesBetween(base, cur), toyChangesBetween(base, inc)];
   if (dedup && hc!.from === hi!.from && hc!.to === hi!.to && hc!.insert && hi!.insert) {
-    let p = 0;
-    while (p < hc!.insert.length && p < hi!.insert.length && hc!.insert[p] === hi!.insert[p]) p++;
-    if (p > 0) return base.slice(0, hc!.from) + hc!.insert + hi!.insert.slice(p) + base.slice(hc!.to);
+    if (hc!.insert.startsWith(hi!.insert)) return cur;
+    if (hi!.insert.startsWith(hc!.insert)) return inc;
+    return base.slice(0, hc!.from) + hc!.insert + hi!.insert + base.slice(hc!.to);
   }
   if (hc!.to <= hi!.from) return base.slice(0, hc!.from) + hc!.insert + base.slice(hc!.to, hi!.from) + hi!.insert + base.slice(hi!.to);
   if (hi!.to <= hc!.from) return base.slice(0, hi!.from) + hi!.insert + base.slice(hi!.to, hc!.from) + hc!.insert + base.slice(hc!.to);
@@ -191,3 +210,295 @@ function mergeDoc(base: string, cur: string, inc: string, dedup: boolean): strin
 }
 export const toyRebase = (base: string, cur: string, inc: string): string => mergeDoc(base, cur, inc, false);
 export const toyRebaseOnce = (base: string, cur: string, inc: string): string => mergeDoc(base, cur, inc, true);
+
+// --- 4. Page comments state machine (page-runtime/room/comments-state.ts) ---
+
+export const toyCommentsInitial = (shown = true): CommentState => ({
+  threads: [],
+  shown,
+  active: null,
+  draft: null,
+  editing: null,
+  sending: {},
+  errors: {},
+  resolved: null,
+  resolveSeq: 0,
+  asked: {},
+});
+
+const toyEditKey = (c: string) => `e:${c}`;
+const omitKey = <T>(r: Record<string, T>, k: string) => {
+  const { [k]: _, ...rest } = r;
+  return rest;
+};
+const upsertThread = (list: CommentThread[], t: CommentThread) =>
+  list.some((x) => x.id === t.id) ? list.map((x) => (x.id === t.id ? t : x)) : [...list, t];
+
+export function toyCommentsBoxOf(s: CommentState): CommentBox | null {
+  if (s.editing) return { card: toyEditKey(s.editing.comment), act: "edit", comment: s.editing.comment };
+  if (s.draft) return { card: "", act: "add", anchor: s.draft.anchor };
+  if (s.active) return { card: s.active, act: "reply", thread: s.active };
+  return null;
+}
+
+export function toyCommentsAgentOf(s: CommentState, t: CommentThread): { reason?: string } | null {
+  const a = s.asked[t.id];
+  if (!a) return null;
+  const idx = t.comments.findIndex((c) => c.id === a.after);
+  if (idx >= 0 && t.comments.slice(idx + 1).some((c) => c.via)) return null;
+  return a.reason == null ? {} : { reason: a.reason };
+}
+
+export function toyCommentsStep(s: CommentState, e: CommentEvent): { state: CommentState; effects: CommentEffect[] } {
+  const out = (state: CommentState, effects: CommentEffect[] = []) => ({ state, effects });
+  switch (e.type) {
+    case "listed": {
+      const threads = e.threads.filter((t) => t.id !== s.resolved?.thread.id);
+      const has = (id?: string | null) => !!id && threads.some((t) => t.id === id);
+      const next: CommentState = {
+        ...s,
+        threads,
+        active: has(s.active) ? s.active : null,
+        editing: has(s.editing?.thread) ? s.editing : null,
+      };
+      const asked: CommentState["asked"] = {};
+      for (const [id, entry] of Object.entries(s.asked)) {
+        const t = threads.find((x) => x.id === id);
+        if (!t || !toyCommentsAgentOf(next, t)) continue;
+        const { ending, ...rest } = entry;
+        asked[id] = ending && rest.reason == null ? { ...rest, reason: ending } : rest;
+      }
+      return out({ ...next, asked });
+    }
+    case "show":
+      return out({ ...s, shown: e.on, active: e.on ? s.active : null });
+    case "compose":
+      return out({
+        ...s,
+        draft: { anchor: e.anchor },
+        sending: omitKey(s.sending, ""),
+        errors: omitKey(s.errors, ""),
+        active: null,
+        editing: null,
+      });
+    case "cancel": {
+      if (s.editing) {
+        const k = toyEditKey(s.editing.comment);
+        if (k in s.sending) return out(s);
+        return out({ ...s, editing: null, errors: omitKey(s.errors, k) });
+      }
+      if (s.draft) return out({ ...s, draft: null, sending: omitKey(s.sending, ""), errors: omitKey(s.errors, "") }, [{ do: "focus" }]);
+      if (s.active) return out({ ...s, active: null }, [{ do: "focus" }]);
+      return out(s);
+    }
+    case "sent": {
+      const text = e.text.trim();
+      if (!text || e.card in s.sending) return out(s);
+      if (e.card.startsWith("e:") && (!s.editing || toyEditKey(s.editing.comment) !== e.card)) return out(s);
+      if (!e.card && !s.draft) return out(s);
+      return out({ ...s, sending: { ...s.sending, [e.card]: text }, errors: omitKey(s.errors, e.card) });
+    }
+    case "edit": {
+      const exists = s.threads.find((t) => t.id === e.thread)?.comments.some((c) => c.id === e.comment);
+      if (!exists || (s.editing && toyEditKey(s.editing.comment) in s.sending)) return out(s);
+      return out({ ...s, active: e.thread, draft: null, editing: { thread: e.thread, comment: e.comment } });
+    }
+    case "activate":
+      return out({ ...s, active: e.id, draft: e.id ? null : s.draft, editing: s.editing?.thread === e.id ? s.editing : null });
+    case "resolve": {
+      const t = s.threads.find((x) => x.id === e.id);
+      if (!t) return out(s);
+      const n = s.resolveSeq + 1;
+      return out(
+        {
+          ...s,
+          threads: s.threads.filter((x) => x.id !== e.id),
+          active: s.active === e.id ? null : s.active,
+          editing: s.editing?.thread === e.id ? null : s.editing,
+          resolved: { thread: t, n },
+          resolveSeq: n,
+        },
+        [{ do: "call", action: "resolve", thread: t }, { do: "timer", n }, { do: "focus" }]
+      );
+    }
+    case "undo":
+      if (!s.resolved) return out(s);
+      return out({ ...s, threads: upsertThread(s.threads, s.resolved.thread), resolved: null }, [
+        { do: "call", action: "reopen", thread: s.resolved.thread },
+      ]);
+    case "expired":
+      return out(s.resolved?.n === e.n ? { ...s, resolved: null } : s);
+    case "answered": {
+      if (e.action === "resolve" || !e.thread) return out(s);
+      const threads = upsertThread(s.threads, e.thread);
+      const last = e.agent ? e.thread.comments.at(-1) : undefined;
+      const asked = last
+        ? {
+            ...s.asked,
+            [e.thread.id]: { after: last.id, ...("reason" in e.agent! ? { reason: `It didn't start: ${e.agent.reason}.` } : {}) },
+          }
+        : s.asked;
+      if (e.action === "add")
+        return out({ ...s, threads, asked, draft: null, sending: omitKey(s.sending, ""), active: e.thread.id }, [{ do: "focus" }]);
+      if (e.action === "reply") return out({ ...s, threads, asked, sending: omitKey(s.sending, e.card ?? e.thread.id) });
+      if (e.action === "edit" && e.card)
+        return out({
+          ...s,
+          threads,
+          editing: s.editing && toyEditKey(s.editing.comment) === e.card ? null : s.editing,
+          sending: omitKey(s.sending, e.card),
+        });
+      return out({ ...s, threads });
+    }
+    case "ended": {
+      const waiting = Object.entries(s.asked).filter(([, a]) => a.reason == null);
+      if (!waiting.length) return out(s);
+      const asked = { ...s.asked, ...Object.fromEntries(waiting.map(([id, a]) => [id, { ...a, ending: e.why }])) };
+      return out({ ...s, asked }, [{ do: "refresh" }]);
+    }
+    case "failed": {
+      const explain: CommentEffect = { do: "explain", message: e.message };
+      if ((e.action === "add" || e.action === "reply" || e.action === "edit") && e.card != null)
+        return out({ ...s, sending: omitKey(s.sending, e.card), errors: { ...s.errors, [e.card]: e.message } });
+      if (e.action === "resolve" && e.thread)
+        return out(
+          { ...s, threads: upsertThread(s.threads, e.thread), resolved: s.resolved?.thread.id === e.thread.id ? null : s.resolved },
+          [explain]
+        );
+      if (e.action === "reopen" && e.thread) return out({ ...s, threads: s.threads.filter((t) => t.id !== e.thread!.id) }, [explain]);
+      return out(s, [explain]);
+    }
+  }
+}
+
+// --- 5. Replica startup state machine (page-runtime/room/replica-state.ts) ---
+
+export const TOY_STARTING: Replica = { at: "starting", synced: false, failed: false };
+export const toyHoldsState = (r: Replica) => r.at === "room" || r.at === "kept" || (r.at === "starting" && r.synced);
+
+export function toyReplicaStep(r: Replica, e: ReplicaEvent): { state: Replica; effects: ReplicaDo[] } {
+  const stay = { state: r, effects: [] as ReplicaDo[] };
+  if (e.type === "started") {
+    if (r.at !== "starting") return stay;
+    const m: ReplicaDo[] = e.kept ? ["merge"] : [];
+    if (e.got) return { state: { at: "room" }, effects: [...m, "greet", ...(r.synced ? [] : (["ready"] as const)), "ask"] };
+    if (r.synced) return { state: { at: "room" }, effects: [...m, "ask"] };
+    if (r.failed && e.kept && e.connecting) return { state: { at: "kept" }, effects: ["openKept", "ready"] };
+    return { state: { at: "empty", kept: e.kept, failed: r.failed }, effects: ["ask"] };
+  }
+  if (e.type === "failed") {
+    if (r.at === "starting") return r.synced ? stay : { state: { ...r, failed: true }, effects: [] };
+    if (r.at !== "empty") return stay;
+    return r.kept ? { state: { at: "kept" }, effects: ["openKept", "ready"] } : { state: { ...r, failed: true }, effects: [] };
+  }
+  if (r.at === "starting") return r.synced ? stay : { state: { ...r, synced: true }, effects: ["ready"] };
+  if (r.at === "empty") return { state: { at: "room" }, effects: [...(r.kept ? (["merge"] as const) : []), "ready"] };
+  return r.at === "kept" ? { state: { at: "room" }, effects: [] } : stay;
+}
+
+// --- 6. Lean undo/redo history model (page-runtime/room/history.ts) ---
+
+export interface ToyHistEntry {
+  readonly beforeDoc: string;
+  readonly afterDoc: string;
+  readonly beforeSel: number;
+  readonly afterSel: number;
+  readonly lastRange: readonly [number, number];
+}
+
+export interface ToyHistState {
+  readonly doc: string;
+  readonly sel: number;
+  readonly done: readonly ToyHistEntry[];
+  readonly undone: readonly ToyHistEntry[];
+  readonly prevTime: number;
+  readonly prevGroup: string | null;
+  readonly delay: number;
+}
+
+const toyEventGroup = (ev?: string): string | null => {
+  if (!ev) return "";
+  if (/^input\.type($|\.)/.test(ev)) return "input.type";
+  if (/^delete($|\.)/.test(ev)) return ev;
+  return null;
+};
+
+export const toyHistInitial = (doc: string, sel: number, delay = 500): ToyHistState => ({
+  doc,
+  sel,
+  done: [],
+  undone: [],
+  prevTime: 0,
+  prevGroup: null,
+  delay,
+});
+
+export function toyHistEdit(
+  s: ToyHistState,
+  from: number,
+  to: number,
+  insert: string,
+  time: number,
+  userEvent?: string,
+  isolate?: "before" | "after" | "full"
+): ToyHistState {
+  const nextDoc = s.doc.slice(0, from) + insert + s.doc.slice(to);
+  const nextSel = from + insert.length;
+  if (from === to && !insert) return s;
+  const group = toyEventGroup(userEvent);
+  const basePrevTime = isolate === "before" || isolate === "full" ? 0 : s.prevTime;
+  const last = s.done.at(-1);
+  const adjacent = !!last && to >= last.lastRange[0] && from <= last.lastRange[1];
+  const join = !!last && basePrevTime > 0 && group !== null && group === s.prevGroup && time - basePrevTime < s.delay && adjacent;
+  const newRange: [number, number] = [from, from + insert.length];
+  let done: ToyHistEntry[];
+  if (join) {
+    if (last!.beforeDoc === nextDoc) {
+      return { ...s, doc: nextDoc, sel: nextSel, done: s.done.slice(0, -1), undone: [], prevTime: 0, prevGroup: null };
+    }
+    done = [
+      ...s.done.slice(0, -1),
+      { beforeDoc: last!.beforeDoc, afterDoc: nextDoc, beforeSel: last!.beforeSel, afterSel: nextSel, lastRange: newRange },
+    ];
+  } else {
+    done = [...s.done, { beforeDoc: s.doc, afterDoc: nextDoc, beforeSel: s.sel, afterSel: nextSel, lastRange: newRange }];
+  }
+  const keepTime = isolate === "after" || isolate === "full" ? 0 : time;
+  return { ...s, doc: nextDoc, sel: nextSel, done, undone: [], prevTime: keepTime, prevGroup: keepTime ? group : null };
+}
+
+export const toyHistSelect = (s: ToyHistState, sel: number): ToyHistState => ({ ...s, sel, prevTime: 0, prevGroup: null });
+
+export function toyHistUndo(s: ToyHistState): { ok: boolean; state: ToyHistState } {
+  if (!s.done.length) return { ok: false, state: s };
+  const top = s.done.at(-1)!;
+  return {
+    ok: true,
+    state: {
+      ...s,
+      doc: top.beforeDoc,
+      sel: top.beforeSel,
+      done: s.done.slice(0, -1),
+      undone: [...s.undone, top],
+      prevTime: 0,
+      prevGroup: null,
+    },
+  };
+}
+
+export function toyHistRedo(s: ToyHistState): { ok: boolean; state: ToyHistState } {
+  if (!s.undone.length) return { ok: false, state: s };
+  const top = s.undone.at(-1)!;
+  return {
+    ok: true,
+    state: {
+      ...s,
+      doc: top.afterDoc,
+      sel: top.afterSel,
+      done: [...s.done, top],
+      undone: s.undone.slice(0, -1),
+      prevTime: 0,
+      prevGroup: null,
+    },
+  };
+}

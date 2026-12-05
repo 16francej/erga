@@ -240,8 +240,22 @@ function split(a: string, h: Hunk, lo: number, hi: number): Hunk[] | null {
   };
   // The block is put in, or taken out.
   for (const put of [true, false]) {
-    const text = put ? h.insert : was,
-      other = put ? was : h.insert,
+    const rawText = put ? h.insert : was,
+      rawOther = put ? was : h.insert;
+    // A hunk starting inside a tag can end with `<...` because `trim` matched the closing `>` at `a[h.to]`.
+    if (a[h.to] == ">" && /<[^<>]*$/.test(rawText) && !rawOther.includes(">")) {
+      const full = rawText + ">",
+        gt = full.indexOf(">");
+      if (gt >= 0 && gt < full.length - 1) {
+        const restPart = { from: h.from, to: h.to, insert: put ? full.slice(0, gt) : rawOther };
+        const blockPart = put
+          ? { from: h.to + 1, to: h.to + 1, insert: full.slice(gt + 1) }
+          : { from: h.from + gt + 1, to: h.to + 1, insert: "" };
+        take(restPart, blockPart, false);
+      }
+    }
+    const text = rawText,
+      other = rawOther,
       { closes, opens } = loose(text);
     const after = a.slice(h.to, Math.min(hi, h.to + text.length)),
       before = a.slice(Math.max(lo, h.from - text.length), h.from),
@@ -334,26 +348,54 @@ function tidy(a: string, h: Hunk, lo: number, hi: number): Hunk[] {
  * The changes that bring `current` up to date with `incoming`, where both
  * started from `base` (the last text the editor and the disk agreed on).
  * The editor's unsaved edits are kept; the incoming edit is mapped over them.
+ * Conflicting edits inside an HTML tag (or inside a tag `current` deleted) keep
+ * `current`'s intact tag so merging never leaves broken tag syntax.
  */
 export function rebase(base: string, current: string, incoming: string): ChangeSet {
   const theirs = changesBetween(base, incoming);
   if (current == base) return theirs;
-  return theirs.map(changesBetween(base, current));
+  const ours = changesBetween(base, current);
+  const tags: { from: number; to: number }[] = [];
+  for (const m of base.matchAll(/<\/?[a-z][^<>]*>/gi)) tags.push({ from: m.index, to: m.index + m[0].length });
+  if (!tags.length) return theirs.map(ours);
+  const ourRanges: [number, number][] = [];
+  ours.iterChangedRanges((from, to) => ourRanges.push([from, to]));
+  const kept: Hunk[] = [];
+  let dropped = false;
+  theirs.iterChanges((from, to, _fb, _tb, text) => {
+    const insert = text.toString();
+    const tag = tags.find((t) => from > t.from && to < t.to);
+    if (tag) {
+      const broken = ourRanges.some(
+        ([cf, ct]) =>
+          // `ours` deleted or altered the tag's opening `<` or closing `>`.
+          (cf <= tag.from && ct > tag.from) ||
+          (cf < tag.to && ct >= tag.to) ||
+          // `ours` overlaps this tag-internal hunk (e.g. attr edit vs attr removal).
+          (from < to ? cf < to && ct > from && !(cf == ct && (cf == from || cf == to)) : cf < from && from < ct)
+      );
+      if (broken) {
+        dropped = true;
+        return;
+      }
+    }
+    kept.push({ from, to, insert });
+  });
+  const safe = dropped ? ChangeSet.of(kept, base.length) : theirs;
+  return safe.map(ours);
 }
 
-/**
- * `rebase` for a base that may be behind both texts: each has a change that the base has not, and a plain rebase makes
- * that change two times. A replica of a history that the room lost goes in so (page-runtime/room/collab.ts, adopt): the
- * room stored an edit, the replica's own or another's, and its history went before the replica heard so.
- *
- * What the two texts have in common is there one time: the base is asked only where they differ. The rebase is from
- * `current` with, in the place of each stretch that differs, the base's text if one of them still has it (the other
- * changed it), and else nothing (each text there was put in by the one that has it: it stays). But where `current`
- * changed the base and `incoming` has there both more and less than it, they are two changes (two people's " lost"
- * and " unsent" at one place, which share a space): all of it is one stretch, with the base's text, and both stay
- * whole. With a base that is not behind, this is `rebase`.
- */
-export function rebaseOnce(base: string, current: string, incoming: string): ChangeSet {
+/** Whether `hay` still holds `needle` split around at most one stretch of extra text. */
+function keptAround(hay: string, needle: string): boolean {
+  if (!needle || needle.length > hay.length) return false;
+  let s = 0;
+  while (s < needle.length && needle[s] == hay[s]) s++;
+  return hay.endsWith(needle.slice(s));
+}
+
+/** Advances `base` on one overlapping cluster where both `current` and `incoming` changed it. */
+function agreedSlice(base: string, current: string, incoming: string): string {
+  if (current == incoming) return current;
   const back = changesBetween(current, base);
   let differ: { from: number; to: number; insert: string; both?: boolean }[] = [];
   changesBetween(current, incoming).iterChanges((from, to, _fb, _tb, text) => differ.push({ from, to, insert: text.toString() }));
@@ -363,19 +405,60 @@ export function rebaseOnce(base: string, current: string, incoming: string): Cha
     const all = { from: Math.min(from, here[0].from), to: Math.max(to, here[here.length - 1].to), insert: "", both: true };
     differ = [...differ.filter((d) => d.to < all.from), all, ...differ.filter((d) => d.from > all.to)];
   });
-  /** Whether a place is inside a stretch that `current` changed: the base has no text for a part of it. */
   const inside = (at: number) => back.mapPos(at, 1, MapMode.TrackDel) == null;
   let agreed = "",
     at = 0;
   for (const d of differ) {
     const was = base.slice(back.mapPos(d.from, -1), back.mapPos(d.to, 1)),
       theirs = current.slice(d.from, d.to);
-    // `current` still has the base's text: as it was, or with text of its own in it (then `incoming` deleted the base's).
-    let start = 0;
-    while (start < was.length && was[start] == theirs[start]) start++;
-    const kept = was.length <= theirs.length && theirs.endsWith(was.slice(start)) && !inside(d.from) && !inside(d.to);
-    agreed += current.slice(at, d.from) + (d.both || kept || was == d.insert ? was : "");
+    const curKept = (!was || keptAround(theirs, was)) && !inside(d.from) && !inside(d.to);
+    const incKept = was == d.insert || (d.from == d.to && !!was && !!d.insert && (!theirs || keptAround(d.insert, was)));
+    agreed += current.slice(at, d.from) + (d.both || curKept || incKept ? was : "");
     at = d.to;
   }
-  return rebase(agreed + current.slice(at), current, incoming);
+  return agreed + current.slice(at);
+}
+
+/**
+ * `rebase` for a base that may be behind both texts: each has a change that the base has not, and a plain rebase makes
+ * that change two times. A replica of a history that the room lost goes in so (page-runtime/room/collab.ts, adopt): the
+ * room stored an edit, the replica's own or another's, and its history went before the replica heard so.
+ *
+ * Only regions of `base` touched by both `current` and `incoming` can contain a shared edit missing from `base`:
+ * everywhere else `base` stays verbatim so disjoint edits never corrupt unchanged blocks.
+ */
+export function rebaseOnce(base: string, current: string, incoming: string): ChangeSet {
+  if (current == base) return changesBetween(base, incoming);
+  if (incoming == base || current == incoming) return ChangeSet.empty(current.length);
+  const ours = changesBetween(base, current),
+    theirs = changesBetween(base, incoming);
+  const spans: { from: number; to: number; side: 1 | 2 }[] = [];
+  ours.iterChangedRanges((from, to) => spans.push({ from, to, side: 1 }));
+  theirs.iterChangedRanges((from, to) => spans.push({ from, to, side: 2 }));
+  spans.sort((a, b) => a.from - b.from || a.to - b.to);
+  const both: { from: number; to: number }[] = [];
+  for (let i = 0; i < spans.length; ) {
+    let from = spans[i].from,
+      to = spans[i].to,
+      mask: number = spans[i].side;
+    for (i++; i < spans.length && spans[i].from <= to; i++) {
+      if (spans[i].to > to) to = spans[i].to;
+      mask |= spans[i].side;
+    }
+    if (mask == 3) both.push({ from, to });
+  }
+  if (!both.length) return rebase(base, current, incoming);
+  let agreed = "",
+    at = 0;
+  for (const { from, to } of both) {
+    agreed +=
+      base.slice(at, from) +
+      agreedSlice(
+        base.slice(from, to),
+        current.slice(ours.mapPos(from, -1), ours.mapPos(to, 1)),
+        incoming.slice(theirs.mapPos(from, -1), theirs.mapPos(to, 1))
+      );
+    at = to;
+  }
+  return rebase(agreed + base.slice(at), current, incoming);
 }

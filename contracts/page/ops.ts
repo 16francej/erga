@@ -20,7 +20,7 @@
 //
 // New HTML is indented to match the code around it. All of it is pure.
 
-import { escapeAttr, escapeRe } from "../../shared/html";
+import { escapeAttr } from "../../shared/html";
 import * as M from "../../shared/manuscript";
 import { selectInSource } from "../../shared/source-select";
 
@@ -91,31 +91,80 @@ function unclosed(src: string, root: M.ElementNode): number {
   return n;
 }
 
+/** Scans real attributes in an opening tag, skipping over quoted attribute values and `/` separators. */
+function scanOpenAttrs(open: string): { from: number; to: number; name: string }[] {
+  const start = /^<[a-zA-Z][^\s/>]*/.exec(open);
+  if (!start) return [];
+  const out: { from: number; to: number; name: string }[] = [];
+  let i = start[0].length;
+  const n = open.length;
+  while (i < n) {
+    const from = i;
+    while (i < n && /\s/.test(open[i])) i++;
+    if (i >= n || open[i] == ">") break;
+    if (open[i] == "/") {
+      if (open[i + 1] == ">") break;
+      i++;
+      continue;
+    }
+    const nameFrom = i;
+    while (i < n && !/[\s=/>]/.test(open[i])) i++;
+    if (i == nameFrom) {
+      i++;
+      continue;
+    }
+    const name = open.slice(nameFrom, i).toLowerCase();
+    const afterName = i;
+    while (i < n && /\s/.test(open[i])) i++;
+    if (open[i] == "=") {
+      i++;
+      while (i < n && /\s/.test(open[i])) i++;
+      const q = open[i];
+      if (q == '"' || q == "'") {
+        const end = open.indexOf(q, i + 1);
+        i = end < 0 ? n : end + 1;
+      } else {
+        while (i < n && !/[\s>]/.test(open[i])) i++;
+      }
+    } else {
+      i = afterName;
+    }
+    out.push({ from, to: i, name });
+  }
+  return out;
+}
+
 /** Checks new HTML from the page; returns it trimmed, its lines after the first without common indentation. */
 export function checkHtml(html: string): string {
   if (typeof html != "string") refuse("the html of an insert or replace must be a string");
   const text = html.trim();
   if (!text) refuse("the html is empty");
   const root = M.parseHtml(text);
-  let ends = 0;
-  const walk = (e: M.ElementNode) => {
-    for (const c of elements(e)) {
-      const open = text.slice(c.from, c.openTo);
-      if (c.tag == "script") refuse("new HTML can't hold a <script>: the page's own script handles its controls");
-      if (c.tag.startsWith("erga-")) refuse(`new HTML can't hold <${c.tag}>: the editor's own elements stay out of documents`);
-      for (const m of open.matchAll(/\s([^\s"'=<>/]+)(?=\s*=|[\s/>])/g)) {
-        const name = m[1].toLowerCase();
-        if (name.startsWith("on")) refuse(`new HTML can't have an ${name} attribute: handle clicks in the page's script`);
-        if (name.startsWith("data-erga") && name != "data-erga-noedit")
-          refuse(`new HTML can't have ${name}: the editor owns data-erga attributes`);
+  const checkTree = (src: string, node: M.ElementNode): number => {
+    let ends = 0;
+    const walk = (e: M.ElementNode) => {
+      for (const c of elements(e)) {
+        const open = src.slice(c.from, c.openTo);
+        if (c.tag == "script") refuse("new HTML can't hold a <script>: the page's own script handles its controls");
+        if (c.tag.startsWith("erga-")) refuse(`new HTML can't hold <${c.tag}>: the editor's own elements stay out of documents`);
+        for (const { name } of scanOpenAttrs(open)) {
+          if (name.startsWith("on")) refuse(`new HTML can't have an ${name} attribute: handle clicks in the page's script`);
+          if (name.startsWith("data-erga") && name != "data-erga-noedit")
+            refuse(`new HTML can't have ${name}: the editor owns data-erga attributes`);
+        }
+        if (!closedIn(src, c)) refuse(`the new HTML's ${open} isn't closed: close every tag`);
+        if (!VOID.has(c.tag) && !c.selfClosing) ends++;
+        if (c.tag != "template") walk(c);
+        else {
+          const inner = src.slice(c.openTo, c.closeFrom);
+          ends += checkTree(inner, M.parseHtml(inner));
+        }
       }
-      if (!closedIn(text, c)) refuse(`the new HTML's ${open} isn't closed: close every tag`);
-      if (!VOID.has(c.tag) && !c.selfClosing) ends++;
-      if (c.tag != "template") walk(c);
-      else ends += (text.slice(c.openTo, c.closeFrom).match(/<\/[a-z]/gi) ?? []).length;
-    }
+    };
+    walk(node);
+    return ends;
   };
-  walk(root);
+  const ends = checkTree(text, root);
   if ((text.match(/<\/[a-z]/gi) ?? []).length != ends) refuse("the new HTML has an end tag that closes nothing");
   return indentByNesting(text, root);
 }
@@ -195,10 +244,9 @@ const within = (inner: M.ElementNode, outer: M.ElementNode) => inner.from >= out
 /** A source element's open tag with an attribute set (value) or removed (null). */
 function setAttr(src: string, el: M.ElementNode, name: string, value: string | null): Change {
   const open = src.slice(el.from, el.openTo);
-  const re = new RegExp(`(\\s+)${escapeRe(name)}(?:\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+))?(?=[\\s/>])`, "i");
-  const m = re.exec(open);
+  const hit = scanOpenAttrs(open).find((a) => a.name == name.toLowerCase());
   const written = value == null ? "" : ` ${name}="${escapeAttr(value)}"`;
-  if (m) return { from: el.from + m.index, to: el.from + m.index + m[0].length, insert: written };
+  if (hit) return { from: el.from + hit.from, to: el.from + hit.to, insert: written };
   if (value == null) return { from: el.from, to: el.from, insert: "" };
   const end = open.endsWith("/>") ? el.openTo - 2 : el.openTo - 1;
   return { from: end, to: end, insert: written };
@@ -214,7 +262,8 @@ function checkRef(src: string, el: M.ElementNode | null | undefined, what: strin
 
 /** The module a page names as its API (<meta name="erga-api" content="...">), as written; null if it names none. */
 export function apiModuleOf(html: string): string | null {
-  const meta = /<meta\b(?=[^>]*\bname\s*=\s*["']?erga-api\b)[^>]*>/i.exec(html)?.[0];
+  const stripped = html.replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+  const meta = /<meta\b(?=[^>]*\bname\s*=\s*(?:"erga-api"|'erga-api'|erga-api(?=[\s/>])))[^>]*>/i.exec(stripped)?.[0];
   return meta
     ? /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i
         .exec(meta)

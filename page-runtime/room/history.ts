@@ -161,15 +161,21 @@ class HistoryState {
       group == eventGroup(this.prevUserEvent) &&
       time - this.prevTime < config.newGroupDelay &&
       isAdjacent(last.changes, event.changes);
-    const done = join
-      ? pushBranch(
-          this.done,
-          new HistEvent(event.changes.compose(last.changes), last.mapped, last.startSelection, event.endSelection),
-          config.minDepth,
-          true
-        )
-      : pushBranch(this.done, event, config.minDepth, false);
-    return new HistoryState(done, NONE, time, userEvent);
+    if (join) {
+      const combined = event.changes.compose(last.changes);
+      if (combined.empty) {
+        let rest: readonly HistEvent[] = this.done.slice(0, -1);
+        if (last.mapped) rest = addMappingToBranch(rest, last.mapped);
+        return new HistoryState(rest, NONE);
+      }
+      return new HistoryState(
+        pushBranch(this.done, new HistEvent(combined, last.mapped, last.startSelection, event.endSelection), config.minDepth, true),
+        NONE,
+        time,
+        userEvent
+      );
+    }
+    return new HistoryState(pushBranch(this.done, event, config.minDepth, false), NONE, time, userEvent);
   }
 
   addMapping(mapping: ChangeDesc): HistoryState {

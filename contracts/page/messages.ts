@@ -289,7 +289,8 @@ export function decodeFromPage(raw: unknown): FromPage | null {
       return { type: "erga-band", color: raw.color };
     }
     case "erga-placed":
-      if (typeof raw.keep == "string" || num(raw.keep)) return { type: "erga-placed", keep: raw.keep };
+      if (typeof raw.keep == "string") return raw.keep.length <= 1000 ? { type: "erga-placed", keep: raw.keep } : null;
+      if (num(raw.keep)) return { type: "erga-placed", keep: raw.keep };
       return null;
     case "erga-problem": {
       const decoded = decodePageProblem(raw);
