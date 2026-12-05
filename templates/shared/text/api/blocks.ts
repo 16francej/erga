@@ -39,10 +39,12 @@ function quoteOf(u: M.Unit): { p: M.ElementNode; quote: M.ElementNode } | null {
 /** An element's tag renamed in place: the open tag keeps its attributes, and the close tag follows. */
 export function retag(src: string, e: M.ElementNode, tag: string): Change[] {
   const name = /^<([a-z0-9]+)/i.exec(src.slice(e.from))![1];
-  return [
-    { from: e.from + 1, to: e.from + 1 + name.length, insert: tag },
-    { from: e.closeFrom + 2, to: e.closeFrom + 2 + name.length, insert: tag },
-  ];
+  const changes: Change[] = [{ from: e.from + 1, to: e.from + 1 + name.length, insert: tag }];
+  if (src.startsWith("</", e.closeFrom)) {
+    const close = /^<\/([a-z0-9]+)/i.exec(src.slice(e.closeFrom));
+    if (close) changes.push({ from: e.closeFrom + 2, to: e.closeFrom + 2 + close[1].length, insert: tag });
+  }
+  return changes;
 }
 
 /**
@@ -73,7 +75,7 @@ function unquote(src: string, p: M.ElementNode, quote: M.ElementNode): Change[] 
     ];
   return [
     { from: after(p), insert: `\n${at}${close}` },
-    { from: p.to, insert: `\n${at}${open}` },
+    { from: p.to, insert: `\n${at}${setAttr(open, "id", null)}` },
   ];
 }
 

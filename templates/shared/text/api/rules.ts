@@ -384,7 +384,8 @@ export function replace(page: Page, from: number, to: number, text: string, user
     const unwrap = unwrapItemP(src, a.node, deletedEls);
     const changes: Change[] = [];
     if (unwrap) changes.push(unwrap.open);
-    const aCut = cut(src, a, from, M.textEnd(a), insert);
+    const aFrom = Math.min(from, M.textEnd(a));
+    const aCut = cut(src, a, aFrom, M.textEnd(a), insert);
     if (unwrap && aCut.to == unwrap.closeFrom) changes.push({ from: aCut.from, to: unwrap.closeTo, insert: aCut.insert });
     else {
       changes.push(aCut);
@@ -409,7 +410,7 @@ export function replace(page: Page, from: number, to: number, text: string, user
     }
     changes.push(cut(src, b, M.textStart(b), to, ""));
     const deleted = ChangeSet.of(changes, src.length);
-    const caret1 = deleted.mapPos(from, -1) + insert.length;
+    const caret1 = deleted.mapPos(aFrom, -1) + insert.length;
     const plain = step(changes, { anchor: caret1 }, userEvent, src);
     // Text blocks at both ends, and only whole ones between: the two join, as Backspace would join them then (a
     // paragraph and a list item, two items of two lists).

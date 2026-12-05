@@ -9,8 +9,22 @@ export function globToRegExp(glob: string): RegExp {
     const c = glob[i];
     if (c == "*") {
       if (glob[i + 1] == "*") {
-        re += glob[i + 2] == "/" ? "(?:.*/)?" : ".*";
-        i += glob[i + 2] == "/" ? 2 : 1;
+        while (glob[i + 1] == "*") i++;
+        if (glob[i + 1] == "/") {
+          i++;
+          let bare = false;
+          while (glob[i + 1] == "*" && glob[i + 2] == "*") {
+            let j = i + 2;
+            while (glob[j + 1] == "*") j++;
+            if (glob[j + 1] == "/") i = j + 1;
+            else {
+              i = j;
+              bare = true;
+              break;
+            }
+          }
+          re += bare ? ".*" : "(?:.*/)?";
+        } else re += ".*";
       } else re += "[^/]*";
     } else if (c == "?") re += "[^/]";
     else if (c == "{") {

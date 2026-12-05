@@ -14,11 +14,11 @@ export interface Found {
 
 // ------------------------------------------------------------------ selectors
 
-type Attr = { name: string; op?: "=" | "~=" | "^=" | "$=" | "*=" | "|="; value?: string };
+type Attr = { name: string; op?: "=" | "~=" | "^=" | "$=" | "*=" | "|="; value?: string; ci?: boolean };
 type Pseudo =
   | { kind: "first-child" | "last-child" | "only-child" | "first-of-type" | "last-of-type" | "only-of-type" }
   | { kind: "nth-child" | "nth-of-type"; a: number; b: number };
-type Compound = { tag?: string; id?: string; classes: string[]; attrs: Attr[]; pseudos: Pseudo[] };
+type Compound = { tag?: string; ids: string[]; classes: string[]; attrs: Attr[]; pseudos: Pseudo[] };
 type Part = { compound: Compound; combinator: " " | ">" | "+" | "~" | null };
 
 const SUPPORTED =
@@ -39,7 +39,7 @@ export function parseSelector(selector: string): Part[] | string {
     return m[0].replace(/\\(.)/g, "$1");
   };
   while (i < s.length) {
-    const c: Compound = { classes: [], attrs: [], pseudos: [] };
+    const c: Compound = { ids: [], classes: [], attrs: [], pseudos: [] };
     let any = false;
     if (s[i] == "*") {
       i++;
@@ -57,13 +57,16 @@ export function parseSelector(selector: string): Part[] | string {
         i++;
         const name = ident();
         if (!name) return bad(`"${ch}" has no name after it`);
-        if (ch == "#") c.id = name;
+        if (ch == "#") c.ids.push(name);
         else c.classes.push(name);
       } else if (ch == "[") {
-        const m = /^\[\s*([^\s~|^$*=\]]+)\s*(?:([~|^$*]?=)\s*(?:"([^"]*)"|'([^']*)'|([^\s\]]+))\s*(i)?\s*)?\]/.exec(s.slice(i));
+        const m = /^\[\s*([^\s~|^$*=\]]+)\s*(?:([~|^$*]?=)\s*(?:"([^"]*)"|'([^']*)'|([^\s\]]+))\s*([iI])?\s*)?\]/.exec(s.slice(i));
         if (!m) return bad("an attribute selector doesn't parse");
         i += m[0].length;
-        c.attrs.push({ name: m[1].toLowerCase(), ...(m[2] ? { op: m[2] as Attr["op"], value: m[3] ?? m[4] ?? m[5] } : {}) });
+        c.attrs.push({
+          name: m[1].toLowerCase(),
+          ...(m[2] ? { op: m[2] as Attr["op"], value: m[3] ?? m[4] ?? m[5], ...(m[6] ? { ci: true } : {}) } : {}),
+        });
       } else if (ch == ":") {
         const m = /^:([-\w]+)(?:\(\s*([^)]*?)\s*\))?/.exec(s.slice(i));
         if (!m || s[i + 1] == ":") return bad(`it has ${s.slice(i).split(/[\s>+~]/)[0]}`);
@@ -91,6 +94,7 @@ export function parseSelector(selector: string): Part[] | string {
       combinator = s[i] as Part["combinator"];
       i++;
       i += /^\s*/.exec(s.slice(i))![0].length;
+      if (i >= s.length) return bad(`it ends with "${combinator}"`);
     } else if (ws) combinator = " ";
     else return bad(s[i] == "," ? "it is a list (a, b): name one element" : `it has "${s[i]}"`);
   }
@@ -112,7 +116,8 @@ const nthMatches = (a: number, b: number, k: number) => (a == 0 ? k == b : (k - 
 /** An element's attributes, from its open tag (names in lower case, values as written, &amp; and &quot; decoded). */
 function attrsOf(src: string, el: ElementNode): Map<string, string> {
   const out = new Map<string, string>();
-  const open = src.slice(el.from + 1 + el.tag.length, el.openTo);
+  const end = el.selfClosing && src.endsWith("/>", el.openTo) ? el.openTo - 2 : src[el.openTo - 1] == ">" ? el.openTo - 1 : el.openTo;
+  const open = src.slice(el.from + 1 + el.tag.length, end);
   const re = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
   for (let m = re.exec(open); m; m = re.exec(open)) {
     const name = m[1].toLowerCase();
@@ -148,17 +153,18 @@ function placeOf(el: ElementNode) {
 
 function compoundMatches(src: string, el: ElementNode, c: Compound): boolean {
   if (c.tag && el.tag != c.tag) return false;
-  if (c.id != null || c.classes.length || c.attrs.length) {
+  if (c.ids.length || c.classes.length || c.attrs.length) {
     const attrs = attrsOf(src, el);
-    if (c.id != null && attrs.get("id") != c.id) return false;
+    if (c.ids.some((id) => attrs.get("id") != id)) return false;
     const classes = (attrs.get("class") ?? "").split(/\s+/);
     if (c.classes.some((k) => !classes.includes(k))) return false;
     for (const a of c.attrs) {
-      const v = attrs.get(a.name);
-      if (v == null) return false;
-      const w = a.value ?? "";
+      const raw = attrs.get(a.name);
+      if (raw == null) return false;
+      const v = a.ci ? raw.toLowerCase() : raw;
+      const w = a.ci ? (a.value ?? "").toLowerCase() : (a.value ?? "");
       if (a.op == "=" && v != w) return false;
-      if (a.op == "~=" && !v.split(/\s+/).includes(w)) return false;
+      if (a.op == "~=" && !(w && !/\s/.test(w) && v.split(/\s+/).includes(w))) return false;
       if (a.op == "^=" && !(w && v.startsWith(w))) return false;
       if (a.op == "$=" && !(w && v.endsWith(w))) return false;
       if (a.op == "*=" && !(w && v.includes(w))) return false;

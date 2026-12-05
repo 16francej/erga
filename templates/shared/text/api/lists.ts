@@ -152,15 +152,24 @@ export function enterItem(src: string, units: M.Unit[], u: M.Unit, pos: number):
 }
 
 /**
- * For a paste of several blocks into an item whose text is in a <p>: what ends the first half and starts the second
- * (as for Enter, enterItem), the <p> open tag to take off, and the item's ends. Null for any other unit.
+ * For a paste of several blocks into an item whose text is in a <p> or beside nested lists: what ends the first half
+ * and starts the second (as for Enter, enterItem), the <p> open tag to take off, and the item's ends. Null for a plain item.
  */
 export function itemSplit(
   src: string,
   u: M.Unit
 ): { close: string; open: string; drop: Change | null; from: number; to: number | null } | null {
   const item = itemOf(u);
-  if (!item || item.text == item.li) return null;
+  if (!item || (item.text == item.li && !item.lists.length)) return null;
+  if (item.text == item.li) {
+    return {
+      close: "</li>",
+      open: copyOpen(src.slice(item.li.from, item.li.openTo)),
+      drop: null,
+      from: item.li.from,
+      to: null,
+    };
+  }
   const pOpen = src.slice(u.openFrom, u.openTo);
   const bare = item.lists.length > 0 && pOpen == "<p>";
   return {

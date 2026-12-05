@@ -52,17 +52,26 @@ export function sourceDigest(src: string): string {
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36) + ":" + src.length.toString(36);
 }
 
+/** Finds the first open tag `<name...>` outside HTML comments, returning its end index, or -1. */
+function findOpenTagEnd(html: string, tag: "head" | "html"): number {
+  const re = new RegExp(`<!--(?:[\\s\\S]*?-->|[\\s\\S]*$)|<${tag}(?:\\s[^>]*)?>`, "gi");
+  for (let m = re.exec(html); m; m = re.exec(html)) {
+    if (!m[0].startsWith("<!--")) return m.index + m[0].length;
+  }
+  return -1;
+}
+
 /**
  * `inject` at the top of the page's <head>: just inside its <head> tag, else in a <head> of its own just inside <html>,
  * else after the doctype (so the page keeps its mode), else first. The parser puts it in the head in each case, before
  * anything of the page's own.
  */
 export function insertHead(html: string, inject: string): string {
-  const head = /<head(\s[^>]*)?>/i.exec(html);
-  if (head) return html.slice(0, head.index + head[0].length) + inject + html.slice(head.index + head[0].length);
-  const root = /<html(\s[^>]*)?>/i.exec(html);
-  if (root) return html.slice(0, root.index + root[0].length) + `<head>${inject}</head>` + html.slice(root.index + root[0].length);
-  const doctype = /^﻿?\s*<!doctype[^>]*>/i.exec(html);
+  const headEnd = findOpenTagEnd(html, "head");
+  if (headEnd >= 0) return html.slice(0, headEnd) + inject + html.slice(headEnd);
+  const htmlEnd = findOpenTagEnd(html, "html");
+  if (htmlEnd >= 0) return html.slice(0, htmlEnd) + `<head>${inject}</head>` + html.slice(htmlEnd);
+  const doctype = /^\uFEFF?\s*<!doctype[^>]*>/i.exec(html);
   return doctype ? doctype[0] + inject + html.slice(doctype[0].length) : inject + html;
 }
 
@@ -90,7 +99,8 @@ export const GUARD_END = ["mouseup", "touchend", "touchcancel"];
  * is right as written. A published site on a custom domain has nothing of Erga's: its page as served names them at
  * the app's origin, `shell`. The text the editor reads stays as written.
  */
-export const localLibraries = (html: string, shell: string) => html.replace(LIBRARY_SRC, `$1${shell}$2`);
+export const localLibraries = (html: string, shell: string) =>
+  html.replace(LIBRARY_SRC, (_whole, before: string, path: string) => before + shell + path);
 const LIBRARY_SRC = new RegExp(
   `(<script\\b[^>]*\\bsrc\\s*=\\s*["']?)(${SHARED_PREFIX}(?:${Object.keys(LIBRARIES).join("|").replace(/\./g, "\\.")}))(?=["'\\s>])`,
   "gi"
@@ -104,9 +114,9 @@ export const pageOf = (text: string, head: string) => insertHead(text, head);
  * <script data-erga> or <style data-erga> whose text holds no closing tag (inline.ts, jsonInScript). Null if it has none.
  */
 export function headIn(served: string): string | null {
-  const head = /<head(\s[^>]*)?>/i.exec(served),
-    doctype = /^\uFEFF?\s*<!doctype[^>]*>/i.exec(served);
-  const at = head ? head.index + head[0].length : doctype ? doctype[0].length : 0;
+  const headEnd = findOpenTagEnd(served, "head");
+  const doctype = /^\uFEFF?\s*<!doctype[^>]*>/i.exec(served);
+  const at = headEnd >= 0 ? headEnd : doctype ? doctype[0].length : 0;
   return (
     /^(?:<script\b[^>]*\bdata-erga\b[^>]*>[\s\S]*?<\/script>|<style\b[^>]*\bdata-erga\b[^>]*>[\s\S]*?<\/style>)+/i.exec(
       served.slice(at)

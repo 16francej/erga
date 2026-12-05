@@ -396,6 +396,7 @@ export function parseHtml(src: string): ElementNode {
     }
     flushText(i);
     const tag = m[1].toLowerCase();
+    const isForeign = tag == "svg" || tag == "math";
     // Attributes: names, optional =value with quotes that may contain ">".
     let j = i + m[0].length;
     let selfClosing = false;
@@ -426,7 +427,7 @@ export function parseHtml(src: string): ElementNode {
           const e = src.indexOf(q, j + 1);
           j = e < 0 ? n : e + 1;
         } else {
-          while (j < n && !/[\s>]/.test(src[j])) j++;
+          while (j < n && !/[\s>]/.test(src[j]) && !((foreign > 0 || isForeign) && src[j] == "/" && src[j + 1] == ">")) j++;
         }
       }
     }
@@ -444,7 +445,6 @@ export function parseHtml(src: string): ElementNode {
       parent: top(),
     };
     top().children.push(el);
-    const isForeign = tag == "svg" || tag == "math";
     if (VOID.has(tag) || (selfClosing && (foreign > 0 || isForeign))) {
       el.selfClosing = true;
       el.closeFrom = el.to = openTo;
@@ -550,8 +550,10 @@ const NAMED: Record<string, string> = {
 export const basicDecoder: EntityDecoder = (ref) => {
   const m = /^&(#x([0-9a-f]+)|#([0-9]+)|([a-z][a-z0-9]*));?$/i.exec(ref);
   if (!m) return ref;
-  if (m[2]) return String.fromCodePoint(parseInt(m[2], 16) || 0xfffd);
-  if (m[3]) return String.fromCodePoint(parseInt(m[3], 10) || 0xfffd);
+  if (m[2] || m[3]) {
+    const n = m[2] ? parseInt(m[2], 16) : parseInt(m[3], 10);
+    return String.fromCodePoint(n > 0 && n <= 0x10ffff ? n : 0xfffd);
+  }
   const named = NAMED[m[4]];
   return named != null && ref.endsWith(";") ? named : ref;
 };

@@ -27,8 +27,8 @@ export const decodeEntities = (s: string) =>
 export const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** A value as JSON, for inside a <script> element: no "<" in it can end the element. */
-export const jsonInScript = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
+export const jsonInScript = (v: unknown) => (JSON.stringify(v) ?? "null").replace(/</g, "\\u003c");
 
 /** A time as a <time> element that shows its UTC date ("2026-10-26"); TIMES_SCRIPT redoes it in the reader's zone. */
 export const dateTag = (t: number, cls = "") =>
-  `<time${cls ? ` class="${cls}"` : ""} datetime="${new Date(t).toISOString()}">${new Date(t).toISOString().slice(0, 10)}</time>`;
+  `<time${cls ? ` class="${escapeAttr(cls)}"` : ""} datetime="${new Date(t).toISOString()}">${new Date(t).toISOString().slice(0, 10)}</time>`;

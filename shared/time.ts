@@ -31,6 +31,7 @@ export const plural = (n: number, one: string, many = one + "s") => `${n} ${n ==
  * date. The server doesn't know its reader: it names a language and a zone, and the page's script says it again.
  */
 export function timeAgo(at: number, now = Date.now(), language?: string, timeZone?: string): string {
+  if (!Number.isFinite(at) || !Number.isFinite(now)) return "just now";
   const rtf = new Intl.RelativeTimeFormat(language, { numeric: "auto" });
   const s = (at - now) / 1000;
   if (s > -60) return "just now";
