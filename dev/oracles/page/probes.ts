@@ -1,7 +1,7 @@
 // Shared pure probe helpers for System 4 (Page & Editor) oracles.
 
 import { Text } from "@codemirror/state";
-import { changesBetween, rebaseOnce } from "../../../document/model/merge.ts";
+import { changesBetween, rebase, rebaseOnce } from "../../../document/model/merge.ts";
 import {
   baseName,
   cleanRel,
@@ -206,6 +206,27 @@ export function probeRealMergeQuality() {
       "<h1>Launch nots, shrt</h1>",
       rebaseOnce("<h1>Launch</h1>", "<h1>Launch nots, shrt</h1>", "<h1>Launch notes, short</h1>")
     ),
+    plainTextRebase: applyCm("alpha beta gamma", rebase("alpha beta", "alpha beta gamma", "ALPHA beta")),
+    splitParaVsDelete: applyCm("", rebase("<p>One two three four five six.</p>", "", "<p>One two three</p>\n<p>four five six.</p>")),
+    splitParaVsRetag: applyCm(
+      "<div>One two three four five six.</div>",
+      rebase(
+        "<p>One two three four five six.</p>",
+        "<div>One two three four five six.</div>",
+        "<p>One two three</p>\n<p>four five six.</p>"
+      )
+    ),
+    splitParaBesideSiblingRetag: applyCm(
+      "<h2>A</h2>\n<p>One two three four five six.</p>",
+      rebase(
+        "<p>A</p>\n<p>One two three four five six.</p>",
+        "<h2>A</h2>\n<p>One two three four five six.</p>",
+        "<p>A</p>\n<p>One two three</p>\n<p>four five six.</p>"
+      )
+    ),
+    retagAndAttrRebase: applyCm('<div class="a">x</div>', rebase('<p class="a">x</p>', '<div class="a">x</div>', '<p class="b">x</p>')),
+    onceBothRetag: applyCm("<div>x</div>", rebaseOnce("<p>x</p>", "<div>x</div>", "<div>x!</div>")),
+    onceBothDelAndAdd: applyCm("<p>b</p>\n<p>c</p>", rebaseOnce("<p>a</p>\n<p>b</p>", "<p>b</p>\n<p>c</p>", "<p>b</p>\n<p>d</p>")),
   };
 }
 
@@ -240,4 +261,11 @@ export const EXPECTED_MERGE_QUALITY = {
   onceDelBesideRoom: "<h1>Launch of Bo</h1>",
   onceTwoInserts: "<h1>Launch the dog the cat</h1>",
   onceMidExtend: "<h1>Launch notes, short</h1>",
+  plainTextRebase: "ALPHA beta gamma",
+  splitParaVsDelete: "",
+  splitParaVsRetag: "<div>One two three four five six.</div>",
+  splitParaBesideSiblingRetag: "<h2>A</h2>\n<p>One two three</p>\n<p>four five six.</p>",
+  retagAndAttrRebase: '<div class="b">x</div>',
+  onceBothRetag: "<div>x!</div>",
+  onceBothDelAndAdd: "<p>b</p>\n<p>cd</p>",
 };

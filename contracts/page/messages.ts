@@ -285,7 +285,12 @@ export function decodeFromPage(raw: unknown): FromPage | null {
     case "erga-canvas":
       return { type: "erga-canvas", canvas: isObj(raw.canvas) ? (raw.canvas as PageCanvas) : null };
     case "erga-band": {
-      if (typeof raw.color != "string" || raw.color.length > 200 || /url\(/i.test(raw.color)) return null;
+      if (
+        typeof raw.color != "string" ||
+        raw.color.length > 200 ||
+        /[\\'"`;{}]|\/\*|(?:url|image-set|image|src|cross-fade)\s*\(/i.test(raw.color)
+      )
+        return null;
       return { type: "erga-band", color: raw.color };
     }
     case "erga-placed":

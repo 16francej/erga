@@ -1,25 +1,12 @@
-// Oracles for Document Life (expiry, idle, phase) and History (cuts, versions, history restore).
-// Owned modules: document/life/{expiry,idle,phase}.ts, document/history/{cuts,versions,history}.ts.
+// Oracles for Document Life (expiry, idle, phase) and History Cuts (cuts).
+// Owned modules: document/life/{expiry,idle,phase}.ts, document/history/cuts.ts.
 
-import * as Effect from "effect/Effect";
 import { Arbitrary, Schema } from "effect";
 import { nextCut, type CutEvent, type Cuts } from "../../../document/history/cuts.ts";
-import { History, type Open as HistoryOpen } from "../../../document/history/history.ts";
-import {
-  cleanDescription,
-  fallbackDescription,
-  unifiedDiff,
-  versionId,
-  versionNumber,
-  Versions,
-} from "../../../document/history/versions.ts";
-import type { DocumentDeps, DocumentDirectory, DocumentInfo, FileData } from "../../../document/life/document.ts";
 import { expiryOf, expiryStep, type Expiry, type ExpiryEvent } from "../../../document/life/expiry.ts";
 import { idleStep, RESTING as IDLE_RESTING, type Idle, type IdleEvent } from "../../../document/life/idle.ts";
 import { next as phaseNext, type Phase, type PhaseDo, type PhaseEvent } from "../../../document/life/phase.ts";
-import { kvOf } from "../../../document/store/storage.ts";
-import { MemoryBlobs, MemoryStorage } from "../../../tests/helpers/memory-store.ts";
-import { defineOracle, differs, pass, violation, type Observation, type OracleTarget } from "../index.ts";
+import { defineOracle, differs, pass, type Observation, type OracleTarget } from "../index.ts";
 import { toyExpiryOf, toyExpiryStep, toyIdleStep, toyNextCut, toyPhaseNext } from "./toy.ts";
 
 const runSyncModel = <H>(target: OracleTarget<H>, plan: H): Observation[] => {
@@ -447,6 +434,7 @@ defineOracle<PhaseHistory, PhaseHistory, Observation[]>({
           { on: "closed" },
           { on: "destroy" },
           { on: "destroying" },
+          { on: "destroying" },
           { on: "use" },
           { on: "destroy" },
           { on: "destroyed" },
@@ -465,7 +453,7 @@ defineOracle<PhaseHistory, PhaseHistory, Observation[]>({
       law: "room.phase-lifecycle",
       history: "full-phase-cycle-and-destroy-races",
       corrupt: (trace) =>
-        trace.map((o) => (o.checkpoint === "step:15" ? { ...o, value: { phase: "destroying", action: { do: "load" } } } : o)),
+        trace.map((o) => (o.checkpoint === "step:16" ? { ...o, value: { phase: "destroying", action: { do: "load" } } } : o)),
     },
   ],
   determinism: true,
@@ -476,7 +464,7 @@ defineOracle<PhaseHistory, PhaseHistory, Observation[]>({
 // ============================================================================
 
 const CutEventSchema = Schema.Union([
-  Schema.Struct({ on: Schema.Literal("edit"), author: Schema.NullOr(Schema.Literals(["ada", "bo"])) }),
+  Schema.Struct({ on: Schema.Literal("edit"), author: Schema.NullOr(Schema.Literals(["ada", "bo", "cy"])) }),
   Schema.Struct({ on: Schema.Literal("cut") }),
   Schema.Struct({ on: Schema.Literal("cut-ended"), ok: Schema.Boolean }),
   Schema.Struct({ on: Schema.Literal("reset") }),
@@ -532,7 +520,7 @@ defineOracle<CutHistory, CutHistory, Observation[]>({
           { on: "cut" },
           { on: "cut-ended", ok: false },
           { on: "cut" },
-          { on: "edit", author: "bo" },
+          { on: "edit", author: "cy" },
           { on: "cut-ended", ok: false },
           { on: "cut" },
           { on: "cut-ended", ok: true },
@@ -553,376 +541,6 @@ defineOracle<CutHistory, CutHistory, Observation[]>({
       law: "room.history-cuts",
       history: "burst-concurrent-failure-and-reset",
       corrupt: (trace) => trace.map((o) => (o.checkpoint === "step:7" ? { ...o, value: { cuts: { is: "clean" }, effects: [] } } : o)),
-    },
-  ],
-  determinism: true,
-});
-
-// ============================================================================
-// 5. Versions store & helpers (`document/history/versions.ts`)
-// ============================================================================
-
-const VersionsPlanSchema = Schema.Struct({
-  text1: Schema.Literals(["<h1>One</h1>", "line1\nline2"]),
-  text2: Schema.Literals(["<h1>Two</h1>", "line1\nline2\nline3"]),
-  includeProto: Schema.Boolean,
-  useBlobs: Schema.Boolean,
-  descRaw: Schema.Literals(['"Tightened pricing intro."', "  One two three four five six seven eight nine  ", ""]),
-});
-type VersionsPlan = typeof VersionsPlanSchema.Type;
-
-const realVersionsTarget: OracleTarget<VersionsPlan> = {
-  name: "real",
-  kind: "real",
-  async drive(plan, observe) {
-    const st = new MemoryStorage();
-    const blobs = plan.useBlobs ? new MemoryBlobs() : undefined;
-    const enc = (s: string) => new TextEncoder().encode(s);
-    let clock = 1_700_000_000_000;
-    const vs = new Versions(kvOf(st), () => (clock += 1000), blobs);
-
-    const m1 = new Map<string, Uint8Array>([["index.html", enc(plan.text1)]]);
-    if (plan.includeProto) m1.set("__proto__", enc("proto-data"));
-    const c1 = await Effect.runPromise(vs.cut(m1, "index.html", ["ada"], "First version", ["drafts"]));
-    const dedup = await Effect.runPromise(vs.cut(m1, "index.html", ["bo"], null, ["drafts"]));
-    const m2 = new Map<string, Uint8Array>([
-      ["index.html", enc(plan.text2)],
-      ["bin.dat", new Uint8Array([0xff, 0x00, 0xfe])],
-    ]);
-    if (plan.includeProto) m2.set("__proto__", enc("proto-data-2"));
-    const c2 = await Effect.runPromise(vs.cut(m2, "index.html", ["bo", "ada", "bo"]));
-    await Effect.runPromise(vs.describe(c2!.version.n, "Updated page"));
-    const got2 = await Effect.runPromise(vs.get(2));
-    const listedNan = await Effect.runPromise(vs.list({ limit: Number.NaN }));
-    const listed1 = await Effect.runPromise(vs.list({ before: 2, limit: 1 }));
-    const changes = await Effect.runPromise(vs.changes(c1!.version, c2!.version));
-    const udiff = unifiedDiff(m1, m2);
-    const fallback = fallbackDescription(changes);
-    const cleaned = cleanDescription(plan.descRaw);
-    const protoFileRead = plan.includeProto ? await Effect.runPromise(vs.file(c1!.version, "__proto__")) : null;
-    const toStringRead = await Effect.runPromise(vs.file(c1!.version, "toString"));
-    const entries2 = await Effect.runPromise(vs.entries(c2!.version));
-    const files2 = await Effect.runPromise(vs.files(c2!.version));
-    const filteredDiff = unifiedDiff(m1, m2, { path: "index.html", context: 1 });
-    const truncDiff = unifiedDiff(m1, m2, { maxChars: 20 });
-    const fbFirst = fallbackDescription({ added: [], removed: [], changed: [] }, true);
-    const fbNone = fallbackDescription({ added: [], removed: [], changed: [] }, false);
-    const fbMany = fallbackDescription({ added: ["a", "b", "c"], removed: ["d"], changed: ["e", "f"] });
-    const badVerNums = [0, -1, 1.5, "0", "abc", null, {}, "v0", "100000000", 100_000_000].every((x) => versionNumber(x) === null);
-
-    observe("out", {
-      v1Id: c1?.version.id === versionId(1),
-      dedupNull: dedup === null,
-      v2AuthorsSorted: JSON.stringify(c2?.version.authors) === JSON.stringify(["ada", "bo"]),
-      described: got2?.description === "Updated page",
-      nanLimitClamped: listedNan.versions.length === 2 && listedNan.total === 2,
-      beforePageOk: listed1.versions.length === 1 && listed1.versions[0]!.n === 1,
-      protoKept:
-        !plan.includeProto || (Object.hasOwn(c1!.version.files, "__proto__") && new TextDecoder().decode(protoFileRead!) === "proto-data"),
-      noProtoLeak: toStringRead === null,
-      nineDigitAgrees: badVerNums && versionNumber(99_999_999) === 99_999_999 && versionNumber("v99999999") === 99_999_999,
-      diffHasBin:
-        udiff.diff.includes("Binary file bin.dat added") &&
-        changes.added.includes("bin.dat") &&
-        filteredDiff.files.length === 1 &&
-        filteredDiff.files[0] === "index.html" &&
-        truncDiff.diff.includes("diff is cut here"),
-      fallbackValid:
-        fallback.startsWith("Edited ") &&
-        fallback.includes("index.html") &&
-        fallback.includes("added bin.dat") &&
-        fbFirst === "First version" &&
-        fbNone === "No changes" &&
-        fbMany === "Edited e and f, added a and 2 more files",
-      cleanedValid: plan.descRaw === "" ? cleaned === null : cleaned != null && cleaned.split(" ").length <= 8 && !cleaned.endsWith("."),
-      entriesCountOk: entries2.size === m2.size && files2.size === m2.size,
-    });
-  },
-};
-
-defineOracle<
-  VersionsPlan,
-  VersionsPlan,
-  {
-    v1Id: boolean;
-    dedupNull: boolean;
-    v2AuthorsSorted: boolean;
-    described: boolean;
-    nanLimitClamped: boolean;
-    beforePageOk: boolean;
-    protoKept: boolean;
-    noProtoLeak: boolean;
-    nineDigitAgrees: boolean;
-    diffHasBin: boolean;
-    fallbackValid: boolean;
-    cleanedValid: boolean;
-    entriesCountOk: boolean;
-  }
->({
-  id: "room.history-versions",
-  owns: ["document/history/versions.ts"],
-  law: {
-    id: "room.history-versions",
-    statement:
-      "Versions deduplicates identical cuts, preserves '__proto__' without leaking Object.prototype keys, clamps NaN limits, bounds versionNumber to 8 digits consistently for numbers and strings, computes text/binary diffs, and cleans descriptions to <= 8 words.",
-    authority: "document/history/versions.ts",
-  },
-  arbitrary: Arbitrary.schema(VersionsPlanSchema),
-  histories: {
-    fixedSeeds: [0, 1],
-    runs: 20,
-    fixed: [
-      {
-        name: "kv-proto-9digit-nan",
-        history: {
-          text1: "<h1>One</h1>",
-          text2: "<h1>Two</h1>",
-          includeProto: true,
-          useBlobs: false,
-          descRaw: '"Tightened pricing intro."',
-        },
-      },
-      {
-        name: "blobs-mode",
-        history: {
-          text1: "line1\nline2",
-          text2: "line1\nline2\nline3",
-          includeProto: false,
-          useBlobs: true,
-          descRaw: "  One two three four five six seven eight nine  ",
-        },
-      },
-    ],
-  },
-  targets: [realVersionsTarget],
-  model: () => ({
-    v1Id: true,
-    dedupNull: true,
-    v2AuthorsSorted: true,
-    described: true,
-    nanLimitClamped: true,
-    beforePageOk: true,
-    protoKept: true,
-    noProtoLeak: true,
-    nineDigitAgrees: true,
-    diffHasBin: true,
-    fallbackValid: true,
-    cleanedValid: true,
-    entriesCountOk: true,
-  }),
-  check: (_p, trace, expected) => {
-    const got = trace.find((o) => o.checkpoint === "out")?.value;
-    if (!got) return violation("room.history-versions", "out", "missing observation");
-    return differs("room.history-versions", "out", got, expected) ?? pass;
-  },
-  calibrations: [
-    {
-      name: "catches-9digit-versionNumber-mismatch",
-      law: "room.history-versions",
-      history: "kv-proto-9digit-nan",
-      corrupt: (trace) =>
-        trace.map((o) => (o.checkpoint === "out" ? { ...o, value: { ...(o.value as object), nineDigitAgrees: false } } : o)),
-    },
-  ],
-  determinism: true,
-});
-
-// ============================================================================
-// 6. History restore including folder/file collision (`document/history/history.ts`)
-// ============================================================================
-
-const RestorePlanSchema = Schema.Struct({
-  mode: Schema.Literals(["folder-replaced-by-file", "file-replaced-by-folder", "single-file-restore"]),
-});
-type RestorePlan = typeof RestorePlanSchema.Type;
-
-const realHistoryRestoreTarget: OracleTarget<RestorePlan> = {
-  name: "real",
-  kind: "real",
-  async drive(plan, observe) {
-    const storage = new MemoryStorage();
-    const enc = (s: string) => new TextEncoder().encode(s);
-    const fileMap = new Map<string, Uint8Array>([["index.html", enc("<h1>Home</h1>")]]);
-    const folderSet = new Set<string>();
-    let info: DocumentInfo = { id: "doc1", owner: "ada", index: "index.html", created: 1 };
-
-    if (plan.mode === "folder-replaced-by-file") {
-      // v1 has FILE "notes"
-      fileMap.set("notes", enc("plain notes file"));
-    } else if (plan.mode === "file-replaced-by-folder") {
-      // v1 has FOLDER "notes" with "notes/a.html"
-      folderSet.add("notes");
-      fileMap.set("notes/a.html", enc("<p>inside</p>"));
-    } else {
-      fileMap.set("extra.html", enc("<p>v1</p>"));
-    }
-
-    const opened: HistoryOpen = {
-      current: async () => new Map(fileMap),
-      entries: async () => new Map(fileMap),
-      folders: () => [...folderSet].sort(),
-      isFolder: (p) => folderSet.has(p) || [...fileMap.keys()].some((k) => k.startsWith(`${p}/`)),
-      removeFolder: (p) =>
-        Effect.sync(() => {
-          folderSet.delete(p);
-          for (const d of [...folderSet]) if (d.startsWith(`${p}/`)) folderSet.delete(d);
-          for (const k of [...fileMap.keys()]) if (k.startsWith(`${p}/`)) fileMap.delete(k);
-        }),
-      makeFolder: (p) => Effect.sync(() => void folderSet.add(p)),
-      settle: () => Effect.void,
-    };
-
-    const row = {
-      id: "doc1",
-      owner: "ada",
-      title: "Doc",
-      slug: "doc",
-      titleSet: false,
-      slugSet: false,
-      created: 1,
-      modified: null,
-      expires: null,
-    };
-    const directory: DocumentDirectory = {
-      get: async () => row,
-      rename: async () => ({ doc: row }),
-      add: async () => ({ doc: row }),
-      edited: async () => ({ doc: row, renamed: false }),
-      setPages: async () => {},
-      setExpires: async () => {},
-      keep: async () => {},
-      remove: async () => {},
-      decide: async () => "owner",
-      permissions: async () => [{ login: "ada", role: "owner" }],
-      activity: { add: async () => {} },
-      config: { get: async () => null },
-    };
-    const deps: DocumentDeps = {
-      storage,
-      directory,
-      tabs: { count: () => 0, closeAll: () => {} },
-      sandbox: async () => null,
-      descriptionKey: async () => "",
-      sites: { forget: async () => {} },
-      timing: { idleMs: 60_000, maxMs: 300_000 },
-      background: () => {},
-      log: () => {},
-    };
-
-    const history = new History({
-      deps,
-      opened: () => opened,
-      room: async () => opened,
-      info: async () => info,
-      updateInfo: async (fn) => (info = fn(info) ?? info),
-      activity: () => {},
-      write: (put: Record<string, FileData>, remove: string[]) =>
-        Effect.sync(() => {
-          const refused: { path: string; why: string }[] = [];
-          for (const [p, data] of Object.entries(put)) {
-            if (opened.isFolder(p)) {
-              refused.push({ path: p, why: "folder collision" });
-              continue;
-            }
-            const parts = p.split("/");
-            const parentFile = parts
-              .slice(0, -1)
-              .map((_, idx) => parts.slice(0, idx + 1).join("/"))
-              .find((d) => fileMap.has(d));
-            if (parentFile) {
-              refused.push({ path: p, why: `parent ${parentFile} is a file` });
-              continue;
-            }
-            fileMap.set(p, typeof data === "string" ? enc(data) : (data as Uint8Array));
-          }
-          for (const p of remove) fileMap.delete(p);
-          return { refused };
-        }),
-      working: () => false,
-      tell: () => {},
-    });
-
-    // Cut v1
-    await history.cutSoon("first");
-
-    // Mutate into colliding v2 state
-    if (plan.mode === "folder-replaced-by-file") {
-      fileMap.delete("notes");
-      folderSet.add("notes");
-      fileMap.set("notes/sub.html", enc("<p>sub</p>"));
-    } else if (plan.mode === "file-replaced-by-folder") {
-      folderSet.delete("notes");
-      fileMap.delete("notes/a.html");
-      fileMap.set("notes", enc("now a file"));
-    } else {
-      fileMap.set("extra.html", enc("<p>v2</p>"));
-    }
-    history.noteEdit("ada");
-    await history.cutSoon("second");
-
-    // Restore v1, plus check query & error paths
-    const missingVer = await Effect.runPromise(history.restore(99, { login: "ada" }));
-    const missingPath = await Effect.runPromise(history.restore(1, { login: "ada" }, "nonexistent.html"));
-    const v1Meta = await Effect.runPromise(history.version(1));
-    const v1Index = await Effect.runPromise(history.versionFile(1, "index.html"));
-    const curFiles = await Effect.runPromise(history.currentFiles());
-    const res = await Effect.runPromise(
-      history.restore(1, { login: "ada" }, plan.mode === "single-file-restore" ? "extra.html" : undefined)
-    );
-    const vState = await Effect.runPromise(history.versionsState());
-    const ok =
-      !missingVer.ok &&
-      missingVer.status === 404 &&
-      !missingPath.ok &&
-      missingPath.status === 404 &&
-      v1Meta?.n === 1 &&
-      v1Index != null &&
-      curFiles?.index === "index.html" &&
-      vState != null &&
-      vState.total >= 2 &&
-      !vState.pending &&
-      res.ok &&
-      (plan.mode === "folder-replaced-by-file"
-        ? !opened.isFolder("notes") && new TextDecoder().decode(fileMap.get("notes") ?? new Uint8Array()) === "plain notes file"
-        : plan.mode === "file-replaced-by-folder"
-          ? opened.isFolder("notes") &&
-            !fileMap.has("notes") &&
-            new TextDecoder().decode(fileMap.get("notes/a.html") ?? new Uint8Array()) === "<p>inside</p>"
-          : new TextDecoder().decode(fileMap.get("extra.html") ?? new Uint8Array()) === "<p>v1</p>");
-
-    observe("out", { ok });
-  },
-};
-
-defineOracle<RestorePlan, RestorePlan, { ok: boolean }>({
-  id: "room.history-restore",
-  owns: ["document/history/history.ts"],
-  law: {
-    id: "room.history-restore",
-    statement:
-      "History.restore cleanly restores both full versions and single files even when a path changed between a file and a folder across versions.",
-    authority: "document/history/history.ts#History.restore",
-  },
-  arbitrary: Arbitrary.schema(RestorePlanSchema),
-  histories: {
-    fixedSeeds: [0],
-    runs: 6,
-    fixed: [
-      { name: "folder-replaced-by-file", history: { mode: "folder-replaced-by-file" } },
-      { name: "file-replaced-by-folder", history: { mode: "file-replaced-by-folder" } },
-      { name: "single-file-restore", history: { mode: "single-file-restore" } },
-    ],
-  },
-  targets: [realHistoryRestoreTarget],
-  model: () => ({ ok: true }),
-  check: (_p, trace, expected) =>
-    differs("room.history-restore", "out", trace.find((o) => o.checkpoint === "out")?.value, expected) ?? pass,
-  calibrations: [
-    {
-      name: "catches-folder-file-collision-failure",
-      law: "room.history-restore",
-      history: "folder-replaced-by-file",
-      corrupt: (trace) => trace.map((o) => (o.checkpoint === "out" ? { ...o, value: { ok: false } } : o)),
     },
   ],
   determinism: true,

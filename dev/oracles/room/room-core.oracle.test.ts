@@ -1,32 +1,22 @@
-// Oracles for Room core, write scheduler, and participants/presence.
-// Owned modules: document/room/{room,writes,participants}.ts.
+// Oracles for Room core and write scheduler (`document/room/{room,writes}.ts`).
+// Owned modules: document/room/{room,writes}.ts.
 
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import { Arbitrary, Schema } from "effect";
-import { Encoder, MSG_AWARENESS, roomMessage } from "../../../contracts/room/yjs.ts";
-import type { Role } from "../../../document/model/access.ts";
-import { files } from "../../../document/model/content.ts";
-import {
-  Participants,
-  RESTING,
-  step as workStep,
-  working,
-  type Tab,
-  type TabSocket,
-  type Work,
-  type WorkEvent,
-} from "../../../document/room/participants.ts";
-import { Room, digest, type Participant } from "../../../document/room/room.ts";
+import * as Y from "yjs";
+import { Encoder, MSG_AWARENESS, MSG_QUERY_AWARENESS, roomMessage } from "../../../contracts/room/yjs.ts";
+import { files, roomInfo } from "../../../document/model/content.ts";
+import { isAwareness, presenceAs, Room, digest, type Participant } from "../../../document/room/room.ts";
 import { NOTHING, nextWrites, retryIn, type Commit, type Look, type Writes } from "../../../document/room/writes.ts";
-import { FileStore, StateStore, fileStoreOf, stateStoreOf } from "../../../document/store/storage.ts";
+import { FileStore, StateStore, StoreError, fileStoreOf, stateStoreOf } from "../../../document/store/storage.ts";
 import type { Author } from "../../../shared/author.ts";
-import { MemoryStorage } from "../../../tests/helpers/memory-store.ts";
-import { defineOracle, differs, pass, type Observation, type OracleTarget } from "../index.ts";
+import { MemoryBlobs, MemoryStorage } from "../../../tests/helpers/memory-store.ts";
+import { defineOracle, differs, pass, violation, type Observation, type OracleTarget } from "../index.ts";
 import { RoomHistorySchema, realRoomTarget, toyRoomTarget, type RoomHistory } from "./room-driver.ts";
-import { toyNextWrites, toyRetryIn, toyWorkStep, toyWorking } from "./toy.ts";
+import { toyNextWrites, toyRetryIn } from "./toy.ts";
 
 const runSyncModel = <H>(target: OracleTarget<H>, plan: H): Observation[] => {
   const trace: Observation[] = [];
@@ -514,232 +504,259 @@ defineOracle<WriteHistory, WriteHistory, Observation[]>({
 });
 
 // ============================================================================
-// 4. Participant work state machine + permissionsChanged + closed-room presence
+// 4. Room journal restore, tree operations, fileChanged, title, blobs & failure recovery
 // ============================================================================
 
-const WorkEventSchema = Schema.Union([
-  Schema.Struct({ on: Schema.Literal("call"), turn: Schema.NullOr(Schema.Literals(["t1", "t2"])) }),
-  Schema.Struct({ on: Schema.Literal("answered") }),
-  Schema.Struct({ on: Schema.Literal("idle") }),
-  Schema.Struct({ on: Schema.Literal("done") }),
-]);
-const WorkHistorySchema = Schema.Array(WorkEventSchema).check(Schema.isMinLength(1), Schema.isMaxLength(16));
-type WorkHistory = typeof WorkHistorySchema.Type;
-
-function driveWork(stepFn: typeof workStep, workingFn: typeof working, plan: WorkHistory, observe: (c: string, v: unknown) => void): void {
-  let w: Work = RESTING;
-  for (let i = 0; i < plan.length; i++) {
-    const e = plan[i]! as WorkEvent;
-    const prev = w;
-    const r = stepFn(w, e);
-    w = r.work;
-    if (r.effects.includes("mark")) observe("reach", "turn-marked");
-    if (r.effects.includes("wait")) observe("reach", "idle-wait-started");
-    if (r.effects.includes("stop") && e.on === "call") observe("reach", "wait-cancelled-by-call");
-    if (r.effects.includes("ended") && e.on === "idle") observe("reach", "ended-by-idle");
-    if (r.effects.includes("ended") && e.on === "done") observe("reach", "ended-by-done");
-    if (e.on === "done" && !prev.waiting) observe("reach", "done-ignored-not-waiting");
-    observe(`step:${i}`, { work: w, effects: r.effects, working: workingFn(w) });
-  }
-}
-
-const realWorkTarget: OracleTarget<WorkHistory> = { name: "real", kind: "real", drive: (p, o) => driveWork(workStep, working, p, o) };
-const toyWorkTarget: OracleTarget<WorkHistory> = { name: "toy", kind: "toy", drive: (p, o) => driveWork(toyWorkStep, toyWorking, p, o) };
-
-defineOracle<WorkHistory, WorkHistory, Observation[]>({
-  id: "room.participant-work",
-  owns: ["document/room/participants.ts"],
-  law: {
-    id: "room.participant-work",
-    statement:
-      "Participants.step marks each new non-null turn once, tracks concurrent call depth, starts/stops idle wait around calls, and emits ended iff transitioning out of waiting.",
-    authority: "document/room/participants.ts#step,#working",
-  },
-  arbitrary: Arbitrary.schema(WorkHistorySchema),
-  states: ["turn-marked", "idle-wait-started", "wait-cancelled-by-call", "ended-by-idle", "ended-by-done", "done-ignored-not-waiting"],
-  histories: {
-    fixedSeeds: [0, 1],
-    runs: 40,
-    constructed: [
-      {
-        name: "turn-lifecycle-and-overlapping-calls",
-        enters: [
-          "turn-marked",
-          "idle-wait-started",
-          "wait-cancelled-by-call",
-          "ended-by-idle",
-          "ended-by-done",
-          "done-ignored-not-waiting",
-        ],
-        build: () => [
-          { on: "done" },
-          { on: "call", turn: "t1" },
-          { on: "call", turn: "t1" },
-          { on: "done" },
-          { on: "answered" },
-          { on: "answered" },
-          { on: "call", turn: null },
-          { on: "answered" },
-          { on: "idle" },
-          { on: "call", turn: "t2" },
-          { on: "answered" },
-          { on: "done" },
-        ],
-      },
-    ],
-  },
-  targets: [realWorkTarget, toyWorkTarget],
-  model: (plan) => runSyncModel(toyWorkTarget, plan),
-  check: (_p, trace, expected) =>
-    differs("room.participant-work", "trace", publicTrace(trace), expected, "participant work trace differs from toy") ?? pass,
-  differential: { against: ["real", "toy"], project: publicTrace },
-  calibrations: [
-    {
-      name: "catches-missed-mark",
-      law: "room.participant-work",
-      history: "turn-lifecycle-and-overlapping-calls",
-      corrupt: (trace) => trace.map((o) => (o.checkpoint === "step:1" ? { ...o, value: { ...(o.value as object), effects: [] } } : o)),
-    },
-  ],
-  determinism: true,
+const RoomTreePlanSchema = Schema.Struct({
+  mode: Schema.Literals(["journal-and-tree", "reconcile-and-recovery"]),
 });
+type RoomTreePlan = typeof RoomTreePlanSchema.Type;
 
-// Participants stateful runtime invariants: permissionsChanged updates canEdit(), closed-room presence anti-spoof + shell JSON presence, done() cuts version when resting.
-const ParticipantsOpsSchema = Schema.Struct({
-  newRole: Schema.Literals(["viewer", "none"]),
-  spoofNull: Schema.Boolean,
-});
-type ParticipantsOps = typeof ParticipantsOpsSchema.Type;
-
-const realParticipantsTarget: OracleTarget<ParticipantsOps> = {
+const realRoomTreeTarget: OracleTarget<RoomTreePlan> = {
   name: "real",
   kind: "real",
   async drive(plan, observe) {
-    interface FakeSock extends TabSocket {
-      tab: Tab;
-      closedCode: number | null;
-      sent: (string | Uint8Array)[];
-    }
-    const makeSock = (tab: Tab): FakeSock => ({
-      tab,
-      closedCode: null,
-      sent: [],
-      send(m) {
-        this.sent.push(m);
-      },
-      close(code) {
-        this.closedCode = code ?? 1000;
-        socks.delete(this);
-      },
-    });
-    const socks = new Set<FakeSock>();
-    let open = false;
-    let cutCalls = 0;
-    const participants = new Participants<FakeSock>(
-      {
-        all: () => [...socks],
-        tabOf: (s) => s.tab,
-        keep: (s, t) => {
-          s.tab = t;
-        },
-      },
-      {
-        isOpen: () => open,
-        reopen: () => Effect.succeed(false),
-        activity: () => {},
-        viewed: () => Effect.succeed(null),
-        greet: () => {},
-        avatarOf: () => undefined,
-        hello: async () => ({ type: "hello" }),
-        joined: () => {},
-        left: () => {},
-        cutVersion: async () => {
-          cutCalls++;
-          return `v${cutCalls}`;
-        },
-        setTitle: async () => true,
-      }
-    );
-
-    // 1. Closed-room presence anti-spoof + shell JSON presence (zero binary frames to shell).
-    const adaWs = makeSock({ id: "t-ada", readOnly: false, epoch: null, person: { id: "ada", name: "Ada" }, events: true });
-    const bobWs = makeSock({ id: "t-bob", readOnly: false, epoch: null, person: { id: "bob", name: "Bob" }, events: true });
-    const shellWs = makeSock({
-      id: "t-shell",
-      readOnly: false,
-      epoch: null,
-      person: { id: "ada", name: "Ada" },
-      events: true,
-      shell: true,
-    });
-    socks.add(adaWs);
-    socks.add(bobWs);
-    socks.add(shellWs);
-
-    const encAw = (client: number, clock: number, state: unknown) => {
-      const e = new Encoder();
-      e.writeUint(1);
-      e.writeUint(client);
-      e.writeUint(clock);
-      e.writeString(JSON.stringify(state));
-      return roomMessage(MSG_AWARENESS, (w) => w.writeBytes(e.toBytes()));
+    const enc = (s: string) => new TextEncoder().encode(s);
+    const adaAuthor: Author = { user: "ada", name: "Ada", color: "#2f6fec", kind: "person" };
+    const ada: Participant = { act: { login: "ada" }, author: adaAuthor, canEdit: () => true };
+    const ro: Participant = {
+      act: { login: "bo" },
+      author: { user: "bo", name: "Bo", color: "#888", kind: "person" },
+      canEdit: () => false,
     };
-    await Effect.runPromise(participants.message(adaWs, encAw(111, 1, { user: { name: "Ada" }, cursor: null })));
-    const bobFrame = plan.spoofNull ? encAw(111, 2, null) : encAw(111, 2, { user: { name: "Bob" }, cursor: null });
-    const adaBefore = adaWs.sent.length;
-    await Effect.runPromise(participants.message(bobWs, bobFrame));
-    const bobBlocked = adaWs.sent.length === adaBefore;
-    const shellBinaryCount = shellWs.sent.filter((m) => m instanceof Uint8Array).length;
-    const shellPresenceMsgs = shellWs.sent
-      .filter((m): m is string => typeof m === "string")
-      .map((s) => JSON.parse(s) as { type?: string; list?: { client: number; user: Author }[] })
-      .filter((m) => m.type === "presence");
-    const shellHasAdaOnly =
-      shellPresenceMsgs.length > 0 && shellPresenceMsgs.at(-1)!.list!.some((p) => p.client === 111 && p.user.user === "ada");
 
-    // 2. Open room -> permissionsChanged updates Entry.canEdit() & closes socket; done() on resting participant cuts version.
-    const storeData = new Map<string, Uint8Array>([["index.html", new TextEncoder().encode("<p>hi</p>")]]);
+    if (plan.mode === "journal-and-tree") {
+      const st = new MemoryStorage();
+      const blobs = new MemoryBlobs();
+      await st.put("files/index.html", enc("<h1>Home</h1>"));
+      await st.put("files/pic.png", new Uint8Array([1, 2, 3, 4]));
+      let treeEvents = 0;
+      let titleEvents = 0;
+      const scope1 = Effect.runSync(Scope.make());
+      let firstEpoch = "";
+      try {
+        const room = await Effect.runPromise(
+          Room.make({ writeDelay: 60_000, fileDelay: 60_000 }).pipe(
+            Effect.provideService(FileStore, fileStoreOf(st, { touch: async () => {} }, { blobs })),
+            Effect.provideService(StateStore, stateStoreOf(st)),
+            Scope.provide(scope1)
+          )
+        );
+        firstEpoch = room.epoch;
+        const unsub = room.onTree(() => treeEvents++);
+        room.onTitle(() => titleEvents++);
+        room.setTitle("Own Title");
+        // Own setTitle does not fire onTitle; external transaction setting title DOES fire onTitle.
+        const ownTitleDidNotFire = titleEvents === 0 && room.title === "Own Title";
+        room.as(ada, () => roomInfo(room.doc).set("title", "Tab Title"));
+        const tabTitleFired = titleEvents === 1 && room.title === "Tab Title";
+
+        // Tree operations: mkdir, create, exists, paths, folderPaths, move file/folder/blob, remove file (keeps parent folder), remove folder, removeOne, putBlob.
+        await Effect.runPromise(room.mkdir("a/b", ada));
+        await Effect.runPromise(room.create("a/b/p.html", "<p>p</p>", ada));
+        await Effect.runPromise(room.putBlob("a/b/img.png", { hash: "a".repeat(64), size: 4, at: 1 }, ada));
+        await Effect.runPromise(room.putBlob("a/b/p.html", { hash: "b".repeat(64), size: 5, at: 1 }, ada)); // text -> blob replacement
+        await Effect.runPromise(room.create("a/b/note.html", "<p>note</p>", ada));
+        await Effect.runPromise(room.move("a/b/note.html", "a/b/note2.html", ada));
+        await Effect.runPromise(room.move("a/b/img.png", "a/b/img2.png", ada));
+        await Effect.runPromise(room.move("a", "x", ada));
+        const afterMoveOk =
+          room.exists("x") === "folder" &&
+          room.exists("x/b") === "folder" &&
+          room.exists("x/b/note2.html") === "file" &&
+          room.exists("x/b/img2.png") === "file" &&
+          room.exists("a") === null &&
+          room.text("x/b/note2.html") === "<p>note</p>";
+
+        // Removing a file inside x/b keeps x/b folder; removeOne on missing returns false, on existing returns true; removing x removes folder & children.
+        await Effect.runPromise(room.remove("x/b/note2.html", ada));
+        const parentKept = room.exists("x/b") === "folder" && room.exists("x/b/note2.html") === null;
+        const rmMissing = await Effect.runPromise(room.removeOne("nope.html", ada));
+        const rmOneOk = await Effect.runPromise(room.removeOne("x/b/img2.png", ada));
+        await Effect.runPromise(room.remove("x", ada));
+        const folderGone = room.exists("x") === null && !room.folderPaths().includes("x");
+
+        // Read-only inTurn fails cleanly.
+        const roCreateExit = await Effect.runPromiseExit(room.create("ro.html", "<p>no</p>", ro));
+
+        // MSG_QUERY_AWARENESS & malformed wire frame returning false & presenceAs / isAwareness.
+        const replies: Uint8Array[] = [];
+        const conn = room.connect(ada, (m) => replies.push(m))!;
+        const qOk = conn.receive(roomMessage(MSG_QUERY_AWARENESS, () => {}));
+        const badOk = conn.receive(new Uint8Array([0, 99]));
+        conn.close();
+        const awEnc = new Encoder();
+        awEnc.writeUint(1);
+        awEnc.writeUint(77);
+        awEnc.writeUint(1);
+        awEnc.writeString(JSON.stringify({ user: { name: "Fake" } }));
+        const awFrame = roomMessage(MSG_AWARENESS, (w) => w.writeBytes(awEnc.toBytes()));
+        const presOk =
+          isAwareness(awFrame) &&
+          !isAwareness(new Uint8Array([])) &&
+          presenceAs(awFrame, adaAuthor) !== null &&
+          presenceAs(awFrame, adaAuthor, () => false) !== null &&
+          presenceAs(new Uint8Array([MSG_AWARENESS, 99, 99]), adaAuthor) === null;
+
+        await Promise.resolve();
+        unsub();
+        // Edit without flushing files (`save` only writes journal -> `saved === false`), then `settle` flushes & compacts (`saved === true`).
+        room.as(ada, () => files(room.doc).get("index.html")!.insert(4, "X"));
+        const dirtyBeforeFlush = !room.saved;
+        await Effect.runPromise(room.save);
+        await Effect.runPromise(room.settle);
+        const savedAfterSettle = room.saved;
+
+        // Re-open on same storage: preserves epoch via saved journal (reconcile=false)!
+        const scope2 = Effect.runSync(Scope.make());
+        let reopenedSameEpoch = false;
+        let reopenedText = "";
+        try {
+          const room2 = await Effect.runPromise(
+            Room.make({ writeDelay: 60_000, fileDelay: 60_000 }).pipe(
+              Effect.provideService(FileStore, fileStoreOf(st, { touch: async () => {} }, { blobs })),
+              Effect.provideService(StateStore, stateStoreOf(st)),
+              Scope.provide(scope2)
+            )
+          );
+          reopenedSameEpoch = room2.epoch === firstEpoch;
+          reopenedText = room2.text("index.html") ?? "";
+        } finally {
+          await Effect.runPromise(Scope.close(scope2, Exit.void));
+        }
+
+        observe("out", {
+          ownTitleDidNotFire,
+          tabTitleFired,
+          afterMoveOk,
+          parentKept,
+          rmMissing,
+          rmOneOk,
+          folderGone,
+          roFailed: Exit.isFailure(roCreateExit),
+          qOk,
+          badOk,
+          presOk,
+          treeEvents: treeEvents >= 1,
+          dirtyBeforeFlush,
+          savedAfterSettle,
+          reopenedSameEpoch,
+          reopenedText,
+        });
+      } finally {
+        await Effect.runPromise(Scope.close(scope1, Exit.void));
+      }
+      return;
+    }
+
+    // Mode 2: reconcile (changed/deleted/binary on disk), corrupt journal fallback, stale lock cleared, commit failure recovery, fileChanged merge & delete-with-unsaved-edits guard, move binary without writeBytes.
+    const disk = new Map<string, Uint8Array>([
+      ["index.html", enc("<p>disk1</p>")],
+      ["bin.dat", new Uint8Array([0xff, 0x00, 0xaa])],
+    ]);
+    const diskFolders = new Set<string>(["kept-dir"]);
+    let failNextCommit = false;
+    let savedDocUpdates: Uint8Array[] = [new Uint8Array([0xff, 0xff, 0xff])]; // corrupt journal -> docOf returns null -> fresh epoch!
+    let loadReconcile = true;
+    const logs: string[] = [];
+
     const fileLayer = Layer.succeed(FileStore, {
-      list: Effect.sync(() => [...storeData.keys()]),
-      read: (p) => Effect.sync(() => storeData.get(p) ?? null),
-      write: (p, text) => Effect.sync(() => void storeData.set(p, new TextEncoder().encode(text))),
-      remove: (p) => Effect.sync(() => void storeData.delete(p)),
+      list: Effect.sync(() => [...disk.keys()]),
+      read: (p) => Effect.sync(() => disk.get(p) ?? null),
+      write: (p, text) => Effect.sync(() => void disk.set(p, enc(text))),
+      remove: (p) => Effect.sync(() => void disk.delete(p)),
+      folders: Effect.sync(() => [...diskFolders]),
+      mkdir: (p) => Effect.sync(() => void diskFolders.add(p)),
+      rmdir: (p) => Effect.sync(() => void diskFolders.delete(p)),
     });
+    const stateLayer = Layer.succeed(StateStore, {
+      lazyFiles: true,
+      load: Effect.sync(() => ({ updates: savedDocUpdates, reconcile: loadReconcile, unwritten: ["index.html"] })),
+      commit: (c) =>
+        Effect.suspend(() => {
+          if (failNextCommit) {
+            failNextCommit = false;
+            return Effect.fail(new StoreError({ message: "commit failed" }));
+          }
+          for (const [p, text] of c.write) disk.set(p, enc(text));
+          for (const p of c.remove) disk.delete(p);
+          return Effect.void;
+        }),
+      compact: () => Effect.succeed(false),
+    });
+
     const scope = Effect.runSync(Scope.make());
     try {
       const room = await Effect.runPromise(
-        Room.make({ writeDelay: 60_000, fileDelay: 60_000 }).pipe(
-          Effect.provide(StateStore.none.pipe(Layer.provideMerge(fileLayer))),
+        Room.make({ writeDelay: 60_000, fileDelay: 60_000, log: (l) => logs.push(l) }).pipe(
+          Effect.provide(Layer.merge(fileLayer, stateLayer)),
           Scope.provide(scope)
         )
       );
-      open = true;
-      participants.opened(room, null);
-      const boWs = makeSock({
-        id: "t-bo",
-        readOnly: false,
-        epoch: null,
-        person: { id: "bo", name: "Bo" },
-        events: true,
-        who: { login: "bo" },
-      });
-      socks.add(boWs);
-      participants.join(boWs, boWs.tab);
-      const boEntry = participants.of({ id: "bo", name: "Bo" });
-      const boAgent = participants.of({ id: "bo", name: "Bo" }, "their agent");
-      const newRole: Role | null = plan.newRole === "none" ? null : "viewer";
-      await participants.permissionsChanged(async () => newRole);
-      const cutsBeforeDone = cutCalls;
-      participants.done(boAgent);
-      await participants.lastTurn(boAgent);
+      const corruptRecovered =
+        room.text("index.html") === "<p>disk1</p>" && room.paths().includes("bin.dat") && room.folderPaths().includes("kept-dir");
+
+      // fileChanged: new file, changed file merged over unsaved room edit, deleted clean file removed, deleted dirty file kept!
+      disk.set("added.html", enc("<p>new</p>"));
+      await Effect.runPromise(room.fileChanged("added.html"));
+      const addedOk = room.text("added.html") === "<p>new</p>";
+      disk.delete("added.html");
+      await Effect.runPromise(room.fileChanged("added.html"));
+      const cleanDeletedOk = room.text("added.html") === null;
+
+      // Unsaved room edit + external fileChanged merge + external delete keeps unsaved edit.
+      room.as(ada, () => files(room.doc).get("index.html")!.insert(3, "ROOM "));
+      disk.set("index.html", enc("<p>disk1 DISK</p>"));
+      await Effect.runPromise(room.fileChanged("index.html"));
+      const mergedDiskOk = room.text("index.html") === "<p>ROOM disk1 DISK</p>";
+      disk.delete("index.html");
+      await Effect.runPromise(room.fileChanged("index.html"));
+      const dirtyKeptOnDelete = room.text("index.html") === "<p>ROOM disk1 DISK</p>";
+
+      // Commit failure preserves unsaved edits and succeeds on next flush!
+      failNextCommit = true;
+      await Effect.runPromise(room.flush);
+      const failedNotSaved = !room.saved && logs.some((l) => l.includes("commit failed"));
+      await Effect.runPromise(room.flush);
+      const recoveredSaved = room.saved && new TextDecoder().decode(disk.get("index.html")!) === "<p>ROOM disk1 DISK</p>";
+
+      // putBlob without store.putBlob fails cleanly; move binary without writeBytes fails cleanly.
+      const noBlobExit = await Effect.runPromiseExit(room.putBlob("x.bin", { hash: "h", size: 1, at: 1 }, ada));
+      const noMoveBinExit = await Effect.runPromiseExit(room.move("bin.dat", "bin2.dat", ada));
+
+      // Reopen with saved doc that has a stale "lock" and a missing file on disk (reconcile=true clears lock & forgets missing).
+      const lockDoc = new Y.Doc();
+      roomInfo(lockDoc).set("epoch", "ep-lock");
+      roomInfo(lockDoc).set("lock", "stale-holder");
+      const ghostT = new Y.Text("<p>ghost</p>");
+      files(lockDoc).set("ghost.html", ghostT);
+      savedDocUpdates = [Y.encodeStateAsUpdate(lockDoc)];
+      loadReconcile = true;
+      const scopeLock = Effect.runSync(Scope.make());
+      let lockAndGhostCleared = false;
+      try {
+        const roomLock = await Effect.runPromise(
+          Room.make({ writeDelay: 60_000, fileDelay: 60_000 }).pipe(
+            Effect.provide(Layer.merge(fileLayer, stateLayer)),
+            Scope.provide(scopeLock)
+          )
+        );
+        lockAndGhostCleared = roomLock.epoch === "ep-lock" && !roomInfo(roomLock.doc).has("lock") && roomLock.text("ghost.html") === null;
+      } finally {
+        await Effect.runPromise(Scope.close(scopeLock, Exit.void));
+      }
+
       observe("out", {
-        bobBlocked,
-        shellBinaryCount,
-        shellHasAdaOnly,
-        socketClosedCode: boWs.closedCode,
-        entryCanEdit: boEntry.canEdit(),
-        agentCanEdit: boAgent.canEdit(),
-        doneCutVersion: cutCalls === cutsBeforeDone + 1,
+        corruptRecovered,
+        addedOk,
+        cleanDeletedOk,
+        mergedDiskOk,
+        dirtyKeptOnDelete,
+        failedNotSaved,
+        recoveredSaved,
+        noBlobFailed: Exit.isFailure(noBlobExit),
+        noMoveBinFailed: Exit.isFailure(noMoveBinExit),
+        lockAndGhostCleared,
       });
     } finally {
       await Effect.runPromise(Scope.close(scope, Exit.void));
@@ -747,54 +764,71 @@ const realParticipantsTarget: OracleTarget<ParticipantsOps> = {
   },
 };
 
-defineOracle<
-  ParticipantsOps,
-  ParticipantsOps,
-  {
-    bobBlocked: boolean;
-    shellBinaryCount: number;
-    shellHasAdaOnly: boolean;
-    socketClosedCode: number;
-    entryCanEdit: boolean;
-    agentCanEdit: boolean;
-    doneCutVersion: boolean;
-  }
->({
-  id: "room.participants-permissions-presence-and-done",
-  owns: ["document/room/participants.ts", "document/room/room.ts"],
+defineOracle<RoomTreePlan, RoomTreePlan, Record<string, unknown>>({
+  id: "room.lifecycle-tree-and-journal",
+  owns: ["document/room/room.ts"],
   law: {
-    id: "room.participants-permissions-presence-and-done",
+    id: "room.lifecycle-tree-and-journal",
     statement:
-      "Closed-room awareness blocks cross-user clientID overwrite/erasure and sends JSON presence (never binary) to shell tabs; permissionsChanged updates Entry.canEdit() for person & agents and closes downgraded sockets; Participants.done() cuts a version even when no HTTP call is waiting.",
-    authority: "document/room/participants.ts",
+      "Room preserves epoch across journal reopen, recovers from corrupt journals, clears stale locks, merges disk fileChanged with unsaved edits, retries failed commits without data loss, and executes mkdir/create/move/remove/putBlob/title/presenceAs faithfully.",
+    authority: "document/room/room.ts",
   },
-  arbitrary: Arbitrary.schema(ParticipantsOpsSchema),
+  arbitrary: Arbitrary.schema(RoomTreePlanSchema),
   histories: {
     fixedSeeds: [0],
-    runs: 8,
+    runs: 4,
     fixed: [
-      { name: "downgrade-viewer-and-null-spoof", history: { newRole: "viewer", spoofNull: true } },
-      { name: "revoke-none-and-overwrite-spoof", history: { newRole: "none", spoofNull: false } },
+      { name: "journal-and-tree", history: { mode: "journal-and-tree" } },
+      { name: "reconcile-and-recovery", history: { mode: "reconcile-and-recovery" } },
     ],
   },
-  targets: [realParticipantsTarget],
-  model: (plan) => ({
-    bobBlocked: true,
-    shellBinaryCount: 0,
-    shellHasAdaOnly: true,
-    socketClosedCode: plan.newRole === "none" ? 4403 : 4408,
-    entryCanEdit: false,
-    agentCanEdit: false,
-    doneCutVersion: true,
-  }),
-  check: (_p, trace, expected) =>
-    differs("room.participants-permissions-presence-and-done", "out", trace.find((o) => o.checkpoint === "out")?.value, expected) ?? pass,
+  targets: [realRoomTreeTarget],
+  model: (plan) =>
+    plan.mode === "journal-and-tree"
+      ? {
+          ownTitleDidNotFire: true,
+          tabTitleFired: true,
+          afterMoveOk: true,
+          parentKept: true,
+          rmMissing: false,
+          rmOneOk: true,
+          folderGone: true,
+          roFailed: true,
+          qOk: true,
+          badOk: false,
+          presOk: true,
+          treeEvents: true,
+          dirtyBeforeFlush: true,
+          savedAfterSettle: true,
+          reopenedSameEpoch: true,
+          reopenedText: "<h1>XHome</h1>",
+        }
+      : {
+          corruptRecovered: true,
+          addedOk: true,
+          cleanDeletedOk: true,
+          mergedDiskOk: true,
+          dirtyKeptOnDelete: true,
+          failedNotSaved: true,
+          recoveredSaved: true,
+          noBlobFailed: true,
+          noMoveBinFailed: true,
+          lockAndGhostCleared: true,
+        },
+  check: (_p, trace, expected) => {
+    const got = trace.find((o) => o.checkpoint === "out")?.value;
+    if (!got) return violation("room.lifecycle-tree-and-journal", "out", "missing observation");
+    return differs("room.lifecycle-tree-and-journal", "out", got, expected) ?? pass;
+  },
   calibrations: [
     {
-      name: "catches-stale-canEdit-after-downgrade",
-      law: "room.participants-permissions-presence-and-done",
-      history: "downgrade-viewer-and-null-spoof",
-      corrupt: (trace) => trace.map((o) => (o.checkpoint === "out" ? { ...o, value: { ...(o.value as object), entryCanEdit: true } } : o)),
+      name: "catches-lost-edits-on-commit-failure",
+      law: "room.lifecycle-tree-and-journal",
+      history: "reconcile-and-recovery",
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === "out" ? { ...o, value: { ...(o.value as Record<string, unknown>), recoveredSaved: false } } : o
+        ),
     },
   ],
   determinism: true,

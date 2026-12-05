@@ -351,6 +351,38 @@ function tidy(a: string, h: Hunk, lo: number, hi: number): Hunk[] {
  * Conflicting edits inside an HTML tag (or inside a tag `current` deleted) keep
  * `current`'s intact tag so merging never leaves broken tag syntax.
  */
+/** Whether any range in `ourRanges` overlaps an open or close tag enclosing `[from, to]` in `base`. */
+function enclosingTagTouched(
+  base: string,
+  tags: readonly { from: number; to: number }[],
+  from: number,
+  to: number,
+  ourRanges: readonly [number, number][]
+): boolean {
+  const stack: { from: number; to: number; name: string; inner?: boolean }[] = [];
+  const enclosing: { from: number; to: number }[] = [];
+  for (const t of tags) {
+    const raw = base.slice(t.from, t.to);
+    const m = /^<(\/?)([a-z][^\s/>]*)/i.exec(raw);
+    if (!m) continue;
+    const close = !!m[1],
+      name = m[2].toLowerCase();
+    if (VOID.test(name) || raw.endsWith("/>")) continue;
+    if (t.to <= from) {
+      if (!close) stack.push({ ...t, name });
+      else if (stack.length && stack[stack.length - 1].name == name) stack.pop();
+    } else if (t.from >= to) {
+      if (!close) stack.push({ ...t, name, inner: true });
+      else if (stack.length && stack[stack.length - 1].name == name) {
+        const open = stack.pop()!;
+        if (!open.inner) enclosing.push(open, t);
+      }
+    }
+  }
+  for (const open of stack) if (!open.inner) enclosing.push(open);
+  return enclosing.some((t) => ourRanges.some(([cf, ct]) => cf < t.to && ct > t.from));
+}
+
 export function rebase(base: string, current: string, incoming: string): ChangeSet {
   const theirs = changesBetween(base, incoming);
   if (current == base) return theirs;
@@ -374,6 +406,15 @@ export function rebase(base: string, current: string, incoming: string): ChangeS
           // `ours` overlaps this tag-internal hunk (e.g. attr edit vs attr removal).
           (from < to ? cf < to && ct > from && !(cf == ct && (cf == from || cf == to)) : cf < from && from < ct)
       );
+      if (broken) {
+        dropped = true;
+        return;
+      }
+    } else if (!sound(insert) || !sound(base.slice(from, to))) {
+      // An unsound hunk (e.g. splitting a paragraph with "</p>\n<p>") relies on its enclosing element staying intact.
+      const broken =
+        ourRanges.some(([cf, ct]) => (from < to ? cf < to && ct > from : cf < from && from < ct)) ||
+        enclosingTagTouched(base, tags, from, to, ourRanges);
       if (broken) {
         dropped = true;
         return;

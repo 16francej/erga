@@ -284,15 +284,16 @@ export class Versions {
           break;
         }
         const now = text(yield* self.file(version, path));
-        const was = previous && path in before ? text(yield* self.file(previous, path)) : "";
+        const existed = Object.hasOwn(before, path);
+        const was = previous && existed ? text(yield* self.file(previous, path)) : "";
         if (now == null || was == null) {
-          parts.push(`${path}: binary file ${path in before ? "changed" : "added"}`);
+          parts.push(`${path}: binary file ${existed ? "changed" : "added"}`);
           continue;
         }
         const body = hunks(was, now, 1)
           .map((h) => h.lines.map((l) => (l.length > 300 ? l.slice(0, 300) + "…" : l)).join("\n"))
           .join("\n…\n");
-        const piece = `--- ${path}${path in before ? "" : " (new file)"}\n${body}`;
+        const piece = `--- ${path}${existed ? "" : " (new file)"}\n${body}`;
         parts.push(piece.slice(0, Math.max(200, maxChars - used)));
         used += piece.length;
       }

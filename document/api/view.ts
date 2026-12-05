@@ -228,7 +228,7 @@ export class DocumentView {
     if (ver == this.lastToldVer && paths && paths.length == 0) return;
     this.lastToldVer = ver;
     const digests = paths
-      ? Object.fromEntries(paths.map((p) => [p, p in state.digests ? state.digests[p] : null]))
+      ? Object.fromEntries(paths.map((p) => [p, Object.hasOwn(state.digests, p) ? state.digests[p] : null]))
       : state.paths.length <= DIGESTS_MAX
         ? state.digests
         : undefined;

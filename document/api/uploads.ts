@@ -336,22 +336,26 @@ export class Uploads {
         return fail(400, `The write named a file of ${waiting[0][1].size} bytes: send that file, with its size as Content-Length.`);
       const info = (await self.host.info())!;
       const blobs = info.disk ? null : (self.host.deps.blobs ?? null);
-      // Who may still edit, and the limits: before a byte is read.
-      const refused: { path: string; why: string }[] = [];
-      const takers = new Set<string>();
-      let status = 409;
-      for (const [path, w] of sized) {
-        const check =
-          accessOf(await self.host.roleOf(w.who)) == "edit"
+      // Who may still edit, and the limits: checked before a byte is read, and re-checked before committing
+      // (a wait may have been added for the same hash, revoked, or collided with a folder while the body streamed).
+      const checkWait = async (path: string, w: Wait) =>
+        w.size != size
+          ? { ok: false as const, status: 400, error: `The write named a file of ${w.size} bytes, not ${size}.` }
+          : accessOf(await self.host.roleOf(w.who)) == "edit"
             ? await self.mayAdd(opened, path, size)
             : { ok: false as const, status: 403, error: `${w.who.login} can't edit this document now.` };
-        if (check.ok) takers.add(path);
+      const preRefused: { path: string; why: string }[] = [];
+      let takers = 0;
+      let status = 409;
+      for (const [path, w] of sized) {
+        const check = await checkWait(path, w);
+        if (check.ok) takers++;
         else {
-          refused.push({ path, why: check.error });
+          preRefused.push({ path, why: check.error });
           status = check.status;
         }
       }
-      if (!takers.size) return fail(status, refused[0].why);
+      if (!takers) return fail(status, preRefused[0].why);
       // The bytes: the wait's size of them, and only those of its hash. Small ones whole (a text may be one).
       const wrong = (why = "") => fail(400, `These aren't the bytes the write named: their sha-256 or their size differs.${why}`);
       // Each open tab hears how many came, a few times a second.
@@ -390,11 +394,17 @@ export class Uploads {
         if (there) void request.body?.cancel().catch(() => {});
       }
       const written: string[] = [];
+      const refused: { path: string; why: string }[] = [];
+      let failStatus = 409;
       const put = await stepWaits(self.host.deps.storage, { on: "bytes", hash, origin: url.origin, now: Date.now() });
       got.delete(hash);
       for (const [path, w] of put) {
-        if (!takers.has(path)) continue;
-        // (They may still edit: checked above, before a byte was read.)
+        const check = await checkWait(path, w);
+        if (!check.ok) {
+          refused.push({ path, why: check.error });
+          failStatus = check.status;
+          continue;
+        }
         const by = opened.participants.of({ id: w.who.login, name: w.name }, w.who.via, true);
         if (bytes) {
           const r = await self.addBytes(opened, path, bytes, by);
@@ -408,7 +418,7 @@ export class Uploads {
       }
       // (The files are there: now the tabs hear that they wait no more.)
       await self.tell();
-      if (!written.length) return fail(409, refused[0]?.why ?? "The write waits no more.");
+      if (!written.length) return fail(refused.length ? failStatus : 409, refused[0]?.why ?? "The write waits no more.");
       return Effect.succeed({ ok: true, written, size, ...(refused.length ? { refused } : {}) });
     }).pipe(Effect.flatten);
   }

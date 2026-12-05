@@ -27,6 +27,7 @@ function within(text: string, p: number): { start: number; end: number } | null 
 export function aligned(text: string, changes: Change[]): Change[] {
   const out: (Change & { first: Change })[] = [];
   for (const c of changes) {
+    if (text.slice(c.from, c.to) == c.insert) continue;
     const prev = out[out.length - 1];
     const a = align(text, c);
     if (prev && a.from <= prev.to) {
@@ -53,7 +54,7 @@ function align(text: string, { from, to, insert }: Change): Change {
   // Still inside one at either end (the old text itself starts or ends in a tag): take all of it.
   const a = within(text, c.from);
   if (a && a.start < c.from) c = { from: a.start, to: Math.max(c.to, a.start), insert: text.slice(a.start, c.from) + c.insert };
-  const b = c.to > c.from || c.insert ? within(text, c.to) : null;
+  const b = within(text, c.to);
   if (b && b.start < c.to && b.end > c.to) c = { ...c, to: b.end, insert: c.insert + text.slice(c.to, b.end) };
   return c;
 }

@@ -164,12 +164,13 @@ export function todoBox(src: string, u: M.Unit): { from: number; to: number; tag
   const m = BOX.exec(src.slice(u.contentFrom, u.contentTo));
   if (!m) return null;
   const from = u.contentFrom + m[0].indexOf(m[1]);
-  return { from, to: u.contentFrom + m[0].length, tag: m[1], checked: /\schecked\b/i.test(m[1]) };
+  return { from, to: u.contentFrom + m[0].length, tag: m[1], checked: findAttr(m[1], "checked") != null };
 }
 
 /** A checkbox's tag, checked or not. */
 export function setChecked(tag: string, on: boolean): string {
-  const bare = tag.replace(/\s+checked(?=\s|=|\/?>)(\s*=\s*("[^"]*"|'[^']*'|[^\s>]*))?/gi, "");
+  let bare = tag;
+  for (let hit = findAttr(bare, "checked"); hit; hit = findAttr(bare, "checked")) bare = bare.slice(0, hit.from) + bare.slice(hit.to);
   return on ? bare.replace(/\s*\/?>$/, (end) => ` checked${end.trim() == "/>" ? " />" : ">"}`) : bare;
 }
 
@@ -512,15 +513,14 @@ function findAttr(open: string, name: string): { from: number; to: number; value
   const n = open.length;
   while (i < n) {
     const from = i;
-    while (i < n && /\s/.test(open[i])) i++;
-    if (i >= n || open[i] == ">") break;
-    if (open[i] == "/") {
-      if (open[i + 1] == ">") break;
+    while (i < n && (/\s/.test(open[i]) || (open[i] == "/" && open[i + 1] != ">"))) i++;
+    if (i >= n || open[i] == ">" || (open[i] == "/" && open[i + 1] == ">")) break;
+    const nameFrom = i;
+    while (i < n && !/[\s=/>]/.test(open[i])) i++;
+    if (i == nameFrom) {
       i++;
       continue;
     }
-    const nameFrom = i;
-    while (i < n && !/[\s=/>]/.test(open[i])) i++;
     const attr = open.slice(nameFrom, i).toLowerCase();
     const afterName = i;
     while (i < n && /\s/.test(open[i])) i++;
@@ -535,7 +535,7 @@ function findAttr(open: string, name: string): { from: number; to: number; value
         i = end < 0 ? n : end + 1;
       } else {
         const valFrom = i;
-        while (i < n && !/[\s>]/.test(open[i])) i++;
+        while (i < n && !/[\s>]/.test(open[i]) && !(open[i] == "/" && open[i + 1] == ">")) i++;
         value = open.slice(valFrom, i);
       }
     } else {

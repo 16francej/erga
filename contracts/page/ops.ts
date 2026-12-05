@@ -100,13 +100,8 @@ function scanOpenAttrs(open: string): { from: number; to: number; name: string }
   const n = open.length;
   while (i < n) {
     const from = i;
-    while (i < n && /\s/.test(open[i])) i++;
-    if (i >= n || open[i] == ">") break;
-    if (open[i] == "/") {
-      if (open[i + 1] == ">") break;
-      i++;
-      continue;
-    }
+    while (i < n && (/\s/.test(open[i]) || (open[i] == "/" && open[i + 1] != ">"))) i++;
+    if (i >= n || open[i] == ">" || (open[i] == "/" && open[i + 1] == ">")) break;
     const nameFrom = i;
     while (i < n && !/[\s=/>]/.test(open[i])) i++;
     if (i == nameFrom) {
@@ -124,7 +119,7 @@ function scanOpenAttrs(open: string): { from: number; to: number; name: string }
         const end = open.indexOf(q, i + 1);
         i = end < 0 ? n : end + 1;
       } else {
-        while (i < n && !/[\s>]/.test(open[i])) i++;
+        while (i < n && !/[\s>]/.test(open[i]) && !(open[i] == "/" && open[i + 1] == ">")) i++;
       }
     } else {
       i = afterName;
