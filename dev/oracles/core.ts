@@ -64,7 +64,7 @@ export type DriveResult = void | Promise<void> | Effect.Effect<void, unknown>;
 
 export interface OracleTarget<P> {
   readonly name: string;
-  readonly kind: "real" | "toy" | "adapter";
+  readonly kind: "real" | "toy" | "adapter" | "diagram";
   drive(plan: P, observe: (checkpoint: string, value: unknown) => void): DriveResult;
 }
 
@@ -499,7 +499,7 @@ export async function sampleConstructedBases<H>(
 export function selectTargets<P>(targets: readonly OracleTarget<P>[], filter?: string): readonly OracleTarget<P>[] {
   const f = (filter ?? process.env.ORACLE_TARGET ?? "all").trim();
   if (!f || f === "all") return targets;
-  if (f === "real" || f === "toy" || f === "adapter") return targets.filter((t) => t.kind === f);
+  if (f === "real" || f === "toy" || f === "adapter" || f === "diagram") return targets.filter((t) => t.kind === f);
   return targets.filter((t) => t.name === f);
 }
 

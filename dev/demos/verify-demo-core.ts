@@ -11,6 +11,10 @@ import { bridgeStep, EMPTY_BRIDGES, type BridgeEvent, type BridgeState } from ".
 import { updateStep, type UpdateEvent, type UpdateState } from "../../bridge/core/updater.ts";
 import { blockedStep, threadEventStep, type BlockedEvent, type BlockedState } from "../../client/common/agent-panel.ts";
 import { auditOf, DOCUMENT_ACTIONS, HTTP_APIS, pathPattern, type Action } from "../../contracts/http/index.ts";
+import { nextCut, type CutEvent, type Cuts } from "../../document/history/cuts.ts";
+import { idleStep, type Idle, type IdleEvent } from "../../document/life/idle.ts";
+import { next as phaseNext, type Phase, type PhaseEvent } from "../../document/life/phase.ts";
+import { nextWrites, NOTHING as EMPTY_WRITES, type PathState, type WriteEvent, type Writes } from "../../document/room/writes.ts";
 import { accessCaller } from "../../gate/access.ts";
 import {
   ACCESS_OPEN,
@@ -29,6 +33,7 @@ import {
   SIGN_IN_DAYS,
   SIGN_IN_DAYS_MAX,
   SIGN_OUT,
+  SIGNED_OUT_AT,
   type Config as GateConfig,
   type Port as GatePort,
   type Req as GateReq,
@@ -77,17 +82,19 @@ export const GATE_OPEN_PATHS: readonly string[] = [
   ...PATTERNS.forms,
   DEVICE_AUTH,
   DEVICE_POLL,
+  SIGNED_OUT_AT,
+  HEALTH,
   "/llms.txt",
   "/bridge/install.sh",
   "/bridge/latest.json",
   "/bridge/bridge.js",
 ];
 
-const GATE_ALL_ROUTES: readonly { method: string; path: string }[] = [
+export const GATE_ALL_ROUTES: readonly { method: string; path: string }[] = [
   { method: "GET", path: SIGN_IN },
   { method: "GET", path: CALLBACK },
   { method: "GET", path: SIGN_OUT },
-  { method: "POST", path: SIGN_OUT },
+  { method: "GET", path: SIGNED_OUT_AT },
   { method: "GET", path: "/_edge/vouch" },
   { method: "GET", path: "/_edge/accept" },
   { method: "GET", path: RESOURCE },
@@ -99,7 +106,6 @@ const GATE_ALL_ROUTES: readonly { method: string; path: string }[] = [
   { method: "GET", path: "/d/<id>/api/start" },
   { method: "WS", path: "/d/<id>/api/room" },
   { method: "GET", path: "/<owner>/<slug>/api/doc" },
-  { method: "GET", path: "/d/<id>/api/key" },
   { method: "GET", path: "/<owner>/<slug>" },
   { method: "GET", path: "/t/<pass>/" },
   { method: "GET", path: "/documents" },
@@ -121,8 +127,8 @@ export interface CodebaseIndex {
 let cachedIndex: Promise<CodebaseIndex> | null = null;
 
 /** Builds a cached structural index directly from Erga's live source files. */
-export async function loadCodebaseIndex(): Promise<CodebaseIndex> {
-  if (cachedIndex) return cachedIndex;
+export async function loadCodebaseIndex(fresh = false): Promise<CodebaseIndex> {
+  if (cachedIndex && !fresh) return cachedIndex;
   cachedIndex = (async () => {
     const routes: { method: string; path: string }[] = [...GATE_ALL_ROUTES];
 
@@ -208,11 +214,14 @@ function normalizePath(p: string): string {
   return clean.replace(/:\w+/g, "x").replace(/<[^>]+>/g, "x");
 }
 
-function routeExists(routes: readonly { method: string; path: string }[], method: string, path: string): boolean {
+const TWO_SEG = /^\/[^/]+\/[^/]+$/;
+
+export function routeExists(routes: readonly { method: string; path: string }[], method: string, path: string): boolean {
   const sample = normalizePath(path);
   return routes.some((r) => {
     const methodOk = r.method == method || (method == "WS" && (r.method == "GET" || r.method == "WS"));
     if (!methodOk) return false;
+    if (r.path == "/<owner>/<slug>") return TWO_SEG.test(sample);
     return pathPattern(r.path).re.test(sample);
   });
 }
@@ -290,7 +299,10 @@ async function runGateOracle(hop: HopStep, combo: Readonly<Record<string, string
   }
   if (
     hop.authHeader == "agent" ||
-    (hop.authHeader != "none" && !fromBrowser && (hop.from == "sbridge" || hop.wire == "bridge" || hop.wire == "yjs") && holds.has("smcp0"))
+    (hop.authHeader != "none" &&
+      !fromBrowser &&
+      (((hop.from == "sbridge" || hop.wire == "link" || hop.wire == "room") && holds.has("smcp0")) ||
+        (hop.from == "sagent" && holds.has("c-tok"))))
   ) {
     if (mode == "access") {
       accessIdentity = { p: "access", sub: "ada", email: "ada@example.com", name: "Ada", e: exp, oauthClient: "cf-client-1" };
@@ -362,6 +374,53 @@ function runMachineOracle(mc: MachineCheck): string | null {
     }
     if (mc.expectThread !== undefined && res.thread != mc.expectThread) {
       return `threadEventStep returned thread=${res.thread}, expected ${mc.expectThread}`;
+    }
+    return null;
+  }
+  if (mc.machine == "idleStep") {
+    const res = idleStep(mc.state as unknown as Idle, mc.event as unknown as IdleEvent, mc.ms ?? 60_000);
+    if (mc.expectAt && res.state.at != mc.expectAt) {
+      return `idleStep produced state "${res.state.at}", expected "${mc.expectAt}"`;
+    }
+    if (mc.expectDo && res.do?.do != mc.expectDo) {
+      return `idleStep returned do="${res.do?.do ?? "none"}", expected "${mc.expectDo}"`;
+    }
+    return null;
+  }
+  if (mc.machine == "phaseNext") {
+    const res = phaseNext(mc.state as unknown as Phase<unknown>, mc.event as unknown as PhaseEvent<unknown>);
+    if (mc.expectAt && res.phase.is != mc.expectAt) {
+      return `phaseNext produced phase "${res.phase.is}", expected "${mc.expectAt}"`;
+    }
+    if (mc.expectDo && res.do?.do != mc.expectDo) {
+      return `phaseNext returned do="${res.do?.do ?? "none"}", expected "${mc.expectDo}"`;
+    }
+    return null;
+  }
+  if (mc.machine == "nextWrites") {
+    const raw = mc.state as { paths?: Record<string, PathState>; since?: number; failures?: number };
+    const st: Writes = raw.paths
+      ? { paths: new Map(Object.entries(raw.paths)), since: raw.since ?? 0, failures: raw.failures ?? 0 }
+      : EMPTY_WRITES;
+    const ev = mc.event as unknown as WriteEvent;
+    const res = nextWrites(st, ev);
+    if (mc.expectAt) {
+      const hasState = [...res.writes.paths.values()].includes(mc.expectAt as PathState);
+      if (!hasState && !(mc.expectAt == "empty" && res.writes.paths.size == 0)) {
+        return `nextWrites paths did not contain state "${mc.expectAt}"`;
+      }
+    }
+    return null;
+  }
+  if (mc.machine == "nextCut") {
+    const res = nextCut(mc.state as unknown as Cuts, mc.event as unknown as CutEvent);
+    if (mc.expectAt && res.cuts.is != mc.expectAt) {
+      return `nextCut produced state "${res.cuts.is}", expected "${mc.expectAt}"`;
+    }
+    if (mc.expectEffects) {
+      const got = res.effects.join(",");
+      const want = mc.expectEffects.join(",");
+      if (got != want) return `nextCut returned effects [${got}], expected [${want}]`;
     }
     return null;
   }
@@ -487,17 +546,16 @@ export async function verifyDemoSpec(spec: DemoSpec, opts: { trace?: boolean } =
 
         if (step.kind == "parallel") {
           // Each concurrent branch is checked from the pre-branch state; effects merge after all branches complete.
-          let merged = life;
+          const base = life;
+          let mergedNodeStates = { ...base.nodeStates };
+          const mergedHolds = new Set(base.holds);
           for (let b = 0; b < step.branches.length; b++) {
-            const saved = life;
-            life = saved;
+            life = { nodeStates: { ...base.nodeStates }, holds: new Set(base.holds) };
             await checkStepList(`${sceneId}.par${b}`, resolveSteps(step.branches[b], combo));
-            merged = {
-              nodeStates: { ...merged.nodeStates, ...life.nodeStates },
-              holds: new Set([...merged.holds, ...life.holds]),
-            };
+            mergedNodeStates = { ...mergedNodeStates, ...life.nodeStates };
+            for (const h of life.holds) mergedHolds.add(h);
           }
-          life = merged;
+          life = { nodeStates: mergedNodeStates, holds: mergedHolds };
           continue;
         }
 

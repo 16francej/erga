@@ -18,6 +18,8 @@ import { chromium, type Browser } from "playwright-core";
 import { encodeLedger, type DemoSpec, type DemoStatus, type VerificationIssue, type VerificationLedger } from "./demo-spec.ts";
 import { auditDemoUiFidelity, startUiRefServer } from "./ui-oracle.ts";
 
+const REPO_ROOT = resolve(import.meta.dir, "../..");
+
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
@@ -67,8 +69,13 @@ export async function verifyDemoDom(htmlPath: string, opts: DomAuditOptions = {}
     port: 0,
     fetch(req) {
       const u = new URL(req.url);
-      let p = join(rootDir, decodeURIComponent(u.pathname));
+      const pathname = decodeURIComponent(u.pathname);
+      let p = join(rootDir, pathname);
       if (existsSync(join(p, "index.html"))) p = join(p, "index.html");
+      if (!existsSync(p) && pathname.startsWith("/erga/")) {
+        const shared = join(REPO_ROOT, "templates/shared", pathname.slice("/erga/".length));
+        if (existsSync(shared)) p = shared;
+      }
       if (!existsSync(p)) return new Response("Not found", { status: 404 });
       return new Response(Bun.file(p), { headers: { "Content-Type": MIME[extname(p)] || "application/octet-stream" } });
     },

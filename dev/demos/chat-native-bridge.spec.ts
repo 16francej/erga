@@ -104,12 +104,13 @@ export default defineDemo({
     acp: { from: "sagent", to: "sbridge", proto: "acp", label: "ACP stdio" },
     disk: { from: "sagent", to: "sclone", proto: "fs", label: "disk I/O" },
     watch: { from: "sbridge", to: "sclone", proto: "fs", label: "YjsDiskSync" },
-    yjs: { from: "sbridge", to: "edge", proto: "yjs", label: "Yjs WS" },
-    bridge: { from: "sbridge", to: "edge", proto: "ws", label: "Bridge · MCP" },
-    shell: { from: "sshell", to: "edge", proto: "http", label: "HTTP + Events" },
-    frame: { from: "sframe", to: "edge", proto: "ws", label: "Editor Yjs WS" },
+    yjs: { from: "sbridge", to: "edge", proto: "yjs", protos: ["http", "ws", "yjs"], label: "Yjs WS" },
+    bridge: { from: "sbridge", to: "edge", proto: "ws", protos: ["http", "ws", "rpc"], label: "Bridge · MCP" },
+    bridgeIdp: { from: "sbridge", to: "idp", proto: "http", label: "Access OAuth · Releases" },
+    shell: { from: "sshell", to: "edge", proto: "http", protos: ["http", "ws"], label: "HTTP + Events" },
+    frame: { from: "sframe", to: "edge", proto: "ws", protos: ["http", "ws"], label: "Editor Yjs WS" },
     d1: { from: "worker", to: "d1", proto: "sql", label: "SQL" },
-    doc: { from: "worker", to: "doc", proto: "rpc", label: "Yjs WS / RPC" },
+    doc: { from: "worker", to: "doc", proto: "rpc", protos: ["rpc", "browser"], label: "Yjs WS / RPC" },
     person: { from: "worker", to: "person", proto: "rpc", label: "RPC / WS" },
     call: { from: "person", to: "doc", proto: "http", label: "turn-done" },
     r2: { from: "doc", to: "r2", proto: "r2", label: "blobs" },
@@ -328,7 +329,7 @@ export default defineDemo({
             },
             {
               kind: "hop",
-              wire: "bridge",
+              wire: "bridgeIdp",
               from: "sbridge",
               to: "idp",
               proto: "http",
@@ -393,6 +394,7 @@ export default defineDemo({
           wire: "bridge",
           from: "sbridge",
           to: "person",
+          via: "edge",
           proto: "ws",
           label: "FromBridge: hello",
           bridgeFrame: {
@@ -426,6 +428,7 @@ export default defineDemo({
           wire: "bridge",
           from: "sbridge",
           to: "person",
+          via: "edge",
           proto: "ws",
           label: "FromBridge: bind",
           bridgeFrame: {
@@ -477,6 +480,7 @@ export default defineDemo({
           wire: "bridge",
           from: "person",
           to: "sbridge",
+          via: "edge",
           proto: "ws",
           label: "ToBridge: prompt",
           bridgeFrame: {
@@ -509,6 +513,7 @@ export default defineDemo({
           wire: "yjs",
           from: "sbridge",
           to: "doc",
+          via: "edge",
           proto: "yjs",
           requires: { holds: ["smcp0"] },
           label: "YjsDiskSync 3-way rebase -> Yjs CRDT delta",
@@ -588,6 +593,7 @@ export default defineDemo({
           wire: "shell",
           from: "person",
           to: "sshell",
+          via: "edge",
           proto: "ws",
           label: "LogEvent: asking -> blockedStep() expands panel",
           traceMatch: { proto: "ws", op: "LogEvent:asking" },
@@ -617,6 +623,7 @@ export default defineDemo({
           wire: "bridge",
           from: "person",
           to: "sbridge",
+          via: "edge",
           proto: "ws",
           label: "ToBridge: answer",
           bridgeFrame: {
@@ -716,7 +723,7 @@ export default defineDemo({
           otherwise: [
             {
               kind: "hop",
-              wire: "bridge",
+              wire: "bridgeIdp",
               from: "sbridge",
               to: "idp",
               proto: "http",
@@ -804,6 +811,7 @@ export default defineDemo({
           wire: "bridge",
           from: "sbridge",
           to: "person",
+          via: "edge",
           proto: "ws",
           label: "FromBridge: hello (reconnect: true)",
           bridgeFrame: {

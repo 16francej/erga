@@ -60,6 +60,8 @@ export interface DemoWire {
   readonly from: string;
   readonly to: string;
   readonly proto: Proto;
+  /** Additional protocols permitted on this wire when it carries more than one (e.g. HTTP + WS). */
+  readonly protos?: readonly Proto[];
   readonly label?: string;
   readonly planned?: boolean;
 }
@@ -76,14 +78,17 @@ export interface BridgeFrameCheck {
 }
 
 export interface MachineCheck {
-  readonly machine: "updateStep" | "bridgeStep" | "blockedStep" | "threadEventStep";
+  readonly machine: "updateStep" | "bridgeStep" | "blockedStep" | "threadEventStep" | "idleStep" | "phaseNext" | "nextWrites" | "nextCut";
   readonly state: Readonly<Record<string, unknown>>;
   readonly event: Readonly<Record<string, unknown>>;
+  readonly ms?: number;
   readonly expectAt?: string;
+  readonly expectDo?: string;
   readonly expectExpand?: boolean;
   readonly expectAccept?: boolean;
   readonly expectOk?: boolean;
   readonly expectThread?: string | null;
+  readonly expectEffects?: readonly string[];
 }
 
 export interface TraceMatch {
@@ -242,7 +247,7 @@ function applyEffects(state: LifecycleState, nodes: Readonly<Record<string, Demo
   const nodeStates = { ...state.nodeStates };
   if (effects.setState) {
     for (const [id, next] of Object.entries(effects.setState)) {
-      if (id in nodes) nodeStates[id] = next;
+      if (nodes[id]?.lifecycle) nodeStates[id] = next;
     }
   }
   const holds = new Set(state.holds);
@@ -264,7 +269,8 @@ export function lifecycleStep(
     for (const [id, next] of Object.entries(ev.step.effects.setState ?? {})) {
       const node = nodes[id];
       if (!node) errors.push(`${ev.where}: setState names unknown node "${id}"`);
-      else if (node.lifecycle && !node.lifecycle.states.includes(next)) {
+      else if (!node.lifecycle) errors.push(`${ev.where}: node "${id}" has no lifecycle (cannot setState "${next}")`);
+      else if (!node.lifecycle.states.includes(next)) {
         errors.push(`${ev.where}: node "${id}" has no lifecycle state "${next}"`);
       }
     }
@@ -283,9 +289,15 @@ export function lifecycleStep(
     errors.push(`${ev.where}: unknown wire "${h.wire}"`);
   } else {
     const endpoints = new Set([wire.from, wire.to]);
-    const validVia = h.via && endpoints.has(h.via);
-    if (!endpoints.has(h.from) && !endpoints.has(h.to) && !validVia) {
-      errors.push(`${ev.where}: wire "${h.wire}" (${wire.from} <-> ${wire.to}) does not connect "${h.from}" or "${h.to}"`);
+    const connected = h.via
+      ? endpoints.has(h.via) && (endpoints.has(h.from) || endpoints.has(h.to))
+      : endpoints.has(h.from) && endpoints.has(h.to);
+    if (!connected) {
+      errors.push(`${ev.where}: wire "${h.wire}" (${wire.from} <-> ${wire.to}) does not connect "${h.from}" to "${h.to}"`);
+    }
+    const allowedProtos = wire.protos ?? [wire.proto];
+    if (!allowedProtos.includes(h.proto)) {
+      errors.push(`${ev.where}: hop protocol "${h.proto}" is incompatible with wire "${h.wire}" (${allowedProtos.join(" | ")})`);
     }
   }
 
@@ -299,6 +311,8 @@ export function lifecycleStep(
     if (h.requires?.fromState && cur != h.requires.fromState) {
       errors.push(`${ev.where}: sender "${h.from}" is "${cur}", expected "${h.requires.fromState}"`);
     }
+  } else if (fromNode && h.requires?.fromState) {
+    errors.push(`${ev.where}: sender "${h.from}" has no lifecycle (cannot require fromState "${h.requires.fromState}")`);
   }
 
   // Enforce target lifecycle state (unless this hop itself transitions target into a valid state, e.g. mkdir/mount)
@@ -313,6 +327,8 @@ export function lifecycleStep(
     if (h.requires?.toState && cur != h.requires.toState) {
       errors.push(`${ev.where}: target "${h.to}" is "${cur}", expected "${h.requires.toState}"`);
     }
+  } else if (toNode && h.requires?.toState) {
+    errors.push(`${ev.where}: target "${h.to}" has no lifecycle (cannot require toState "${h.requires.toState}")`);
   }
 
   // Enforce required held credentials/chips
@@ -326,7 +342,8 @@ export function lifecycleStep(
   for (const [id, next] of Object.entries(h.effects?.setState ?? {})) {
     const node = nodes[id];
     if (!node) errors.push(`${ev.where}: setState names unknown node "${id}"`);
-    else if (node.lifecycle && !node.lifecycle.states.includes(next)) {
+    else if (!node.lifecycle) errors.push(`${ev.where}: node "${id}" has no lifecycle (cannot setState "${next}")`);
+    else if (!node.lifecycle.states.includes(next)) {
       errors.push(`${ev.where}: node "${id}" has no lifecycle state "${next}"`);
     }
   }

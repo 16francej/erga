@@ -197,6 +197,7 @@ function makeFakeServer(opts: {
       }
       if (req.method == "GET" && p == DEVICE_DONE) {
         emit({ from: "sshell", to: "worker", proto: "http", op: "GET", path: p, status: 200 });
+        emit({ from: "worker", to: "d1", proto: "sql", op: "UPDATE device_codes" });
         return new Response("Approved.");
       }
       if (req.method == "POST" && p == DEVICE_POLL) {
