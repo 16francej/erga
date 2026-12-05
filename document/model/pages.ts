@@ -250,7 +250,12 @@ export function pageCandidates(address: string, index = "index.html"): string[] 
   if (parts.some((p) => p == ".." || p == "." || ignoredName(p))) return [];
   rest = parts.join("/");
   if (!rest) return index == "index.html" ? ["index.html"] : [index, "index.html"];
-  return isPage(rest) ? [`${rest}.html`, `${rest}/index.html`, rest] : [`${rest}.html`, `${rest}/index.html`];
+  const out = isPage(rest) ? [`${rest}.html`, `${rest}/index.html`, rest] : [`${rest}.html`, `${rest}/index.html`];
+  // A .../index.html, .../index, or root index address also needs its shadowing file so resolvePage computes canonical accurately.
+  if (rest.endsWith("/index.html")) out.push(`${rest.slice(0, -"/index.html".length)}.html`);
+  else if (rest.endsWith("/index")) out.push(`${rest.slice(0, -"/index".length)}.html`);
+  else if ((rest == "index" || rest == "index.html") && index != "index.html") out.push(index);
+  return out;
 }
 
 /**

@@ -65,7 +65,9 @@ test("pageCandidates lists the storage keys resolvePage checks for an address", 
   expect(pageCandidates("", "home.html")).toEqual(["home.html", "index.html"]);
   expect(pageCandidates("about")).toEqual(["about.html", "about/index.html"]);
   expect(pageCandidates("projects/plan/")).toEqual(["projects/plan.html", "projects/plan/index.html"]);
-  expect(pageCandidates("blog/index")).toEqual(["blog/index.html", "blog/index/index.html"]);
+  expect(pageCandidates("blog/index")).toEqual(["blog/index.html", "blog/index/index.html", "blog.html"]);
+  expect(pageCandidates("blog/index.html")).toEqual(["blog/index.html.html", "blog/index.html/index.html", "blog/index.html", "blog.html"]);
+  expect(pageCandidates("index", "home.html")).toEqual(["index.html", "index/index.html", "home.html"]);
   expect(pageCandidates("about.html")).toEqual(["about.html.html", "about.html/index.html", "about.html"]);
   expect(pageCandidates("caf%C3%A9")).toEqual(["café.html", "café/index.html"]);
   for (const bad of ["../etc/passwd", "./about", ".git/config", "node_modules/a", "%E0%A4%A"]) {

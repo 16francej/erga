@@ -21,7 +21,7 @@ import { call, json, platform as currentPlatform, text, webRequest, type Route }
 import { routeFor, type RouteRow } from "../contracts/http/routes.ts";
 import { allTools, jsonSchemaOf, runTool, toolsFor, type Tool } from "../agents/tools";
 import { addFile, type Caller, cleanFilePath, guideFor, OperationError } from "./operations/index.ts";
-import { keyedOp } from "./documents/index.ts";
+import { isPagesSite, keyedOp } from "./documents/index.ts";
 import { KINDS, type ToolContent } from "../contracts/tools/index.ts";
 import { authOps, type Grant, isAccessMode } from "./identity/index.ts";
 import { Base64 } from "effect/encoding";
@@ -122,6 +122,8 @@ export const serverApi: Route = Effect.gen(function* () {
   // A comment op from a document's page, with its edit key: before the session, which the pages origin has none of.
   const keyed = yield* call(() => keyedOp(platform, url));
   if (keyed) return yield* fromPage(keyed, path, platform, origin);
+  // Pages origins never fall through to normal session/Bearer API routes when the edit key names no valid document.
+  if (typeof platform.pagesDomain == "function" && isPagesSite(url, platform)) return failure("Sign in first.", 401);
   // (/mcp's function answers every method itself.)
   const method = path == "/mcp" ? "POST" : request.method == "HEAD" ? "GET" : request.method;
   const found = routeFor(ROUTES, method, path);

@@ -766,7 +766,7 @@ export function cookieOf(line: string, c: Config, host: string, at: number, prob
   // (The mark of a sign-out names nobody and proves nothing: a plain "1".)
   if (name == OUT(c) ? !ended && value != "1" : !ended && name != NONCE(c) && opened(value, at)?.kind != names[0])
     problems.push(`${name}: its value does not open as "${names[0]}"`);
-  const want = name == NONCE(c) || (name == MEMBER(c) && !onShell) ? c.content : name == MEMBER(c) && near ? c.shell : undefined;
+  const want = name == NONCE(c) ? c.content : name == MEMBER(c) ? (near ? c.shell : !onShell ? c.content : undefined) : undefined;
   if (domain != want) problems.push(`${name}: Domain=${domain}, not ${want}`);
   if ((name == SHELL(c) || name == STATE(c) || name == OUT(c)) && !onShell) problems.push(`${name}: set off the shell`);
   return names.map((n) => ({ name: n, ends: ended }));

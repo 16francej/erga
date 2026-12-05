@@ -217,7 +217,7 @@ export class Grants {
           )
         : [row];
     if (first.exchange != x) {
-      await this.revoke(row.login, row.id, CODE_USED_TWICE);
+      await this.revoke(row.login, row.id, CODE_USED_TWICE, now);
       return null;
     }
     if (row.last_used == null || now - Number(row.last_used) > TOUCH_MS) {
@@ -326,9 +326,8 @@ export class Grants {
    * Revokes one of `login`'s grants: its agent's next request is refused. `via`: how they did it, when not in person:
    * the changelog (/admin/changes) records it under them, with that.
    */
-  async revoke(login: string, id: string, via?: string | null): Promise<boolean> {
+  async revoke(login: string, id: string, via?: string | null, now = Date.now()): Promise<boolean> {
     login = login.toLowerCase();
-    const now = Date.now();
     const [row] = await this.sql.all<{ label: string }>(
       `SELECT label FROM agent_grants WHERE id = ?1 AND login = ?3 AND ${LIVE}`,
       id,

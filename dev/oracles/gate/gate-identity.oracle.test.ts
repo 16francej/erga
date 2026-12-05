@@ -599,6 +599,13 @@ defineOracle<GrantsScenarioPlan, GrantsScenarioPlan, { ok: true }>({
             const replay = await grants.good({ p: "sso", sub: "sub-1", g: g.id, x: "ex2" }, now + 3000);
             const afterRevoke = await grants.good({ p: "sso", sub: "sub-1", g: g.id, x: "ex1" }, now + 4000);
             const logRow = db.query("SELECT via FROM server_config_versions LIMIT 1").get() as { via: string } | null;
+            // Verify double-exchange revocation uses the caller's `now`, not wall-clock Date.now() (past-dated expiry).
+            const past = 1_000_000;
+            const gPast = await grants.make(maker, "Past", { scope: "documents" });
+            db.run("UPDATE agent_grants SET expires = ?1 WHERE id = ?2", [past + 60_000, gPast.id]);
+            const p1 = await grants.good({ p: "sso", sub: "sub-1", g: gPast.id, x: "px1" }, past + 1000);
+            const pReplay = await grants.good({ p: "sso", sub: "sub-1", g: gPast.id, x: "px2" }, past + 2000);
+            const pAfter = await grants.good({ p: "sso", sub: "sub-1", g: gPast.id, x: "px1" }, past + 3000);
             observe(
               "ok",
               ok1 !== null &&
@@ -610,7 +617,10 @@ defineOracle<GrantsScenarioPlan, GrantsScenarioPlan, { ok: true }>({
                 wrongSub === null &&
                 replay === null &&
                 afterRevoke === null &&
-                logRow?.via === CODE_USED_TWICE
+                logRow?.via === CODE_USED_TWICE &&
+                p1 !== null &&
+                pReplay === null &&
+                pAfter === null
             );
             break;
           }

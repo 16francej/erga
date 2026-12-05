@@ -213,6 +213,8 @@ export async function distribution(world: World): Promise<(request: Request) => 
       }
       fromOrigin = { statusCode: Number(got.status), headers: out, cookies, body: got.body ?? "" };
     }
+    // Real CloudFront skips viewer-response on origin 4xx/5xx responses (server/identity/admit.ts).
+    if (fromOrigin.statusCode >= 400) return responseOf(fromOrigin);
     // The viewer response: with the request as the viewer-request function left it.
     store.__gateStore = { key: KEY, denied: (sub) => !!world.o.denyList && world.removed.has(sub) };
     const last = (await fn.response({ context: event.context, request: first, response: fromOrigin })) as CfResponse;

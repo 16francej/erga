@@ -118,7 +118,11 @@ export function toyPageCandidates(address: string, index = "index.html"): string
   const rest = decodeAddr(address);
   if (rest === null) return [];
   if (!rest) return index === "index.html" ? ["index.html"] : [index, "index.html"];
-  return toyIsPage(rest) ? [`${rest}.html`, `${rest}/index.html`, rest] : [`${rest}.html`, `${rest}/index.html`];
+  const out = toyIsPage(rest) ? [`${rest}.html`, `${rest}/index.html`, rest] : [`${rest}.html`, `${rest}/index.html`];
+  if (rest.endsWith("/index.html")) out.push(`${rest.slice(0, -"/index.html".length)}.html`);
+  else if (rest.endsWith("/index")) out.push(`${rest.slice(0, -"/index".length)}.html`);
+  else if ((rest === "index" || rest === "index.html") && index !== "index.html") out.push(index);
+  return out;
 }
 export function toyResolvePage(has: (p: string) => boolean, address: string, index = "index.html") {
   const rest = decodeAddr(address);

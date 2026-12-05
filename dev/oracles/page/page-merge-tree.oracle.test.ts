@@ -182,7 +182,13 @@ function driveRealPages(plan: PagesPlan, observe: (checkpoint: string, value: un
     if (q.includes("%") && full) observe("reach", "percent-decoded");
     if (q.includes("\\") || q.includes("%5c")) observe("reach", "backslash-checked");
     if (full && q.startsWith("blog") && fileSet.has("blog.html") && fileSet.has("blog/index.html")) observe("reach", "shadowed-index");
-    return { query: q, candidates, full, viaCandidatesFile: viaCandidates?.file ?? null };
+    return {
+      query: q,
+      candidates,
+      full,
+      viaCandidatesFile: viaCandidates?.file ?? null,
+      viaCandidatesCanonical: viaCandidates?.canonical ?? null,
+    };
   });
   observe("resolved", resolved);
 
@@ -238,7 +244,13 @@ function driveToyPages(plan: PagesPlan, observe: (checkpoint: string, value: unk
     if (q.includes("%") && full) observe("reach", "percent-decoded");
     if (q.includes("\\") || q.includes("%5c")) observe("reach", "backslash-checked");
     if (full && q.startsWith("blog") && fileSet.has("blog.html") && fileSet.has("blog/index.html")) observe("reach", "shadowed-index");
-    return { query: q, candidates, full, viaCandidatesFile: viaCandidates?.file ?? null };
+    return {
+      query: q,
+      candidates,
+      full,
+      viaCandidatesFile: viaCandidates?.file ?? null,
+      viaCandidatesCanonical: viaCandidates?.canonical ?? null,
+    };
   });
   observe("resolved", resolved);
 
@@ -344,7 +356,13 @@ defineOracle({
         const candSet = new Set(candidates);
         const full = toyResolvePage(has, q, plan.index);
         const viaCandidates = toyResolvePage((p) => candSet.has(p) && has(p), q, plan.index);
-        return { query: q, candidates, full, viaCandidatesFile: viaCandidates?.file ?? null };
+        return {
+          query: q,
+          candidates,
+          full,
+          viaCandidatesFile: viaCandidates?.file ?? null,
+          viaCandidatesCanonical: viaCandidates?.canonical ?? null,
+        };
       }),
       addresses: plan.files.filter(toyIsPage).map((f) => {
         const address = toyPageAddress(f);
@@ -361,10 +379,10 @@ defineOracle({
   check: (plan, trace, expected) => {
     const resolved = obsOf(trace, "resolved") as typeof expected.resolved;
     for (const r of resolved) {
-      if ((r.full?.file ?? null) !== r.viaCandidatesFile) {
-        return violation("document-tree-and-routing", "candidates-cover", "pageCandidates missed the file resolved by resolvePage", {
-          actual: r.viaCandidatesFile,
-          expected: r.full?.file ?? null,
+      if ((r.full?.file ?? null) !== r.viaCandidatesFile || (r.full?.canonical ?? null) !== r.viaCandidatesCanonical) {
+        return violation("document-tree-and-routing", "candidates-cover", "pageCandidates missed a file needed by resolvePage", {
+          actual: { file: r.viaCandidatesFile, canonical: r.viaCandidatesCanonical },
+          expected: r.full ? { file: r.full.file, canonical: r.full.canonical } : { file: null, canonical: null },
         });
       }
       if ((r.query.includes("..") || r.query.includes("%5c")) && r.candidates.length > 0) {
