@@ -4,7 +4,8 @@
 // instance holds (a person removed, a token) run once, in Chromium, after them. Each check prints one line: PASS,
 // FAIL (with what it saw) or SKIP (why it can't run here), and the run ends with exit code 1 on a FAIL.
 //
-// What it makes it deletes at its end: its documents (named "Live check ..."), and the app's token it approved. The
+// What it makes it deletes at its end: its documents (named "Live check ..."), and the tokens it approved (an app's,
+// and the bridge's of attach.ts, the check of a real terminal agent attached to a document's pane). The
 // exception to "an agent never makes a token" (AGENTS.md, rule 1): a token for a test person on a test instance,
 // made in a headless browser by that person's approval, and revoked in the same run. Never for a real person.
 //
@@ -22,6 +23,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type Browser, type BrowserContext, type BrowserType, chromium, firefox, type Page, webkit } from "playwright-core";
+import { attachSelf } from "./attach.ts";
 import { type Live, loadLive, PEOPLE, type Person } from "./setup.ts";
 
 const TYPES: Record<string, BrowserType> = { chromium, firefox, webkit };
@@ -44,7 +46,6 @@ const WAIT = 20_000;
 type Ok = { ok: boolean | null; note: string };
 const pass = (note = ""): Ok => ({ ok: true, note });
 const fail = (note: string): Ok => ({ ok: false, note });
-const skip = (note: string): Ok => ({ ok: null, note });
 
 /** The run's lines, as they come. */
 class Report {
@@ -468,7 +469,19 @@ async function once(run: Run, browser: Browser, only: (c: string) => boolean): P
   );
 
   if (only("attach"))
-    run.report.add("Attach-self: a pane message reaches an attached terminal", "", skip("needs a real hc terminal with an agent in it"));
+    await attachSelf({
+      origin: run.origin,
+      page: adaPage,
+      newDoc: async () => {
+        const d = await newDoc(run, adaPage, "attach");
+        run.docs.splice(run.docs.indexOf(d.id), 1);
+        return d;
+      },
+      tool: (name, args) => tool(run, adaPage, name, args),
+      until,
+      line: (step, r) => run.report.add(step, "", r),
+      tokens: run.tokens,
+    });
 
   await check(
     "cancel",
