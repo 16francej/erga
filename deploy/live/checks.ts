@@ -105,6 +105,15 @@ async function signIn(run: Run, context: BrowserContext, who: Person, next = "/d
   const start = run.l.mode == "open" ? `/auth/oidc?next=${encodeURIComponent(next)}` : next;
   await page.goto(run.origin + start);
   const form = await atIssuer(run, page, who);
+  // A new member's first sign-in, where the setting usernames is choose: they choose their name, as a person does.
+  const at = await until(() => {
+    const u = new URL(page.url());
+    return u.origin != run.origin ? null : u.pathname == "/auth/username" ? "username" : u.pathname.startsWith(next) ? "in" : null;
+  });
+  if (at == "username") {
+    await page.fill("#username", who);
+    await page.click("form.username button[type=submit]");
+  }
   if (!(await backAt(run, page, next))) throw new Error(`${who}'s sign-in ended at ${page.url()}`);
   return { page, form };
 }
@@ -252,8 +261,9 @@ async function inBrowser(run: Run, name: string, browser: Browser, only: (c: str
     const page = await ada.newPage();
     await page.goto(run.origin + d.address);
     const opened = await frameOpens(run, name, page, d.marker);
-    if (opened.ok !== true) return opened;
-    const frame = (await docFrame(page, d.marker))!;
+    // (WebKit, members only: the gate's page, and no document, in the frame: frameOpens's pass, and all there is.)
+    const frame = opened.ok === true ? await docFrame(page, d.marker, 2000) : null;
+    if (!frame) return opened;
     // What a person copies from a link (its href, as the browser resolves it): the page's own address, with no pass.
     const href = await frame.$eval("#next", (a) => (a as HTMLAnchorElement).href);
     const pdfHref = await frame.$eval("#pdf", (a) => (a as HTMLAnchorElement).href);
@@ -351,24 +361,36 @@ async function once(run: Run, browser: Browser, only: (c: string) => boolean): P
   const ada = await fresh();
   const adaPage = (await signIn(run, ada, "ada")).page;
   // Members only: the people's rows, as an admin adds them (their accounts at the issuer: by their addresses).
-  if (run.l.mode == "members")
+  // Members only: only the people an admin added come in (Anyone: none; setup's own level lets the whole organization
+  // in, and then a removed person comes back as anyone). Then the people's rows, by their addresses at the issuer.
+  if (run.l.mode == "members") {
+    await tool(run, adaPage, "set_access", { action: "anyone", level: "none", proceed: true });
     for (const p of ["bob", "cy"] as const)
       await tool(run, adaPage, "set_user", { action: "add", provider: "sso", handle: PEOPLE[p].email, role: "write" }).catch(() => null);
+  }
 
   await check(
     "removal",
-    "A removed person loses an open document at their next load (within the 10 s each isolate takes); added back, it opens again",
+    "A removed person loses an open document at their next load (within the 10 s each isolate takes): asked to sign in (open) or told so (members); added back, it opens again",
     async () => {
       const d = await newDoc(run, adaPage, "removal");
-      await tool(run, adaPage, "share_document", { document: d.id, login: "bob", role: "editor" });
       const bob = await fresh();
       try {
+        // bob signs in first: a new member has an account (a login to share with) from their first sign-in.
         const page = (await signIn(run, bob, "bob")).page;
+        await tool(run, adaPage, "share_document", { document: d.id, login: "bob", role: "editor" });
         const at = run.origin + d.address;
         const opens = async () => !!(await docFrame(page, d.marker, 5000));
         if ((await loadsUntil(page, at, opens)) == null) return fail("bob's document did not open before the removal");
         await tool(run, adaPage, "set_user", { action: "remove", login: "bob" });
-        const closed = await loadsUntil(page, at, async () => !(await docFrame(page, d.marker, 2000)) && (await asksSignIn(run, page)));
+        const closed = await loadsUntil(
+          page,
+          at,
+          async () =>
+            !(await docFrame(page, d.marker, 2000)) &&
+            ((await asksSignIn(run, page)) ||
+              /The sign-in was refused|Your access to this server was removed/.test(await page.innerText("body").catch(() => "")))
+        );
         const said = (await page.innerText("body").catch(() => "")).replace(/\s+/g, " ").slice(0, 120);
         await tool(run, adaPage, "set_user", { action: "role", login: "bob", role: "write" });
         if (closed == null) return fail(`20 s after the removal, ${at} still shows bob the document: ${said}`);
@@ -378,7 +400,7 @@ async function once(run: Run, browser: Browser, only: (c: string) => boolean): P
           const reopened = await loadsUntil(again, at, async () => !!(await docFrame(again, d.marker, 5000)));
           return reopened != null
             ? pass(
-                `removed, the next load ${closed ? `${closed} s later` : "at once"} asks bob to sign in ("${said.slice(0, 60)}"); added back, it opens`
+                `removed, the next load ${closed ? `${closed} s later` : "at once"} ${run.l.mode == "open" ? "asks bob to sign in" : "tells bob their access was removed"} ("${said.slice(0, 60)}"); added back, it opens`
               )
             : fail("added back, the document did not open");
         } finally {
