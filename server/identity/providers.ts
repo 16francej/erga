@@ -214,16 +214,18 @@ const github: OAuthProvider = {
       method: "POST",
       headers: { Accept: "application/json", "Content-Type": "application/json", "User-Agent": "Erga" },
       body: JSON.stringify({ client_id: app.clientId, client_secret: app.secret, code, redirect_uri: redirect, code_verifier: verifier }),
-    }).then(
-      (r) => r.json() as Promise<Token>,
-      (e: Error) => ({ error: "unreachable", error_description: e.message })
-    ),
+    })
+      .then((r) => r.json().catch(() => ({ error: "bad_response", error_description: `status ${r.status}` })) as Promise<unknown>)
+      .then(
+        (v) => (v && typeof v == "object" ? (v as Token) : { error: "bad_response" }),
+        (e: Error) => ({ error: "unreachable", error_description: e.message })
+      ),
   async who(origin, token, { groups }) {
     const api = githubApi(origin);
-    const user = await fetch(`${api}/user`, { headers: { Authorization: `Bearer ${token}`, ...GITHUB_HEADERS } }).then(
-      (r) => r.json() as Promise<{ login?: string; name?: string | null; id?: number }>,
-      () => ({}) as { login?: string; name?: string | null; id?: number }
-    );
+    const raw = await fetch(`${api}/user`, { headers: { Authorization: `Bearer ${token}`, ...GITHUB_HEADERS } })
+      .then((r) => (r.ok ? r.json().catch(() => null) : null))
+      .catch(() => null);
+    const user = (raw && typeof raw == "object" ? raw : {}) as { login?: string; name?: string | null; id?: number };
     if (!user.login || typeof user.id != "number") return null;
     const login = user.login.toLowerCase();
     // No email: GitHub's profile email isn't one it vouches for. Its organizations, when a rule names any: asked now,
@@ -358,20 +360,22 @@ const google: OAuthProvider = {
       code,
       redirect_uri: redirect,
       code_verifier: verifier,
-    }).then(
-      (r) => r.json() as Promise<Token>,
-      (e: Error) => ({ error: "unreachable", error_description: e.message })
-    ),
+    })
+      .then((r) => r.json().catch(() => ({ error: "bad_response", error_description: `status ${r.status}` })) as Promise<unknown>)
+      .then(
+        (v) => (v && typeof v == "object" ? (v as Token) : { error: "bad_response" }),
+        (e: Error) => ({ error: "unreachable", error_description: e.message })
+      ),
   // OpenID Connect's claims: their sub, their email and whether Google verified it, their picture, and for a Google
   // Workspace account its organization (hd: its domain; a personal account has none).
   async who(origin, token) {
     type User = { sub?: string; email?: string; email_verified?: boolean | string; name?: string; hd?: string; picture?: string };
-    const user = await fetch(googleEndpoints(origin).userinfo, {
+    const raw = await fetch(googleEndpoints(origin).userinfo, {
       headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-    }).then(
-      (r) => r.json() as Promise<User>,
-      () => ({}) as User
-    );
+    })
+      .then((r) => (r.ok ? r.json().catch(() => null) : null))
+      .catch(() => null);
+    const user = (raw && typeof raw == "object" ? raw : {}) as User;
     if (!user.sub) return null;
     const email = user.email?.trim().toLowerCase() ?? "";
     const hd = user.hd?.trim().toLowerCase();

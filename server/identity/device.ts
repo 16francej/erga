@@ -212,7 +212,7 @@ ${cmdBox(code)}
 
   const done =
     state && (code || err)
-      ? yield* call(() => platform.grants.completeDevice(state, code ? { ok: true, code } : { ok: false }))
+      ? yield* call(() => platform.grants.completeDevice(state, !err && code ? { ok: true, code } : { ok: false }))
       : { outcome: "missing" as const };
 
   if (done.outcome == "approved") {

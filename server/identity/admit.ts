@@ -29,6 +29,7 @@ import { CALLER, type Proven } from "../../gate/core.ts";
 import type { Users } from "../directory/index.ts";
 import { type Platform, type Session, whoOf } from "../platform.ts";
 import { redirect } from "../http.ts";
+import { safeNext } from "../pages/index.ts";
 import { asking, callerOf, DEV, providerFor } from "./caller.ts";
 
 /** Asked more than once for one request (the route, then the account corner): worked out once. */
@@ -74,7 +75,7 @@ export const signedOut = <A extends Parameters<typeof asking>[0]>(request: Reque
   const page = request.method == "GET" && /^(document|iframe|frame)$/.test(request.headers.get("sec-fetch-dest") ?? "");
   if (!page) return answer;
   const url = new URL(request.url);
-  return asking(redirect(url.pathname + url.search, 302, { "Cache-Control": "no-store" }), "out");
+  return asking(redirect(safeNext(url.pathname + url.search), 302, { "Cache-Control": "no-store" }), "out");
 };
 
 /** Whether the caller is of local development's issuer (mount.ts), which a gate in front never is: it counts on this machine only. */

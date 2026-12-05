@@ -52,7 +52,7 @@ export function withSecurity(response: Response, url: URL, kind: Kind, scripts =
     const own = headers.get("content-security-policy");
     // Its own policy, and the frame rule as a second one if it has none (a browser keeps to both).
     if (own != null) {
-      if (!/\bframe-ancestors\b/.test(own)) headers.append("Content-Security-Policy", FRAME_POLICY);
+      if (!/(?:^|[;,])\s*frame-ancestors(?:\s|$|[;,])/i.test(own)) headers.append("Content-Security-Policy", FRAME_POLICY);
     } else if (!/^text\/html\b/i.test(headers.get("content-type") ?? "")) headers.set("Content-Security-Policy", FRAME_POLICY);
     else if (!scripts || !response.body) headers.set("Content-Security-Policy", PAGE_POLICY);
     else {

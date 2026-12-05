@@ -206,7 +206,10 @@ function refusedPage(v: Vouched) {
   const title = "You need permission to join";
   if (!v.handle)
     return page(title, `Ask an admin of this Erga server to add you, and give them your sign-in ID: <b>${esc(v.subject)}</b>.`, 403);
-  const another = SIGN_IN_PROVIDERS[v.provider]?.only ? "" : ' Or <a href="/auth/sign-in">sign in with another account</a>.';
+  const another =
+    Object.hasOwn(SIGN_IN_PROVIDERS, v.provider) && SIGN_IN_PROVIDERS[v.provider]?.only
+      ? ""
+      : ' Or <a href="/auth/sign-in">sign in with another account</a>.';
   return page(
     title,
     `You signed in with ${signedInWith(v.provider, v.handle)}. Ask an admin of this Erga server to add you, then sign in again.${another}`,
@@ -318,7 +321,7 @@ export const devSignIn: Route = Effect.gen(function* () {
   if (!platform.dev(url)) return notFound();
   const q = url.searchParams;
   const provider = q.get("provider") ?? "";
-  const info = SIGN_IN_PROVIDERS[provider];
+  const info = Object.hasOwn(SIGN_IN_PROVIDERS, provider) ? SIGN_IN_PROVIDERS[provider] : null;
   const subject = q.get("subject")?.trim();
   // (handle= with nothing: a sign-in that names nobody, as a gate's in front with no email address.)
   const handle = q.get("handle")?.trim();

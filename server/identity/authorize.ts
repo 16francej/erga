@@ -104,7 +104,8 @@ export const authorize: Route = Effect.gen(function* () {
 
   const admin = yield* call(() => platform.directory.users.isAdmin(session.login));
   if (post) {
-    const f = yield* form(ApproveForm).pipe(Effect.orDie);
+    const f = yield* form(ApproveForm).pipe(Effect.catchTag("BadInput", () => Effect.succeed(null)));
+    if (!f) return text("Bad request", 400);
     const outcome: "approved" | "denied" = f.answer == "approve" ? "approved" : "denied";
     const claim = yield* call(() => platform.grants.claimHandoff(challenge, redirectUri, state, outcome, now));
     if (!claim.claimed) {
