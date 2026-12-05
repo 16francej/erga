@@ -1,6 +1,8 @@
 // A test instance's test sign-in, for its live checks (checks.ts): `bun erga live setup|remove <host>`. A test instance
-// is a registered instance whose name starts with "staging" (`test`): every other one keeps its real sign-in, and this
-// command refuses it. What setup makes, and remove deletes, each by its name:
+// is one whose entry in .erga/config.json has the mark `live` (`refusal`): every other one keeps its real sign-in, and
+// setup, the checks and remove refuse it, whatever its name. Only `bun erga live setup <host> --test-instance` sets the
+// mark, and only remove takes it away. A new members-only instance has no entry yet: setup's command makes it, and
+// then the same `live setup` command again marks it. What setup makes, and remove deletes, each by its name:
 //
 //   the test issuer      a Worker erga-live-<the instance's Worker>, on workers.dev: deploy/verify/idp.ts (its people
 //                        ada, bob and cy, @example.com), with one client, whose redirect is the instance's callback
@@ -56,8 +58,20 @@ export interface Live {
   signingKey: JsonWebKey & { kid: string };
 }
 
-/** A test instance: a name that starts with "staging". Every other host keeps its real sign-in. */
-export const test = (host: string) => /^staging[.-]/.test(host);
+/** Why `bun erga live` leaves `host` alone, or null: a test instance is one whose entry has the mark, by no name. */
+export const refusal = (host: string, dir = ergaDir(ROOT)): string | null =>
+  entryOf(readConfig(dir), host)?.live
+    ? null
+    : `${host} is not marked as a test instance in .erga/config.json, so it keeps its real sign-in. If it is one: bun erga live setup ${host} --test-instance`;
+/** Sets the mark on the instance's entry, or takes it away. No other code does: a write of the entry keeps it (withEntry). */
+export function mark(host: string, on: boolean, dir: string) {
+  const instances = readConfig(dir).instances.map((e) => {
+    if (e.host != host) return e;
+    const { live: _, ...rest } = e;
+    return on ? { ...rest, live: true as const } : rest;
+  });
+  writeConfig(dir, { instances });
+}
 const file = (host: string, dir: string) => join(dir, "live", `${host}.json`);
 const random = (bytes = 32) => Buffer.from(crypto.getRandomValues(new Uint8Array(bytes))).toString("base64url");
 
@@ -132,24 +146,27 @@ async function deployIssuer(cf: Cloudflare, l: Omit<Live, "issuer">, name: strin
   return url;
 }
 
-/** The instance's entry, and that it is a test instance on Cloudflare; or why not. */
+/** The instance's entry on Cloudflare; or why not. */
 function entryAt(host: string, dir: string): CloudflareEntry {
-  if (!test(host)) throw new Error(`${host} is no test instance (its name must start with "staging"): it keeps its real sign-in.`);
   const e = entryOf(readConfig(dir), host);
   if (!e || isAws(e)) throw new Error(`${host} has no Cloudflare entry in .erga/config.json.`);
   return e;
 }
 
-/** `bun erga live setup <host> [--members]`: the issuer, and the instance's side of it. The lines it prints. */
-export async function setup(host: string, o: { members: boolean; pages?: string }, dir = ergaDir(ROOT)): Promise<string[]> {
-  if (!test(host)) throw new Error(`${host} is no test instance (its name must start with "staging"): it keeps its real sign-in.`);
+/**
+ * `bun erga live setup <host> [--test-instance] [--members]`: the issuer, and the instance's side of it. The lines it
+ * prints. `mark` (--test-instance) says that the host is a test instance: without it, only a marked one is set up.
+ */
+export async function setup(host: string, o: { members: boolean; pages?: string; mark: boolean }, dir = ergaDir(ROOT)): Promise<string[]> {
+  const no = o.mark ? null : refusal(host, dir);
+  if (no) throw new Error(no);
   const cf = cloudflare();
   const had = loadLive(host, dir);
   const entry = o.members ? null : entryAt(host, dir);
   if (o.members && entryOf(readConfig(dir), host) && !had)
     throw new Error(`${host} is registered already: a members-only test instance is made new, by setup's command.`);
-  // A new members-only instance: the account of the registered test instances.
-  const registered = readConfig(dir).instances.find((e): e is CloudflareEntry => test(e.host) && !isAws(e));
+  // A new members-only instance: the account of a test instance that there is.
+  const registered = readConfig(dir).instances.find((e): e is CloudflareEntry => !!e.live && !isAws(e));
   const account = entry?.account ?? had?.account ?? registered?.account;
   if (!account) throw new Error("No Cloudflare account: set up the open test instance first.");
   const worker = entry?.worker ?? host.replace(/\./g, "-");
@@ -175,10 +192,15 @@ export async function setup(host: string, o: { members: boolean; pages?: string 
   const lines = [`PASS  The test issuer runs at ${url}, for ${host}: its people sign in there as ada, bob and cy.`];
   if (o.members) {
     putSecret(host, SSO_SECRET, l.secret, dir);
+    if (entryOf(readConfig(dir), host)) {
+      mark(host, true, dir);
+      return [...lines, `PASS  ${host}'s entry has the mark of a test instance: bun erga live ${host}`];
+    }
     return [
       ...lines,
       `PASS  The client's secret is in .erga/secrets.json, for setup's first deploy of ${host}.`,
       `NEXT  ${setupLine(l, o.pages ?? "<pages domain>")}`,
+      `NEXT  Then this command again: it marks the new instance's entry as a test instance.`,
     ];
   }
   // Where anyone may come in: the issuer beside the instance's own sign-in.
@@ -191,7 +213,7 @@ export async function setup(host: string, o: { members: boolean; pages?: string 
   const config = readConfig(dir);
   writeConfig(dir, {
     instances: config.instances.map((e) =>
-      e.host == host && !isAws(e) ? { ...e, vars: { ...e.vars, OIDC_PROVIDER: providerSetting(l) } } : e
+      e.host == host && !isAws(e) ? { ...e, live: true as const, vars: { ...e.vars, OIDC_PROVIDER: providerSetting(l) } } : e
     ),
   });
   const q = await queryOf(cf, acc, entry!.worker, "seed the test people");
@@ -213,18 +235,27 @@ export async function setup(host: string, o: { members: boolean; pages?: string 
   }
   return [
     ...lines,
-    `PASS  ${entry!.worker} has the secret OIDC_CLIENT_SECRET; its entry has OIDC_PROVIDER; ada is its admin, bob and cy may write.`,
+    `PASS  ${entry!.worker} has the secret OIDC_CLIENT_SECRET; its entry has OIDC_PROVIDER and the mark of a test instance; ada is its admin, bob and cy may write.`,
     `NEXT  bun erga deploy ${host} --write-spec (the setting goes to the instance with it)`,
   ];
 }
 
-/** `bun erga live remove <host>`: deletes what setup made, but the accounts, in two runs where the instance has the setting. */
+/**
+ * `bun erga live remove <host>`: deletes what setup made, but the accounts, in two runs where the instance has the
+ * setting; the mark goes last. A host with no entry (a members-only instance that setup's command never made) has only
+ * the issuer and the file to delete.
+ */
 export async function remove(host: string, dir = ergaDir(ROOT)): Promise<string[]> {
+  const e = entryOf(readConfig(dir), host);
+  const no = e ? refusal(host, dir) : null;
+  if (no) throw new Error(no);
   const l = loadLive(host, dir);
-  if (!l) return [`PASS  ${host} has no test sign-in.`];
+  if (!l) {
+    if (e) mark(host, false, dir);
+    return [`PASS  ${host} has no test sign-in${e ? ", and its entry has no mark of a test instance now" : ""}.`];
+  }
   const cf = cloudflare();
   const acc = `/accounts/${l.account}`;
-  const e = entryOf(readConfig(dir), host);
   const lines: string[] = [];
   if (l.mode == "open" && e && !isAws(e)) {
     if (e.vars?.OIDC_PROVIDER) {
@@ -252,5 +283,9 @@ export async function remove(host: string, dir = ergaDir(ROOT)): Promise<string[
   }
   await call(cf, "DELETE", `${acc}/workers/scripts/${l.issuer.worker}`, `delete the test issuer ${l.issuer.worker}`, undefined, true);
   rmSync(file(host, dir), { force: true });
-  return [...lines, `PASS  The test issuer ${l.issuer.worker} is deleted, and .erga/live/${host}.json.`];
+  if (e) mark(host, false, dir);
+  return [
+    ...lines,
+    `PASS  The test issuer ${l.issuer.worker} is deleted, and .erga/live/${host}.json${e ? "; the entry has no mark of a test instance now" : ""}.`,
+  ];
 }

@@ -1,9 +1,8 @@
 // `bun erga release [vX.Y.Z|major|minor|patch] [--dry-run]`: tags origin/main with the next semver version and creates
 // a GitHub Release with notes from the commits since the last tag. Only runs when Pete asks. Refuses to tag a main
 // commit whose tests have not passed (the gate: .erga/tests/<tree>.json, or a fresh run when not --dry-run), and one
-// that an instance which deploys every commit of main (its auto-deploy mode is commits: the staging instance) does
-// not run, healthy: a commit that broke such an instance is not released. An instance that deploys only the releases
-// is not asked.
+// that an instance which deploys every commit of main (its auto-deploy mode is commits) does not run, healthy: a
+// commit that broke such an instance is not released. An instance that deploys only the releases is not asked.
 
 import type { AutoMode } from "../deployer/tags";
 import { type Entry, readConfig, repoName } from "./config";

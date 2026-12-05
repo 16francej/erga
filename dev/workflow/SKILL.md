@@ -181,17 +181,20 @@ branch, and auto-deploy mode configured via `bun erga track`.
   real instance's deploy (`deploy/pipeline/`, `deploy/hosts/aws/`): a run changes no machine or setting, and one thing in
   a template: on AWS only the run's own machine reaches the deploy (`deploy/verify/only-here.ts`).
 - `bun erga live <host> [--browsers a,b] [--only a,b]`: the live checks of a test instance (a registered host whose
-  name starts with `staging`), after its deploy: its test people (ada its admin, bob and cy) sign in at its test
-  issuer, in Chromium, WebKit and Firefox, headless, and check what Pete checked by hand: sign-in, sign-out and the
-  issuer's account chooser, a cold link, two tabs, a removed person losing an open document, Settings (a token's
-  scope and revoke), the approval pages' words, the documents' frames (a link's address, that address in a new
-  profile, a PDF) and the gate's answers; and, where hc is, a real Claude Code session (haiku) in an hc terminal
-  that attaches itself to a document's pane with this checkout's bridge (`deploy/live/attach.ts`). One `PASS`,
-  `FAIL` or `SKIP` line each; exit code 1 on a FAIL. It deletes what it made, and revokes the tokens it approved. Its credentials are in `.erga/live/<host>.json`, never printed.
-  `bun erga live setup <host>` gives a test instance its test issuer (a Worker on workers.dev) and its people;
-  `--members --pages <domain>` does it for a new members-only instance, and prints setup's command for it.
-  `bun erga live remove <host>` takes it away. Setup and remove only when Pete asks; the checks after each deploy of a
-  test instance.
+  entry in `.erga/config.json` has the mark `live`, by no name), after its deploy: its test people (ada its admin, bob
+  and cy) sign in at its test issuer, in Chromium, WebKit and Firefox, headless, and check what Pete checked by hand:
+  sign-in, sign-out and the issuer's account chooser, a cold link, two tabs, a removed person losing an open document,
+  Settings (a token's scope and revoke), the approval pages' words, the documents' frames (a link's address, that
+  address in a new profile, a PDF) and the gate's answers; and, where hc is, a real Claude Code session (haiku) in an
+  hc terminal that attaches itself to a document's pane with this checkout's bridge (`deploy/live/attach.ts`). One
+  `PASS`, `FAIL` or `SKIP` line each; exit code 1 on a FAIL. It deletes what it made, and revokes the tokens it
+  approved. Its credentials are in `.erga/live/<host>.json`,
+  never printed. `bun erga live setup <host>` gives a test instance its test issuer (a Worker on workers.dev) and its
+  people; `--test-instance` makes an instance one (it sets the mark): without it, setup refuses an instance with no
+  mark, and so do the checks and remove. `--members --pages <domain>` does it for a new members-only instance, and
+  prints setup's command for it; the same command again, once the instance is made, marks its entry. `bun erga live
+  remove <host>` takes the test sign-in and the mark away. Setup and remove only when Pete asks; the checks after each
+  deploy of a test instance.
 - `bun erga feedback <host>`: the watch of an instance's feedback, for an agent that repairs what people report.
   It prints each unresolved feedback (the admins' Feedback page lists the same), and then each new one as it
   arrives, until it is stopped: who sent it, its text, and its context where it has one (the page, the caret, the

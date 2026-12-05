@@ -24,7 +24,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type Browser, type BrowserContext, type BrowserType, chromium, firefox, type Page, webkit } from "playwright-core";
 import { attachSelf } from "./attach.ts";
-import { type Live, loadLive, PEOPLE, type Person } from "./setup.ts";
+import { type Live, loadLive, PEOPLE, type Person, refusal } from "./setup.ts";
 
 const TYPES: Record<string, BrowserType> = { chromium, firefox, webkit };
 export const BROWSERS = Object.keys(TYPES);
@@ -609,8 +609,10 @@ async function settings(run: Run, page: Page): Promise<Ok> {
 // ------------------------------------------------------------------ the run
 
 /** `bun erga live <host> [--browsers a,b] [--only a,b]`: the checks, one line each. The number of failed checks. */
-export async function liveChecks(host: string, o: { browsers: string[]; only: string[] | null }): Promise<number> {
-  const l = loadLive(host);
+export async function liveChecks(host: string, o: { browsers: string[]; only: string[] | null }, dir?: string): Promise<number> {
+  const no = refusal(host, dir);
+  if (no) throw new Error(no);
+  const l = loadLive(host, dir);
   if (!l) throw new Error(`${host} has no test sign-in: bun erga live setup ${host}`);
   const bad = o.browsers.filter((b) => !TYPES[b]);
   if (bad.length) throw new Error(`No such browser: ${bad.join(", ")} (${BROWSERS.join(", ")}).`);

@@ -82,12 +82,15 @@ const Own = {
   repo: Schema.String,
   branch: Schema.String,
   upstream: Schema.optionalKey(Schema.Struct({ repo: Schema.String, branch: Schema.String })),
+  live: Schema.optionalKey(Schema.Literal(true)),
 };
 /**
  * One instance: its host (its address on Cloudflare; on AWS, its name in setup), the repository and the branch whose
  * commits it runs, and its deploy facts and vars. On AWS, also the AWS CLI's profile this machine reaches it with.
  * `upstream`: a repository and a branch that the ops page and `bun erga status` compare its branch with (observe.ts,
  * compare). Nothing else reads it: no deploy, and no command that moves a branch.
+ * `live`: the mark of a test instance, which `bun erga live` gives a test sign-in and checks as its test people
+ * (deploy/live/setup.ts). Only that command sets it and takes it away; an instance with none keeps its real sign-in.
  */
 const Entry = Schema.Union([
   Schema.Struct({ ...Own, ...CloudflareFacts.fields }),
@@ -176,7 +179,9 @@ export const upstreamName = (e: Pick<Entry, "repo"> & { upstream: { repo: string
 /** The config with `entry` in it: it replaces the entry of the same host, in its place. */
 export function withEntry(config: Config, entry: Entry): Config {
   const i = config.instances.findIndex((e) => e.host == entry.host);
-  return { instances: i < 0 ? [...config.instances, entry] : config.instances.map((e, j) => (j == i ? entry : e)) };
+  // A test instance's mark stays: a command that writes the entry anew (register, setup) has none to give.
+  const next = config.instances[i]?.live ? { ...entry, live: true as const } : entry;
+  return { instances: i < 0 ? [...config.instances, entry] : config.instances.map((e, j) => (j == i ? next : e)) };
 }
 
 /** An instance's address from its host (a local server answers on http), or from a full URL. */
