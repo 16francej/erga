@@ -12,7 +12,7 @@ import { expect, test } from "bun:test";
 import { ACCESS_OPEN, CALLER, FRONT, PATTERNS } from "../../gate/core.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
-/** The app and its deploy. (dev/, deploy/verify/ and tests/ check the gate from outside, by its addresses.) */
+/** The app and its deploy. (dev/, deploy/verify/, deploy/live/ and tests/ check the gate from outside, by its addresses.) */
 const FOLDERS = [
   "server",
   "worker",
@@ -32,7 +32,8 @@ const OWN = ["/_edge/", ...PATTERNS.forms, "/.well-known/oauth-", "cf-access-jwt
 function files(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const p = join(dir, name);
-    if (statSync(p).isDirectory()) return name == "node_modules" || relative(ROOT, p) == "deploy/verify" ? [] : files(p);
+    if (statSync(p).isDirectory())
+      return name == "node_modules" || ["deploy/verify", "deploy/live"].includes(relative(ROOT, p)) ? [] : files(p);
     return /\.(ts|js|json|jsonc)$/.test(name) ? [p] : [];
   });
 }

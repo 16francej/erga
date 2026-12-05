@@ -95,6 +95,7 @@ import {
   signOut,
   ssoSignIn,
   SSO_PATH,
+  startIssuerSignIn,
   startSignIn,
   tokensRoutes,
   usernameStep,
@@ -205,6 +206,8 @@ export const ROUTES: readonly RouteRow<Route>[] = [
   // ?app=pending: a test sign-in with the values that wait on /admin/auth.
   { method: "GET", path: "/auth/github", run: startSignIn("github"), action: "Sign in with GitHub", ...SIGN },
   { method: "GET", path: "/auth/google", run: startSignIn("google"), action: "Sign in with Google", ...SIGN },
+  // The deploy's OIDC issuer beside the providers (server/identity/mode.ts), where it has one.
+  { method: "GET", path: "/auth/oidc", run: startIssuerSignIn, action: "Sign in with the deploy's OIDC issuer", ...SIGN },
   // A gate in front of the server signed them in already: their account.
   {
     method: "GET",

@@ -75,6 +75,13 @@
 //                                       stays, kept; bun erga verify update <setting>|all deploys only the code
 //                                       again on a kept setting, and checks it; bun erga verify remove <setting>|all
 //                                       removes a kept setting, and what a run left
+//   bun erga live <host> [--browsers a,b] [--only a,b]
+//                                       the live checks of a test instance (a name that starts with staging), as its
+//                                       test people, in real browsers, headless: sign-in and sign-out, a cold link,
+//                                       two tabs, a removed person, Settings, the approval pages, the documents' frames,
+//                                       the gate's answers; one PASS, FAIL or SKIP line each (deploy/live/checks.ts);
+//                                       bun erga live setup <host> [--members --pages <domain>] gives it its test
+//                                       issuer, and bun erga live remove <host> takes it away (deploy/live/setup.ts)
 //   bun erga feedback <host> [--no-open]
 //                                       watches the feedback that people send to an instance (a registered host, or
 //                                       any Erga server's address): it prints each unresolved one, with its
@@ -521,6 +528,35 @@ export async function main(argv: string[]) {
     case "verify": {
       const { verifyMain } = await import("../verify/cli");
       return verifyMain(rest);
+    }
+    case "live": {
+      const live = await import("../live/setup");
+      if (plain[0] == "setup" || plain[0] == "remove") {
+        if (!plain[1]) return fail(`Name the test instance: bun erga live ${plain[0]} <host>.`);
+        if (plain[0] == "remove" && (flag("--members") || opt("--pages"))) return fail("remove takes no --members or --pages.");
+        if (!!opt("--pages") != flag("--members"))
+          return fail("--members and --pages <domain> go together: a members-only instance's pages.");
+        const lines = await (plain[0] == "setup"
+          ? live.setup(plain[1], { members: flag("--members"), pages: opt("--pages") })
+          : live.remove(plain[1])
+        ).catch((e: Error) => fail(e.message));
+        for (const line of lines) say(line);
+        return;
+      }
+      if (!plain[0] || plain[1]) return fail("bun erga live <host>, or bun erga live setup|remove <host>.");
+      if (flag("--members") || opt("--pages")) return fail("--members and --pages are for bun erga live setup.");
+      const { BROWSERS, liveChecks } = await import("../live/checks");
+      const list = (v: string | undefined) =>
+        v
+          ? v
+              .split(",")
+              .map((x) => x.trim())
+              .filter(Boolean)
+          : null;
+      const failed = await liveChecks(plain[0], { browsers: list(opt("--browsers")) ?? BROWSERS, only: list(opt("--only")) }).catch(
+        (e: Error) => fail(e.message)
+      );
+      return process.exit(failed ? 1 : 0);
     }
     case "setup": {
       const { setupMain } = await import("../own/cli");

@@ -7,6 +7,7 @@
 
 import { link } from "../pages/index.ts";
 import { esc } from "../../shared/html.ts";
+import { OIDC } from "../../shared/sign-in.ts";
 import { type LiveRow, type LiveRows, type Platform, type Session, whoOf } from "../platform.ts";
 import { type ConfigEntry, USERNAME_RULES, type UsernameRule } from "../directory/index.ts";
 import { byLine } from "../../shared/attribution.ts";
@@ -149,6 +150,18 @@ function modeSection(mode: SignInStatus["mode"]): string {
   </section>`;
 }
 
+/** The deploy's OIDC issuer beside the providers (server/identity/mode.ts), read only: the deploy sets it. "": none. */
+function issuerSection(platform: Platform): string {
+  const issuer = platform.signIn.mode == "oauth" ? platform.signIn.issuer : null;
+  if (!issuer) return "";
+  const at = new URL((issuer.idp as Record<string, { authorize: string }>)[OIDC].authorize).origin;
+  return `<section class="provider" data-provider="${OIDC}">
+    <header><h3 class="provider-head">${esc(issuer.label)}</h3><span class="app-state working">On</span></header>
+    <p class="summary">An OpenID Connect issuer at ${esc(at)}, beside the providers above: its button says “Continue with ${esc(issuer.label)}”.</p>
+    <p class="note">The deploy sets it (OIDC_PROVIDER, with the secret OIDC_CLIENT_SECRET), and it is always on.</p>
+  </section>`;
+}
+
 const USERNAMES = "setting:usernames";
 
 /**
@@ -195,6 +208,7 @@ export async function authPage(platform: Platform, session: Session, status: Sig
   <section aria-labelledby="page-head" class="auth" data-live-kind="auth" data-live-view="auth" data-live-order="asc" data-live-at="${Date.now()}">
     ${modeSection(status.mode)}
     ${IDS.map((id) => s[id] ?? "").join("\n    ")}
+    ${issuerSection(platform)}
   </section>
   <section class="new-accounts" aria-labelledby="accounts-head">
     <h3 class="sub-head" id="accounts-head">New accounts</h3>

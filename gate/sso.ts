@@ -56,13 +56,31 @@ export function ssoOf(value: string, secret: string, ask: typeof fetch = fetch):
     const a: Access = { team: access.team, aud: access.aud };
     return { idp: "access", exchange: async () => null, access: (request) => accessOf(request, a, ask) };
   }
-  const { issuer, authorize, token, client, end } = oidc!;
+  return oidcOf(ISSUER, oidc!, secret, { setting: "SSO", secret: "SSO_CLIENT_SECRET" }, ask);
+}
+
+/**
+ * An OIDC issuer under the gate's name `name`, from its values (the "oidc" part of SSO's JSON, or of OIDC_PROVIDER's:
+ * server/identity/mode.ts) and the client's secret. It throws on values that name no issuer; `setting` names the
+ * setting and its secret in the error.
+ */
+export function oidcOf(
+  name: string,
+  oidc: Record<string, unknown>,
+  secret: string,
+  names: { setting: string; secret: string },
+  ask: typeof fetch = fetch
+): Pick<Sso, "idp" | "exchange"> {
+  const { issuer, authorize, token, client, end } = oidc;
+  const setting = names.setting;
   if (!https(issuer) || !https(authorize) || !https(token) || typeof client != "string" || !client)
-    throw new Error('SSO\'s "oidc" needs "issuer", "authorize" and "token" (each https://...), and "client".');
-  if (end != null && !https(end)) throw new Error('SSO\'s "oidc" has an "end" that is no https://... address (the issuer\'s sign-out).');
-  if (!secret) throw new Error("SSO names an OIDC issuer, and the Worker has no SSO_CLIENT_SECRET: the client's secret at the issuer.");
+    throw new Error(`${setting}'s "oidc" needs "issuer", "authorize" and "token" (each https://...), and "client".`);
+  if (end != null && !https(end))
+    throw new Error(`${setting}'s "oidc" has an "end" that is no https://... address (the issuer's sign-out).`);
+  if (!secret)
+    throw new Error(`${setting} names an OIDC issuer, and the Worker has no ${names.secret}: the client's secret at the issuer.`);
   return {
-    idp: { [ISSUER]: { authorize, client, scope: "openid email profile", ...(end ? { end } : {}) } },
-    exchange: (x) => (x.idp == ISSUER ? oidcExchange(ISSUER, { issuer, token, client, secret }, x, ask) : Promise.resolve(null)),
+    idp: { [name]: { authorize, client, scope: "openid email profile", ...(end ? { end } : {}) } },
+    exchange: (x) => (x.idp == name ? oidcExchange(name, { issuer, token, client, secret }, x, ask) : Promise.resolve(null)),
   };
 }

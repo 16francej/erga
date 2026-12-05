@@ -195,6 +195,7 @@ export function server(o: ServerOptions = {}) {
       mode: "oauth",
       apps: { github: { clientId: "", secret: "" }, google: { clientId: "", secret: "" } },
       origins: { github: null, google: null },
+      issuer: null,
       devLogin: "tester",
       encryptionKey: "local:secret",
     },

@@ -65,6 +65,9 @@ const SETTINGS = Config.all({
   /** The gate inside this Worker, with the organization's sign-in (gate/sso.ts), and its issuer's client secret. */
   sso: text("SSO"),
   ssoSecret: text("SSO_CLIENT_SECRET"),
+  /** An OIDC issuer beside the OAuth providers (server/identity/mode.ts), and its client's secret. */
+  oidc: text("OIDC_PROVIDER"),
+  oidcSecret: text("OIDC_CLIENT_SECRET"),
   /** How often a served site looks for a newer publish (ms); not a number: 0, every request. */
   siteRecheckMs: text("ERGA_SITE_RECHECK_MS").pipe(Config.map((v) => (v ? Number(v) || 0 : 5000))),
 });
@@ -80,6 +83,8 @@ export const signInOfEnv = (env: Env): SignIn => {
     gate: s.gate,
     sso: s.sso,
     ssoSecret: s.ssoSecret,
+    oidc: s.oidc,
+    oidcSecret: s.oidcSecret,
     apps: s.apps,
     origins: { github: standIn(s.origins.github), google: standIn(s.origins.google) },
   });

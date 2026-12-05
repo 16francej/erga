@@ -10,6 +10,9 @@
 //                                    provider is off
 //   (the gate's callback)            `exchange`: the provider's code, traded for who they are (providers.ts). The
 //                                    gate signs them in only if this gives a person
+//   /auth/oidc[?next=]               the OAuth mode's issuer beside the providers, when the deploy has one (mode.ts):
+//                                    off to the gate's sign-in with it; its callback's exchange is the gate's own
+//                                    (gate/oidc.ts), and the steps after it are the same
 //   /auth/sso[?next=]                a gate in front signed them in already: their account, or the username step
 //   /auth/logout                     signs out (another site's link to it asks first): the answer asks the gate to
 //                                    end its cookies, and the page deletes the editor's offline copies in this browser.
@@ -25,7 +28,7 @@
 import * as Effect from "effect/Effect";
 import { type Answer, SIGN_IN, SIGN_OUT } from "../../gate/core.ts";
 import { esc } from "../../shared/html.ts";
-import { PROVIDER_CSS, providerButtons, SSO } from "../../shared/sign-in.ts";
+import { OIDC, PROVIDER_CSS, providerButtons, SSO } from "../../shared/sign-in.ts";
 import { call, ctx, html, NO_STORE, redirect, type Route } from "../http.ts";
 import { confirmAction, fromThisSite, inlineScript, notFound, page, safeNext } from "../pages/index.ts";
 import type { Platform } from "../platform.ts";
@@ -132,6 +135,14 @@ export const startSignIn = (provider: Provider): Route =>
     return redirect(to, 302, { "Cache-Control": "no-store" });
   });
 
+/** /auth/oidc: off to the gate's sign-in with the deploy's issuer beside the providers, coming back to `next`. */
+export const startIssuerSignIn: Route = Effect.gen(function* () {
+  const { platform, url } = yield* ctx;
+  if (platform.signIn.mode != "oauth" || !platform.signIn.issuer) return notFound();
+  const next = safeNext(url.searchParams.get("next"));
+  return redirect(`${SIGN_IN}?idp=${OIDC}&next=${encodeURIComponent(next)}`, 302, { "Cache-Control": "no-store" });
+});
+
 /**
  * The issuer's name of each provider that has one (RFC 9207, the callback's `iss`). GitHub publishes none: an `iss` in
  * its callback is not read, so that its sign-in goes on if GitHub starts to send one.
@@ -147,6 +158,12 @@ export const exchange = (x: Extract<Answer, { do: "exchange" }>) =>
     const { platform, request, url } = yield* ctx;
     const provider = providerOf(x.idp);
     const mode = platform.signIn;
+    if (mode.mode == "oauth" && mode.issuer && x.idp == OIDC) {
+      const issuer = mode.issuer;
+      const who = yield* call(() => issuer.exchange(x));
+      if (!who) return signInFailed(`${issuer.label}: the issuer gave no person for the code`);
+      return yield* vouchedSignIn(platform, request, vouchedOf(platform, who), x.next, {});
+    }
     if (!provider || mode.mode != "oauth") return notFound();
     const p = PROVIDERS[provider];
     // A callback that names its issuer names this provider's, where Erga knows that name: another's is a mix-up of

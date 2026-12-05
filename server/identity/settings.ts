@@ -4,7 +4,7 @@
 // sign-in only: no server sets another's. And what the pages ask of the
 // sign-in, whatever its mode (mode.ts): its status, the ways to sign in.
 
-import { SIGN_IN_PROVIDERS, type SignInChoice, SSO } from "../../shared/sign-in.ts";
+import { OIDC, SIGN_IN_PROVIDERS, type SignInChoice, SSO } from "../../shared/sign-in.ts";
 import type { Act } from "../../shared/attribution.ts";
 import { type AccountLookup, label, NotAllowed } from "../directory/index.ts";
 import type { Platform } from "../platform.ts";
@@ -155,12 +155,14 @@ export async function providersOn(platform: Pick<Platform, "own">): Promise<Prov
 
 /**
  * The ways to sign in here, for the sign-in page and a page's sign-in dialog (shared/sign-in.ts): the providers that
- * are on, or the gate in front. Each one's sign-in is at /auth/<id>.
+ * are on, and the deploy's issuer beside them; or the gate in front. Each one's sign-in is at /auth/<id>.
  */
 export async function signInChoices(platform: Pick<Platform, "own" | "signIn">): Promise<SignInChoice[]> {
   if (platform.signIn.mode == "gate") return [{ id: SSO, label: SIGN_IN_PROVIDERS[SSO].label }];
   const on = await providersOn(platform);
-  return IDS.filter((id) => on[id]).map((id) => ({ id, label: PROVIDERS[id].label }));
+  const issuer = platform.signIn.issuer;
+  const choices: SignInChoice[] = IDS.filter((id) => on[id]).map((id) => ({ id, label: PROVIDERS[id].label }));
+  return issuer ? [...choices, { id: OIDC, label: issuer.label }] : choices;
 }
 
 /**

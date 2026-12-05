@@ -36,6 +36,7 @@ export const TAKES: Record<string, { flags?: string[]; options?: string[]; many?
     words: 1,
   },
   verify: { flags: ["--keep", "--yes"], options: ["--browsers"], words: Infinity },
+  live: { flags: ["--members"], options: ["--browsers", "--only", "--pages"], words: 2 },
   feedback: { flags: ["--no-open"], words: 1 },
   help: {},
 };

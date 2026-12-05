@@ -111,6 +111,12 @@ export interface Env {
   SSO?: string;
   /** With an OIDC issuer in SSO: the client's secret there (a secret). */
   SSO_CLIENT_SECRET?: string;
+  /**
+   * Where anyone may come in: one OIDC issuer beside GitHub and Google (server/identity/mode.ts), as JSON: {"label",
+   * "oidc": {as SSO's}}. Its client's secret there: OIDC_CLIENT_SECRET (a secret).
+   */
+  OIDC_PROVIDER?: string;
+  OIDC_CLIENT_SECRET?: string;
   /** On celld (deploy/hosts/aws/machine.ts): the DevTools address of a headless Chrome on the same machine, for view_page (worker/browser.ts). */
   ERGA_CHROME?: string;
   /**

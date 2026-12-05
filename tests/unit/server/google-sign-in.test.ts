@@ -64,6 +64,7 @@ function server() {
       mode: "oauth",
       apps: { github: GITHUB_APP, google: APP },
       origins: { github: GITHUB, google: GOOGLE },
+      issuer: null,
       devLogin: null,
       encryptionKey: "secrets-key",
     },

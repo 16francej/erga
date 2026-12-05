@@ -27,7 +27,7 @@ import { webPort } from "../../gate/port.ts";
 import { readCaller } from "../../gate/mounts/web.ts";
 import { HttpServerResponse } from "effect/http";
 import { isLocal } from "../../shared/http.ts";
-import { SIGN_IN_PROVIDERS, SSO } from "../../shared/sign-in.ts";
+import { OIDC, SIGN_IN_PROVIDERS, SSO } from "../../shared/sign-in.ts";
 import type { Vouched } from "../directory/index.ts";
 import type { Platform } from "../platform.ts";
 import { GRANT_DAYS } from "./grants.ts";
@@ -120,11 +120,15 @@ export async function gateConfig(platform: Platform, url: URL): Promise<Config> 
   const apart =
     host.endsWith(`.${content}`) || url.hostname == platform.pagesShared?.(url) || platform.deploy.domains.includes(url.hostname);
   const idp: Config["idp"] = {};
-  const id = url.pathname == SIGN_IN ? providerOf(url.searchParams.get("idp")) : null;
+  const asked = url.pathname == SIGN_IN ? url.searchParams.get("idp") : null;
+  const id = providerOf(asked);
   if (id && platform.signIn.mode == "oauth") {
     const app = await signInApp(platform, url.searchParams.get("x") == "pending" ? "pending" : "active", id);
     if (app?.clientId) idp[id] = await issuerOf(platform, id, app.clientId);
   }
+  // The deploy's issuer beside the providers (mode.ts). (It asks which account only after a sign-out: gate/core.ts.)
+  const issuer = platform.signIn.mode == "oauth" ? platform.signIn.issuer : null;
+  if (asked == OIDC && issuer) Object.assign(idp, issuer.idp);
   const app = platform.deploy.app ? platform.deploy.app + portOf(url) : "";
   return {
     key: await edgeKey(platform.secret),

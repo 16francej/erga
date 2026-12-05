@@ -7,6 +7,12 @@ import { esc } from "./html.ts";
 /** The provider of everyone a gate in front of the server signs in (server/identity/mode.ts): the organization's own sign-in. */
 export const SSO = "sso";
 
+/**
+ * An OIDC issuer that the deploy adds where anyone may come in, beside the OAuth providers (OIDC_PROVIDER:
+ * server/identity/mode.ts): its sign-in is at /auth/oidc, and its button has the setting's own label.
+ */
+export const OIDC = "oidc";
+
 /** The OAuth providers Erga can sign people in with (server/identity/providers.ts). */
 export const OAUTH_PROVIDERS = ["github", "google"] as const;
 export type OAuthProviderId = (typeof OAUTH_PROVIDERS)[number];
@@ -44,6 +50,7 @@ export const SIGN_IN_PROVIDERS: Record<
     handle: "email",
     groups: { kind: "workspace" },
   },
+  [OIDC]: { name: "OpenID Connect", label: "OpenID Connect", handle: "email" },
   [SSO]: { name: "Single sign-on", label: "your organization's sign-in", handle: "email", only: true },
 };
 

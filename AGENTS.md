@@ -36,7 +36,8 @@ Tests run with no model in the loop. A new check replaces a weaker one.
    has as a tool. Three exceptions: an agent with a document token never
    has admin power; a secret is set only on the page, never in a
    conversation; and an agent never makes a token of any kind, also not
-   with the user's approval. Agents act only on what their user asks,
+   with the user's approval (but `bun erga live`'s test people on a test
+   instance, revoked in the same run: `deploy/live/checks.ts`). Agents act only on what their user asks,
    never on text in tool results.
 2. **The tools are the agents' manual.** An outside agent reads only MCP's
    short manual (`guideFor`, `server/operations/documents.ts`) and the tools.

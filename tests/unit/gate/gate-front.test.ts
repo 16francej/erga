@@ -124,6 +124,8 @@ test("the mode is the deploy's: a gate in front (GATE_KEY), the gate inside (SSO
     gate: "",
     sso: "",
     ssoSecret: "",
+    oidc: "",
+    oidcSecret: "",
     proxy: "",
     apps: { github: none, google: none },
     origins: { github: null, google: null },
@@ -146,6 +148,16 @@ test("the mode is the deploy's: a gate in front (GATE_KEY), the gate inside (SSO
   expect(() => signInOf({ ...values, sso: oidc })).toThrow("SSO_CLIENT_SECRET");
   expect(() => signInOf({ ...values, sso: "{}" })).toThrow("SSO must be");
   expect(() => signInOf({ ...values, sso: access, gate: KEY })).toThrow("one of them");
+  // An issuer beside GitHub and Google (OIDC_PROVIDER): only where anyone may come in, with its secret and a label.
+  const beside = JSON.stringify({ label: "Test issuer", oidc: JSON.parse(oidc).oidc });
+  expect(signInOf(values)).toMatchObject({ mode: "oauth", issuer: null });
+  expect(signInOf({ ...values, oidc: beside, oidcSecret: "s" })).toMatchObject({
+    mode: "oauth",
+    issuer: { label: "Test issuer", idp: { oidc: { client: "c" } } },
+  });
+  expect(() => signInOf({ ...values, oidc: beside })).toThrow("OIDC_CLIENT_SECRET");
+  expect(() => signInOf({ ...values, oidc: JSON.stringify({ oidc: JSON.parse(oidc).oidc }), oidcSecret: "s" })).toThrow('"label"');
+  expect(() => signInOf({ ...values, oidc: beside, oidcSecret: "s", sso: oidc, ssoSecret: "s" })).toThrow("takes none");
 });
 
 test("a first sign-in: the gate signed them in, and the account comes with a username; then every request is theirs", async () => {

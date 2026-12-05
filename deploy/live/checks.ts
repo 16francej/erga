@@ -1,0 +1,619 @@
+// The live checks of a test instance (`bun erga live <host>`): what Pete checked by hand after each deploy, done by its
+// test people (setup.ts: ada its admin, bob and cy), in real browsers, headless, each person in a new profile.
+// Playwright's Chromium, Firefox and WebKit run side by side (at most 4 at once); the checks that change what the
+// instance holds (a person removed, a token) run once, in Chromium, after them. Each check prints one line: PASS,
+// FAIL (with what it saw) or SKIP (why it can't run here), and the run ends with exit code 1 on a FAIL.
+//
+// What it makes it deletes at its end: its documents (named "Live check ..."), and the app's token it approved. The
+// exception to "an agent never makes a token" (AGENTS.md, rule 1): a token for a test person on a test instance,
+// made in a headless browser by that person's approval, and revoked in the same run. Never for a real person.
+//
+// Where anyone may come in (open): the sign-in at the issuer beside the instance's own, sign-out and the issuer's
+// account chooser after it, a cold link, two tabs, a removed person losing an open document, Settings (a token's scope
+// and revoke), the approval pages' words, the documents' frames (a link's address, that address in a new profile,
+// a PDF), and the gate's own answers. Members only: the gate's sign-in and sign-out, a cold link through it, two tabs,
+// a cancel at the issuer, a removed member, and the hand-off of a document's frame (verify's journeys say how each
+// browser passes it).
+//
+// Trap: Playwright's WebKit keeps no cookie that a frame on another site sets (deploy/verify/journeys.ts): where the
+// documents are on another site, it gets the gate's page for an unsupported browser, and that is its pass; and a
+// frame's second request (a link in it) has no pass, where the first one had it in its address.
+
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { type Browser, type BrowserContext, type BrowserType, chromium, firefox, type Page, webkit } from "playwright-core";
+import { type Live, loadLive, PEOPLE, type Person } from "./setup.ts";
+
+const TYPES: Record<string, BrowserType> = { chromium, firefox, webkit };
+export const BROWSERS = Object.keys(TYPES);
+/** The checks, by the names that --only takes. */
+export const CHECKS = [
+  "sign-in",
+  "cold-link",
+  "frames",
+  "two-tabs",
+  "removal",
+  "settings",
+  "approval-words",
+  "gate-answers",
+  "attach",
+  "cancel",
+];
+const WAIT = 20_000;
+
+type Ok = { ok: boolean | null; note: string };
+const pass = (note = ""): Ok => ({ ok: true, note });
+const fail = (note: string): Ok => ({ ok: false, note });
+const skip = (note: string): Ok => ({ ok: null, note });
+
+/** The run's lines, as they come. */
+class Report {
+  rows: { check: string; browser: string; ok: boolean | null; note: string }[] = [];
+  add(check: string, browser: string, r: Ok) {
+    this.rows.push({ check, browser, ...r });
+    const mark = r.ok == null ? "SKIP" : r.ok ? "PASS" : "FAIL";
+    console.log(`${mark}  ${browser ? `[${browser}] ` : ""}${check}${r.note ? `: ${r.note}` : ""}`);
+  }
+}
+
+/** One instance's run: its file, its addresses, and what the run made. */
+interface Run {
+  l: Live;
+  origin: string;
+  issuer: string;
+  report: Report;
+  stamp: string;
+  docs: string[];
+  tokens: string[];
+}
+
+const short = (e: unknown) => (e instanceof Error ? e.message : String(e)).split("\n")[0].slice(0, 300);
+async function until<T>(ready: () => T | Promise<T>, ms = WAIT): Promise<T | null> {
+  for (const end = Date.now() + ms; ; ) {
+    const v = await Promise.resolve()
+      .then(ready)
+      .catch(() => null);
+    if (v) return v;
+    if (Date.now() > end) return null;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+}
+
+/** The instance's Worker, by the name of its issuer (setup.ts: erga-live-<Worker>). */
+const workerName = (run: Run) => run.l.issuer.worker.replace(/^erga-live-/, "");
+
+/** The issuer's form, as a person fills it: their name, the password. Null: no form showed. */
+async function atIssuer(run: Run, page: Page, who: Person | "cancel"): Promise<boolean> {
+  const shown = await until(() => new URL(page.url()).origin == run.issuer && page.locator("input[name=who]").isVisible());
+  if (!shown) return false;
+  await page.fill("input[name=who]", who);
+  await page.fill("input[name=pass]", run.l.password);
+  await page.click("#go");
+  return true;
+}
+
+/** Back on the instance, at `path` (a prefix of the path): or null. */
+const backAt = (run: Run, page: Page, path: string) =>
+  until(() => {
+    const u = new URL(page.url());
+    return u.origin == run.origin && u.pathname.startsWith(path) ? u.pathname : null;
+  });
+
+/** Signs `who` in from a new page of `context`, at `next`: whether the issuer showed its form. Throws when it doesn't end at `next`. */
+async function signIn(run: Run, context: BrowserContext, who: Person, next = "/documents"): Promise<{ page: Page; form: boolean }> {
+  const page = await context.newPage();
+  const start = run.l.mode == "open" ? `/auth/oidc?next=${encodeURIComponent(next)}` : next;
+  await page.goto(run.origin + start);
+  const form = await atIssuer(run, page, who);
+  if (!(await backAt(run, page, next))) throw new Error(`${who}'s sign-in ended at ${page.url()}`);
+  return { page, form };
+}
+
+/** A tool of the instance (POST /api/tools/<name>), as the person of `page` runs it from the site's own page. */
+async function tool<T = Record<string, unknown>>(run: Run, page: Page, name: string, args: Record<string, unknown>): Promise<T> {
+  const r = await page.request.post(`${run.origin}/api/tools/${name}`, { headers: { Origin: run.origin }, data: args });
+  const body = (await r.json().catch(() => ({}))) as { ok?: boolean; result?: T; error?: string };
+  if (!r.ok() || body.ok === false) throw new Error(`${name}: ${r.status()} ${body.error ?? ""}`);
+  return body.result as T;
+}
+
+/** A document of `page`'s person, with a page that links another, a stylesheet and a PDF: its address and id. */
+async function newDoc(run: Run, page: Page, what: string): Promise<{ address: string; id: string; marker: string }> {
+  const marker = `Live check ${what} ${run.stamp}`;
+  const pdf =
+    "%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";
+  const made = await tool<{ id: string; address: string }>(run, page, "create_document", {
+    title: marker,
+    files: {
+      "index.html": `<!doctype html><link rel="stylesheet" href="style.css"><h1>${marker}</h1><p><a id="next" href="other.html">Other page</a> <a id="pdf" href="file.pdf">PDF</a></p>`,
+      "other.html": `<!doctype html><h1>Other ${marker}</h1>`,
+      "style.css": "h1 { color: teal }",
+      "file.pdf": pdf,
+    },
+  });
+  run.docs.push(made.id);
+  return { address: new URL(made.address, run.origin).pathname, id: made.id, marker };
+}
+
+/** The frame of a document's page in `page` (the viewer's), once it shows `text`; or null. */
+const docFrame = (page: Page, text: string, ms = WAIT) =>
+  until(async () => {
+    for (const f of page.frames()) {
+      if (f == page.mainFrame()) continue;
+      if ((await f.innerText("body").catch(() => "")).includes(text)) return f;
+    }
+    return null;
+  }, ms);
+
+/**
+ * Loads `page` at `address` again and again, until `done` says so: the seconds that took, or null after `ms`.
+ * (A change of who may come in reaches each of the server's isolates within 10 s: server/directory/users.ts,
+ * REMEMBER_MS. So the first load after it may still see the person as before.)
+ */
+async function loadsUntil(page: Page, address: string, done: () => Promise<boolean>, ms = 20_000): Promise<number | null> {
+  const t0 = Date.now();
+  const ok = await until(async () => {
+    await page.goto(address).catch(() => null);
+    return (await done()) || null;
+  }, ms);
+  return ok ? Math.round((Date.now() - t0) / 100) / 10 : null;
+}
+
+/** Whether `page` shows a way to sign in (the instance's page, or the issuer's form). */
+const asksSignIn = async (run: Run, page: Page) =>
+  new URL(page.url()).origin == run.issuer ||
+  new URL(page.url()).pathname.startsWith("/auth/") ||
+  /Sign in to open this document|Continue with /.test(await page.innerText("body").catch(() => ""));
+
+// ------------------------------------------------------------------ in each browser
+
+/** The checks that each browser runs, each person in a new profile of it. */
+async function inBrowser(run: Run, name: string, browser: Browser, only: (c: string) => boolean): Promise<void> {
+  const add = (check: string, r: Ok) => run.report.add(check, name, r);
+  const fresh = () => browser.newContext({ viewport: { width: 1100, height: 800 } });
+  const check = async (id: string, title: string, body: () => Promise<Ok>) => {
+    if (!only(id)) return;
+    let r: Ok;
+    try {
+      r = await body();
+    } catch (e) {
+      r = fail(short(e));
+    }
+    add(title, r);
+  };
+  const ada = await fresh();
+  let doc: Awaited<ReturnType<typeof newDoc>> | null = null;
+  const adaDoc = async () => (doc ??= await newDoc(run, (await signIn(run, ada, "ada")).page, name));
+
+  await check("sign-in", "Sign-in at the test issuer, sign-out, and the issuer's account chooser after it", async () => {
+    const context = await fresh();
+    try {
+      const page = await context.newPage();
+      if (run.l.mode == "open") {
+        await page.goto(`${run.origin}/auth/sign-in?next=/documents`);
+        const text = await page.innerText("body");
+        if (!text.includes("Continue with Test issuer") || !text.includes("Continue with GitHub"))
+          return fail(`the sign-in page offers: ${text.replace(/\s+/g, " ").slice(0, 200)}`);
+        await page.click("a.provider.oidc");
+      } else await page.goto(`${run.origin}/documents`);
+      if (!(await atIssuer(run, page, "ada"))) return fail(`no issuer's form at ${page.url()}`);
+      if (!(await backAt(run, page, "/documents"))) return fail(`the sign-in ended at ${page.url()}`);
+      const corner = await until(async () => (await page.getAttribute("[data-erga-account]", "data-erga-account")) || null);
+      // Signed in at the issuer: a second sign-in shows no form.
+      const again = await signIn(run, context, "ada");
+      if (again.form) return fail("a second sign-in showed the issuer's form, with no sign-out between");
+      await again.page.close();
+      await page.click("[data-erga-account] button");
+      await page.click(`.erga-account-menu a[href="/auth/logout"]`);
+      const out = await until(async () => {
+        const u = new URL(page.url());
+        const said = await page.innerText("body").catch(() => "");
+        return run.l.mode == "open" ? u.origin == run.origin && u.pathname == "/" : /You signed out/.test(said) ? u.pathname : null;
+      });
+      if (!out) return fail(`sign-out ended at ${page.url()}`);
+      const left = (await context.cookies(run.origin)).filter((c) => /erga$/.test(c.name.replace(/^__Host-/, "")));
+      if (left.length) return fail(`after sign-out the browser keeps ${left.map((c) => c.name).join(", ")}`);
+      if (run.l.mode == "members") {
+        // The page that says so stays: nothing signs them in again by itself.
+        await page.waitForTimeout(1500);
+        if (!/You signed out/.test(await page.innerText("body"))) return fail(`"You signed out" did not stay: ${page.url()}`);
+      }
+      const chooser = await signIn(run, context, "ada");
+      if (!chooser.form) return fail("the sign-in after the sign-out did not ask the issuer which account");
+      return pass(
+        `signed in (corner: ${corner}), signed out to ${run.l.mode == "open" ? "home" : `"You signed out" (${out})`}, and the issuer asked which account the next time`
+      );
+    } finally {
+      await context.close();
+    }
+  });
+
+  await check("cold-link", "A cold link: a document's address in a new profile signs in, and ends at the document", async () => {
+    const d = await adaDoc();
+    const context = await fresh();
+    try {
+      const page = await context.newPage();
+      await page.goto(run.origin + d.address);
+      if (run.l.mode == "open") {
+        const said = await page.innerText("body");
+        if (!/Sign in to open this document/.test(said)) return fail(`the page says: ${said.replace(/\s+/g, " ").slice(0, 160)}`);
+        await page.click("a.provider.oidc");
+      }
+      if (!(await atIssuer(run, page, "ada"))) return fail(`no issuer's form at ${page.url()}`);
+      if (!(await backAt(run, page, d.address))) return fail(`the sign-in ended at ${page.url()}`);
+      return await frameOpens(run, name, page, d.marker);
+    } finally {
+      await context.close();
+    }
+  });
+
+  await check("frames", "A document's frame: a link's address, that address in a new profile, and a PDF", async () => {
+    const d = await adaDoc();
+    const page = await ada.newPage();
+    await page.goto(run.origin + d.address);
+    const opened = await frameOpens(run, name, page, d.marker);
+    if (opened.ok !== true) return opened;
+    const frame = (await docFrame(page, d.marker))!;
+    // What a person copies from a link (its href, as the browser resolves it): the page's own address, with no pass.
+    const href = await frame.$eval("#next", (a) => (a as HTMLAnchorElement).href);
+    const pdfHref = await frame.$eval("#pdf", (a) => (a as HTMLAnchorElement).href);
+    if (/\/t\/|erga-pass/.test(href)) return fail(`the link's address carries a pass: ${href}`);
+    // The PDF: a click on its link in the frame loads it there; and at the document's own address, it is inline.
+    // (Playwright's WebKit keeps no cookie that a frame on another site sets: the frame's next request has none, so
+    // the click is not checked there. The top of this file says so; a real Safari keeps it.)
+    const noCookie = name == "webkit" && new URL(href).host != new URL(run.origin).host;
+    const inFrame = noCookie
+      ? null
+      : await Promise.all([page.waitForResponse((r) => r.url() == pdfHref, { timeout: WAIT }), frame.click("#pdf")]).then(async ([r]) => ({
+          status: r.status(),
+          type: (await r.allHeaders())["content-type"] ?? "",
+        }));
+    const own = await ada.request.get(`${run.origin}${d.address}/file.pdf`, { headers: { "Sec-Fetch-Dest": "iframe" } });
+    const h = own.headers();
+    if (inFrame && (inFrame.status != 200 || !inFrame.type.includes("application/pdf")))
+      return fail(`the PDF's link in the frame answers ${JSON.stringify(inFrame)}`);
+    if (
+      own.status() != 200 ||
+      !/inline/.test(h["content-disposition"] ?? "") ||
+      !/default-src 'none'; frame-ancestors 'self'/.test(h["content-security-policy"] ?? "")
+    )
+      return fail(`${d.address}/file.pdf answers ${own.status()} ${h["content-disposition"]} / ${h["content-security-policy"]}`);
+    // The copied address, in a new profile: it asks for a sign-in, and shows nothing of the document.
+    const context = await fresh();
+    try {
+      const other = await context.newPage();
+      await other.goto(href);
+      const said = await other.innerText("body").catch(() => "");
+      if (said.includes(d.marker)) return fail(`a new profile sees the document at ${href}`);
+      if (!(await until(() => asksSignIn(run, other), 5000)))
+        return fail(`a new profile at ${href} ends at ${other.url()}: ${said.slice(0, 120)}`);
+      const plain = await fetch(href, { redirect: "manual" });
+      if (plain.status == 200) return fail(`a request with no cookie gets ${href}`);
+      return pass(
+        `the link copies as ${new URL(href).host}${new URL(href).pathname}, which asks a new profile to sign in (a bare request: ${plain.status}); the PDF ${noCookie ? "is not clicked in the frame (Playwright's WebKit keeps no frame's cookie)" : "opens in the frame"}, and inline at the document's address`
+      );
+    } finally {
+      await context.close();
+    }
+  });
+
+  if (only("two-tabs") && name == "chromium")
+    await check("two-tabs", "Two tabs at /documents, signed out: each finishes the issuer's page, and both end signed in", async () => {
+      const context = await fresh();
+      try {
+        const [a, b] = [await context.newPage(), await context.newPage()];
+        for (const p of [a, b]) {
+          await p.goto(`${run.origin}/documents`);
+          if (run.l.mode == "open" && (await p.locator("a.provider.oidc").count())) await p.click("a.provider.oidc");
+        }
+        for (const p of [a, b]) {
+          if (new URL(p.url()).origin == run.issuer) await atIssuer(run, p, "ada");
+        }
+        const ended = await Promise.all([a, b].map((p) => backAt(run, p, "/documents")));
+        return ended.every(Boolean) ? pass() : fail(`the tabs ended at ${a.url()} and ${b.url()}`);
+      } finally {
+        await context.close();
+      }
+    });
+  await ada.close();
+}
+
+/** Whether the document opens in `page`'s frame; in a browser that keeps no frame's cookie, the gate's page for it. */
+async function frameOpens(run: Run, name: string, page: Page, marker: string): Promise<Ok> {
+  if (await docFrame(page, marker)) return pass();
+  const unsupported = run.l.mode == "members" && name == "webkit";
+  const says = await Promise.all(page.frames().map((f) => f.innerText("body").catch(() => "")));
+  if (unsupported && says.some((s) => s.includes("This browser can't open documents on this server")))
+    return pass("WebKit gets the gate's page for a browser that keeps no frame's cookie (verify's journeys)");
+  return fail(
+    `the document's frame did not show it: ${page
+      .frames()
+      .map((f) => f.url())
+      .join(" | ")}`
+  );
+}
+
+// ------------------------------------------------------------------ once, in Chromium
+
+/** The checks that change what the instance holds: once, in Chromium. */
+async function once(run: Run, browser: Browser, only: (c: string) => boolean): Promise<void> {
+  const fresh = () => browser.newContext({ viewport: { width: 1100, height: 800 } });
+  const check = async (id: string, title: string, body: () => Promise<Ok>) => {
+    if (!only(id)) return;
+    let r: Ok;
+    try {
+      r = await body();
+    } catch (e) {
+      r = fail(short(e));
+    }
+    run.report.add(title, "", r);
+  };
+  const ada = await fresh();
+  const adaPage = (await signIn(run, ada, "ada")).page;
+  // Members only: the people's rows, as an admin adds them (their accounts at the issuer: by their addresses).
+  if (run.l.mode == "members")
+    for (const p of ["bob", "cy"] as const)
+      await tool(run, adaPage, "set_user", { action: "add", provider: "sso", handle: PEOPLE[p].email, role: "write" }).catch(() => null);
+
+  await check(
+    "removal",
+    "A removed person loses an open document at their next load (within the 10 s each isolate takes); added back, it opens again",
+    async () => {
+      const d = await newDoc(run, adaPage, "removal");
+      await tool(run, adaPage, "share_document", { document: d.id, login: "bob", role: "editor" });
+      const bob = await fresh();
+      try {
+        const page = (await signIn(run, bob, "bob")).page;
+        const at = run.origin + d.address;
+        const opens = async () => !!(await docFrame(page, d.marker, 5000));
+        if ((await loadsUntil(page, at, opens)) == null) return fail("bob's document did not open before the removal");
+        await tool(run, adaPage, "set_user", { action: "remove", login: "bob" });
+        const closed = await loadsUntil(page, at, async () => !(await docFrame(page, d.marker, 2000)) && (await asksSignIn(run, page)));
+        const said = (await page.innerText("body").catch(() => "")).replace(/\s+/g, " ").slice(0, 120);
+        await tool(run, adaPage, "set_user", { action: "role", login: "bob", role: "write" });
+        if (closed == null) return fail(`20 s after the removal, ${at} still shows bob the document: ${said}`);
+        const back = await fresh();
+        try {
+          const again = (await signIn(run, back, "bob", d.address)).page;
+          const reopened = await loadsUntil(again, at, async () => !!(await docFrame(again, d.marker, 5000)));
+          return reopened != null
+            ? pass(
+                `removed, the next load ${closed ? `${closed} s later` : "at once"} asks bob to sign in ("${said.slice(0, 60)}"); added back, it opens`
+              )
+            : fail("added back, the document did not open");
+        } finally {
+          await back.close();
+        }
+      } finally {
+        await bob.close();
+      }
+    }
+  );
+
+  await check("settings", "Settings: an approved app's token gets admin power and loses it, then Revoke stops it at once", () =>
+    settings(run, adaPage)
+  );
+
+  await check("approval-words", 'The approval pages say "An app that calls itself <name> wants to act for you"', async () => {
+    const r = await fetch(`${run.origin}/oauth/device_authorization`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ client_id: "Erga live check", code_challenge: "x".repeat(43), code_challenge_method: "S256" }),
+    });
+    const body = (await r.json().catch(() => ({}))) as { user_code?: string };
+    if (!body.user_code) return fail(`the device sign-in did not start: ${r.status}`);
+    await adaPage.goto(`${run.origin}/oauth/device?user_code=${encodeURIComponent(body.user_code)}`);
+    const card = await adaPage.innerText(".approve").catch(() => "");
+    const want = "An app that calls itself Erga live check wants to act for you: reading and editing your documents.";
+    return card.includes(want) ? pass("device page (not approved)") : fail(`the device page says: ${card.slice(0, 200)}`);
+  });
+
+  await check(
+    "gate-answers",
+    "The gate's answers: HEAD as GET, a method it takes not, the app's other address, a frame on another site",
+    async () => {
+      const head = await fetch(`${run.origin}/api/health`, { method: "HEAD" });
+      const get = await fetch(`${run.origin}/api/health`);
+      const del = await fetch(`${run.origin}/.well-known/oauth-authorization-server`, { method: "DELETE" });
+      const problems: string[] = [];
+      if (head.status != get.status) problems.push(`HEAD /api/health ${head.status}, GET ${get.status}`);
+      if (del.status != 405) problems.push(`DELETE of the metadata: ${del.status}`);
+      // The app's workers.dev address, where it has a domain: the gate's 404, or none at all (workers.dev off).
+      const sub = new URL(run.l.issuer.url).host.split(".").slice(-3, -2)[0];
+      const other = await fetch(`https://${workerName(run)}.${sub}.workers.dev/`).catch(() => null);
+      const otherText = other ? await other.text() : "";
+      const otherSaid = !other
+        ? "no answer"
+        : otherText.startsWith("<!DOCTYPE")
+          ? `${other.status} (Cloudflare's own page: the address is off)`
+          : `${other.status} ${otherText.slice(0, 40).trim()}`;
+      if (other && other.status != 404) problems.push(`the app's workers.dev address answers ${otherSaid}`);
+      // A document's address in a frame on another site stays empty.
+      const d = await newDoc(run, adaPage, "framed");
+      const page = await ada.newPage();
+      await page.route("https://elsewhere.example/", (r) =>
+        r.fulfill({ contentType: "text/html", body: `<iframe id="f" src="${run.origin}${d.address}" width="600" height="400"></iframe>` })
+      );
+      await page.goto("https://elsewhere.example/");
+      await page.waitForTimeout(3000);
+      const seen = await Promise.all(page.frames().map((f) => f.innerText("body").catch(() => "")));
+      if (seen.some((s) => s.includes(d.marker))) problems.push("a frame on another site shows the document");
+      await page.close();
+      return problems.length
+        ? fail(problems.join("; "))
+        : pass(`HEAD ${head.status} as GET, DELETE 405, the workers.dev address ${otherSaid}, the frame elsewhere empty`);
+    }
+  );
+
+  if (only("attach"))
+    run.report.add("Attach-self: a pane message reaches an attached terminal", "", skip("needs a real hc terminal with an agent in it"));
+
+  await check(
+    "cancel",
+    "A cancel at the issuer: the sign-in page says so (open), or the page that the sign-in was refused (members)",
+    async () => {
+      const context = await fresh();
+      try {
+        const page = await context.newPage();
+        await page.goto(run.l.mode == "open" ? `${run.origin}/auth/oidc?next=/documents` : `${run.origin}/documents`);
+        if (!(await atIssuer(run, page, "cancel"))) return fail(`no issuer's form at ${page.url()}`);
+        const want = run.l.mode == "open" ? /You canceled the sign-in attempt/ : /refused/i;
+        const said = await until(async () => {
+          const t = await page.innerText("body").catch(() => "");
+          return want.test(t) ? t : null;
+        }, 10_000);
+        return said ? pass(said.replace(/\s+/g, " ").slice(0, 100)) : fail(`a cancel ended at ${page.url()}`);
+      } finally {
+        await context.close();
+      }
+    }
+  );
+
+  if (run.l.mode == "open")
+    await check("admin-auth", "The admins' Sign-in page shows the test issuer, read only, beside GitHub", async () => {
+      await adaPage.goto(`${run.origin}/admin/auth`);
+      const section = await adaPage.innerText(`section[data-provider="oidc"]`).catch(() => "");
+      return /Test issuer/.test(section) &&
+        /The deploy sets it/.test(section) &&
+        (await adaPage.locator(`section[data-provider="oidc"] input`).count()) == 0
+        ? pass(section.replace(/\s+/g, " ").slice(0, 120))
+        : fail(`its section: "${section.slice(0, 160)}"`);
+    });
+
+  // What the run made.
+  for (const id of run.docs) await tool(run, adaPage, "delete_document", { document: id }).catch(() => null);
+  await ada.close();
+}
+
+/** An app approved by ada, its token's scope changed in Settings and revoked there. */
+async function settings(run: Run, page: Page): Promise<Ok> {
+  const heard: URLSearchParams[] = [];
+  const app = createServer((req, res) => {
+    if (req.url!.startsWith("/callback")) heard.push(new URL(req.url!, "http://127.0.0.1").searchParams);
+    res.writeHead(200, { "Content-Type": "text/html" }).end("<h1>Signed in</h1>");
+  });
+  await new Promise<void>((r) => app.listen(0, "127.0.0.1", r));
+  try {
+    const redirect = `http://127.0.0.1:${(app.address() as AddressInfo).port}/callback`;
+    const meta = (await (await fetch(`${run.origin}/.well-known/oauth-authorization-server`)).json()) as Record<string, string>;
+    const registered = await fetch(meta.registration_endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client_name: "Erga live check", redirect_uris: [redirect], token_endpoint_auth_method: "none" }),
+    });
+    const client = ((await registered.json()) as { client_id: string }).client_id;
+    const verifier = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+    const challenge = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))).toString("base64url");
+    const q = {
+      response_type: "code",
+      client_id: client,
+      redirect_uri: redirect,
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      state: "live",
+      resource: `${run.origin}/mcp`,
+    };
+    await page.goto(`${meta.authorization_endpoint}?${new URLSearchParams(q)}`);
+    const card = await page.innerText(".approve");
+    const want = "An app that calls itself Erga live check wants to act for you: reading and editing your documents.";
+    if (!card.includes(want)) return fail(`the approval page says: ${card.slice(0, 200)}`);
+    await page.click("button[value=approve]");
+    const back = await until(() => heard[0]);
+    if (!back?.get("code")) return fail("the app got no code");
+    const got = (await (
+      await fetch(meta.token_endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code: back.get("code")!,
+          client_id: client,
+          redirect_uri: redirect,
+          code_verifier: verifier,
+        }),
+      })
+    ).json()) as { access_token?: string };
+    const token = got.access_token;
+    if (!token) return fail("the app got no token");
+    const whoami = async () => {
+      const r = await fetch(`${run.origin}/api/tools/whoami`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: "{}",
+      });
+      return {
+        status: r.status,
+        body: (await r.json().catch(() => ({}))) as { result?: { adminPower?: boolean; token?: { id: string } } },
+      };
+    };
+    const first = await whoami();
+    const id = first.body.result?.token?.id;
+    if (!id) return fail(`whoami with the token: ${first.status}`);
+    run.tokens.push(id);
+    page.on("dialog", (d) => void d.accept());
+    await page.goto(`${run.origin}/documents#settings`);
+    const row = page.locator(`#erga-settings li[data-id="${id}"]`);
+    await row.waitFor({ timeout: WAIT });
+    const steps: string[] = [`approved: admin ${first.body.result?.adminPower}`];
+    await row.locator(".scope-btn").click();
+    const up = await until(async () => ((await whoami()).body.result?.adminPower === true ? true : null), 10_000);
+    steps.push(`Give admin: ${!!up}`);
+    await row.locator(".scope-btn").click();
+    const down = await until(async () => ((await whoami()).body.result?.adminPower === false ? true : null), 10_000);
+    steps.push(`Documents only: ${!!down}`);
+    await row.locator(".revoke").click();
+    const stopped = await until(async () => ((await whoami()).status == 401 ? true : null), 10_000);
+    steps.push(`Revoke: ${stopped ? "401" : (await whoami()).status}`);
+    if (stopped) run.tokens.pop();
+    return up && down && stopped && first.body.result?.adminPower === false ? pass(steps.join("; ")) : fail(steps.join("; "));
+  } finally {
+    app.close();
+  }
+}
+
+// ------------------------------------------------------------------ the run
+
+/** `bun erga live <host> [--browsers a,b] [--only a,b]`: the checks, one line each. The number of failed checks. */
+export async function liveChecks(host: string, o: { browsers: string[]; only: string[] | null }): Promise<number> {
+  const l = loadLive(host);
+  if (!l) throw new Error(`${host} has no test sign-in: bun erga live setup ${host}`);
+  const bad = o.browsers.filter((b) => !TYPES[b]);
+  if (bad.length) throw new Error(`No such browser: ${bad.join(", ")} (${BROWSERS.join(", ")}).`);
+  const unknown = (o.only ?? []).filter((c) => !CHECKS.includes(c));
+  if (unknown.length) throw new Error(`No such check: ${unknown.join(", ")} (${CHECKS.join(", ")}).`);
+  const run: Run = {
+    l,
+    origin: `https://${host}`,
+    issuer: l.issuer.url,
+    report: new Report(),
+    stamp: new Date().toISOString().slice(0, 16),
+    docs: [],
+    tokens: [],
+  };
+  const only = (c: string) => !o.only || o.only.includes(c);
+  console.log(
+    `Live checks of ${host} (${l.mode == "open" ? "anyone may come in; the test issuer beside its own sign-in" : "members only, at the test issuer"}), ${run.stamp}Z`
+  );
+  const browsers: Record<string, Browser> = {};
+  try {
+    // Each browser's own checks, side by side (at most 3 browsers: within the run's 4 workers).
+    await Promise.all(
+      o.browsers.map(async (name) => {
+        const b = (browsers[name] = await TYPES[name].launch({ headless: true }));
+        await inBrowser(run, name, b, only).catch((e) => run.report.add("The browser's checks", name, fail(short(e))));
+      })
+    );
+    const b = browsers.chromium ?? (browsers.chromium = await chromium.launch({ headless: true }));
+    await once(run, b, only).catch((e) => run.report.add("The checks once, in Chromium", "", fail(short(e))));
+  } finally {
+    await Promise.all(Object.values(browsers).map((b) => b.close().catch(() => {})));
+  }
+  const failed = run.report.rows.filter((r) => r.ok === false).length;
+  const passed = run.report.rows.filter((r) => r.ok).length;
+  console.log(
+    `${failed ? "FAIL" : "PASS"}  ${passed} passed, ${failed} failed, ${run.report.rows.filter((r) => r.ok == null).length} skipped`
+  );
+  if (run.tokens.length)
+    console.log(`FAIL  a token the run made was not revoked: ${run.tokens.join(", ")}. Revoke it in Settings, as ada.`);
+  return failed + run.tokens.length;
+}

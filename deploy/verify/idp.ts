@@ -6,7 +6,9 @@
 // Access checks the signature (the gate does not: its token comes straight from the token endpoint).
 //
 // Its page is a form: a name and the run's password (PASSWORD, a secret that each deploy makes), so that only the
-// run's own browsers sign in. Trap: it shares no code with the gate (gate/): a test that used the gate's own `seal`
+// run's own browsers sign in. As a real issuer, it remembers who signed in at it, in a cookie of its own: a sign-in
+// again goes on as that person at once, with no page, unless the client asks which account (`prompt=select_account`
+// or `login`), which Erga's gate does after a sign-out. The live checks of a test instance (deploy/live/) use it so. Trap: it shares no code with the gate (gate/): a test that used the gate's own `seal`
 // would agree with the gate's mistakes.
 
 interface Env {
@@ -25,7 +27,10 @@ interface Env {
 const PEOPLE: Record<string, { sub: string; email: string; name: string }> = {
   ada: { sub: "sub-ada", email: "ada@example.com", name: "Ada" },
   bob: { sub: "sub-bob", email: "bob@example.com", name: "Bob" },
+  cy: { sub: "sub-cy", email: "cy@example.com", name: "Cy" },
 };
+/** Its cookie: who signed in at it last, signed with KEY. */
+const SESSION = "issuer_session";
 
 const text = new TextEncoder();
 const b64 = (bytes: Uint8Array | string) => {
@@ -62,7 +67,7 @@ const idToken = async (env: Env, claims: object) => {
 
 const plain = (status: number, body: string) => new Response(body, { status, headers: { "cache-control": "no-store" } });
 const FORM = `<!doctype html><meta charset="utf-8"><title>Test issuer</title>
-<form method="post"><input name="who" placeholder="ada or bob"><input name="pass" type="password"><button id="go">Sign in</button></form>`;
+<h1>Choose an account</h1><form method="post"><input name="who" placeholder="ada, bob or cy"><input name="pass" type="password"><button id="go">Sign in</button></form>`;
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -89,19 +94,29 @@ export default {
       if (q.get("client_id") != env.CLIENT || q.get("redirect_uri") != env.REDIRECT || q.get("response_type") != "code")
         return plain(400, "Not this issuer's client or redirect.");
       if (q.get("code_challenge_method") != "S256" || challenge.length != 43) return plain(400, "PKCE (S256) is required.");
-      if (request.method == "GET")
-        return new Response(FORM, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
-      if (request.method != "POST") return plain(405, "GET or POST");
-      const form = new URLSearchParams(await request.text());
-      const who = form.get("who") ?? "";
-      if (form.get("pass") !== env.PASSWORD) return plain(403, "Wrong password.");
+      const cookie = new RegExp(`(?:^|;\\s*)${SESSION}=([^;]+)`).exec(request.headers.get("cookie") ?? "")?.[1];
+      const known = cookie ? ((await read(env.KEY, cookie).catch(() => null))?.who as string | undefined) : undefined;
+      const choose = /\b(select_account|login)\b/.test(q.get("prompt") ?? "");
+      let who: string;
+      if (request.method == "GET") {
+        if (!known || !Object.hasOwn(PEOPLE, known) || choose)
+          return new Response(FORM, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+        who = known;
+      } else if (request.method == "POST") {
+        const form = new URLSearchParams(await request.text());
+        who = form.get("who") ?? "";
+        if (form.get("pass") !== env.PASSWORD) return plain(403, "Wrong password.");
+      } else return plain(405, "GET or POST");
       const back = new URL(env.REDIRECT);
       if (q.get("state")) back.searchParams.set("state", q.get("state")!);
       // "cancel": the person refused.
       if (who == "cancel") back.searchParams.set("error", "access_denied");
-      else if (!(who in PEOPLE)) return plain(403, "Nobody of that name.");
+      else if (!Object.hasOwn(PEOPLE, who)) return plain(403, "Nobody of that name.");
       else back.searchParams.set("code", await sign(env.KEY, { who, challenge, nonce: q.get("nonce") ?? "", e: now + 60 }));
-      return new Response(null, { status: 302, headers: { location: back.toString(), "cache-control": "no-store" } });
+      const headers = new Headers({ location: back.toString(), "cache-control": "no-store" });
+      if (Object.hasOwn(PEOPLE, who))
+        headers.append("set-cookie", `${SESSION}=${await sign(env.KEY, { who })}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=86400`);
+      return new Response(null, { status: 302, headers });
     }
     if (url.pathname == "/token" && request.method == "POST") {
       const f = new URLSearchParams(await request.text());
