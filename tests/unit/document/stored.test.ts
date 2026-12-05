@@ -80,7 +80,12 @@ beforeAll(() => {
   g.window = globalThis;
   g.document = { hidden: false, hasFocus: () => true, addEventListener() {}, removeEventListener() {} };
 });
-afterAll(() => Object.assign(g, real));
+afterAll(() => {
+  for (const [k, v] of Object.entries(real)) {
+    if (v === undefined) delete g[k];
+    else g[k] = v;
+  }
+});
 
 /** A room on `storage`. It writes its journal `writeDelay` ms after an edit, and its files `fileDelay` ms after. */
 async function roomOn(storage: MemoryStorage, writeDelay: number, fileDelay = writeDelay) {

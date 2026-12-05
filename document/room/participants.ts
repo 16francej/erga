@@ -167,6 +167,8 @@ export type Tab = {
   who?: Asker;
   /** It hears that the document's comments changed (?comments=1: the page's editor, page-runtime/room/comments.ts). */
   comments?: boolean;
+  /** Latest presence states announced by this tab while the document is closed (survives hibernation). */
+  presence?: Record<string, Record<string, unknown>>;
 };
 
 /** One participant in a shell tab's JSON presence list (client/shell/shell-room.ts). */
@@ -180,10 +182,10 @@ export interface ShellPresence {
   tab?: string;
 }
 
-/** Plain JSON snapshot of everyone currently present in `awareness`, for shell sockets. */
-function presenceOf(awareness: Awareness): ShellPresence[] {
+/** Plain JSON snapshot of everyone currently present in `entries`, for shell sockets. */
+function presenceFromStates(entries: Iterable<[number, Record<string, unknown>]>): ShellPresence[] {
   const out: ShellPresence[] = [];
-  for (const [client, s] of awareness.getStates()) {
+  for (const [client, s] of entries) {
     if (!s?.user) continue;
     const cursor = s.cursor as { path?: unknown; anchor?: unknown } | null | undefined;
     const cursorPath = typeof cursor?.path == "string" && cursor.anchor != null ? cursor.path : null;
@@ -199,6 +201,8 @@ function presenceOf(awareness: Awareness): ShellPresence[] {
   }
   return out;
 }
+
+const presenceOf = (awareness: Awareness): ShellPresence[] => presenceFromStates(awareness.getStates());
 
 export interface TabSocket {
   send(message: string | Uint8Array): void;
@@ -397,8 +401,30 @@ export class Participants<S extends TabSocket = TabSocket> {
         // Presence while the document is closed: to the other tabs, with the name of its socket, and nothing opens.
         // Bytes that are no presence close their socket, as the open room does, and reach no other tab.
         if (isAwareness(data) && !self.host.isOpen()) {
-          const presence = presenceAs(data, self.tag(tab.person, tab.via));
-          return presence ? self.relay(socket, tab.id, presence) : quietly(() => socket.close(4400, "malformed message"));
+          const author = self.tag(tab.person, tab.via);
+          const nextPresence: Record<string, Record<string, unknown>> = { ...(tab.presence ?? {}) };
+          let kept = 0;
+          const presence = presenceAs(data, author, (client, state) => {
+            const key = String(client);
+            for (const other of self.sockets.all()) {
+              const ot = self.sockets.tabOf(other);
+              if (!ot || ot.id == tab.id || !ot.presence || !Object.hasOwn(ot.presence, key)) continue;
+              const ownerUser = ot.presence[key]?.user as Author | undefined;
+              if (ownerUser && (ownerUser.user != author.user || ownerUser.kind != author.kind)) return false;
+            }
+            if (state == null && !Object.hasOwn(nextPresence, key)) return false;
+            if (state == null) delete nextPresence[key];
+            else nextPresence[key] = state.user == null ? state : { ...state, user: author };
+            kept++;
+            return true;
+          });
+          if (!presence) return quietly(() => socket.close(4400, "malformed message"));
+          if (kept > 0) {
+            self.sockets.keep(socket, { ...tab, presence: nextPresence });
+            self.relay(socket, tab.id, presence);
+            self.broadcastClosedPresence();
+          }
+          return;
         }
         if (!(yield* self.host.reopen())) return quietly(() => socket.close(4404, "document deleted"));
         // Joined as it opened (attach); one refused there is closed.
@@ -414,6 +440,10 @@ export class Participants<S extends TabSocket = TabSocket> {
   /** A socket closed. */
   closed(socket: S): void {
     const tab = this.sockets.tabOf(socket);
+    if (tab && !this.open && tab.presence && Object.keys(tab.presence).length) {
+      this.sockets.keep(socket, { ...tab, presence: {} });
+      this.broadcastClosedPresence(socket);
+    }
     const conn = tab && this.connOf(tab);
     if (!conn) return;
     this.all.get(keyOf(tab.person.id, tab.via))!.tabs.delete(tab.id);
@@ -430,13 +460,23 @@ export class Participants<S extends TabSocket = TabSocket> {
    * comes back by itself); every other tab hears it ({ type: "access" }).
    */
   async permissionsChanged(roleOf: (who: Asker) => Promise<Role | null>): Promise<void> {
+    const checked = new Set<string>();
     for (const socket of this.sockets.all()) {
       const tab = this.sockets.tabOf(socket);
       if (!tab?.who) continue;
       const role = await roleOf(tab.who);
       const edits = role == "owner" || role == "editor";
+      for (const e of this.mine(tab.person.id)) e.edits = edits;
+      checked.add(tab.person.id);
       if (!role) quietly(() => socket.close(4403, "not shared"));
       else if (!tab.watch && edits == tab.readOnly) quietly(() => socket.close(4408, "role changed"));
+    }
+    for (const e of this.all.values()) {
+      if (checked.has(e.act.login)) continue;
+      const role = await roleOf({ login: e.act.login });
+      const edits = role == "owner" || role == "editor";
+      for (const m of this.mine(e.act.login)) m.edits = edits;
+      checked.add(e.act.login);
     }
     this.tellAll({ type: "access" });
   }
@@ -469,9 +509,25 @@ export class Participants<S extends TabSocket = TabSocket> {
 
   private broadcastPresence(room: Room): void {
     if (this.open?.room !== room) return;
+    this.sendShellPresence(presenceOf(room.awareness));
+  }
+
+  private broadcastClosedPresence(except?: S): void {
+    if (this.open) return;
+    const entries: [number, Record<string, unknown>][] = [];
+    for (const s of this.sockets.all()) {
+      if (s === except) continue;
+      const t = this.sockets.tabOf(s);
+      if (!t?.presence) continue;
+      for (const [cid, st] of Object.entries(t.presence)) entries.push([Number(cid), st]);
+    }
+    this.sendShellPresence(presenceFromStates(entries));
+  }
+
+  private sendShellPresence(list: ShellPresence[]): void {
     const shells = this.sockets.all().filter((s) => this.sockets.tabOf(s)?.shell);
     if (!shells.length) return;
-    const text = JSON.stringify({ type: "presence", list: presenceOf(room.awareness) });
+    const text = JSON.stringify({ type: "presence", list });
     for (const socket of shells) quietly(() => socket.send(text));
   }
 
@@ -580,7 +636,12 @@ export class Participants<S extends TabSocket = TabSocket> {
 
   /** The participant's turn is done (its user's own agent says so): it works here no more. */
   done(p: Participant): void {
-    this.go(p as Entry, { on: "done" });
+    const e = p as Entry;
+    const effects = this.go(e, { on: "done" });
+    if (!effects.includes("ended") && e.work.calls == 0) {
+      const before = e.lastTurn;
+      e.lastTurn = this.host.cutVersion().catch(() => before);
+    }
   }
 
   /** A call changed a file, up to `at`: one undo step for each call, its turn's files, and its caret where it last wrote. */

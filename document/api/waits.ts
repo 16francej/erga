@@ -51,27 +51,22 @@ export type WaitEvent =
   | { on: "remove"; path: string; now: number };
 
 /** The files on their way now; `got`: the bytes that came of a hash, so far. */
-export const pendingOf = (waits: Waits, now: number, got: (hash: string) => number | undefined = () => undefined): UploadsMessage => ({
-  type: "uploads",
-  files: Object.fromEntries(
-    Object.entries(waits)
-      .filter(([, w]) => w.until > now)
-      .map(([path, w]) => {
-        const n = got(w.hash);
-        return [
-          path,
-          {
-            size: w.size,
-            login: w.who.login,
-            name: w.name,
-            ...(w.who.via ? { via: w.who.via } : {}),
-            until: w.until,
-            ...(n == null ? {} : { got: n }),
-          },
-        ];
-      })
-  ),
-});
+export const pendingOf = (waits: Waits, now: number, got: (hash: string) => number | undefined = () => undefined): UploadsMessage => {
+  const files: UploadsMessage["files"] = Object.create(null);
+  for (const [path, w] of Object.entries(waits)) {
+    if (w.until <= now) continue;
+    const n = got(w.hash);
+    files[path] = {
+      size: w.size,
+      login: w.who.login,
+      name: w.name,
+      ...(w.who.via ? { via: w.who.via } : {}),
+      until: w.until,
+      ...(n == null ? {} : { got: n }),
+    };
+  }
+  return { type: "uploads", files };
+};
 
 /** The waits for the bytes `hash` on the server `origin`, now. */
 export const waitingFor = (waits: Waits, hash: string, origin: string, now: number): [string, Wait][] =>
@@ -79,7 +74,8 @@ export const waitingFor = (waits: Waits, hash: string, origin: string, now: numb
 
 /** The waits after `event`, and the files to put (the bytes came). */
 export function step(waits: Waits, event: WaitEvent): { waits: Waits; put: [string, Wait][] } {
-  const current = Object.fromEntries(Object.entries(waits).filter(([, w]) => w.until > event.now));
+  const current: Record<string, Wait> = Object.create(null);
+  for (const [p, w] of Object.entries(waits)) if (w.until > event.now) current[p] = w;
   if (event.on == "write") {
     const until = event.now + WAIT_MINUTES * 60_000;
     for (const [path, { hash, size }] of Object.entries(event.files)) current[path] = { ...event.by, hash, size, until };

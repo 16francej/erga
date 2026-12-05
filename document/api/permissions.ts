@@ -72,7 +72,8 @@ export class Permissions {
       headers.delete(DOC_HEADERS.who);
       if (!read || !url.pathname.startsWith("/doc/") || headers.get("upgrade")) return new Response("Not allowed", { status: 403 });
       // The pass is from before a share ended (x-erga-shares: its counter).
-      if (Number(headers.get(DOC_HEADERS.shares)) != (await this.shares()))
+      const rawShares = headers.get(DOC_HEADERS.shares);
+      if (rawShares == null || !/^\d+$/.test(rawShares) || Number(rawShares) != (await this.shares()))
         return new Response("This link has expired: reload the page.", {
           status: 403,
           headers: { "Content-Type": "text/plain; charset=utf-8" },

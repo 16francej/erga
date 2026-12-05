@@ -46,9 +46,14 @@ export function nextWrites(w: Writes, e: WriteEvent): { writes: Writes; commit?:
       // A waiting file is written as it is when it's due: an edit doesn't make it wait longer.
       for (const p of e.paths) if (paths.get(p) != "waiting") paths.set(p, "edited");
       return { writes: { ...w, paths } };
-    case "waiting":
-      for (const p of e.paths) paths.set(p, "waiting");
-      return { writes: { ...w, paths, since: paths.size ? 1 : w.since } };
+    case "waiting": {
+      let added = false;
+      for (const p of e.paths) {
+        paths.set(p, "waiting");
+        added = true;
+      }
+      return { writes: { ...w, paths, since: added ? 1 : w.since } };
+    }
     case "removed":
       paths.set(e.path, "removed");
       return { writes: { ...w, paths } };

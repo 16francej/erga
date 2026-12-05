@@ -58,7 +58,7 @@ export function idleStep(s: Idle, e: IdleEvent, ms: number): { state: Idle; do?:
     case "hold":
       return { state: { ...s, busy: s.busy + 1 } };
     case "release":
-      return touched({ ...s, busy: s.busy - 1 }, e.now);
+      return touched({ ...s, busy: Math.max(0, s.busy - 1) }, e.now);
     case "timer":
       return s.at == "waiting" ? { state: { ...s, at: "cutting" }, do: { do: "cut" } } : { state: s };
     case "cut":

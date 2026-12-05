@@ -410,12 +410,12 @@ export class DocumentHost<S extends TabSocket = TabSocket> extends Document<Serv
     const redirectPage = async (unwritten?: string[]): Promise<Response | null> => {
       const candidates = pageCandidates(raw, info.index);
       if (!candidates.length) return notFound();
-      const keys = candidates.map((c) => FILE + c);
+      const keys = candidates.flatMap((c) => [FILE + c, REF + c]);
       if (unwritten === undefined) keys.push(KEYS.unwritten);
       const got = await this.storage.get<unknown>(keys);
       const pending = unwritten ?? (got.get(KEYS.unwritten) as string[] | undefined);
       if (candidates.some((c) => pending?.includes(c))) return null;
-      const found = resolvePage((p) => got.has(FILE + p), raw, info.index);
+      const found = resolvePage((p) => got.has(FILE + p) || isBlobRef(got.get(REF + p)), raw, info.index);
       if (!found || found.file == rel) return notFound();
       let from = raw;
       try {

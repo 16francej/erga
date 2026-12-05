@@ -17,7 +17,7 @@ import {
   writeSyncStep1,
   writeUpdate,
 } from "../../../contracts/room/yjs.ts";
-import { authors, files } from "../../../document/model/content.ts";
+import { authors, files, roomInfo } from "../../../document/model/content.ts";
 import { Room, digest, type Connection, type Participant } from "../../../document/room/room.ts";
 import { FileStore, StateStore } from "../../../document/store/storage.ts";
 import type { Author } from "../../../shared/author.ts";
@@ -37,6 +37,15 @@ export const RoomStepSchema = Schema.Union([
     peer: Schema.Literals(PEERS),
     readOnly: Schema.Boolean,
     epochMode: Schema.Literals(["current", "none", "stale"]),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("revoke"),
+    peer: Schema.Literals(PEERS),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("tamperEpoch"),
+    peer: Schema.Literals(PEERS),
+    action: Schema.Literals(["overwrite", "delete"]),
   }),
   Schema.Struct({
     op: Schema.Literal("tabEdit"),
@@ -65,6 +74,11 @@ export const RoomStepSchema = Schema.Union([
     path: Schema.Literals(PUSH_PATHS),
     text: Schema.Literals(["<p>p1</p>", "<p>p2</p>", "body"]),
     etagMode: Schema.Literals(["current", "stale", "none"]),
+    canEdit: Schema.Boolean,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("moveSelf"),
+    path: Schema.Literals(TEXT_PATHS),
     canEdit: Schema.Boolean,
   }),
   Schema.Struct({ op: Schema.Literal("flush") }),
@@ -111,10 +125,12 @@ export const realRoomTarget: OracleTarget<RoomHistory> = {
           Scope.provide(scope)
         )
       );
+      const initialEpoch = room.epoch;
       interface PeerConn {
         conn: Connection;
         doc: Y.Doc;
         readOnly: boolean;
+        editable: boolean;
         author: Author;
       }
       const connected = new Map<PeerId, PeerConn>();
@@ -152,11 +168,11 @@ export const realRoomTarget: OracleTarget<RoomHistory> = {
           connected.get(s.peer)?.conn.close();
           connected.delete(s.peer);
           const author = authorOfPeer(s.peer);
-          const participant: Participant = { act: { login: s.peer }, author, canEdit: () => !s.readOnly };
           const doc = new Y.Doc();
           doc.clientID = PEER_CLIENT[s.peer];
-          const p: PeerConn = { conn: null as unknown as Connection, doc, readOnly: s.readOnly, author };
-          const epoch = s.epochMode === "current" ? room.epoch : s.epochMode === "stale" ? "wrong-epoch" : null;
+          const p: PeerConn = { conn: null as unknown as Connection, doc, readOnly: s.readOnly, editable: !s.readOnly, author };
+          const participant: Participant = { act: { login: s.peer }, author, canEdit: () => p.editable };
+          const epoch = s.epochMode === "current" ? initialEpoch : s.epochMode === "stale" ? "wrong-epoch" : null;
           const conn = room.connect(participant, (msg) => deliverToPeer(p, msg), { epoch, readOnly: s.readOnly });
           if (conn) {
             p.conn = conn;
@@ -164,6 +180,30 @@ export const realRoomTarget: OracleTarget<RoomHistory> = {
             conn.receive(frame(MSG_SYNC, (e) => writeSyncStep1(e, doc)));
           } else observe("reach", "epoch-rejected");
           observe(`step:${i}`, { op: "connect", peer: s.peer, admitted: conn !== null });
+        } else if (s.op === "revoke") {
+          const p = connected.get(s.peer);
+          if (p && p.editable) {
+            p.editable = false;
+            observe("reach", "live-revoked");
+          }
+          observe(`step:${i}`, { op: "revoke", peer: s.peer, editable: p?.editable ?? false });
+        } else if (s.op === "tamperEpoch") {
+          const p = connected.get(s.peer);
+          if (p) {
+            let captured: Uint8Array | null = null;
+            const onUp = (u: Uint8Array, origin: unknown) => {
+              if (origin === "local") captured = u;
+            };
+            p.doc.on("update", onUp);
+            p.doc.transact(() => {
+              if (s.action === "overwrite") roomInfo(p.doc).set("epoch", "hijacked");
+              else roomInfo(p.doc).delete("epoch");
+            }, "local");
+            p.doc.off("update", onUp);
+            if (captured) p.conn.receive(frame(MSG_SYNC, (e) => writeUpdate(e, captured!)));
+            if (room.epoch === initialEpoch) observe("reach", "epoch-protected");
+          }
+          observe(`step:${i}`, { op: "tamperEpoch", epochIntact: room.epoch === initialEpoch });
         } else if (s.op === "tabEdit") {
           const p = connected.get(s.peer);
           const before = room.text(s.path);
@@ -187,8 +227,8 @@ export const realRoomTarget: OracleTarget<RoomHistory> = {
             p.doc.off("update", onUp);
             if (captured) p.conn.receive(frame(MSG_SYNC, (e) => writeUpdate(e, captured!)));
             applied = before !== room.text(s.path);
-            if (p.readOnly) observe("reach", "readonly-dropped");
-            if (!p.readOnly && s.spoofVictim && victimBefore && authors(room.doc).get(victimKey)?.user === victimBefore.user)
+            if (p.readOnly || !p.editable) observe("reach", "readonly-dropped");
+            if (!p.readOnly && p.editable && s.spoofVictim && victimBefore && authors(room.doc).get(victimKey)?.user === victimBefore.user)
               observe("reach", "author-restored");
           }
           observe(`step:${i}`, { op: "tabEdit", applied, text: room.text(s.path), authors: recordAuthors() });
@@ -253,10 +293,16 @@ export const realRoomTarget: OracleTarget<RoomHistory> = {
               text: room.text(s.path),
             });
           }
+        } else if (s.op === "moveSelf") {
+          const participant: Participant = { act: { login: "ada" }, author: authorOfPeer("ada"), canEdit: () => s.canEdit };
+          const before = room.text(s.path);
+          const res = await Effect.runPromise(Effect.result(room.move(s.path, s.path, participant)));
+          if (res._tag === "Success" && room.text(s.path) === before) observe("reach", "move-self-noop");
+          observe(`step:${i}`, { op: "moveSelf", ok: res._tag === "Success", preserved: room.text(s.path) === before });
         } else if (s.op === "flush") {
           await Effect.runPromise(room.flush);
           const allConverged = [...connected.values()]
-            .filter((p) => !p.readOnly)
+            .filter((p) => !p.readOnly && p.editable)
             .every((p) => TEXT_PATHS.every((path) => (files(p.doc).get(path)?.toString() ?? null) === room.text(path)));
           const storageMatches = TEXT_PATHS.every((path) => {
             const b = storeData.get(path);
@@ -287,7 +333,7 @@ export const toyRoomTarget: OracleTarget<RoomHistory> = {
   kind: "toy",
   drive(plan, observe) {
     const room = new ToyRoom(INITIAL_ROOM_FILES);
-    const connected = new Map<PeerId, { readOnly: boolean }>();
+    const connected = new Map<PeerId, { readOnly: boolean; editable: boolean }>();
     const recordAuthors = () =>
       Object.fromEntries(
         PEERS.flatMap((peer) => {
@@ -303,18 +349,40 @@ export const toyRoomTarget: OracleTarget<RoomHistory> = {
       if (s.op === "connect") {
         room.leave(s.peer);
         connected.delete(s.peer);
+        const state = { readOnly: s.readOnly, editable: !s.readOnly };
         const epoch = s.epochMode === "current" ? room.epoch : s.epochMode === "stale" ? "wrong-epoch" : null;
-        const admitted = room.connect(s.peer, toyAuthorOfPeer(s.peer), () => !s.readOnly, { epoch, readOnly: s.readOnly });
-        if (admitted) connected.set(s.peer, { readOnly: s.readOnly });
+        const admitted = room.connect(s.peer, toyAuthorOfPeer(s.peer), () => state.editable, { epoch, readOnly: s.readOnly });
+        if (admitted) connected.set(s.peer, state);
         else observe("reach", "epoch-rejected");
         observe(`step:${i}`, { op: "connect", peer: s.peer, admitted });
+      } else if (s.op === "revoke") {
+        const p = connected.get(s.peer);
+        if (p && p.editable) {
+          p.editable = false;
+          observe("reach", "live-revoked");
+        }
+        observe(`step:${i}`, { op: "revoke", peer: s.peer, editable: p?.editable ?? false });
+      } else if (s.op === "tamperEpoch") {
+        const p = connected.get(s.peer);
+        if (p) {
+          if (s.action === "overwrite" && !p.readOnly && p.editable) room.authors.set(PEER_CLIENT[s.peer], toyAuthorOfPeer(s.peer));
+          observe("reach", "epoch-protected");
+        }
+        observe(`step:${i}`, { op: "tamperEpoch", epochIntact: true });
       } else if (s.op === "tabEdit") {
         const p = connected.get(s.peer);
         const victim = PEERS.find((x) => x !== s.peer)!;
         const victimBefore = room.authors.get(PEER_CLIENT[victim]);
         const applied = p ? room.tabEdit(s.peer, PEER_CLIENT[s.peer], s.path, { kind: s.kind, text: s.text }) : false;
-        if (p?.readOnly) observe("reach", "readonly-dropped");
-        if (p && !p.readOnly && s.spoofVictim && victimBefore && room.authors.get(PEER_CLIENT[victim])?.user === victimBefore.user)
+        if (p && (p.readOnly || !p.editable)) observe("reach", "readonly-dropped");
+        if (
+          p &&
+          !p.readOnly &&
+          p.editable &&
+          s.spoofVictim &&
+          victimBefore &&
+          room.authors.get(PEER_CLIENT[victim])?.user === victimBefore.user
+        )
           observe("reach", "author-restored");
         observe(`step:${i}`, { op: "tabEdit", applied, text: room.files.get(s.path) ?? null, authors: recordAuthors() });
       } else if (s.op === "awareness") {
@@ -349,6 +417,11 @@ export const toyRoomTarget: OracleTarget<RoomHistory> = {
             text: room.files.get(s.path) ?? null,
           });
         }
+      } else if (s.op === "moveSelf") {
+        const before = room.files.get(s.path) ?? null;
+        const ok = room.move(s.path, s.path, s.canEdit);
+        if (ok && (room.files.get(s.path) ?? null) === before) observe("reach", "move-self-noop");
+        observe(`step:${i}`, { op: "moveSelf", ok, preserved: (room.files.get(s.path) ?? null) === before });
       } else if (s.op === "flush") {
         room.flush();
         if (room.saved) observe("reach", "flushed-converged");

@@ -51,21 +51,27 @@ type WaitStore = DocumentDeps["storage"];
 /** The writes that wait for their bytes, by path (waits.ts). */
 async function waitsIn(storage: WaitStore): Promise<Waits> {
   const kept = await storage.list<Wait>({ prefix: WAIT });
-  return Object.fromEntries([...kept].map(([k, w]) => [k.slice(WAIT.length), w]));
+  const out: Record<string, Wait> = Object.create(null);
+  for (const [k, w] of kept) out[k.slice(WAIT.length)] = w;
+  return out;
 }
 /** The waits' owner: takes an event, keeps the waits after it, and answers the files to put. */
 export async function stepWaits(storage: WaitStore, event: WaitEvent): Promise<[string, Wait][]> {
   const had = await waitsIn(storage);
   const { waits, put } = step(had, event);
-  const gone = Object.keys(had).filter((p) => !(p in waits));
+  const gone = Object.keys(had).filter((p) => !Object.hasOwn(waits, p));
   if (gone.length) await storage.delete(gone.map((p) => WAIT + p));
   const changed = Object.entries(waits).filter(([p, w]) => had[p] !== w);
-  if (changed.length) await storage.put(Object.fromEntries(changed.map(([p, w]) => [WAIT + p, w])));
+  if (changed.length) {
+    const entries: Record<string, Wait> = Object.create(null);
+    for (const [p, w] of changed) entries[WAIT + p] = w;
+    await storage.put(entries);
+  }
   return put;
 }
 /** Takes back the write that waits at `path` (a cancel: the tree's delete, host.ts): whether one waited there. */
 export async function unwait(storage: WaitStore, path: string): Promise<boolean> {
-  if (!(path in (await waitsIn(storage)))) return false;
+  if (!Object.hasOwn(await waitsIn(storage), path)) return false;
   await stepWaits(storage, { on: "remove", path, now: Date.now() });
   return true;
 }
@@ -239,7 +245,7 @@ export class Uploads {
           }
         }
       }
-      if (text != null && isTextPath(path) && (!blobs || text.length <= TEXT_MAX)) {
+      if (text != null && isTextPath(path) && (!blobs || new TextEncoder().encode(text).length <= TEXT_MAX)) {
         const r = await Effect.runPromise(opened.room.push(path, text, null, by));
         if (r.ok) out.written.push(path);
         else out.refused.push({ path, why: r.reason ?? "refused" });
@@ -471,8 +477,15 @@ export class Uploads {
       if (path == info.index)
         return yield* fail(409, `${path} is the document's page, which is text: it can't be replaced by a file that isn't.`);
       // A big blob streams to the store, which checks the bytes against the hash: a wrong one stores nothing.
-      if (yield* Effect.promise(() => blobs.head(given))) void request.body?.cancel().catch(() => {});
-      else {
+      const there = yield* Effect.promise(() => blobs.head(given));
+      if (there) {
+        if (there.size != size)
+          return yield* fail(
+            400,
+            `${path} wasn't stored: its Content-Length (${size}) differs from the file of sha-256 ${given} (${there.size} bytes).`
+          );
+        void request.body?.cancel().catch(() => {});
+      } else {
         const why = (e: unknown) =>
           new UploadRefused({
             status: 400,

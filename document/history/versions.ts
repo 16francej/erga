@@ -74,7 +74,7 @@ export const versionId = (n: number) => `v${n}`;
 export function versionNumber(ref: unknown): number | null {
   const m = typeof ref == "number" ? String(ref) : typeof ref == "string" ? /^v?(\d{1,8})$/.exec(ref.trim())?.[1] : null;
   const n = m ? Number(m) : NaN;
-  return Number.isInteger(n) && n > 0 ? n : null;
+  return Number.isInteger(n) && n > 0 && n <= 99_999_999 ? n : null;
 }
 
 export const publicVersion = (v: StoredVersion): Version => ({
@@ -129,7 +129,7 @@ export class Versions {
     const self = this;
     return Effect.gen(function* () {
       const previous = yield* self.latest;
-      const manifest: Record<string, string> = {};
+      const manifest: Record<string, string> = Object.create(null);
       const bytesOf = new Map<string, Uint8Array>();
       for (const [path, data] of [...files].sort(([a], [b]) => a.localeCompare(b))) {
         if (!(data instanceof Uint8Array)) {
@@ -200,7 +200,8 @@ export class Versions {
     const self = this;
     return Effect.gen(function* () {
       const total = yield* self.head;
-      const limit = Math.max(1, Math.min(100, opts.limit ?? 10));
+      const rawLimit = opts.limit != null && !Number.isNaN(opts.limit) ? opts.limit : 10;
+      const limit = Math.max(1, Math.min(100, rawLimit));
       const from = Math.min(total, opts.before != null ? opts.before - 1 : total);
       const want: number[] = [];
       for (let n = from; n > 0 && want.length < limit; n--) want.push(n);
@@ -223,7 +224,7 @@ export class Versions {
 
   /** One file of a version (null if it has no such file). */
   file(v: StoredVersion, path: string): Effect.Effect<Uint8Array | null, StoreError> {
-    const digest = v.files[path];
+    const digest = Object.hasOwn(v.files, path) ? v.files[path] : undefined;
     if (!digest) return Effect.succeed(null);
     return io(() => this.blob(digest));
   }
@@ -264,9 +265,9 @@ export class Versions {
     const self = this;
     return Effect.gen(function* () {
       const before = previous?.files ?? {};
-      const added = Object.keys(version.files).filter((p) => !(p in before));
-      const removed = Object.keys(before).filter((p) => !(p in version.files));
-      const changed = Object.keys(version.files).filter((p) => p in before && before[p] != version.files[p]);
+      const added = Object.keys(version.files).filter((p) => !Object.hasOwn(before, p));
+      const removed = Object.keys(before).filter((p) => !Object.hasOwn(version.files, p));
+      const changed = Object.keys(version.files).filter((p) => Object.hasOwn(before, p) && before[p] != version.files[p]);
       const parts: string[] = [];
       let used = 0;
       const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
@@ -372,7 +373,7 @@ export function unifiedDiff(
 function sameFiles(a: Record<string, string>, b: Record<string, string>): boolean {
   const ka = Object.keys(a),
     kb = Object.keys(b);
-  return ka.length == kb.length && ka.every((k) => a[k] == b[k]);
+  return ka.length == kb.length && ka.every((k) => Object.hasOwn(b, k) && a[k] == b[k]);
 }
 
 /**

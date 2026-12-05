@@ -289,7 +289,7 @@ export function applyAwarenessUpdate(awareness: Awareness, update: Uint8Array, o
     const meta = awareness.meta.get(client),
       prev = awareness.states.get(client);
     const known = meta?.clock ?? 0;
-    if (!(known < clock || (known == clock && state === null && awareness.states.has(client)))) continue;
+    if (!(meta === undefined || known < clock || (known == clock && state === null && awareness.states.has(client)))) continue;
     if (state === null) {
       if (client == awareness.clientID && awareness.getLocalState() != null) clock++;
       else awareness.states.delete(client);

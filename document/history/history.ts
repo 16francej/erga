@@ -290,7 +290,7 @@ export class History {
         } as const;
       if (path != null) {
         path = path.replace(/^\.?\/+/, "");
-        if (!(path in v.files))
+        if (!Object.hasOwn(v.files, path))
           return {
             ok: false,
             status: 404,
@@ -313,15 +313,21 @@ export class History {
         return { ok: true, current: publicVersion(made ?? (yield* self.versions.latest)!), from: v.id, files: [path] } as const;
       }
       const { opened } = r;
-      // Folders it didn't have go (unless something of it is inside); then its files over the current ones; then its folders.
-      const keep = [...files.keys(), ...(v.folders ?? [])];
-      for (const d of opened.folders())
-        if (!keep.some((p) => p == d || p.startsWith(`${d}/`)) && opened.isFolder(d)) yield* Effect.ignore(opened.removeFolder(d, by));
+      // Folders it didn't have go (a file at the same path doesn't keep a folder); then colliding files go before new files land; then its folders.
+      const keepFolder = (d: string) =>
+        [...files.keys()].some((p) => p.startsWith(`${d}/`)) || (v.folders ?? []).some((f) => f == d || f.startsWith(`${d}/`));
+      for (const d of opened.folders()) if (!keepFolder(d) && opened.isFolder(d)) yield* Effect.ignore(opened.removeFolder(d, by));
+      for (const p of files.keys()) if (opened.isFolder(p)) yield* Effect.ignore(opened.removeFolder(p, by));
       const now = new Set((yield* io(() => r.opened.current())).keys());
-      const out = yield* write(
-        Object.fromEntries(files),
-        [...now].filter((p) => !files.has(p))
+      const toRemove = [...now].filter((p) => !files.has(p));
+      const colliding = toRemove.filter(
+        (p) => [...files.keys()].some((k) => k.startsWith(`${p}/`)) || (v.folders ?? []).some((f) => f == p || f.startsWith(`${p}/`))
       );
+      if (colliding.length) yield* write({}, colliding);
+      const restRemove = toRemove.filter((p) => !colliding.includes(p));
+      const putObj: Record<string, FileData> = Object.create(null);
+      for (const [k, val] of files) putObj[k] = val;
+      const out = yield* write(putObj, restRemove);
       for (const d of v.folders ?? []) if (!opened.isFolder(d)) yield* Effect.ignore(opened.makeFolder(d, by));
       if (out.refused.length) self.host.deps.log(`restoring ${v.id}: ${out.refused.map((x) => `${x.path} (${x.why})`).join(", ")}`);
       const made = yield* io(() => self.cutSoon("restored", { authors: [author], description: `Restored version ${v.n}` }));

@@ -158,6 +158,8 @@ export class Room {
   private treeQueued = false;
   /** How long a file's text may wait to be written: no wait without a journal. */
   readonly fileDelay: number;
+  /** The room's epoch, locked once restored so no tab can overwrite or delete it. */
+  private initialEpoch = "";
 
   private constructor(
     readonly doc: Y.Doc,
@@ -226,10 +228,12 @@ export class Room {
         Effect.forever(
           Effect.gen(function* () {
             const due = room.waitingDue();
-            if (due != null) yield* Effect.raceFirst(room.pending.await, Effect.sleep(due));
-            else yield* room.pending.await;
-            // After a commit that failed, longer each time.
-            yield* Effect.sleep(retryIn(room.writes, room.writeDelay));
+            const wokeByTimer =
+              due != null
+                ? yield* Effect.raceFirst(Effect.as(room.pending.await, false), Effect.as(Effect.sleep(due), true))
+                : (yield* room.pending.await, false);
+            // After a commit that failed, longer each time; don't re-sleep writeDelay when waking solely because waiting files are due.
+            if (!wokeByTimer || room.writes.failures > 0) yield* Effect.sleep(retryIn(room.writes, room.writeDelay));
             yield* Semaphore.withPermit(room.turn, room.write(false));
           })
         )
@@ -311,7 +315,7 @@ export class Room {
 
   /** The room's epoch: which history it holds (see the top of this file). */
   get epoch(): string {
-    return roomInfo(this.doc).get("epoch") as string;
+    return this.initialEpoch || (roomInfo(this.doc).get("epoch") as string);
   }
 
   /**
@@ -325,6 +329,7 @@ export class Room {
     const self = this;
     return Effect.gen(function* () {
       if (!roomInfo(self.doc).get("epoch")) self.note(() => roomInfo(self.doc).set("epoch", crypto.randomUUID()));
+      self.initialEpoch = roomInfo(self.doc).get("epoch") as string;
       if (!reconcile) {
         const behind = new Set(unwritten);
         for (const [path, t] of files(self.doc)) if (!behind.has(path)) self.stored.set(path, t.toString());
@@ -431,8 +436,8 @@ export class Room {
           const type = decoder.readUint();
           if (type == MSG_SYNC) {
             const update = decoder.peekUint() != SYNC_STEP1;
-            // Read-only: only its request for what it's missing (step 1); its updates are dropped.
-            if (update && opts.readOnly) return true;
+            // Read-only or revoked: only its request for what it's missing (step 1); its updates are dropped.
+            if (update && (opts.readOnly || !participant.canEdit())) return true;
             const reply = new Encoder();
             reply.writeUint(MSG_SYNC);
             const taking = (this.taking = { conn, author: participant.author, updates: [] });
@@ -486,7 +491,13 @@ export class Room {
     if (changed) for (const [key, was] of new Y.YMapEvent(tags, tr, changed).keys) if (!wrote.has(key)) right.set(key, was.oldValue);
     // (It wrote as the room's own client: the room's next change writes its tag again.)
     if (wrote.has(String(this.doc.clientID))) this.tagged = null;
-    if (right.size) this.note(() => right.forEach((tag, key) => (tag ? tags.set(key, tag) : tags.delete(key))));
+    const info = roomInfo(this.doc);
+    const epochTampered = !!this.initialEpoch && info.get("epoch") !== this.initialEpoch;
+    if (right.size || epochTampered)
+      this.note(() => {
+        right.forEach((tag, key) => (tag ? tags.set(key, tag) : tags.delete(key)));
+        if (epochTampered) info.set("epoch", this.initialEpoch);
+      });
   }
 
   /**
@@ -729,7 +740,8 @@ export class Room {
         if (base != null) self.stored.set(path, base);
         self.takeText(path, text);
         yield* self.write(true);
-        return { ok: true, etag: digest(bytes) } as const;
+        const written = self.text(path);
+        return { ok: true, etag: digest(written != null ? new TextEncoder().encode(written) : bytes) } as const;
       })
     );
   }
@@ -954,6 +966,7 @@ export class Room {
     return this.inTurn(
       by,
       Effect.gen(function* () {
+        if (from == to) return;
         const map = folders(self.doc);
         if (files(self.doc).has(from) || assets(self.doc).has(from)) {
           yield* self.copyFile(from, to);
@@ -1029,10 +1042,19 @@ const named = (state: Record<string, unknown> | null, author: Author) => (state?
  * A tab's presence message with `author` as who it is: what the other tabs get of it while the document is closed
  * (with no room, it goes from tab to tab). Null if it doesn't read as presence.
  */
-export function presenceAs(message: Uint8Array, author: Author): Uint8Array | null {
+export function presenceAs(
+  message: Uint8Array,
+  author: Author,
+  allow?: (client: number, state: Record<string, unknown> | null) => boolean
+): Uint8Array | null {
   try {
     const said = new Decoder(message.subarray(1)).readBytes();
-    return presenceMessage(mapAwarenessUpdate(said, (_client, state) => named(state, author)));
+    return presenceMessage(
+      mapAwarenessUpdate(said, (client, state) => {
+        if (allow && !allow(client, state)) return undefined;
+        return named(state, author);
+      })
+    );
   } catch {
     return null;
   }
