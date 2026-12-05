@@ -6,12 +6,16 @@ import {
   allowsDoc as realAllowsDoc,
   type BridgeEvent,
   type BridgeState,
+  bridgeLabelFor as realBridgeLabelFor,
   bridgeStep as realBridgeStep,
   bridgeThreadId as realBridgeThreadId,
   disconnectedBridge as realDisconnectedBridge,
   EMPTY_BRIDGES,
+  isLocalSelected as realIsLocalSelected,
+  localScopeOf,
   panelOptions as realPanelOptions,
   selectedThreadKey as realSelectedThreadKey,
+  threadKeyFor,
 } from "../../../agents/person/bridge.ts";
 import { agentApi, isAgentPath } from "../../../agents/person/routes.ts";
 import { type AgentSockets, type BridgeSocketEntry, docOf, PersonAgents } from "../../../agents/person/sessions.ts";
@@ -70,8 +74,8 @@ function toBridgeEvent(op: RawBridgeOp, idx: number): BridgeEvent {
           version: "1",
           grantId: `g-${op.id}`,
           onlyDoc: op.onlyDoc,
-          doc: op.onlyDoc ?? op.doc,
-          sessionId: null,
+          doc: op.doc,
+          sessionId: idx === 0 && op.attached ? `sess-${idx}` : null,
           cwd: null,
           ...(op.attached ? { attached: true } : {}),
           connectedAt: idx + 1,
@@ -112,7 +116,7 @@ function snapshotBridge(
     threadId: typeof realBridgeThreadId;
   }
 ) {
-  const docs: (string | null)[] = [null, "doc1", "doc2"];
+  const docs: (string | null)[] = [null, "doc1", "doc2", "constructor"];
   return {
     bridges: state.bridges.map((b) => ({
       id: b.id,
@@ -120,11 +124,21 @@ function snapshotBridge(
       docs: b.docs,
       allows: docs.map((d) => api.allows(b, d)),
       threads: docs.map((d) => api.threadId(b, d)),
+      labels: docs.map((d) => realBridgeLabelFor(b, d)),
     })),
     active: docs.map((d) => api.active(state, d)?.id ?? null),
-    disconnected: docs.map((d) => api.disconnected(state, d)?.id ?? null),
+    disconnected: docs.map((d) => {
+      const x = api.disconnected(state, d);
+      return x ? `${x.id}:${x.threadId}:${x.attached ? "a" : ""}` : null;
+    }),
     selectedThread: docs.map((d) => api.selectedThread(state, d)),
-    options: docs.map((d) => api.options(state, d, EMBEDDED_OPTS).map((o) => `${o.id}:${o.label}:${o.disconnected ? "d" : "c"}`)),
+    localSelected: docs.map((d) => realIsLocalSelected(state, d)),
+    dismissed: state.dismissed,
+    options: docs.map((d) =>
+      api
+        .options(state, d, EMBEDDED_OPTS)
+        .map((o) => `${o.group}:${o.id}:${o.label}:${o.attached ? "a" : ""}:${o.disconnected ? "d" : "c"}`)
+    ),
   };
 }
 
@@ -158,6 +172,22 @@ function driveBridge(
       notify: res.notify,
       snap: snapshotBridge(state, api),
     });
+    if (i === ops.length - 1) {
+      const b0 = state.bridges[0] ?? null;
+      const scopeDoc = localScopeOf("ada", "doc1", "b1", "t1");
+      const scopeYou = localScopeOf("ada", null, "b1", "t1");
+      const tkNull = threadKeyFor(null, "doc1");
+      const tkSome = b0 ? threadKeyFor(b0, "doc1") : "embedded";
+      const localSel = realIsLocalSelected(state, "doc1");
+      const protoThread = b0 ? api.threadId(b0, "constructor") : "ok";
+      const protoLabel = b0 ? realBridgeLabelFor(b0, "constructor") : "ok";
+      observe("helpers", {
+        scopeOk:
+          scopeDoc === "local:b1:t1:doc1:ada" && scopeYou === "local:b1:t1:you:ada" && tkNull === "embedded" && typeof tkSome === "string",
+        localSelType: typeof localSel === "boolean",
+        protoSafe: typeof protoThread === "string" && typeof protoLabel === "string",
+      });
+    }
 
     // Track key semantic invariants & reach states
     if (raw.on === "bind" && beforeBridge?.global && res.ok) {
@@ -232,10 +262,12 @@ defineOracle<readonly RawBridgeOp[]>({
         enters: ["global-to-bind", "disconnected"],
         build: () => [
           { on: "connect", id: "b1", doc: null, onlyDoc: null, reconnect: false, attached: false },
+          { on: "connect", id: "b2", doc: "doc1", onlyDoc: null, reconnect: false, attached: true },
           { on: "bind", id: "b1", doc: "doc1", reconnect: false, customLabel: true },
           { on: "select", doc: "doc1", choice: "sonnet" },
           { on: "select", doc: "doc1", choice: "local:b1" },
           { on: "disconnect", id: "b1" },
+          { on: "disconnect", id: "b2" },
         ],
       },
       {
@@ -243,7 +275,7 @@ defineOracle<readonly RawBridgeOp[]>({
         enters: ["unbind-last-doc"],
         build: () => [
           { on: "connect", id: "b1", doc: "doc1", onlyDoc: null, reconnect: false, attached: true },
-          { on: "connect", id: "b2", doc: "doc1", onlyDoc: "doc1", reconnect: false, attached: false },
+          { on: "connect", id: "b2", doc: null, onlyDoc: "doc1", reconnect: false, attached: false },
           { on: "bind", id: "b2", doc: "doc2", reconnect: false, customLabel: false },
           { on: "unbind", id: "b1", doc: "doc1" },
           { on: "disconnect", id: "b1" },
@@ -267,6 +299,19 @@ defineOracle<readonly RawBridgeOp[]>({
           { on: "dismiss", id: "b1" },
           { on: "connect", id: "b1", doc: null, onlyDoc: null, reconnect: true, attached: false },
           { on: "connect", id: "b1", doc: null, onlyDoc: null, reconnect: false, attached: false },
+        ],
+      },
+      {
+        name: "bound-beats-newer-global-and-reconnect-preserves",
+        enters: ["disconnected"],
+        build: () => [
+          { on: "connect", id: "b1", doc: "doc1", onlyDoc: null, reconnect: false, attached: false },
+          { on: "bind", id: "b1", doc: "doc1", reconnect: false, customLabel: true },
+          { on: "connect", id: "b2", doc: null, onlyDoc: null, reconnect: false, attached: false },
+          { on: "disconnect", id: "b1" },
+          { on: "connect", id: "b1", doc: "doc1", onlyDoc: null, reconnect: true, attached: false },
+          { on: "disconnect", id: "b2" },
+          { on: "select", doc: "doc2", choice: "sonnet" },
         ],
       },
     ],
@@ -300,6 +345,15 @@ defineOracle<readonly RawBridgeOp[]>({
           return violation("AGENTS-BRIDGE-01", "check-unbind-last", "unbinding last doc promoted bridge to global", {
             actual: v,
             expected: { promotedGlobal: false, allowsOtherDoc: false, allowsNull: false },
+          });
+        }
+      }
+      if (o.checkpoint === "helpers") {
+        const v = o.value as { scopeOk: boolean; localSelType: boolean; protoSafe: boolean };
+        if (!v.scopeOk || !v.localSelType || !v.protoSafe) {
+          return violation("AGENTS-BRIDGE-01", "helpers", "bridge helpers or prototype-key doc lookup failed", {
+            actual: v,
+            expected: { scopeOk: true, localSelType: true, protoSafe: true },
           });
         }
       }

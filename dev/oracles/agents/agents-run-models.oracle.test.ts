@@ -566,6 +566,23 @@ defineOracle<{ prompt: string; kind: "text" | "reasoning-and-text" | "error-help
   determinism: true,
 });
 
+function withDeadline<T>(p: Promise<T>, label: string, ms = 400): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`deadline exceeded: ${label}`)), ms);
+    t.unref?.();
+    p.then(
+      (v) => {
+        clearTimeout(t);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(t);
+        reject(e);
+      }
+    );
+  });
+}
+
 // ================================================================ 3. Agent Loop Runtime (agents/run.ts)
 
 type RunScenario =
@@ -662,14 +679,14 @@ defineOracle<RunScenario>({
           const loop = startLoop({ cfg, stored: null, store, meta: { origin: "http://x" }, tag: "page", hooks: { about: () => null } });
           loop.start(cfg, "sys", [slowTool]);
           loop.prompt('@script [{"tool":"edit"},{"text":"Done"}]', null, []);
-          await toolStartedP;
+          await withDeadline(toolStartedP, "toolStartedP");
           const resetP = loop.reset();
           await new Promise<void>((r) => setImmediate(r));
           loop.prompt(s.msg, null, []);
           await new Promise<void>((r) => setImmediate(r));
           const snap = tables.load("you:ada")?.state;
           finishTool();
-          await resetP;
+          await withDeadline(resetP, "resetP");
           observe("result", {
             runningDuringStopping: snap?.running ?? false,
             queuedDuringStopping: snap?.queued.length ?? 0,
@@ -720,14 +737,14 @@ defineOracle<RunScenario>({
             }
           });
           loop.prompt('@script [{"tool":"documents","args":{"op":"delete_document"}},{"text":"Understood."}]', null, []);
-          await askP;
+          await withDeadline(askP, "askP");
           answered = true;
           if (s.how === "deny") {
             if (!loop.answer(askId!, false)) throw new Error("expected deny accepted");
           } else {
             loop.prompt("Never mind.", null, []);
           }
-          await doneP;
+          await withDeadline(doneP, "doneP");
           observe("result", { started, ended });
           return;
         }
@@ -763,7 +780,7 @@ defineOracle<RunScenario>({
           }
         });
         loop.prompt('@script [{"tool":"documents"},{"text":"Ok"}]', null, []);
-        await doneP;
+        await withDeadline(doneP, "immediate-doneP");
         observe("result", { acceptedImmediately, ranTool });
       },
     },

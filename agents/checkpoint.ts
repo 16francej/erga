@@ -102,7 +102,7 @@ export function restoredLog(stored: StoredChat): Log {
       // A call that waited for the person's Approve is closed: a restart never leaves a question that nothing answers.
       if (item.kind == "tool" && item.status == "asking") return { ...item, call: undefined, status: "error", detail: ASK_LOST };
       if (item.kind != "tool" || item.status != "running") return item;
-      const result = state.calls[item.id]?.result;
+      const result = Object.hasOwn(state.calls, item.id) ? state.calls[item.id]?.result : undefined;
       if (result) return { ...item, status: result.content.some((p) => p.type == "tool-result" && p.isFailure) ? "error" : "done" };
       return { ...item, status: "error", detail: STOPPED_SHOWN };
     });
@@ -194,7 +194,7 @@ export class Checkpoints {
 
   /** Before each tool call runs: the store knows it began, so a restart doesn't run it twice. */
   beforeToolCall(id: string): Promise<void> {
-    this.state.calls[id] ??= {};
+    if (!Object.hasOwn(this.state.calls, id)) this.state.calls[id] = {};
     return this.step();
   }
 

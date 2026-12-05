@@ -95,7 +95,7 @@ export async function readShared(args: Record<string, unknown>, caller: Caller):
     }
     return text(out.join("\n\n"));
   }
-  const part = parts[asked];
+  const part = Object.hasOwn(parts, asked) ? parts[asked] : undefined;
   if (!part) throw none(asked);
   const address = SHARED_PREFIX + asked;
   if (part.library)

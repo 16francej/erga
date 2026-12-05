@@ -81,8 +81,11 @@ export const EMBEDDED_PICK = "embedded";
 
 export const threadKey = (doc: string | null): string => doc ?? "";
 
+const own = <T>(rec: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(rec, key) ? rec[key] : undefined);
+
 /** Thread identity of `bridge` on `doc`. */
-export const bridgeThreadId = (bridge: ConnectedBridge, doc: string | null): string => bridge.docThreads[threadKey(doc)] ?? bridge.threadId;
+export const bridgeThreadId = (bridge: ConnectedBridge, doc: string | null): string =>
+  own(bridge.docThreads, threadKey(doc)) ?? bridge.threadId;
 
 /** Stable wire/client thread identifier for the active agent on `doc`. */
 export const threadKeyFor = (bridge: ConnectedBridge | null, doc: string | null): string =>
@@ -139,7 +142,7 @@ export function allowsDoc(bridge: ConnectedBridge, doc: string | null): boolean 
  * bridges explicitly bound to `doc` first, then global bridges; newest first within each group.
  */
 export function bridgesFor(state: BridgeState, doc: string | null): ConnectedBridge[] {
-  const discId = state.disconnected[threadKey(doc)]?.id;
+  const discId = own(state.disconnected, threadKey(doc))?.id;
   return state.bridges
     .filter((b) => allowsDoc(b, doc) && b.id != discId)
     .sort((a, b) => {
@@ -152,19 +155,19 @@ export function bridgesFor(state: BridgeState, doc: string | null): ConnectedBri
 
 /** Display label of `bridge` on `doc`. */
 export const bridgeLabelFor = (bridge: ConnectedBridge, doc: string | null): string =>
-  (doc != null ? bridge.docLabels[doc] : undefined) ?? bridge.label;
+  (doc != null ? own(bridge.docLabels, doc) : undefined) ?? bridge.label;
 
 /** The connected bridge currently active for `doc`, or null when disconnected or embedded is active. */
 export function activeBridge(state: BridgeState, doc: string | null): ConnectedBridge | null {
   const key = threadKey(doc);
-  const pick = state.picks[key];
+  const pick = own(state.picks, key);
   if (pick == EMBEDDED_PICK) return null;
   const available = bridgesFor(state, doc);
   if (pick && isLocalChoice(pick)) {
     const id = bridgeIdOf(pick);
     const chosen = available.find((b) => b.id == id);
     if (chosen) return chosen;
-    if (state.disconnected[key]?.id == id) return null;
+    if (own(state.disconnected, key)?.id == id) return null;
   }
   if (!available.length) return null;
   return available[0];
@@ -173,16 +176,16 @@ export function activeBridge(state: BridgeState, doc: string | null): ConnectedB
 /** The disconnected local bridge retained for `doc` (never auto-switched), or null. */
 export function disconnectedBridge(state: BridgeState, doc: string | null): DisconnectedBridge | null {
   const key = threadKey(doc);
-  const pick = state.picks[key];
+  const pick = own(state.picks, key);
   if (pick == EMBEDDED_PICK) return null;
   const available = bridgesFor(state, doc);
   if (pick && isLocalChoice(pick)) {
     const id = bridgeIdOf(pick);
     if (available.some((b) => b.id == id)) return null;
-    const disc = state.disconnected[key];
+    const disc = own(state.disconnected, key);
     if (disc && disc.id == id) return disc;
   }
-  if (!pick && !available.length && state.disconnected["*"]) return state.disconnected["*"];
+  if (!pick && !available.length && own(state.disconnected, "*")) return own(state.disconnected, "*")!;
   return null;
 }
 
@@ -237,7 +240,7 @@ export function bridgeStep(state: BridgeState, ev: BridgeEvent): BridgeStepResul
       if (ev.reconnect && state.dismissed.includes(rest.id)) return { state, notify: null, ok: false };
       const dismissed = state.dismissed.filter((id) => id != rest.id);
       const prev = state.bridges.find((b) => b.id == rest.id);
-      const prevDiscFor = (k: string) => (state.disconnected[k]?.id == rest.id ? state.disconnected[k] : undefined);
+      const prevDiscFor = (k: string) => (own(state.disconnected, k)?.id == rest.id ? own(state.disconnected, k) : undefined);
       const prevGlobalDisc = prevDiscFor("*") ?? prevDiscFor("");
       const docs = doc ? [doc] : rest.onlyDoc ? [rest.onlyDoc] : [];
       const threadId =
@@ -249,7 +252,10 @@ export function bridgeStep(state: BridgeState, ev: BridgeEvent): BridgeStepResul
       for (const d of docs) {
         const k = threadKey(d);
         docThreads[d] =
-          rest.sessionId || incomingThreadId || (ev.reconnect ? (prev?.docThreads[d] ?? prevDiscFor(k)?.threadId) : undefined) || threadId;
+          rest.sessionId ||
+          incomingThreadId ||
+          (ev.reconnect ? ((prev ? own(prev.docThreads, d) : undefined) ?? prevDiscFor(k)?.threadId) : undefined) ||
+          threadId;
       }
       const bridge: ConnectedBridge = {
         ...rest,
@@ -268,7 +274,7 @@ export function bridgeStep(state: BridgeState, ev: BridgeEvent): BridgeStepResul
           if (!ev.reconnect) {
             picks[k] = localChoice(bridge.id);
             delete disconnected[k];
-          } else if (disconnected[k]?.id == bridge.id) {
+          } else if (own(disconnected, k)?.id == bridge.id) {
             delete disconnected[k];
           }
         }
@@ -292,13 +298,13 @@ export function bridgeStep(state: BridgeState, ev: BridgeEvent): BridgeStepResul
       const target = state.bridges.find((b) => b.id == ev.id);
       if (!target || (target.onlyDoc != null && target.onlyDoc != ev.doc)) return { state, notify: null, ok: false };
       const key = threadKey(ev.doc);
-      const prevDisc = state.disconnected[key]?.id == ev.id ? state.disconnected[key] : undefined;
+      const prevDisc = own(state.disconnected, key)?.id == ev.id ? own(state.disconnected, key) : undefined;
       const docs = target.docs.includes(ev.doc) ? target.docs : [...target.docs, ev.doc];
       const docLabels = ev.label ? { ...target.docLabels, [ev.doc]: ev.label } : target.docLabels;
       const nextThread =
         ev.sessionId ||
         ev.threadId ||
-        (ev.reconnect ? (target.docThreads[ev.doc] ?? prevDisc?.threadId) : undefined) ||
+        (ev.reconnect ? (own(target.docThreads, ev.doc) ?? prevDisc?.threadId) : undefined) ||
         ev.fallbackThreadId;
       const docThreads = { ...target.docThreads, [ev.doc]: nextThread };
       const wasGlobal = target.global;
@@ -322,7 +328,7 @@ export function bridgeStep(state: BridgeState, ev: BridgeEvent): BridgeStepResul
       }
       if (!ev.reconnect) picks[key] = choice;
       const disconnected = { ...state.disconnected };
-      if (!ev.reconnect || disconnected[key]?.id == ev.id) delete disconnected[key];
+      if (!ev.reconnect || own(disconnected, key)?.id == ev.id) delete disconnected[key];
       return { state: { ...state, bridges, picks, disconnected }, notify: wasGlobal ? ["*"] : [ev.doc], ok: true };
     }
     case "unbind": {
@@ -348,7 +354,7 @@ export function bridgeStep(state: BridgeState, ev: BridgeEvent): BridgeStepResul
           ...(target.attached ? { attached: true } : {}),
           disconnectedAt: ev.now ?? 0,
         };
-      } else if (picks[key] == localChoice(ev.id)) {
+      } else if (own(picks, key) == localChoice(ev.id)) {
         delete picks[key];
       }
       return { state: { ...state, bridges, picks, disconnected }, notify: [ev.doc], ok: true };
@@ -385,7 +391,7 @@ export function bridgeStep(state: BridgeState, ev: BridgeEvent): BridgeStepResul
         if (activeBridge(state, d)?.id == had.id) record(d);
       }
       for (const [k, v] of Object.entries(state.picks)) {
-        if (v == choice && !disconnected[k] && allowsDoc(had, k || null)) record(k || null);
+        if (v == choice && !own(disconnected, k) && allowsDoc(had, k || null)) record(k || null);
       }
       if (had.global) {
         if (activeBridge(state, null)?.id == had.id) record(null);

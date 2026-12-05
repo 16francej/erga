@@ -508,7 +508,13 @@ function decodeFiles(raw: unknown, blobs = false): Record<string, FileData> {
       // (The size of one Erga keeps comes from the blob store, which the document asks; one it doesn't keep waits for
       // its bytes, of the size given: uploads.ts.)
       const size = (v as { size?: unknown }).size;
-      out[rel] = { hash, size: typeof size == "number" && Number.isInteger(size) && size > 0 ? size : 0, at: Date.now() };
+      Object.defineProperty(out, rel, {
+        value: { hash, size: typeof size == "number" && Number.isInteger(size) && size > 0 ? size : 0, at: Date.now() },
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+      if (Object.keys(out).length > MAX_FILES) throw new OperationError({ message: `That's more than ${MAX_FILES} files.`, status: 413 });
       continue;
     } else if (v && typeof v == "object" && typeof (v as { text?: unknown }).text == "string") data = (v as { text: string }).text;
     else if (v && typeof v == "object" && "blob" in v)
@@ -529,7 +535,7 @@ export function addFile(out: Record<string, FileData>, rel: string, data: string
     throw new OperationError({ message: `${rel} is ${(size / 1e6).toFixed(1)}MB: files can be at most ${MAX_FILE / 1e6}MB.`, status: 413 });
   total += size;
   if (total > MAX_TOTAL) throw new OperationError({ message: `That's more than ${MAX_TOTAL / 1e6}MB of files.`, status: 413 });
-  out[rel] = data;
+  Object.defineProperty(out, rel, { value: data, enumerable: true, writable: true, configurable: true });
   if (Object.keys(out).length > MAX_FILES) throw new OperationError({ message: `That's more than ${MAX_FILES} files.`, status: 413 });
   return total;
 }

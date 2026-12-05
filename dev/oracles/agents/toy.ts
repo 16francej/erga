@@ -231,16 +231,18 @@ export function toyAllowsDoc(b: ConnectedBridge, doc: string | null): boolean {
   return doc != null && b.docs.includes(doc);
 }
 
+const toyOwn = <T>(rec: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(rec, key) ? rec[key] : undefined);
+
 export function toyBridgeThreadId(b: ConnectedBridge, doc: string | null): string {
-  return b.docThreads[toyKey(doc)] ?? b.threadId;
+  return toyOwn(b.docThreads, toyKey(doc)) ?? b.threadId;
 }
 
 export function toyBridgeLabelFor(b: ConnectedBridge, doc: string | null): string {
-  return (doc != null ? b.docLabels[doc] : undefined) ?? b.label;
+  return (doc != null ? toyOwn(b.docLabels, doc) : undefined) ?? b.label;
 }
 
 export function toyBridgesFor(state: BridgeState, doc: string | null): ConnectedBridge[] {
-  const discId = state.disconnected[toyKey(doc)]?.id;
+  const discId = toyOwn(state.disconnected, toyKey(doc))?.id;
   return state.bridges
     .filter((b) => toyAllowsDoc(b, doc) && b.id !== discId)
     .sort((a, b) => {
@@ -252,30 +254,30 @@ export function toyBridgesFor(state: BridgeState, doc: string | null): Connected
 
 export function toyActiveBridge(state: BridgeState, doc: string | null): ConnectedBridge | null {
   const key = toyKey(doc);
-  const pick = state.picks[key];
+  const pick = toyOwn(state.picks, key);
   if (pick === TOY_EMBEDDED) return null;
   const avail = toyBridgesFor(state, doc);
   if (pick && toyIsLocal(pick)) {
     const id = toyBridgeIdOf(pick)!;
     const hit = avail.find((b) => b.id === id);
     if (hit) return hit;
-    if (state.disconnected[key]?.id === id) return null;
+    if (toyOwn(state.disconnected, key)?.id === id) return null;
   }
   return avail[0] ?? null;
 }
 
 export function toyDisconnectedBridge(state: BridgeState, doc: string | null): DisconnectedBridge | null {
   const key = toyKey(doc);
-  const pick = state.picks[key];
+  const pick = toyOwn(state.picks, key);
   if (pick === TOY_EMBEDDED) return null;
   const avail = toyBridgesFor(state, doc);
   if (pick && toyIsLocal(pick)) {
     const id = toyBridgeIdOf(pick)!;
     if (avail.some((b) => b.id === id)) return null;
-    const disc = state.disconnected[key];
+    const disc = toyOwn(state.disconnected, key);
     if (disc && disc.id === id) return disc;
   }
-  if (!pick && !avail.length && state.disconnected["*"]) return state.disconnected["*"]!;
+  if (!pick && !avail.length && toyOwn(state.disconnected, "*")) return toyOwn(state.disconnected, "*")!;
   return null;
 }
 

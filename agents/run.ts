@@ -679,7 +679,7 @@ export function startLoop(opts: LoopOptions): AgentLoop {
         // model hears that it stopped, and checks). A call that never began runs with the run; with no run, it gets
         // a result that says so.
         for (const call of open()) {
-          const known = state.calls[call.id];
+          const known = Object.hasOwn(state.calls, call.id) ? state.calls[call.id] : undefined;
           if (known?.result) messages = [...messages, known.result];
           else if (known) {
             messages = [...messages, toolMessage(call.id, call.name, failure(STOPPED), true)];
