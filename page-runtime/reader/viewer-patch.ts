@@ -10,7 +10,7 @@ const isErgaNode = (n: Node): boolean =>
   n.nodeType == 1 && ((n as Element).hasAttribute("data-erga") || (n as Element).localName.startsWith("erga-"));
 
 const scriptSig = (el: Element): string =>
-  `${el.getAttribute("src") ?? ""}\0${el.getAttribute("type") ?? ""}\0${el.getAttribute("nomodule") ?? ""}\0${el.textContent ?? ""}`;
+  `${el.getAttribute("src") ?? ""}\0${el.getAttribute("type") ?? ""}\0${el.hasAttribute("nomodule") ? "1" : ""}\0${el.textContent ?? ""}`;
 
 function sameScripts(live: Document, next: Document): boolean {
   const a = [...live.querySelectorAll("script")].filter((s) => !isErgaNode(s));
@@ -95,8 +95,14 @@ function patchHead(doc: Document, nextDoc: Document, docPath: (href: string) => 
         if (match.textContent !== n.textContent) match.textContent = n.textContent;
       } else if (n.localName == "link" && /\bstylesheet\b/i.test(n.getAttribute("rel") ?? "")) {
         // Keep unchanged linked stylesheet element so it never flickers; sync non-href attributes if any.
-        for (const a of [...n.attributes])
+        const keep = new Set<string>(["href"]);
+        for (const a of [...n.attributes]) {
+          keep.add(a.name);
           if (a.name != "href" && match.getAttribute(a.name) !== a.value) match.setAttribute(a.name, a.value);
+        }
+        for (const a of [...match.attributes]) {
+          if (!a.name.startsWith("data-erga") && !keep.has(a.name)) match.removeAttribute(a.name);
+        }
       } else {
         syncAttrs(match, n, false);
       }

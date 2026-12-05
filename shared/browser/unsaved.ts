@@ -45,7 +45,9 @@ export function watchUnsaved(win: Window, o: { flushed: () => Promise<boolean>; 
   const KEY = `erga:unsaved:${o.key}`;
   let state = unsavedStart,
     asking = false,
-    gone = false;
+    gone = false,
+    edits = 0,
+    graceTimer: number | undefined;
   const remember = (on: boolean) => {
     try {
       if (on) win.sessionStorage.setItem(KEY, "1");
@@ -60,17 +62,29 @@ export function watchUnsaved(win: Window, o: { flushed: () => Promise<boolean>; 
     if (asking) return;
     asking = true;
     while (!gone && state.at != "saved") {
-      if (await o.flushed().catch(() => false)) send({ t: "saved" });
-      else await later(ASK_MS);
+      const before = edits;
+      if (await o.flushed().catch(() => false)) {
+        if (gone) break;
+        if (edits == before) send({ t: "saved" });
+        else {
+          // Edits up to `before` reached the server; restart grace for the newer edits still in flight.
+          const n = state.n;
+          win.clearTimeout(graceTimer);
+          graceTimer = win.setTimeout(() => send({ t: "grace", n }), GRACE_MS);
+        }
+      } else await later(ASK_MS);
     }
     asking = false;
   }
   function send(e: UnsavedEvent) {
+    if (gone) return;
     const next = unsavedStep(state, e);
     state = next.state;
     for (const f of next.effects) {
-      if (f.t == "wait") win.setTimeout(() => send({ t: "grace", n: f.n }), GRACE_MS);
-      else if (f.t == "ask") void ask();
+      if (f.t == "wait") {
+        win.clearTimeout(graceTimer);
+        graceTimer = win.setTimeout(() => send({ t: "grace", n: f.n }), GRACE_MS);
+      } else if (f.t == "ask") void ask();
       else {
         if (f.at != "saving") remember(f.at == "error");
         o.mark(f.at);
@@ -88,9 +102,13 @@ export function watchUnsaved(win: Window, o: { flushed: () => Promise<boolean>; 
   }
   return {
     /** An edit made here. */
-    edit: () => send({ t: "edit" }),
+    edit() {
+      edits++;
+      send({ t: "edit" });
+    },
     stop() {
       gone = true;
+      win.clearTimeout(graceTimer);
       if (state.at != "saved") o.mark("saved");
     },
   };

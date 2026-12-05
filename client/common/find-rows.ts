@@ -4,11 +4,18 @@
 
 /** The words a row is found by, in lower case: its title and its address. A replaced row is a new element, so read again. */
 const known = new WeakMap<HTMLElement, string>();
+const hrefPath = (href: string) => {
+  try {
+    return decodeURIComponent(new URL(href).pathname);
+  } catch {
+    return href;
+  }
+};
 const words = (row: HTMLElement) => {
   let w = known.get(row);
   if (w == null) {
     const a = row.querySelector<HTMLAnchorElement>("a.doc");
-    w = `${a?.textContent ?? ""} ${a ? decodeURIComponent(new URL(a.href).pathname) : ""}`.toLowerCase();
+    w = `${a?.textContent ?? ""} ${a ? hrefPath(a.href) : ""}`.toLowerCase();
     known.set(row, w);
   }
   return w;

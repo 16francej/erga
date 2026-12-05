@@ -51,7 +51,7 @@ const news = liveSocket({
     // Away longer than the server keeps: the page as it is now.
     if (said.reset) return location.reload();
     for (const c of said.changed ?? []) {
-      since = Math.max(since, c.v);
+      if (typeof c.v == "number" && Number.isFinite(c.v)) since = Math.max(since, c.v);
       if (listOf(c.key)) pending.add(c.key);
     }
     ask();
@@ -110,7 +110,11 @@ export function changed(...keys: string[]): Promise<void> {
 }
 
 /** Whether `el` shows rows of `key`'s kind. */
-const shows = (el: HTMLElement, key: string) => (el.dataset.liveKind ?? "").split(" ").includes(key.slice(0, key.indexOf(":")));
+const shows = (el: HTMLElement, key: string) => {
+  const i = key.indexOf(":");
+  if (i <= 0) return false;
+  return (el.dataset.liveKind ?? "").split(" ").includes(key.slice(0, i));
+};
 
 /** The list that shows rows of `key`'s kind, if any. */
 const listOf = (key: string) => [...lists.keys()].find((el) => shows(el, key));
@@ -144,15 +148,16 @@ async function askOnce(): Promise<void> {
     if (!mine.length) continue;
     const q = new URLSearchParams({ view: el.dataset.liveView!, keys: mine.join(",") });
     const r = await fetch(asUser(`/api/news/rows?${q}`), { headers: { Accept: "application/json" } }).catch(() => null);
-    if (!r?.ok) {
+    // The list stopped meanwhile (the shell left its admin page): its answer has no page to go to.
+    if (!lists.has(el)) continue;
+    const body = r?.ok ? ((await r.json().catch(() => null)) as { rows?: Record<string, Row> } | null) : null;
+    if (!lists.has(el)) continue;
+    if (!body?.rows) {
       // Asked again with the next change, or after the socket comes back.
       mine.forEach((k) => pending.add(k));
       continue;
     }
-    const { rows } = (await r.json()) as { rows: Record<string, Row> };
-    // The list stopped meanwhile (the shell left its admin page): its answer has no page to go to.
-    if (!lists.has(el)) continue;
-    for (const [key, row] of Object.entries(rows)) if (!put(el, o, key, row)) pending.add(key);
+    for (const [key, row] of Object.entries(body.rows)) if (!put(el, o, key, row)) pending.add(key);
     o.changed?.();
   }
   // A failed ask, or a row someone is typing in: again in a while.

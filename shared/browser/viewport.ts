@@ -24,9 +24,18 @@ export interface ViewportVars {
  * Zoomed in (`vvScale > 1.01`), the visual viewport is smaller for another reason: none of it is keyboard.
  */
 export function viewportVars(m: ViewportMetrics): ViewportVars {
-  if (!Number.isFinite(m.vvScale) || m.vvScale > 1.01) return { vvTop: 0, kb: 0, kbOpen: false };
-  const vvTop = Math.max(0, Math.round(m.vvOffsetTop));
-  const kb = Math.max(0, Math.round(m.innerHeight - m.vvHeight - m.vvOffsetTop));
+  if (
+    !Number.isFinite(m.vvScale) ||
+    m.vvScale > 1.01 ||
+    !Number.isFinite(m.innerHeight) ||
+    !Number.isFinite(m.vvHeight) ||
+    !Number.isFinite(m.vvOffsetTop)
+  ) {
+    return { vvTop: 0, kb: 0, kbOpen: false };
+  }
+  const offsetTop = Math.max(0, m.vvOffsetTop);
+  const vvTop = Math.round(offsetTop);
+  const kb = Math.max(0, Math.round(m.innerHeight - m.vvHeight - offsetTop));
   const kbOpen = m.innerHeight - m.vvHeight > 80;
   return { vvTop, kb, kbOpen };
 }

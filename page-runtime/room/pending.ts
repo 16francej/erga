@@ -79,7 +79,8 @@ export function mountPending(win: Window, o: PendingOptions) {
   const missing = new Set<Element>();
   const shown = new Map<Element, Shown>();
   let dark = false,
-    frame = 0;
+    frame = 0,
+    stopped = false;
   /**
    * Each image on its way has its size on the page before its bytes: a style of the page's own (an adopted stylesheet,
    * never a change of the page's elements) gives it a picture in place of the one it can't load yet: this tab's file
@@ -136,6 +137,7 @@ export function mountPending(win: Window, o: PendingOptions) {
   /** Each placeholder at its element, as its file is now; then again at the next frame, while there are some. */
   function place() {
     frame = 0;
+    if (stopped) return;
     const live = elements();
     size(live);
     const box = live.length || shown.size ? partsLayer(doc, "erga-pending", STYLE) : null;
@@ -209,10 +211,11 @@ export function mountPending(win: Window, o: PendingOptions) {
     if (own.size || others.size || landed.size) frame = win.requestAnimationFrame(place);
     else if (!shown.size) doc.querySelector("erga-pending")?.remove();
   }
-  const queue = () => void (frame ||= win.requestAnimationFrame(place));
+  const queue = () => void (!stopped && (frame ||= win.requestAnimationFrame(place)));
 
   /** The file is in the document's files now: each element that shows it loads it, and its placeholder goes when it has. */
   function arrived(path: string) {
+    if (stopped) return;
     for (const el of doc.querySelectorAll("img, video, audio, source")) {
       if (pathOf(el) != path) continue;
       const media = el as HTMLImageElement;
@@ -223,6 +226,7 @@ export function mountPending(win: Window, o: PendingOptions) {
         if (![...landed.keys()].some((e) => pathOf(e) == path)) drop(path);
         queue();
       };
+      win.clearTimeout(landed.get(el));
       landed.set(el, win.setTimeout(gone, 5000));
       media.addEventListener("load", gone, { once: true });
       media.addEventListener("error", gone, { once: true });
@@ -232,7 +236,7 @@ export function mountPending(win: Window, o: PendingOptions) {
   }
   /** A file's picture is no more needed. */
   function drop(path: string) {
-    if (own.has(path)) return;
+    if (own.has(path) || [...landed.keys()].some((e) => pathOf(e) == path)) return;
     const url = pictures.get(path);
     if (url) URL.revokeObjectURL(url);
     pictures.delete(path);
@@ -263,6 +267,7 @@ export function mountPending(win: Window, o: PendingOptions) {
      * that is no more among them has arrived (the viewer says so: `arrived`), or was cancelled.
      */
     setOwn(files: (PageFile & { file?: File })[]) {
+      if (stopped) return;
       const next = new Map(files.map((f) => [f.path, f]));
       for (const f of files)
         if (f.file && !pictures.has(f.path) && f.file.type.startsWith("image/")) pictures.set(f.path, URL.createObjectURL(f.file));
@@ -280,6 +285,7 @@ export function mountPending(win: Window, o: PendingOptions) {
     },
     /** The files on their way from anyone (the room says: document/api/waits.ts). */
     setOthers(files: Record<string, Pending>) {
+      if (stopped) return;
       const next = new Map(Object.entries(files));
       const gone = [...others.keys()].filter((p) => !next.has(p) && !own.has(p));
       others = next;
@@ -293,13 +299,23 @@ export function mountPending(win: Window, o: PendingOptions) {
       queue();
     },
     stop() {
+      if (stopped) return;
+      stopped = true;
       win.cancelAnimationFrame(frame);
+      frame = 0;
+      for (const t of landed.values()) win.clearTimeout(t);
+      landed.clear();
+      own.clear();
+      others.clear();
+      shown.clear();
+      missing.clear();
       resized.disconnect();
       doc.removeEventListener("error", failed, true);
       doc.removeEventListener("load", loaded, true);
       sheet?.replaceSync("");
       doc.querySelector("erga-pending")?.remove();
       for (const url of pictures.values()) URL.revokeObjectURL(url);
+      pictures.clear();
     },
   };
 }

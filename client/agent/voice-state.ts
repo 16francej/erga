@@ -98,6 +98,7 @@ export type VoiceEffect =
   | { readonly t: "hint"; readonly text: string; readonly sticky: boolean; readonly error?: boolean };
 
 const ARMED = new Set<VoicePhase>(["starting", "listening", "transcribing", "restarting", "paused"]);
+const ACTIVE = new Set<VoicePhase>(["starting", "listening", "transcribing"]);
 
 /** Matches "send prompt" with case-insensitive spelling, recognizer punctuation, and word boundaries. */
 const TRIGGER_RE = /(?:^|[\s,.;:!?—–-])send[\s,-]+prompt(?:[.!?,;:\s]+|$)/i;
@@ -240,7 +241,7 @@ export function voiceStep(
     }
 
     case "rec-start": {
-      if (!isArmed(s.phase)) return { state: s, effects };
+      if (!ACTIVE.has(s.phase)) return { state: s, effects };
       effects.push({ t: "cancel-start-timeout" });
       const phase: VoicePhase = s.committed || s.interim ? "transcribing" : "listening";
       return {
@@ -250,13 +251,13 @@ export function voiceStep(
     }
 
     case "sound-start": {
-      if (!isArmed(s.phase)) return { state: s, effects };
+      if (!ACTIVE.has(s.phase)) return { state: s, effects };
       effects.push({ t: "cancel-speech-idle" });
       return { state: { ...s, speaking: true }, effects };
     }
 
     case "sound-end": {
-      if (!isArmed(s.phase)) return { state: s, effects };
+      if (!ACTIVE.has(s.phase)) return { state: s, effects };
       effects.push({ t: "cancel-speech-idle" });
       return { state: { ...s, speaking: false }, effects };
     }
@@ -265,7 +266,7 @@ export function voiceStep(
       return { state: s.speaking ? { ...s, speaking: false } : s, effects };
 
     case "rec-result": {
-      if (!isArmed(s.phase)) return { state: s, effects };
+      if (!ACTIVE.has(s.phase)) return { state: s, effects };
       let committed = s.committed;
       let interim = "";
       let consumedThrough = s.consumedThrough;
@@ -309,7 +310,7 @@ export function voiceStep(
     }
 
     case "interim-trigger-due": {
-      if (!isArmed(s.phase)) return { state: s, effects };
+      if (!ACTIVE.has(s.phase)) return { state: s, effects };
       const combined = joinSpeech(s.committed, s.interim);
       const match = parseVoiceTrigger(combined);
       if (!match) return { state: s, effects };
@@ -328,7 +329,7 @@ export function voiceStep(
     }
 
     case "rec-error": {
-      if (!isArmed(s.phase)) return { state: s, effects };
+      if (!isArmed(s.phase) || s.phase == "paused") return { state: s, effects };
       const code = ev.code || "unknown";
       // Normal silence cutoff: let rec-end handle the clean restart without bumping retry backoff.
       if (code == "no-speech") return { state: s, effects };
@@ -433,7 +434,7 @@ export function voiceStep(
     }
 
     case "rec-end": {
-      if (!isArmed(s.phase) || s.phase == "paused" || s.phase == "restarting") return { state: s, effects };
+      if (!ACTIVE.has(s.phase)) return { state: s, effects };
       const healthy = s.lastStartedAt != null && now - s.lastStartedAt >= HEALTHY_MS;
       const retries = healthy ? 0 : s.retries + 1;
       const ms = healthy ? CLEAN_RESTART_MS : nextBackoff(retries);

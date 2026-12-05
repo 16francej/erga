@@ -46,7 +46,8 @@ export function restored(): Saved | null {
     if (!raw) return memo;
     const s = JSON.parse(raw) as Saved;
     const me = performance.timeOrigin;
-    if (!s || typeof s.at != "number" || typeof s.url != "string" || !s.keep) return memo;
+    if (!s || typeof s.at != "number" || typeof s.url != "string" || !s.keep || typeof s.keep != "object" || Array.isArray(s.keep))
+      return memo;
     if (s.used != null && s.used != me) return memo;
     if (s.url != here() || s.at > me + 1000 || me - s.at > FRESH_MS) return memo;
     if (s.hand && (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type != "reload") return memo;
@@ -62,4 +63,7 @@ export function restored(): Saved | null {
 }
 
 /** What the script that kept `name` kept, for this page, or undefined. */
-export const restoredFor = <T>(name: string): T | undefined => restored()?.keep[name] as T | undefined;
+export const restoredFor = <T>(name: string): T | undefined => {
+  const keep = restored()?.keep;
+  return keep && Object.hasOwn(keep, name) ? (keep[name] as T) : undefined;
+};

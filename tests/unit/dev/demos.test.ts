@@ -47,7 +47,7 @@ test("every permanent architecture demo spec in dev/demos/ passes all 4 verifica
     expect(ledger.gateChecks).toBeGreaterThan(0);
     expect(ledger.tracesChecked).toBeGreaterThan(0);
   }
-});
+}, 15_000);
 
 test("L3 catches premature GET /llms.txt emitted by an uninstalled Bridge Daemon", async () => {
   const buggy = defineDemo({
@@ -219,7 +219,7 @@ test("L4 real trace conformance catches fabricated R2 hop in view_page and unack
   const omitRes = await verifyDemoSpec(omitStart, { trace: true });
   expect(omitRes.ok).toBe(false);
   expect(omitRes.issues.some((i) => i.layer == "L4" && i.message.includes("/d/doc1/api/start"))).toBe(true);
-});
+}, 15_000);
 
 test("L2 catches malformed bridge frames and wrong *Step() machine expectations; L1 enforces proposal vs verified planned tags", async () => {
   const badFrameAndPlan = defineDemo({

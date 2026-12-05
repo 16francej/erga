@@ -24,7 +24,8 @@ export type Inset = { top: number; right: number; bottom: number; left: number }
  * of Erga's is over the page.
  */
 export function insetOf(band: number, left: number, right: number, scale: number, full: boolean): Inset {
-  const px = (n: number) => (full || !(n > 0) ? 0 : Math.round((n / (scale || 1)) * 100) / 100);
+  const s = Number.isFinite(scale) && scale > 0 ? scale : 1;
+  const px = (n: number) => (full || !Number.isFinite(n) || !(n > 0) ? 0 : Math.round((n / s) * 100) / 100);
   return { top: px(band), right: px(right), bottom: 0, left: px(left) };
 }
 

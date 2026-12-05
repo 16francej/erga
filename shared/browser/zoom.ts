@@ -148,7 +148,11 @@ export function layOf(s: Zoom): Lay {
 
 /** A still state: its picture moved `x` (a page that keeps its width) and `y` (one that fits itself) within its place (`w` by `h`); else at 0. */
 function still(keep: Keep, level: number, x: number, y: number, w: number, h: number): Zoom {
-  const within = (v: number, size: number) => (level >= 1 ? Math.min(0, Math.max(size * (1 - level), v)) : (size * (1 - level)) / 2);
+  const within = (v: number, size: number) => {
+    const sz = Number.isFinite(size) && size > 0 ? size : 0;
+    const val = Number.isFinite(v) ? v : 0;
+    return level >= 1 ? Math.min(0, Math.max(sz * (1 - level), val)) : (sz * (1 - level)) / 2;
+  };
   return { phase: "still", keep, level, x: keep == "none" ? 0 : within(x, w), y: keep == "all" ? within(y, h) : 0 };
 }
 
@@ -160,32 +164,41 @@ export function zoomStep(s: Zoom, e: ZoomEvent): { state: Zoom; effects: ZoomEff
         step = "step" in e.by;
       if (level == s.level && (!step || s.phase == "still")) return none;
       // The page's point under `at` stays there: its distance from the picture's corner grows with the level.
-      const at = !step && e.at ? e.at : { x: e.w / 2, y: e.h / 2 },
+      const w = Number.isFinite(e.w) ? e.w : 0,
+        h = Number.isFinite(e.h) ? e.h : 0,
+        rawAt = !step && e.at ? e.at : { x: w / 2, y: h / 2 },
+        at = { x: Number.isFinite(rawAt.x) ? rawAt.x : w / 2, y: Number.isFinite(rawAt.y) ? rawAt.y : h / 2 },
         k = level / s.level,
         x = at.x - (at.x - s.x) * k,
         y = at.y - (at.y - s.y) * k;
-      if (step) return { state: still(s.keep, level, x, y, e.w, e.h), effects: ["draw", "save", "say"] };
+      if (step) return { state: still(s.keep, level, x, y, w, h), effects: ["draw", "save", "say"] };
       return { state: { phase: "pinching", keep: s.keep, level, lay: layOf(s).h, x, y, at }, effects: ["draw", "wait"] };
     }
     case "to": {
       const level = clampZoom(e.level),
-        k = level / s.level;
+        k = level / s.level,
+        w = Number.isFinite(e.w) ? e.w : 0,
+        h = Number.isFinite(e.h) ? e.h : 0;
       if (level == s.level && s.phase == "still") return none;
       return {
-        state: still(s.keep, level, e.w / 2 - (e.w / 2 - s.x) * k, e.h / 2 - (e.h / 2 - s.y) * k, e.w, e.h),
+        state: still(s.keep, level, w / 2 - (w / 2 - s.x) * k, h / 2 - (h / 2 - s.y) * k, w, h),
         effects: ["draw", "save"],
       };
     }
     case "pan": {
       if (s.keep == "none" || s.phase != "still") return none;
-      const next = still(s.keep, s.level, s.x - e.dx, s.y - e.dy, e.w, e.h);
+      const dx = Number.isFinite(e.dx) ? e.dx : 0,
+        dy = Number.isFinite(e.dy) ? e.dy : 0;
+      const next = still(s.keep, s.level, s.x - dx, s.y - dy, e.w, e.h);
       return next.x == s.x && next.y == s.y ? none : { state: next, effects: ["draw"] };
     }
-    case "keep":
+    case "keep": {
       // (Around the middle.)
-      return e.keep == s.keep
-        ? none
-        : { state: still(e.keep, s.level, (e.w * (1 - s.level)) / 2, (e.h * (1 - s.level)) / 2, e.w, e.h), effects: ["draw"] };
+      if (e.keep == s.keep) return none;
+      const w = Number.isFinite(e.w) ? e.w : 0,
+        h = Number.isFinite(e.h) ? e.h : 0;
+      return { state: still(e.keep, s.level, (w * (1 - s.level)) / 2, (h * (1 - s.level)) / 2, w, h), effects: ["draw"] };
+    }
     case "reset":
       return s.phase == "still" && s.level == 1 ? none : { state: still(s.keep, 1, 0, 0, 0, 0), effects: ["draw", "save", "say"] };
     case "rest":
@@ -254,7 +267,7 @@ export function catchZoomGestures(
     if (e.defaultPrevented || !when(pinch)) return;
     e.preventDefault();
     const g = e as Event & { scale?: number; clientX?: number; clientY?: number };
-    if (!g.scale || !Number.isFinite(g.scale)) return;
+    if (!g.scale || !Number.isFinite(g.scale) || g.scale <= 0) return;
     to({ by: g.scale / last }, { clientX: g.clientX ?? 0, clientY: g.clientY ?? 0 });
     last = g.scale;
   });
