@@ -476,6 +476,25 @@ journey("the arrows at the spaces at the ends of blocks", () => {
     await expect.poll(() => ed.source()).toContain("indents\n");
   });
 
+  // Was a bug: a click right of the text of an item that holds a nested list put the caret at the item's start; and a
+  // click in the margin, with the focus out of the page, put the caret but left the keys where the focus was.
+  test("a click right of a list item's text, above its nested list, or in the margin beside it, puts the caret at the end of that text", async () => {
+    // (rectOf scrolls the item into view first, so the points that follow are where the page is now.)
+    const right = await ed.rectOf("#parent", 1);
+    const last = (await ed.frame<string>(`${F}.querySelector("#parent").firstChild.nodeValue`)).trimEnd().length - 1;
+    const end = await ed.charAt("#parent", last);
+    await ed.click(end.x + 150, end.y);
+    await ed.type("!");
+    await expect.poll(() => ed.source()).toContain("Parent item now!\n");
+    await ed.page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await ed.click(right.x + 40, end.y);
+    await ed.type("?");
+    await expect.poll(() => ed.source()).toContain("Parent item now!?\n");
+    await ed.press("Backspace");
+    await ed.press("Backspace");
+    await expect.poll(() => ed.source()).toContain("Parent item now\n");
+  });
+
   test("ArrowUp and ArrowDown keep the caret's column across a block that ends in spaces", async () => {
     await startOf(ed, "#after-spaces");
     for (let i = 0; i < 5; i++) await ed.press("ArrowRight");

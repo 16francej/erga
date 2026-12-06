@@ -310,7 +310,7 @@ function mousedown(ts: TextState, e: MouseEvent): void {
     if (!e.shiftKey && sel && !sel.isCollapsed && ours(ts, e)) sel.removeAllRanges();
     // A click in the empty space below the document's last element places the caret in a trailing empty paragraph or
     // creates one; a click beside text puts the caret in the nearest unit so typed keys aren't lost.
-    if (!e.shiftKey && e.detail <= 1 && !ours(ts, e)) {
+    if (!e.shiftKey && e.detail <= 1 && (!ours(ts, e) || besideItemText(ts, e))) {
       const below = !h.readOnly ? belowEnd(ts, e) : null;
       if (below) {
         e.preventDefault();
@@ -322,6 +322,8 @@ function mousedown(ts: TextState, e: MouseEvent): void {
       if (beside != null) {
         e.preventDefault();
         h.leftText = false;
+        // (With no default, the click moves no focus: the keys would go on to where it was, a box in the shell say.)
+        h.focus();
         h.dispatch({ selection: { anchor: beside }, userEvent: "select" });
         return;
       }
@@ -402,6 +404,40 @@ function belowEnd(ts: TextState, e: MouseEvent): ReturnType<typeof clickBelow> |
 }
 
 /**
+ * The box of the line of `u`'s own text (not of a nested list's) nearest height `y`: the line at `y`, or the one beside
+ * the gap that `y` is in (a text's boxes are shorter than its lines). Null for a unit with no text.
+ */
+function lineAt(ts: TextState, u: M.Unit, y: number): { left: number; right: number; top: number; bottom: number } | null {
+  const h = ts.host;
+  const a = h.domAtPos(M.textStart(u)),
+    b = h.domAtPos(M.textEnd(u), -1);
+  if (!a || !b) return null;
+  const r = h.doc!.createRange();
+  r.setStart(a.node, a.offset);
+  r.setEnd(b.node, b.offset);
+  const boxes = [...r.getClientRects()].filter((q) => q.width);
+  const off = (q: DOMRect) => (y < q.top ? q.top - y : y > q.bottom ? y - q.bottom : 0);
+  const near = boxes.reduce<DOMRect | null>((n, q) => (!n || off(q) < off(n) ? q : n), null);
+  if (!near) return null;
+  const line = boxes.filter((q) => q.top < near.bottom && q.bottom > near.top);
+  return { left: Math.min(...line.map((q) => q.left)), right: Math.max(...line.map((q) => q.right)), top: near.top, bottom: near.bottom };
+}
+
+/**
+ * Whether a click on an item that holds a nested list (or another block) is beside the item's own text, not on it. The
+ * browser puts the caret for such a click at the item's start, so caretBeside places it instead.
+ */
+function besideItemText(ts: TextState, e: MouseEvent): boolean {
+  const h = ts.host;
+  const t = e.target as Element;
+  const u = t.matches?.(`[${TEXT_ATTR}]`) ? h.unitOf(t) : null;
+  if (!u || ![...t.children].some((c) => c.getClientRects().length && !h.win!.getComputedStyle(c).display.startsWith("inline")))
+    return false;
+  const line = lineAt(ts, u, e.clientY);
+  return !!line && (e.clientX < line.left || e.clientX > line.right);
+}
+
+/**
  * Where a click on the page next to its text puts the caret: in the unit nearest the click (up and down first), at
  * the start or end of the line beside the click, or of the unit if the click is above or below it. Null for a click
  * on anything else (a button, a link, the page's own editable box), or with no unit to take it.
@@ -412,8 +448,9 @@ function caretBeside(ts: TextState, e: MouseEvent): number | null {
   if (!emptyFlowSpace(ts, t)) return null;
   let best: { el: Element; r: DOMRect } | null = null,
     bd = Infinity;
-  for (const el of t.querySelectorAll(`[${TEXT_ATTR}]`)) {
-    if (!(el as HTMLElement).isContentEditable) continue;
+  // (The clicked element too: a unit itself when besideItemText sent the click here.)
+  for (const el of [t, ...t.querySelectorAll(`[${TEXT_ATTR}]`)]) {
+    if (!el.matches(`[${TEXT_ATTR}]`) || !(el as HTMLElement).isContentEditable) continue;
     const r = el.getBoundingClientRect();
     if (!r.width && !r.height) continue;
     const off = (v: number, lo: number, hi: number) => (v < lo ? lo - v : v > hi ? v - hi : 0);
@@ -426,8 +463,12 @@ function caretBeside(ts: TextState, e: MouseEvent): number | null {
   const { r } = best;
   if (e.clientY < r.top) return M.textStart(u);
   if (e.clientY > r.bottom) return M.textEnd(u);
-  const x = Math.min(Math.max(e.clientX, r.left + 1), r.right - 1);
-  const hit = h.doc!.caretRangeFromPoint?.(x, e.clientY);
+  // A point on the unit's own text, on the line at the click's height: to the browser, a point beside an item's text
+  // (or in the gap above or below its letters), in the box that holds its nested list too, is the item's start.
+  const line = lineAt(ts, u, e.clientY) ?? r;
+  const x = Math.min(Math.max(e.clientX, line.left + 1), line.right - 1),
+    y = Math.min(Math.max(e.clientY, line.top + 1), line.bottom - 1);
+  const hit = h.doc!.caretRangeFromPoint?.(x, y);
   const pos = hit && best.el.contains(hit.startContainer) ? h.posFromDOM(hit.startContainer, hit.startOffset) : null;
   return pos ?? (e.clientX < r.left ? M.textStart(u) : M.textEnd(u));
 }
